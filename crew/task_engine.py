@@ -254,7 +254,7 @@ def current_attempt(db, task, p):
     return a
 
 
-def worker(db, task, p):
+def worker(db, task, p, *, confirm=True):
     a = current_attempt(db, task, p)
     if a["attempt_id"] != task["active_attempt_id"] or a["role_id"] != p.get("role_id"):
         fail("STALE_ASSIGNMENT", "The active role, attempt or session has changed")
@@ -283,7 +283,7 @@ def worker(db, task, p):
         fail("STALE_POLICY", "Run task recover from the assigned session before submitting. "
              "Manually opened sessions use their worker --binding-id.")
     revision = task["policy_revision"]
-    if last_confirmed_revision(db, task, a["attempt_id"]) != revision:
+    if confirm and last_confirmed_revision(db, task, a["attempt_id"]) != revision:
         # The enclosing transaction also rolls this back if the worker action fails.
         add_event(
             db, task, "recovery.confirmed", {"policy_revision": revision}, source="worker",
@@ -832,8 +832,31 @@ def observe(db, task, p, *, process_exited=False, never_started=False):
     return {"duplicate": False, "applied": applied}
 
 
-def files_for_scope(workdir, files, scope):
-    if not files:
+prepared_artifacts = ContextVar('prepared_artifacts', default=None)
+
+
+def session_artifact_root(db, session_id, workdir):
+    row = db.execute('SELECT workdir_identity FROM sessions WHERE session_id=?', (session_id,)).fetchone()
+    identity = json.loads(row[0] or 'null') if row else None
+    cwd = (identity or {}).get('cwd', {})
+    if cwd.get('path') != workdir or not cwd.get('id'):
+        fail("INVALID_EVIDENCE", "Cannot verify the registered delivery directory")
+    return tuple(cwd['id'])
+
+
+def recorded_artifact_root(db, delivery):
+    event = db.execute("""SELECT payload_json FROM events WHERE task_id=? AND attempt_id=?
+                          AND type='task.delivered' AND json_extract(payload_json,'$.deliverable_id')=?""",
+                       (delivery['task_id'], delivery['attempt_id'], delivery['deliverable_id'])).fetchone()
+    root_id = json.loads(event[0]).get('root_id') if event else None
+    if root_id:
+        return tuple(root_id)
+    session = db.execute('SELECT session_id FROM attempts WHERE attempt_id=?', (delivery['attempt_id'],)).fetchone()
+    return session_artifact_root(db, session[0], delivery['workdir'])
+
+
+def files_for_scope(workdir, files, scope, root_id=None, *, prepare=False):
+    if files is None or files == []:
         return {}
     files = strings(files, "files")
     allowed = scope.get("allowed_paths")
@@ -842,13 +865,25 @@ def files_for_scope(workdir, files, scope):
         if any(not any(Path(f).is_relative_to(root) for root in roots) for f in files):
             fail("OUTSIDE_SCOPE", "One or more delivery paths are outside the current task scope")
     try:
-        return fingerprint(workdir, files)
-    except (core.Error, OSError) as exc:
+        key = (workdir, root_id, tuple(files))
+        cached = prepared_artifacts.get()
+        if cached is not None:
+            cached_key, snapshot, result = cached
+            if key != cached_key:
+                fail("VERSION_CONFLICT", "Delivery inputs changed during verification")
+            snapshot.verify()
+            return result
+        snapshot = core.ArtifactSnapshot(workdir, root_id)
+        result = fingerprint(workdir, files, snapshot=snapshot)
+        return (key, snapshot, result) if prepare else result
+    except WorkspaceError:
+        raise
+    except (core.Error, OSError, RuntimeError) as exc:
         fail("INVALID_EVIDENCE", str(exc))
 
 
 def preview_delivery_file(db, task, p):
-    delivery = db.execute("SELECT workdir,files_json FROM deliveries WHERE task_id=? AND deliverable_id=?",
+    delivery = db.execute("SELECT * FROM deliveries WHERE task_id=? AND deliverable_id=?",
                           (task["task_id"], string(p.get("deliverable_id"), "deliverable_id"))).fetchone()
     name = string(p.get("path"), "path", maximum=512)
     files = json.loads(delivery["files_json"]) if delivery else {}
@@ -859,16 +894,14 @@ def preview_delivery_file(db, task, p):
     result = {"path": str(full), "name": name}
     if files[name] is None:
         return {**result, "notice": "这份交付记录了该文件的删除。"}
-    limit = 256 * 1024
     try:
-        with core.directory_fd(full.parent) as parent:
-            fd = core.open_regular_at(parent, full.name)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            data = stream.read(limit + 1) if info.st_size <= limit else None
-    except (core.Error, OSError):
+        snapshot = core.ArtifactSnapshot(delivery["workdir"], recorded_artifact_root(db, delivery))
+        data = snapshot.read(name, preview=True)
+    except (core.Error, OSError, RuntimeError):
         fail("INVALID_EVIDENCE", "无法读取原交付位置，请向工程师核对文件。")
-    if data is None or len(data) > limit:
+    if data is None:
+        fail("STALE_DELIVERY", "文件在交付后已删除，请重新核对交付。")
+    if data is core.PREVIEW_TOO_LARGE:
         return {**result, "notice": "文件较大，请从本机项目目录打开。"}
     if hashlib.sha256(data).hexdigest() != files[name]:
         fail("STALE_DELIVERY", "文件在交付后已有修改，请重新核对交付。")
@@ -881,8 +914,8 @@ def preview_delivery_file(db, task, p):
     return {**result, "content": content}
 
 
-def deliver(db, task, p):
-    a = worker(db, task, p)
+def delivery_inputs(db, task, p, *, confirm=True):
+    a = worker(db, task, p, confirm=confirm)
     check_phase(task, "working")
     if a["stage"] != "implementation":
         fail("STALE_ASSIGNMENT", "Implementation delivery requires the implementation attempt")
@@ -891,7 +924,13 @@ def deliver(db, task, p):
     if not evidence:
         fail("INVALID_EVIDENCE", "Supply the check performed and its result")
     workdir = db.execute("SELECT workdir FROM sessions WHERE session_id=?", (a["session_id"],)).fetchone()[0]
-    files = files_for_scope(workdir, p.get("files"), json.loads(task["scope_json"]))
+    root_id = session_artifact_root(db, a["session_id"], workdir) if p.get("files") else None
+    return a, summary, evidence, workdir, root_id
+
+
+def deliver(db, task, p):
+    a, summary, evidence, workdir, root_id = delivery_inputs(db, task, p)
+    files = files_for_scope(workdir, p.get("files"), json.loads(task["scope_json"]), root_id)
     delivery = uid()
     db.execute(
         """INSERT INTO deliveries(deliverable_id,task_id,attempt_id,policy_revision,summary,
@@ -931,6 +970,7 @@ def deliver(db, task, p):
             "summary": summary,
             "evidence": evidence,
             "files": files,
+            "root_id": root_id,
             "policy_revision": task["policy_revision"],
         },
         "worker",
@@ -938,7 +978,7 @@ def deliver(db, task, p):
     return {"deliverable_id": delivery}
 
 
-def verify_delivery(db, task):
+def current_delivery(db, task):
     row = db.execute(
         "SELECT * FROM deliveries WHERE deliverable_id=? AND task_id=?",
         (task["deliverable_id"], task["task_id"]),
@@ -947,14 +987,20 @@ def verify_delivery(db, task):
         fail("STALE_DELIVERY", "The current delivery is unavailable")
     if row["policy_revision"] != task["policy_revision"]:
         fail("STALE_POLICY", "Current delivery predates the task's latest policy")
+    return row
+
+
+def verify_delivery(db, task):
+    row = current_delivery(db, task)
     files = json.loads(row["files_json"])
-    if files_for_scope(row["workdir"], list(files), json.loads(task["scope_json"])) != files:
+    root_id = recorded_artifact_root(db, row) if files else None
+    if files_for_scope(row["workdir"], list(files), json.loads(task["scope_json"]), root_id) != files:
         fail("STALE_DELIVERY", "A delivered artifact changed after the recorded delivery")
     return row
 
 
-def review(db, task, p):
-    a = worker(db, task, p)
+def review_inputs(db, task, p, *, confirm=True):
+    a = worker(db, task, p, confirm=confirm)
     check_phase(task, "reviewing")
     delivery = p.get("deliverable_id")
     if (
@@ -968,6 +1014,11 @@ def review(db, task, p):
     if verdict not in ("pass", "changes"):
         fail("INVALID_INPUT", "Review verdict must be pass or changes")
     summary = string(p.get("summary") or p.get("reason"), "summary")
+    return a, delivery, verdict, summary
+
+
+def review(db, task, p):
+    a, delivery, verdict, summary = review_inputs(db, task, p)
     if verdict == "pass":
         verify_delivery(db, task)
     mark(db, a["attempt_id"], "reviewed")
@@ -997,11 +1048,37 @@ def review(db, task, p):
     )
 
 
-def finish(db, task, p):
+def check_acceptance(task, p):
     check_phase(task, "waiting_acceptance")
     require_human_acceptance(p)
     if p.get("deliverable_id") and p["deliverable_id"] != task["deliverable_id"]:
         fail("STALE_DELIVERY", "Acceptance refers to a different delivery")
+
+
+def prepare_artifacts(db, command, p, stack):
+    task = get_task(db, p)
+    check_version(task, p)
+    if command == 'task.deliver':
+        _, _, _, workdir, root_id = delivery_inputs(db, task, p, confirm=False)
+        files = p.get('files')
+    else:
+        if command == 'task.review':
+            _, _, verdict, _ = review_inputs(db, task, p, confirm=False)
+            if verdict != 'pass':
+                return
+        else:
+            check_acceptance(task, p)
+        row = current_delivery(db, task)
+        files = list(json.loads(row['files_json']))
+        workdir = row['workdir']
+        root_id = recorded_artifact_root(db, row) if files else None
+    if files:
+        observed = files_for_scope(workdir, files, json.loads(task['scope_json']), root_id, prepare=True)
+        stack.callback(prepared_artifacts.reset, prepared_artifacts.set(observed))
+
+
+def finish(db, task, p):
+    check_acceptance(task, p)
     verify_delivery(db, task)
     summary = string(p.get("summary") or task["summary"], "summary")
     change(db, task["task_id"], phase="completed", summary=summary, next_role_id=None)

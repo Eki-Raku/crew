@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from crew import core
 from crew.workspace import Workspace
 from crew.workspace_base import WorkspaceError
 
@@ -122,6 +123,81 @@ class WorkspaceTasks(unittest.TestCase):
         self.assertEqual(self.call("get")["active_attempt"]["run_state"], "stopped")
         events = self.call("events")["items"]
         self.assertEqual(sum(e["type"] == "attempt.stopped" for e in events), 1)
+
+    def test_artifact_changes_rollback_each_stage_and_leave_writer_available(self):
+        src = self.root / 'src'
+        src.mkdir()
+        first = src / 'first'
+        first.write_bytes(b'first')
+        last = src / 'last'
+        last.write_bytes(b'initial')
+        assignment = self.start(self.impl)
+        self.close_worker(assignment)
+        files = ['src/first', 'src/last']
+
+        def state():
+            task = self.call('get')
+            return task['phase'], task['revision'], task['deliverable_id'], self.call('events')['items']
+
+        original = core.ArtifactSnapshot.read
+        def race(snapshot, name, **kwargs):
+            if name == 'src/last':
+                # An independent SQLite writer can enter during the last file's observation.
+                with sqlite3.connect(self.ws.path, timeout=0) as writer:
+                    writer.execute('BEGIN IMMEDIATE')
+                    writer.rollback()
+                substitute = src / 'substitute'
+                substitute.write_bytes(b'first')
+                substitute.replace(first)
+            return original(snapshot, name, **kwargs)
+
+        def check(action):
+            before = state()
+            with patch.object(core.ArtifactSnapshot, 'read', race):
+                self.assertCode('INVALID_EVIDENCE', action)
+            self.assertEqual(state(), before)
+
+        check(lambda: self.submit(assignment, files=files))
+        delivered = self.submit(assignment, files=files)
+        review = self.start(self.reviewer)
+        self.close_worker(review)
+        def approve():
+            return self.act('review', **review, deliverable_id=delivered['deliverable_id'],
+                            policy_revision=1, verdict='pass', summary='checked')
+        check(approve)
+        approve()
+        check(lambda: self.act('finish'))
+        self.assertEqual(self.act('finish')['phase'], 'completed')
+
+    def test_delivery_preview_boundaries_and_concurrent_edit(self):
+        folder = self.root / 'src'
+        folder.mkdir()
+        contents = {'exact': b'x' * (256 * 1024), 'large': b'x' * (256 * 1024 + 1),
+                    'binary': b'\x00\xff', 'crlf': b'line\r\n'}
+        for name, data in contents.items():
+            (folder / name).write_bytes(data)
+        assignment = self.start(self.impl)
+        self.close_worker(assignment)
+        delivery = self.submit(assignment, files=['src/' + name for name in (*contents, 'deleted')])
+
+        def preview(name):
+            return self.call('preview-file', deliverable_id=delivery['deliverable_id'], path='src/' + name)
+        self.assertEqual(preview('exact')['content'], contents['exact'].decode())
+        self.assertEqual(preview('crlf')['content'], 'line\r\n')
+        for name, notice in [('large', '较大'), ('binary', '非文本'), ('deleted', '删除')]:
+            self.assertIn(notice, preview(name)['notice'])
+        original = core.open_regular_at
+        def replace(parent, name):
+            fd = original(parent, name)
+            if name == 'crlf':
+                replacement = folder / 'replacement'
+                replacement.write_bytes(contents['crlf'])
+                replacement.replace(folder / name)
+            return fd
+        with patch.object(core, 'open_regular_at', replace):
+            self.assertCode('INVALID_EVIDENCE', lambda: preview('crlf'))
+        (folder / 'crlf').unlink()
+        self.assertCode('STALE_DELIVERY', lambda: preview('crlf'))
 
     def test_two_hosts_real_artifact_and_timeline(self):
         src = self.root / "src"

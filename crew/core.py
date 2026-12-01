@@ -127,6 +127,138 @@ def open_regular_at(parent, name):
         raise
 
 
+ARTIFACT_LIMIT = 16 * 1024 * 1024
+PREVIEW_TOO_LARGE = object()
+
+
+def artifact_path(name):
+    if (not isinstance(name, str) or not name.strip() or len(name) > 512
+            or any(ord(c) < 32 for c in name)):
+        raise Error('Invalid artifact path')
+    path = Path(name)
+    if path.anchor or not path.parts or '..' in path.parts or '.git' in {p.lower() for p in path.parts}:
+        raise Error('Artifact paths must stay inside the project')
+    if os.name == 'nt':
+        for part in path.parts:
+            _windows_files.check_name(part)
+    return path
+
+
+def _directory_object(fd):
+    if os.name == 'nt':
+        return _windows_files.object_id(fd.value)
+    st = os.fstat(fd)
+    if not st.st_ino:
+        raise Error('Unidentified artifact directory')
+    return st.st_dev, st.st_ino
+
+
+def _artifact_root(stack, root, expected):
+    if os.name == 'nt':
+        parent = stack.enter_context(_windows_files.directory_handle(root, False))
+    else:
+        parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, parent)
+    if expected is not None and _directory_object(parent) != expected:
+        raise Error('Artifact root changed')
+    return parent
+
+
+def _artifact_chain(stack, parent, parts):
+    """Return a witness for every opened component, including the first missing one."""
+    chain = [_directory_object(parent)]
+    for name in parts[:-1]:
+        try:
+            if os.name == 'nt':
+                parent = stack.enter_context(_windows_files.child_directory(parent, name))
+            else:
+                parent = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=parent)
+                stack.callback(os.close, parent)
+        except FileNotFoundError:
+            return (*chain, None), None
+        chain.append(_directory_object(parent))
+    try:
+        fd = open_regular_at(parent, parts[-1])
+    except FileNotFoundError:
+        return (*chain, None), None
+    stack.callback(os.close, fd)
+    return (*chain, _artifact_version(fd)), fd
+
+
+def _artifact_version(fd):
+    st = os.fstat(fd)
+    identity = (st.st_dev, st.st_ino)
+    if os.name == 'nt':
+        identity = _windows_files.file_version(fd)
+    elif not st.st_ino:
+        raise Error('Unidentified artifact file')
+    return identity, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+class ArtifactSnapshot:
+    """Hashes and previews share a bounded read and a re-opened path witness."""
+    def __init__(self, project, expected_root=None):
+        self.project = Path(project)
+        try:
+            self.root = self.project.resolve()
+            if expected_root is None:
+                with contextlib.ExitStack() as stack:
+                    self.root_id = _directory_object(_artifact_root(stack, self.root, None))
+            else:
+                self.root_id = tuple(expected_root)
+        except (OSError, RuntimeError) as exc:
+            raise Error(f'Cannot verify artifact root: {exc}') from exc
+        self.paths = {}
+
+    def read(self, name, *, preview=False):
+        path = artifact_path(name)
+        limit = 256 * 1024 if preview else ARTIFACT_LIMIT
+        with contextlib.ExitStack() as stack:
+            parent = _artifact_root(stack, self.root, self.root_id)
+            chain, fd = _artifact_chain(stack, parent, path.parts)
+            result = None
+            if fd is not None:
+                version = chain[-1]
+                size = version[1]
+                if size > limit:
+                    if not preview:
+                        raise Error('Artifact must be a regular file of at most 16 MiB')
+                    result = PREVIEW_TOO_LARGE
+                else:
+                    digest = hashlib.sha256()
+                    data = bytearray()
+                    count = 0
+                    while block := os.read(fd, min(65536, size + 1 - count)):
+                        count += len(block)
+                        if count > size:
+                            raise Error('Artifact grew during verification')
+                        if preview:
+                            data.extend(block)
+                        else:
+                            digest.update(block)
+                    if count != size:
+                        raise Error('Artifact shrank during verification')
+                    result = bytes(data) if preview else digest.hexdigest()
+                if _artifact_version(fd) != version:
+                    raise Error('Artifact changed while reading')
+            previous = self.paths.setdefault(path, chain)
+            if previous != chain:
+                raise Error('Artifact changed between observations')
+            self.verify_path(path, parent)
+            return result
+
+    def verify_path(self, path, parent=None):
+        with contextlib.ExitStack() as stack:
+            current_root = _artifact_root(stack, self.root, self.root_id)
+            current, _ = _artifact_chain(stack, current_root if parent is None else parent, path.parts)
+            if current != self.paths[path] or self.project.resolve(strict=True) != self.root:
+                raise Error('Artifact path changed during verification')
+
+    def verify(self):
+        for path in self.paths:
+            self.verify_path(path)
+
+
 def read_text(p):
     p = safe_path(p)
     with directory_fd(p.parent) as parent:

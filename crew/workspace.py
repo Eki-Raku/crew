@@ -361,6 +361,8 @@ class Workspace:
                 if sid and db.execute('SELECT 1 FROM session_links WHERE session_id=? AND project_id=?',
                                       (sid,p['project_id'])).fetchone():
                     task_engine.prepare_rule_read(db,p['project_id'],sid,stack,projection=command not in rule_actions)
+            if not cached and command in ('task.deliver', 'task.review', 'task.finish'):
+                task_engine.prepare_artifacts(db, command, p, stack)
             if not cached and (command in ('task.reconcile','task.observe') or command.startswith('session.ticket-')):
                 kinds = [p['kind']] if isinstance(p.get('kind'),str) and p['kind'] in tickets.TABLES else tickets.TABLES
                 if command.startswith('task.'):

@@ -22,28 +22,17 @@ def text(value, name):
     return value
 
 
-def fingerprint(project, files):
+def fingerprint(project, files, *, snapshot=None):
     if not isinstance(files, list) or not 1 <= len(files) <= 128:
         raise core.Error('Provide 1 to 128 artifact paths')
-    root = Path(project).resolve()
-    result = {}
-    for name in files:
-        _identifier(name, 'artifact path', 512)
-        path = Path(name)
-        if path.is_absolute() or '..' in path.parts or not path.parts or '.git' in {part.lower() for part in path.parts}:
-            raise core.Error('Artifact paths must stay inside the project')
-        full = root / path
-        # Refuse symlinks in every component, including symlinks pointing inward.
-        for parent in [full, *full.parents]:
-            if parent == root: break
-            if parent.is_symlink(): raise core.Error('Artifact symlinks are not supported')
-        if not full.exists():
-            result[path.as_posix()] = None  # an explicitly listed deleted artifact
-            continue
-        if not full.is_file() or full.stat().st_size > 16 * 1024 * 1024:
-            raise core.Error('Artifact must be a regular file of at most 16 MiB')
-        result[path.as_posix()] = hashlib.sha256(full.read_bytes()).hexdigest()
-    return result
+    paths = [core.artifact_path(name) for name in files]
+    try:
+        snapshot = snapshot or core.ArtifactSnapshot(project)
+        result = {path.as_posix(): snapshot.read(path.as_posix()) for path in paths}
+        snapshot.verify()
+        return result
+    except (OSError, RuntimeError) as exc:
+        raise core.Error(f'Cannot verify delivery artifacts: {exc}') from exc
 
 
 def dirty_paths(project):
@@ -118,6 +107,7 @@ class WorkflowStore:
         if any(role not in roles or roles[role].get('disabled') for role in (implementer, reviewer)):
             raise core.Error('Workflow roles must be configured and enabled')
         if implementer == reviewer: raise core.Error('Implementation and review require different roles')
+        root_id = core.ArtifactSnapshot(self.project).root_id
         with self.context._transaction(write=True) as conn:
             self.context._task(conn, task)
             link = conn.execute('SELECT task_id FROM sessions WHERE scope_id=? AND provider=? AND session_id=? AND status=?',
@@ -125,7 +115,7 @@ class WorkflowStore:
             if not link or link['task_id'] != task: raise core.Error('Session must be associated with this task')
             if conn.execute('SELECT 1 FROM workflows WHERE task_id=?', (task,)).fetchone():
                 raise core.Error('Workflow already exists; read it before continuing')
-            data = dict(session=session, edit_policy=edit_policy, goal=goal, acceptance=acceptance or goal, implementer=implementer, reviewer=reviewer,
+            data = dict(session=session, artifact_root_id=root_id, edit_policy=edit_policy, goal=goal, acceptance=acceptance or goal, implementer=implementer, reviewer=reviewer,
                         phase='awaiting_assignment', attempt=None, attempts=[], delivery=None, review=None, resources={},
                         implementer_ids=[], correction=None, observed_events=[], lifecycle=[])
             conn.execute('INSERT INTO workflows VALUES(?,1,?)', (task, json.dumps(data)))
@@ -133,6 +123,25 @@ class WorkflowStore:
 
     def change(self, task, version, action, **args):
         _version(version)
+        if action in ('deliver', 'review', 'finish', 'retry'):
+            data = self.read(task)
+            if data['version'] != version:
+                raise ConflictError(version, data['version'])
+            expected = data.get('artifact_root_id')
+            if expected is None and action != 'deliver':
+                expected = (data.get('delivery') or {}).get('root_id')
+            try:
+                snapshot = core.ArtifactSnapshot(self.project, expected)
+                self._change(data, action, dict(args, _snapshot=snapshot))
+                with self.context._transaction(write=True) as conn:
+                    current = self._get(conn, task)
+                    if current['version'] != version:
+                        raise ConflictError(version, current['version'])
+                    if action != 'retry' or data.get('delivery'):
+                        snapshot.verify()
+                    return self._save(conn, data)
+            except (OSError, RuntimeError) as exc:
+                raise core.Error(f'Cannot verify delivery artifacts: {exc}') from exc
         with self.context._transaction(write=True) as conn:
             data = self._get(conn, task)
             if data['version'] != version: raise ConflictError(version, data['version'])
@@ -231,7 +240,7 @@ class WorkflowStore:
         # A ready/delivered artifact can be explicitly invalidated and rebuilt.
         d['phase'] = 'needs_review' if slots and slots[0]['stage'] == 'review' else 'changes_needed'
         if d['phase'] == 'needs_review':
-            try: self._current(d)
+            try: self._current(d, a['_snapshot'])
             except (core.Error, OSError): d['phase'] = 'changes_needed'
         if d['phase'] == 'changes_needed':
             d['previous_review'] = d.get('review') or d.get('previous_review')
@@ -242,11 +251,11 @@ class WorkflowStore:
 
     def _deliver(self, d, a):
         slots = self._ready(d, 'implementation')
-        files = fingerprint(self.project, a['files'])
+        files = fingerprint(self.project, a['files'], snapshot=a['_snapshot'])
         # Reviewers also see dirty paths the deliverer did not list (advisory only).
         unlisted = [path for path in dirty_paths(self.project) if path not in files][:50]
         first = slots[0]
-        d['delivery'] = dict(agent_id=first['agent_id'], role=first['role'], configured_model=first['model'], configured_effort=first['effort'], files=files, summary=text(a['summary'], 'summary'), tests=text(a['tests'], 'tests'))
+        d['delivery'] = dict(root_id=list(a['_snapshot'].root_id), agent_id=first['agent_id'], role=first['role'], configured_model=first['model'], configured_effort=first['effort'], files=files, summary=text(a['summary'], 'summary'), tests=text(a['tests'], 'tests'))
         if len(slots) > 1: d['delivery']['agent_ids'] = [s['agent_id'] for s in slots]
         d['delivery']['subagent_names'] = [slot_label(s, i, len(slots)) for i, s in enumerate(slots, 1)]
         if unlisted: d['delivery']['unlisted_changes'] = unlisted
@@ -256,7 +265,7 @@ class WorkflowStore:
         slots = self._ready(d, 'review')
         if any(s['agent_id'] in d['implementer_ids'] for s in slots):
             raise core.Error('Reviewer must be independent of the implementers')
-        self._current(d)
+        self._current(d, a['_snapshot'])
         if a['verdict'] not in ('pass', 'changes'): raise core.Error('Invalid review verdict')
         if a['verdict'] == 'pass': self._clean(d)
         first = slots[0]
@@ -268,7 +277,7 @@ class WorkflowStore:
     def _finish(self, d, a):
         if d['phase'] != 'ready' or not d['review'] or d['review']['verdict'] != 'pass':
             raise core.Error('Implementation and independent review are required')
-        self._current(d)
+        self._current(d, a['_snapshot'])
         self._clean(d)
         d['phase'] = 'completed'
 
@@ -310,8 +319,8 @@ class WorkflowStore:
             raise core.Error('Waiting for correlated dispatch, start and stop hook observations')
         return slots
 
-    def _current(self, d):
-        if not d['delivery'] or fingerprint(self.project, list(d['delivery']['files'])) != d['delivery']['files']:
+    def _current(self, d, snapshot):
+        if not d['delivery'] or fingerprint(self.project, list(d['delivery']['files']), snapshot=snapshot) != d['delivery']['files']:
             raise core.Error('Artifacts changed; retry implementation and review the new delivery')
 
     def observe(self, task, session, event, *, token=None, tool_use_id=None, agent_id=None, role=None, nickname=None):

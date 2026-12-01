@@ -1,4 +1,6 @@
+import hashlib
 import json
+import sys
 import os
 from pathlib import Path
 import subprocess
@@ -6,10 +8,160 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from crew import core, hosts, workflow_hooks
-from crew.workflow import WorkflowStore
+from crew.workflow import WorkflowStore, fingerprint
 from crew.context_store import ConflictError
 
 CLI = Path(__file__).resolve().parents[1] / 'bin' / 'crew'
+
+class ArtifactFingerprintTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.file = self.root / 'file'
+
+    def test_contract_fingerprint_sizes_and_bytes(self):
+        for data in (b'', b'binary\0\xff\r\n', b'x' * core.ARTIFACT_LIMIT):
+            self.file.write_bytes(data)
+            self.assertEqual(fingerprint(self.root, ['file']), {'file': hashlib.sha256(data).hexdigest()})
+        with self.file.open('ab') as stream:
+            stream.write(b'x')
+        with patch.object(os, 'read', side_effect=AssertionError('Oversized file was read')):
+            with self.assertRaises(core.Error):
+                fingerprint(self.root, ['file'])
+
+    def test_contract_fingerprint_missing_and_invalid(self):
+        self.assertEqual(fingerprint(self.root, ['gone', 'missing/child']), {'gone': None, 'missing/child': None})
+        for paths in ([], ['x'] * 129, [''], ['a' * 513], ['../x'], ['a/.Git/x'], [str(self.root)]):
+            with self.subTest(paths=paths), self.assertRaises(core.Error):
+                fingerprint(self.root, paths)
+        self.file.touch()
+        with self.assertRaises(core.Error):
+            fingerprint(self.root, ['file/child'])
+        with patch.object(core, 'open_regular_at', side_effect=PermissionError()), self.assertRaises(core.Error):
+            fingerprint(self.root, ['file'])
+
+    def test_contract_fingerprint_replace_open_file_and_recreate_missing(self):
+        self.file.write_bytes(b'original')
+        original = core.ArtifactSnapshot.verify_path
+        def replace(snapshot, path, parent=None):
+            replacement = self.root / 'replacement'
+            replacement.write_bytes(b'original')
+            replacement.replace(self.file)
+            return original(snapshot, path, parent)
+        for exists in (True, False):
+            if not exists:
+                self.file.unlink()
+            with patch.object(core.ArtifactSnapshot, 'verify_path', replace), self.assertRaises(core.Error):
+                fingerprint(self.root, ['file'])
+
+    def test_contract_fingerprint_replaced_root_fails_before_read(self):
+        project = self.root / 'project'
+        project.mkdir()
+        snapshot = core.ArtifactSnapshot(project)
+        (project / 'file').write_bytes(b'old')
+        project.rename(self.root / 'previous')
+        project.mkdir()
+        (project / 'file').write_bytes(b'new')
+        with patch.object(core, 'open_regular_at', side_effect=AssertionError('Opened an untrusted leaf')):
+            with self.assertRaises(core.Error):
+                snapshot.read('file')
+
+    def test_contract_fingerprint_growth_read_budget(self):
+        self.file.write_bytes(b'x' * core.ARTIFACT_LIMIT)
+        actual_read = os.read
+        total = 0
+        def read(fd, size):
+            nonlocal total
+            block = actual_read(fd, size)
+            if total == 0:
+                with self.file.open('ab') as stream:
+                    stream.write(b'x' * 65536)
+            total += len(block)
+            return block
+        with patch.object(os, 'read', read), self.assertRaises(core.Error):
+            fingerprint(self.root, ['file'])
+        self.assertEqual(total, core.ARTIFACT_LIMIT + 1)
+
+    def test_contract_fingerprint_same_size_rewrite_after_first_block(self):
+        self.file.write_bytes(b'x' * 100000)
+        actual_read = os.read
+        def read(fd, size):
+            block = actual_read(fd, size)
+            if len(block) == 65536:
+                self.file.write_bytes(b'y' * 100000)
+            return block
+        with patch.object(os, 'read', read), self.assertRaises(core.Error):
+            fingerprint(self.root, ['file'])
+
+    def test_contract_fingerprint_redirects_alias_and_parent_replacement(self):
+        project = self.root / 'project'
+        project.mkdir()
+        folder = project / 'src'
+        folder.mkdir()
+        (folder / 'file').write_bytes(b'text')
+        alias = self.root / 'alias'
+        try:
+            alias.symlink_to(project, target_is_directory=True)
+            (project / 'redirect').symlink_to(folder, target_is_directory=True)
+            (project / 'leaf').symlink_to(folder / 'file')
+        except OSError as exc:
+            if os.name == 'nt' and exc.winerror == 1314:
+                self.skipTest('Creating test symlinks requires Windows symlink privileges')
+            raise
+        self.assertEqual(fingerprint(alias, ['src/file']), fingerprint(project, ['src/file']))
+        for path in ('redirect/file', 'leaf', 'src'):
+            with self.assertRaises(core.Error):
+                fingerprint(project, [path])
+        replacement = project / 'replacement'
+        replacement.mkdir()
+        os.link(folder / 'file', replacement / 'file')
+        snapshot = core.ArtifactSnapshot(project)
+        snapshot.read('src/file')
+        folder.rename(project / 'old')
+        replacement.rename(folder)
+        with self.assertRaises(core.Error):
+            snapshot.verify()
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'FIFO creation requires POSIX')
+    def test_contract_fingerprint_fifo(self):
+        os.mkfifo(self.file)
+        with self.assertRaises(core.Error):
+            fingerprint(self.root, ['file'])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Descriptor accounting requires Linux procfs')
+    def test_contract_fingerprint_linux_fd_cleanup(self):
+        if not Path('/proc/self/fd').is_dir():
+            self.skipTest('Linux procfs is not mounted')
+        before = len(os.listdir('/proc/self/fd'))
+        for _ in range(10):
+            with self.assertRaises(core.Error):
+                fingerprint(self.root, ['bad/../file'])
+            fingerprint(self.root, ['missing/file'])
+        self.assertEqual(len(os.listdir('/proc/self/fd')), before)
+
+    @unittest.skipUnless(os.name == 'nt', 'NT sharing, junctions and device names require native Windows')
+    def test_contract_fingerprint_windows_paths_and_sharing(self):
+        from crew import _windows_files as win
+        self.file.write_bytes(b'x')
+        self.assertEqual(fingerprint(self.root, ['FILE'])['FILE'], hashlib.sha256(b'x').hexdigest())
+        for name in ('C:child', r'\child', r'\\server\share\child', r'\\?\C:\child', 'NUL.txt', 'file:stream'):
+            with self.subTest(name=name), self.assertRaises(core.Error):
+                fingerprint(self.root, [name])
+        with win.directory_handle(self.root.resolve(), False) as parent:
+            handle = win._open(parent, 'file', win.GENERIC_READ, share=0)
+            try:
+                with self.assertRaises(core.Error):
+                    fingerprint(self.root, ['file'])
+            finally:
+                win._close(handle)
+        link = self.root / 'junction'
+        target = self.root / 'target'
+        target.mkdir()
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], check=True, capture_output=True)
+        with self.assertRaises(core.Error):
+            fingerprint(self.root, ['junction/missing'])
+
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
@@ -46,6 +198,30 @@ class WorkflowTests(unittest.TestCase):
     def deliver(self):return self.change('deliver',files=['app.py'],summary='implemented',tests='unit tests passed')
     def ready(self):
         self.dispatch();self.deliver();self.dispatch('reviewer');self.change('review',verdict='pass',summary='checked code and tests')
+    def test_artifact_race_preserves_workflow_on_delivery_review_and_finish(self):
+        self.dispatch()
+        original = core.open_regular_at
+        def replace(parent, name):
+            fd = original(parent, name)
+            if name == 'app.py':
+                replacement = self.project / 'replacement'
+                replacement.write_bytes(b'version one')
+                replacement.replace(self.project / name)
+            return fd
+        def check(action):
+            before = self.store.read(self.task)
+            with patch.object(core, 'open_regular_at', replace), self.assertRaises(core.Error):
+                action()
+            self.assertEqual(self.store.read(self.task), before)
+        check(self.deliver)
+        self.deliver()
+        self.dispatch('reviewer')
+        def review():
+            return self.change('review', verdict='pass', summary='checked')
+        check(review)
+        review()
+        check(lambda: self.change('finish'))
+
     def test_happy_path(self):
         self.ready();self.assertEqual(self.change('finish')['phase'],'completed')
     def test_out_of_order_lifecycle_correlated_exactly(self):

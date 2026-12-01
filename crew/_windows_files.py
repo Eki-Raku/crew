@@ -141,6 +141,38 @@ def directory_handle(path, create):
         yield parent
 
 
+@contextlib.contextmanager
+def child_directory(parent, name):
+    raw = _open(parent, name, TRAVERSE, directory=True)
+    try:
+        yield DirectoryHandle(raw)
+    finally:
+        _close(raw)
+
+
+def object_id(raw):
+    info = FileInfo()
+    if not _info(raw, C.byref(info)):
+        raise C.WinError(C.get_last_error())
+    return info.volume, info.index_high << 32 | info.index_low
+
+
+class FileBasicInfo(C.Structure):
+    _fields_ = [('creation', C.c_longlong), ('access', C.c_longlong), ('write', C.c_longlong),
+                ('change', C.c_longlong), ('attributes', ULONG)]
+
+
+_basic_info = _bind(kernel, 'GetFileInformationByHandleEx', W.BOOL, HANDLE, C.c_int, VOID, ULONG)
+
+
+def file_version(fd):
+    raw = msvcrt.get_osfhandle(fd)
+    info = FileBasicInfo()
+    if not _basic_info(raw, 0, C.byref(info), C.sizeof(info)):
+        raise C.WinError(C.get_last_error())
+    return (*object_id(raw), info.write, info.change)
+
+
 def open_read(parent, name):
     handle = _open(parent, name, GENERIC_READ)
     try:
