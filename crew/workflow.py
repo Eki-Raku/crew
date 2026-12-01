@@ -76,6 +76,7 @@ class WorkflowStore:
         with self.context._transaction() as conn:
             exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflows'").fetchone()
         if not exists:
+            if self.context.read_only: raise core.Error('Workflow not started')
             with self.context._transaction(write=True) as conn:
                 conn.execute('CREATE TABLE IF NOT EXISTS workflows (task_id TEXT PRIMARY KEY REFERENCES tasks(task_id), version INTEGER NOT NULL, data TEXT NOT NULL)')
                 conn.execute('CREATE TABLE IF NOT EXISTS workflow_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
@@ -212,6 +213,10 @@ class WorkflowStore:
                       task_name=hosts.task_name(role, configured['model'], index=idx if count > 1 else None, seq=seq),
                       native_nicknames=nicknames, native_nickname=None)
                  for idx in range(1, count + 1)]
+        for slot in slots:
+            # V2 can encrypt the message in the rollout. Bind its visible path to
+            # this dispatch rather than reusing a path from another workflow cycle.
+            slot['task_name'] = slot['task_name'][:55].rstrip('_') + '_' + hosts.dispatch_suffix(slot['token'])
         d.update(attempt=slots[0], attempts=slots, phase='dispatch_pending')
         if stage == 'implementation':
             d['previous_review'] = d.get('review') or d.get('previous_review')
@@ -336,15 +341,6 @@ class WorkflowStore:
                 receipt = [event, agent_id, role]
                 if receipt not in d['lifecycle']:
                     d['lifecycle'] = (d['lifecycle'] + [receipt])[-64:]
-                # Codex multi_agent_v2 spawns without PreToolUse/PostToolUse hooks and returns only
-                # task_name. When a dispatched slot has no tool_use_id yet, bind SubagentStart here
-                # while keeping review independence and v1 Pre/PostToolUse precedence intact.
-                if event == 'SubagentStart' and not any(s['agent_id'] == agent_id for s in slots):
-                    slot = next((s for s in slots if s['tool_use_id'] is None and s['agent_id'] is None), None)
-                    if slot and not (slot['stage'] == 'review' and agent_id in d['implementer_ids']):
-                        slot['agent_id'] = agent_id
-                        if slot['stage'] == 'implementation' and agent_id not in d['implementer_ids']:
-                            d['implementer_ids'].append(agent_id)
             for slot in slots:
                 if slot['agent_id']:
                     for observed, observed_id, observed_role in d['lifecycle']:
@@ -359,6 +355,54 @@ class WorkflowStore:
             if before == json.dumps(d, sort_keys=True): return d
             if event not in d['observed_events']: d['observed_events'].append(event)
             return self._save(conn, d)
+
+    def reconcile_codex(self, task, version, parent_rollout, child_rollouts=()):
+        """Commit only exact host receipts against the same pending assignment."""
+        from .codex_receipts import collect
+
+        _version(version)
+        snapshot = self.read(task)
+        if snapshot['version'] != version:
+            raise ConflictError(version, snapshot['version'])
+        if snapshot['phase'] in TERMINAL or not self._attempts(snapshot):
+            raise core.Error('No active dispatch to reconcile')
+        receipts = collect(parent_rollout, snapshot['session'], self._attempts(snapshot), child_rollouts)
+        with self.context._transaction(write=True) as conn:
+            data = self._get(conn, task)
+            if data['version'] != version:
+                raise ConflictError(version, data['version'])
+            slots = self._attempts(data)
+            before = json.dumps(data, sort_keys=True)
+            for slot in slots:
+                receipt = receipts.get(slot['token'])
+                if not receipt:
+                    continue
+                aid, call = receipt['agent_id'], receipt['tool_use_id']
+                if (slot['agent_id'] not in (None, aid) or slot['tool_use_id'] not in (None, call)
+                        or any(s is not slot and (s['agent_id'] == aid or s['tool_use_id'] == call) for s in slots)
+                        or (slot['stage'] == 'review' and aid in data['implementer_ids'])):
+                    continue
+                slot.update(agent_id=aid, tool_use_id=call, started=True,
+                            stopped=slot['stopped'] or receipt['completed'])
+                if receipt.get('native_nickname'):
+                    slot['native_nickname'] = receipt['native_nickname']
+                prior = slot.get('codex_receipt', {})
+                slot['codex_receipt'] = {**prior, **receipt,
+                                         'completed': bool(prior.get('completed') or receipt['completed'])}
+                if slot['stage'] == 'implementation' and aid not in data['implementer_ids']:
+                    data['implementer_ids'].append(aid)
+                if 'CodexSubAgentActivity' not in data['observed_events']:
+                    data['observed_events'].append('CodexSubAgentActivity')
+            if any(s.get('codex_receipt') for s in slots):
+                data['attempt'] = slots[0]
+                target = 'reviewing' if slots[0]['stage'] == 'review' else 'implementing'
+                if data['phase'] == 'dispatch_pending':
+                    data['phase'] = target
+                elif data['phase'] == 'blocked' and data.get('resume_phase') == 'dispatch_pending':
+                    data['resume_phase'] = target
+            if before == json.dumps(data, sort_keys=True):
+                return data
+            return self._save(conn, data)
 
     def correction(self, task):
         """One stop correction for an unchanged state; never prevent pause/cancel."""

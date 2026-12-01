@@ -351,27 +351,44 @@ class WorkflowTests(unittest.TestCase):
         try:self.assertEqual(workflow_hooks.handle({'hook_event_name':'Stop','session_id':'parent'},self.project),{})
         finally:hosts.select('codex')
 
-    def test_v2_subagent_start_binds_dispatched_slot_without_spawn_tool_hooks(self):
-        # Codex multi_agent_v2 skips PreToolUse/PostToolUse for spawn_agent and emits SubagentStart/Stop.
-        self.change('dispatch')
-        start = self.event('SubagentStart', agent_id='v2-impl', agent_type='crew_implementer')
-        self.assertIn('implementer', start['hookSpecificOutput']['additionalContext'])
-        self.assertEqual(self.d['phase'], 'implementing')
-        self.assertEqual(self.d['attempt']['agent_id'], 'v2-impl')
-        # Assigned v2 implementer may patch; root, rogue agent, and extra undispatched worker are denied.
-        self.assertEqual(self.event('PreToolUse', tool_name='apply_patch', agent_id='v2-impl', agent_type='crew_implementer'), {})
-        self.assertEqual(self.event('PreToolUse', tool_name='apply_patch')['hookSpecificOutput']['permissionDecision'], 'deny')
-        self.event('SubagentStart', agent_id='rogue-impl', agent_type='crew_implementer')
-        self.assertEqual(self.event('PreToolUse', tool_name='apply_patch', agent_id='rogue-impl', agent_type='crew_implementer')['hookSpecificOutput']['permissionDecision'], 'deny')
-        self.event('SubagentStop', agent_id='v2-impl', agent_type='crew_implementer')
-        self.deliver()
-        self.change('dispatch')
-        # Same implementer cannot sneak into review via v2 SubagentStart either.
-        self.event('SubagentStart', agent_id='v2-impl', agent_type='crew_reviewer')
+    def test_v2_rollout_binds_exact_dispatch_after_out_of_order_completion(self):
+        slot = self.change('dispatch')['attempt']
+        role, aid, call = 'crew_implementer', 'real-worker', 'call-id'
+        self.event('SubagentStart', agent_id='unrelated', agent_type=role)
         self.assertIsNone(self.d['attempt']['agent_id'])
-        self.event('SubagentStart', agent_id='v2-rev', agent_type='crew_reviewer')
-        self.event('SubagentStop', agent_id='v2-rev', agent_type='crew_reviewer')
-        self.change('review', verdict='pass', summary='verified')
-        self.assertEqual(self.change('finish')['phase'], 'completed')
+        agent_path = '/root/' + slot['task_name']
+        sessions = core.home() / 'sessions'
+        sessions.mkdir(parents=True)
+        parent = sessions / 'parent.jsonl'
+        child = sessions / 'child.jsonl'
+
+        def row(kind, **payload):
+            return json.dumps({'type': kind, 'payload': payload})
+
+        child.write_text(row('session_meta', id=aid, source={'subagent': {'thread_spawn': {
+            'parent_thread_id': 'parent', 'agent_role': role, 'agent_path': agent_path,
+            'agent_nickname': 'Dewey'}}}) + '\n')
+        parent.write_text('\n'.join([
+            row('session_meta', id='parent', cli_version='0.169.0-alpha.11.1'),
+            row('event_msg', type='item_completed', item={'type': 'SubAgentActivity',
+                'kind': 'completed', 'agent_thread_id': aid, 'agent_path': agent_path}),
+            row('response_item', type='function_call', namespace='collaboration', name='spawn_agent',
+                call_id=call, arguments=json.dumps({'agent_type': role, 'task_name': slot['task_name'],
+                                                    'message': 'opaque host payload'})),
+            row('event_msg', type='item_completed', item={'type': 'SubAgentActivity', 'id': call,
+                'kind': 'started', 'agent_thread_id': aid, 'agent_path': agent_path,
+                'model': slot['model'], 'reasoning_effort': slot['effort']}),
+            row('response_item', type='function_call_output', call_id=call,
+                output=json.dumps({'task_name': agent_path})),
+        ]) + '\n')
+        d = self.store.reconcile_codex(self.task, self.d['version'], parent, [child])
+        self.assertEqual(d['phase'], 'implementing')
+        self.assertEqual(d['attempt']['agent_id'], aid)
+        self.assertEqual(d['attempt']['tool_use_id'], call)
+        self.assertTrue(d['attempt']['stopped'])
+        self.assertEqual(d['attempt']['native_nickname'], 'Dewey')
+        self.assertEqual(d['attempt']['codex_receipt']['source'], 'codex_v2_rollout')
+        self.assertEqual(d, self.store.reconcile_codex(self.task, d['version'], parent))
+        self.assertEqual(self.deliver()['phase'], 'needs_review')
 
 if __name__=='__main__':unittest.main()

@@ -1,0 +1,3343 @@
+const $ = (id) => document.getElementById(id);
+const fragment = new URLSearchParams(location.hash.slice(1));
+const token = fragment.get("token") || sessionStorage.getItem("crew-token");
+if (token) sessionStorage.setItem("crew-token", token);
+if (fragment.has("token")) {
+  sessionStorage.setItem("crew-directory", fragment.get("directory") || "");
+  if (fragment.has("directory")) sessionStorage.removeItem("crew-project");
+  else if (fragment.has("project")) sessionStorage.setItem("crew-project", fragment.get("project"));
+}
+const startDirectory = sessionStorage.getItem("crew-directory") || "";
+const state = {
+  project:
+    fragment.get("project") || sessionStorage.getItem("crew-project") || "",
+  projects: [],
+  roles: [],
+  tasks: [],
+  runtimes: [],
+  bindings: [],
+  routes: null,
+  taskDetails: new Map(),
+  active: "",
+  view: "tasks",
+  filter: "",
+  search: "",
+  mobileListOpen: false,
+  serial: 0,
+  detailSerial: 0,
+  nextCursor: null,
+};
+if (location.hash) history.replaceState(null, "", location.pathname);
+
+const phases = {
+  todo: "待办",
+  open: "待办",
+  pending: "待办",
+  draft: "待办",
+  queued: "等待派发",
+  dispatch_pending: "待派发",
+  working: "工作中",
+  active: "工作中",
+  running: "工作中",
+  implementing: "实施中",
+  reviewing: "评审中",
+  waiting_review: "待评审",
+  needs_review: "待评审",
+  awaiting_acceptance: "待签收",
+  ready: "待签收",
+  awaiting_assignment: "待指派",
+  paused: "已暂停",
+  blocked: "已阻塞",
+  changes_needed: "待修订",
+  cancel_pending: "取消中",
+  cancelling: "取消中",
+  cancelled: "已取消",
+  completed: "已完成",
+  done: "已完成",
+  reconcile_required: "待核对",
+  changes_requested: "待修订",
+  waiting_acceptance: "待签收",
+  needs_reconcile: "待核对",
+};
+
+const CLOSED_PHASES = new Set([
+  "completed",
+  "done",
+  "cancelled",
+  "archived",
+  "deleted",
+  "trashed",
+]);
+
+const taskTypePresets = [
+  ["backend_fix", "开发与修复"],
+  ["frontend", "前端与体验"],
+  ["review", "独立评审"],
+  ["design", "方案与架构"],
+  ["acceptance", "验收与测试"],
+];
+
+const taskTypeLabels = {
+  backend_fix: "开发与修复",
+  frontend: "前端与体验",
+  review: "独立评审",
+  design: "方案与架构",
+  acceptance: "验收与测试",
+};
+
+const workflowLabels = {
+  independent_review: "独立评审",
+  simple: "简单修复",
+  consultation: "咨询",
+};
+
+const acceptanceModeLabels = {
+  human: "人工签收",
+  review: "独立评审通过后完成",
+  delivery: "交付即完成",
+};
+
+const stageLabels = {
+  implementation: "实施",
+  review: "独立评审",
+};
+
+const attemptStatusLabels = {
+  dispatch_pending: "待派发确认",
+  running: "运行中",
+  stopped: "已停止",
+  delivered: "已交付",
+  reviewed: "已评审",
+  failed: "执行失败",
+  cancelling: "取消中",
+  cancelled: "已取消",
+  superseded: "已替代",
+  unknown: "待核对",
+};
+
+const sessionStateLabels = {
+  idle: "空闲",
+  running: "运行中",
+  stopped: "已停止",
+  unknown: "状态未知",
+};
+
+const sourceLabels = {
+  user: "用户",
+  worker: "执行角色",
+  host_hook: "宿主回执",
+  native_cli: "本机 CLI",
+  crew: "Crew 系统",
+  migration: "旧数据迁移",
+};
+
+const eventTypeLabels = {
+  "task.created": "创建任务",
+  "attempt.dispatched": "派发任务",
+  "attempt.started": "开始执行",
+  "attempt.stopped": "宿主运行结束",
+  "attempt.failed": "执行失败",
+  "attempt.unknown": "运行状态待核对",
+  "task.progress": "更新进展",
+  "task.delivered": "提交交付",
+  "task.reviewed": "独立评审",
+  "task.accepted": "人工签收",
+  "task.changes_requested": "签收人退回修改",
+  "policy.updated": "更新任务约束",
+  "task.pause": "暂停任务",
+  "task.resume": "恢复任务",
+  "task.cancel": "取消任务",
+  "task.reconcile": "核对运行状态",
+  "task.archived": "归档任务",
+  "task.restored": "还原任务",
+  "task.imported": "迁入历史快照",
+  "context.compacted": "观测到上下文压缩",
+  "context.compaction_warning": "达到压缩提醒阈值",
+  "context.compaction_unverified": "收到未核对压缩回调",
+};
+
+const triggerLabels = {
+  auto: "自动压缩",
+  manual: "手动压缩",
+  unspecified: "未注明触发方式",
+};
+
+const groupName = (group) => (group === "coordination" ? "协调组" : "执行组");
+const taskId = (task) => task.task_id;
+const statusLabel = (phase) => phases[phase] || phase || "待办";
+const sourceLabel = (source) => sourceLabels[source] || source || "";
+const eventLabel = (type) => eventTypeLabels[type] || type || "事件";
+const sessionStateLabel = (value) =>
+  sessionStateLabels[value] || value || "状态未知";
+const taskTypeLabel = (value) => taskTypeLabels[value] || value || "未分类";
+
+function roleLookup(id, task = null) {
+  if (!id) return null;
+  const fromCatalog = state.roles.find((role) => role.role_id === id);
+  if (fromCatalog) return fromCatalog;
+  const fromParticipants = (task?.participants || []).find(
+    (person) => person.role_id === id,
+  );
+  if (fromParticipants) return fromParticipants;
+  const fromAttempts = (task?.attempts || []).find(
+    (attempt) => attempt.role_id === id,
+  );
+  if (fromAttempts) {
+    return {
+      role_id: fromAttempts.role_id,
+      display_name: fromAttempts.role_name || fromAttempts.role_id,
+    };
+  }
+  return null;
+}
+
+const roleName = (id, task = null) =>
+  roleLookup(id, task)?.display_name || id || "未指派";
+
+function bindingSource(bindingId) {
+  if (!bindingId) return "";
+  const found = state.bindings.find((b) => b.binding_id === bindingId);
+  if (!found?.source || found.source.startsWith("session:")) return "";
+  return found.source;
+}
+
+const attentionFilters = {
+  mine: "等我处理", review: "待派评审", working: "工作中",
+  blocked: "有阻塞", waiting: "等待中", verify: "待核对",
+};
+const listParams = () => ({
+  ...projectParams(),
+  ...(state.filter ? { attention: state.filter } : {}),
+  ...(state.search.trim() ? { search: state.search.trim() } : {}),
+  order: "attention",
+});
+let searchTimer;
+
+const timeLabel = (value) => {
+  if (!value) return "";
+  const date = new Date(
+    typeof value === "number" && value < 1e12 ? value * 1000 : value,
+  );
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : date.toLocaleString("zh-CN", { hour12: false });
+};
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function button(label, fn, cls = "") {
+  const node = el("button", label, cls);
+  node.type = "button";
+  node.addEventListener("click", () =>
+    Promise.resolve().then(fn).catch(showError),
+  );
+  return node;
+}
+
+function status(text = "", error = false) {
+  $("status").hidden = !text;
+  $("status").classList.toggle("error", error);
+  $("status").textContent = text;
+}
+
+function showError(error) {
+  status(error?.message || String(error), true);
+}
+
+async function api(command, params = {}) {
+  const response = await fetch("/api", {
+    method: "POST",
+    credentials: "omit",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+    },
+    body: JSON.stringify({ command, params }),
+  });
+  const envelope = await response.json();
+  if (!envelope.ok) {
+    const hints = {
+      VERSION_CONFLICT: "有同事刚更新了记录。关闭这个窗口，刷新后再操作。",
+      STALE_ASSIGNMENT: "任务的执行人或会话已变更。刷新任务，核对当前派发。",
+      STALE_POLICY: "任务约束已更新。请让当前工程师先取回最新要求再交付。",
+      INDEPENDENT_REVIEW_REQUIRED: "请选择另一位工程师和另一段会话进行独立评审。",
+      CAPACITY_EXCEEDED: "这位工程师的任务已满。可以选择其他工程师，或等待当前任务结束。",
+      HOST_DISABLED: "项目已停用该宿主。请核对项目的执行端设置。",
+      UNAUTHENTICATED: "请从启动 Crew 的终端重新打开工作台。",
+    };
+    const message = hints[envelope.error?.code] || envelope.error?.message || "操作未完成";
+    const error = new Error(message);
+    error.code = envelope.error?.code;
+    throw error;
+  }
+  return envelope.result;
+}
+
+const projectParams = () => ({ project_id: state.project });
+const choices = (rows, key, label) =>
+  rows.map((row) => [row[key], row[label] || row[key]]);
+
+function roleChoiceLabel(role) {
+  const rt = state.runtimes.find((r) => r.installation_id === role.runtime_id);
+  const parts = [groupName(role.group_name)];
+  if (rt?.adapter) parts.push(rt.adapter);
+  return `${role.display_name}（${parts.join(" · ")}）`;
+}
+
+function panel(title) {
+  const node = el("section", null, "panel");
+  const head = el("div", null, "panel-head");
+  head.append(el("h2", title));
+  const body = el("div", null, "panel-body");
+  node.append(head, body);
+  return { node, head, body };
+}
+
+function block(title, body) {
+  const node = el("section", null, "detail-block");
+  node.append(el("h3", title));
+  if (body instanceof Node) node.append(body);
+  else node.append(el("div", body, "body-copy"));
+  return node;
+}
+
+function bulletList(items) {
+  const list = el("ul", null, "bullet-list");
+  for (const item of items) {
+    if (item != null && item !== "") list.append(el("li", String(item)));
+  }
+  return list;
+}
+
+function facts(pairs) {
+  const list = el("dl", null, "facts");
+  for (const [label, value] of pairs) {
+    if (value != null && value !== "")
+      list.append(el("dt", label), el("dd", String(value)));
+  }
+  return list;
+}
+
+function field(form, spec) {
+  const wrap = el("label", null, "field");
+  wrap.append(el("span", spec.label));
+  const input = el(
+    spec.options ? "select" : spec.multiline ? "textarea" : "input",
+  );
+  input.name = spec.key;
+  if (spec.options) {
+    for (const opt of spec.options) {
+      const [value, text] = Array.isArray(opt) ? opt : [opt, opt];
+      input.add(new Option(text, value));
+    }
+  } else if (!spec.multiline) {
+    input.type = spec.type || "text";
+  }
+  if (spec.value != null) input.value = String(spec.value);
+  if (spec.placeholder) input.placeholder = spec.placeholder;
+  if (spec.required) input.required = true;
+  if (spec.readOnly) input.readOnly = true;
+  if (spec.min != null) input.min = spec.min;
+  wrap.append(input);
+  form.append(wrap);
+  return input;
+}
+
+function dialog(title, fields = [], save, options = {}) {
+  const form = $("dialogForm"),
+    dlg = $("dialog"),
+    fieldBox = $("fields");
+  $("dialogTitle").textContent = title;
+  $("dialogError").textContent = "";
+  fieldBox.replaceChildren();
+  for (const spec of fields) field(fieldBox, spec);
+  if (options.extra) fieldBox.append(options.extra);
+  const close = button(save ? "取消" : "关闭", () => dlg.close());
+  const actions = $("dialogActions");
+  actions.replaceChildren(close);
+  if (save) {
+    const submit = el("button", options.submit || "保存", "primary");
+    submit.type = "submit";
+    actions.append(submit);
+    let previousInput, requestId;
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (!form.reportValidity() || submit.disabled) return;
+      submit.disabled = true;
+      $("dialogError").textContent = "";
+      try {
+        const values = Object.fromEntries(new FormData(form));
+        const input = JSON.stringify(values, (_, value) =>
+          value instanceof File
+            ? [value.name, value.size, value.lastModified]
+            : value,
+        );
+        if (input !== previousInput) {
+          previousInput = input;
+          requestId = crypto.randomUUID();
+        }
+        await save(values, requestId);
+        dlg.close();
+        await refresh();
+      } catch (error) {
+        if (dlg.open) $("dialogError").textContent = error.message;
+        else showError(error);
+      } finally {
+        submit.disabled = false;
+      }
+    };
+  } else form.onsubmit = (event) => event.preventDefault();
+  if (!dlg.open) dlg.showModal();
+  const initial = fieldBox.querySelector("input:not([readonly]), textarea:not([readonly]), select");
+  if (initial && initial.getClientRects().length) initial.focus();
+  return fieldBox;
+}
+
+function resetProjectState(projectId) {
+  state.project = projectId;
+  state.mobileListOpen = false;
+  state.active = "";
+  state.filter = "";
+  state.search = "";
+  state.roles = [];
+  state.tasks = [];
+  state.bindings = [];
+  state.routes = null;
+  state.taskDetails.clear();
+  state.nextCursor = null;
+  sessionStorage.setItem("crew-project", state.project);
+}
+
+function register() {
+  dialog(
+    "登记项目",
+    [
+      {
+        key: "path",
+        label: "项目目录",
+        required: true,
+        value: !state.project ? startDirectory : "",
+        placeholder: "选择要协作的本机项目目录",
+      },
+      {
+        key: "name",
+        label: "项目名称（可选）",
+        placeholder: "不填则使用目录名",
+      },
+    ],
+    async (data) => {
+      const saved = await api("project.register", data);
+      resetProjectState(saved.project_id);
+      await loadProjects();
+    },
+    { submit: "登记项目" },
+  );
+}
+
+async function projectSettings() {
+  if (!state.project) return register();
+  const args = projectParams();
+  const [mode, settings] = await Promise.all([
+    api("workspace.status", args),
+    api("task.settings", args),
+  ]);
+  const box = el("div");
+  const active = mode.mode === "workspace";
+  box.append(
+    block(
+      "宿主 Hook",
+      active
+        ? "已使用此项目工作区。"
+        : "仍在使用旧入口。激活后，宿主 Hook 会把新事件写入此项目工作区。",
+    ),
+  );
+  if (!active) {
+    box.append(
+      button("激活项目工作区", async () => {
+        try {
+          await api("workspace.activate", args);
+          await projectSettings();
+        } catch (error) {
+          $("dialogError").textContent =
+            error.code === "MIGRATION_REQUIRED"
+              ? "检测到旧数据。请先用 crew workspace migrate --project-id " +
+                args.project_id +
+                " 预览，核对后按 CLI 指引导入，再激活。"
+              : error.message;
+        }
+      }),
+    );
+  }
+  box.append(el("p", "0 代表关闭此项目的压缩次数提醒。", "small"));
+  dialog(
+    "项目设置",
+    [
+      {
+        key: "threshold",
+        label: "每会话压缩提醒阈值",
+        type: "number",
+        min: 0,
+        value: settings.threshold,
+        required: true,
+      },
+    ],
+    (data) =>
+      api("task.settings", { ...args, threshold: Number(data.threshold) }),
+    { extra: box },
+  );
+}
+
+async function loadProjects() {
+  state.projects = (await api("project.list")).items;
+  if (!state.projects.some((p) => p.project_id === state.project)) {
+    state.project = startDirectory ? "" : state.projects[0]?.project_id || "";
+    state.taskDetails.clear();
+  }
+  const select = $("projects");
+  select.replaceChildren();
+  if (!state.projects.length) select.add(new Option("尚无项目", ""));
+  else if (!state.project) select.add(new Option("选择已有项目", ""));
+  for (const p of state.projects) select.add(new Option(p.name, p.project_id));
+  select.value = state.project;
+  select.setAttribute("aria-label", "当前项目");
+}
+
+function heading(view, title, subtitle, actions = []) {
+  $("projectLabel").textContent =
+    state.projects.find((p) => p.project_id === state.project)?.name ||
+    "工作区";
+  $("viewLabel").textContent = view;
+  $("heading").textContent = title;
+  $("subtitle").textContent = subtitle;
+  $("topActions").replaceChildren(...actions);
+}
+
+function renderEmptyWorkspace() {
+  heading(
+    "工作区",
+    "欢迎使用 Crew",
+    state.projects.length ? "当前目录尚未登记。可以登记它，或从左侧选择已有项目。" : "先选择和工程师一起工作的项目目录。",
+    [],
+  );
+  const welcome = panel("三步开始本地协作");
+  const body = el("div", null, "onboarding");
+  const steps = el("ol", null, "steps-list");
+  steps.append(
+    el("li", "选择本机项目目录，给团队建立工作区。"),
+    el("li", "写下第一件想做的事，或者选一位工程师加入项目。"),
+    el("li", "派给工程师，在同一处查看进展、评审和交付。"),
+  );
+  const actions = el("div", null, "actions");
+  actions.append(button(state.projects.length ? "登记当前目录" : "登记第一个项目", register, "primary"));
+  body.append(
+    steps,
+    actions,
+  );
+  welcome.body.append(body);
+  $("content").replaceChildren(welcome.node);
+}
+
+async function probeRuntimesInline(afterProbe = null) {
+  status("正在探测本机 CLI…");
+  await api("runtime.list", { probe: true });
+  await refresh(true);
+  status("执行端探测完成");
+  if (afterProbe) await afterProbe();
+}
+
+async function joinGlobalRoleDialog() {
+  const others = state.projects.filter((p) => p.project_id !== state.project);
+  if (!others.length)
+    throw new Error("目前没有其他项目可引入跨项目角色。");
+  const currentIds = new Set(state.roles.map((r) => r.role_id));
+  const lists = await Promise.all(
+    others.map((p) =>
+      api("role.list", { project_id: p.project_id }).then((res) =>
+        res.items.map((r) => ({ ...r, fromProject: p.name })),
+      ),
+    ),
+  );
+  const seen = new Map();
+  for (const role of lists.flat()) {
+    if (
+      role.scope === "global" &&
+      !currentIds.has(role.role_id) &&
+      !seen.has(role.role_id)
+    )
+      seen.set(role.role_id, role);
+  }
+  const available = [...seen.values()];
+  if (!available.length) {
+    dialog(
+      "引入跨项目角色",
+      [],
+      null,
+      {
+        extra: el(
+          "p",
+          "其他项目中暂时没有尚未加入本项目的跨项目角色。你可以在“角色”中新建一个适用范围为“可加入多个项目”的角色。",
+          "body-copy",
+        ),
+      },
+    );
+    return;
+  }
+  dialog(
+    "引入跨项目角色",
+    [
+      {
+        key: "role_id",
+        label: "选择要加入本项目的跨项目角色",
+        options: available.map((r) => [
+          r.role_id,
+          `${r.display_name}（${groupName(r.group_name)} · 来自 ${r.fromProject}）`,
+        ]),
+        required: true,
+      },
+    ],
+    (data) => api("role.join", { ...projectParams(), role_id: data.role_id }),
+    { submit: "加入本项目" },
+  );
+}
+
+async function refresh(quiet = false) {
+  const serial = ++state.serial;
+  if (!quiet) status();
+  document.querySelectorAll("[data-view]").forEach((nav) => {
+    if (nav.dataset.view === state.view)
+      nav.setAttribute("aria-current", "page");
+    else nav.removeAttribute("aria-current");
+  });
+  if (!state.project) {
+    renderEmptyWorkspace();
+    return;
+  }
+  if (state.view === "overview") return overview(serial);
+  const p = projectParams();
+  const [roles, runtime, bindings, workspaceMode] = await Promise.all([
+    api("role.list", p),
+    api("runtime.list"),
+    api("binding.list", p),
+    api("workspace.status", p),
+  ]);
+  if (serial !== state.serial) return;
+  state.workspaceMode = workspaceMode.mode;
+  state.roles = roles.items;
+  state.runtimes = runtime.items;
+  state.bindings = bindings.items || [];
+  if (state.view === "roles") return renderRoles();
+  if (state.view === "routes") {
+    const routes = await api("route.list", p);
+    if (serial === state.serial) {
+      state.routes = routes;
+      renderRoutes(routes);
+    }
+    return;
+  }
+  const response = await api("task.list", listParams());
+  if (serial !== state.serial) return;
+  state.tasks = response.items;
+  state.nextCursor = response.next_cursor;
+  const liveIds = new Set(state.tasks.map((t) => t.task_id));
+  for (const cachedId of [...state.taskDetails.keys()]) {
+    const cached = state.taskDetails.get(cachedId);
+    const latest = state.tasks.find((t) => t.task_id === cachedId);
+    if (!liveIds.has(cachedId) || !latest || cached.revision !== latest.revision)
+      state.taskDetails.delete(cachedId);
+  }
+  if (!state.tasks.some((t) => taskId(t) === state.active)) state.active = "";
+  await renderTasks();
+}
+
+async function overview(serial) {
+  const projects = await Promise.all(
+    state.projects.map(async (proj) => ({
+      project: proj,
+      tasks: (await api("task.list", { project_id: proj.project_id, limit: 5 }))
+        .items,
+    })),
+  );
+  if (serial !== state.serial) return;
+  heading("全部项目", "全部项目", projects.length + " 个本机项目", [
+    button("登记项目", register, "primary"),
+  ]);
+  $("projectLabel").textContent = "工作区";
+  const container = $("content");
+  container.replaceChildren();
+  for (const { project, tasks } of projects) {
+    const section = panel(project.name);
+    section.body.className = "list";
+    const select = async (id = "") => {
+      resetProjectState(project.project_id);
+      state.active = id;
+      state.view = "tasks";
+      $("projects").value = state.project;
+      await refresh();
+    };
+    section.head.append(button("进入项目", () => select()));
+    if (!tasks.length) section.body.append(el("p", "暂无任务", "empty"));
+    for (const t of tasks) {
+      const row = el("div", null, "item");
+      const selectTask = button("", () => select(t.task_id), "item-main");
+      selectTask.append(
+        el("span", t.title || t.goal || t.task_id, "title"),
+        el("span", "待行动 · " + nextName(t), "meta"),
+      );
+      row.append(
+        selectTask,
+        badge(t.phase),
+        el("time", timeLabel(t.updated_at)),
+      );
+      section.body.append(row);
+    }
+    container.append(section.node);
+  }
+}
+
+function avatar(role, fn, menu = true, meta = {}) {
+  const name = role?.display_name || "未指派";
+  const result = button([...name].slice(0, 1).join(""), fn, "avatar");
+  const colorKey = role?.avatar_id || role?.role_id || "";
+  result.dataset.tone = String(
+    [...colorKey].reduce((n, char) => n + char.codePointAt(0), 0) % 4,
+  );
+  if (role?.avatar_id && avatarGlyphs[role.avatar_id])
+    result.textContent = avatarGlyphs[role.avatar_id];
+  if (
+    typeof role?.avatar_url === "string" &&
+    /^data:image\/(png|jpeg);base64,/.test(role.avatar_url)
+  ) {
+    const image = el("img");
+    image.src = role.avatar_url;
+    image.alt = "";
+    result.replaceChildren(image);
+  }
+  const tag = meta.tag ? `（${meta.tag}）` : "";
+  result.title = menu
+    ? `${name}${tag} · 点击打开会话，右键或 Shift+F10 打开角色设置`
+    : `${name}${tag} · 角色设置`;
+  result.setAttribute(
+    "aria-label",
+    menu ? `${name}${tag} · 打开会话` : `${name}${tag} · 角色设置`,
+  );
+  if (menu && role) {
+    const settings = (event) => {
+      event.preventDefault();
+      editRole(role).catch(showError);
+    };
+    result.addEventListener("contextmenu", settings);
+    result.addEventListener("keydown", (event) => {
+      if (
+        event.key === "ContextMenu" ||
+        (event.shiftKey && event.key === "F10")
+      )
+        settings(event);
+    });
+  }
+  return result;
+}
+
+const avatarGlyphs = {
+  compass: "✥",
+  orbit: "⊙",
+  leaf: "❧",
+  comet: "☄",
+  wave: "≈",
+  ember: "✦",
+  peak: "▲",
+  moon: "☾",
+};
+
+function badge(phase) {
+  const node = el("span", statusLabel(phase), "badge");
+  if (/work|running|implement|active/.test(phase))
+    node.classList.add("running");
+  else if (/reconcile|changes_requested|changes_needed|fail/.test(phase))
+    node.classList.add("danger");
+  else if (/wait|review|block|pause|pending|cancel/.test(phase))
+    node.classList.add("waiting");
+  return node;
+}
+
+function activeAttempt(task) {
+  return (
+    task?.active_attempt ||
+    task?.attempts?.find((a) => a.attempt_id === task.active_attempt_id) ||
+    null
+  );
+}
+
+function primaryAttempt(task) {
+  const attempts = task?.attempts || [];
+  if (!attempts.length) return task?.display_attempt || null;
+  const active = activeAttempt(task);
+  if (active) return active;
+  if (
+    [
+      "waiting_acceptance",
+      "awaiting_acceptance",
+      "ready",
+      "completed",
+      "done",
+      "changes_requested",
+      "changes_needed",
+    ].includes(task.phase)
+  ) {
+    const reviewForDelivery = task.deliverable_id
+      ? [...attempts]
+          .reverse()
+          .find(
+            (a) =>
+              a.stage === "review" && a.delivery_target === task.deliverable_id,
+          )
+      : null;
+    if (reviewForDelivery) return reviewForDelivery;
+    const latestReview = [...attempts]
+      .reverse()
+      .find((a) => a.stage === "review");
+    if (latestReview) return latestReview;
+  }
+  if (task.deliverable_id) {
+    const latestImpl = [...attempts]
+      .reverse()
+      .find(
+        (a) => a.stage === "implementation" && a.status === "delivered",
+      );
+    if (latestImpl) return latestImpl;
+  }
+  return attempts[attempts.length - 1];
+}
+
+function primaryAvatarTarget(task) {
+  const full = state.taskDetails.get(task.task_id) || task;
+  const attempt = primaryAttempt(full);
+  if (attempt) {
+    const role = roleLookup(attempt.role_id, full);
+    if (role) {
+      const stage = stageLabels[attempt.stage] || "执行";
+      const tag =
+        full.active_attempt_id === attempt.attempt_id
+          ? `${stage}中`
+          : `${stage}会话`;
+      return { role, attempt, tag };
+    }
+  }
+  if (full.next_actor?.kind === "role" && full.next_actor.id) {
+    const role = roleLookup(full.next_actor.id, full);
+    if (role) return { role, attempt: null, tag: "待行动" };
+  }
+  if (
+    full.deliverable_id ||
+    ["waiting_acceptance", "awaiting_acceptance", "ready", "completed"].includes(
+      full.phase,
+    )
+  ) {
+    const nonCoordinator = (full.participants || [])
+      .map((p) => roleLookup(p.role_id, full))
+      .find(
+        (r) =>
+          r &&
+          r.role_id !== full.accountable_role_id &&
+          r.group_name !== "coordination",
+      );
+    if (nonCoordinator)
+      return { role: nonCoordinator, attempt: null, tag: "执行角色" };
+  }
+  const owner = roleLookup(full.accountable_role_id, full);
+  if (owner) return { role: owner, attempt: null, tag: "负责人" };
+  return null;
+}
+
+function nextName(task) {
+  if (CLOSED_PHASES.has(task.phase)) return "已结束";
+  const actor = task.next_actor;
+  if (actor?.kind === "user") {
+    if (
+      ["waiting_acceptance", "awaiting_acceptance", "ready"].includes(
+        task.phase,
+      )
+    )
+      return "你（待签收）";
+    if (task.phase === "todo") return "你（待安排）";
+    if (task.phase === "paused") return "你（已暂停）";
+    return "你";
+  }
+  const name = roleName(
+    actor?.id || task.next_actor_id || task.accountable_role_id,
+    task,
+  );
+  if (task.phase === "reviewing") return `${name}（评审中）`;
+  if (task.phase === "working") return `${name}（实施中）`;
+  if (task.phase === "waiting_review") return `${name}（待安排评审）`;
+  if (task.phase === "changes_requested") return `${name}（待安排修订）`;
+  if (task.phase === "needs_reconcile") return `${name}（待核对）`;
+  if (task.phase === "dispatch_pending") return `${name}（待派发确认）`;
+  return name;
+}
+
+function nextHeadline(task) {
+  const actor = task.next_actor;
+  const actorRole = actor?.id ? roleName(actor.id, task) : "";
+  if (["completed", "done"].includes(task.phase))
+    return "任务已完成";
+  if (task.phase === "cancelled") return "任务已取消";
+  if (["waiting_acceptance", "awaiting_acceptance", "ready"].includes(task.phase))
+    return "请核对本次交付";
+  if (task.phase === "needs_reconcile")
+    return "下一步：核对宿主运行状态后再决定继续或重派";
+  if (task.phase === "cancelling")
+    return "已请求取消，等待确认宿主运行已停止";
+  if (task.phase === "reviewing")
+    return `当前由 ${actorRole || "评审角色"} 独立评审中`;
+  if (task.phase === "working")
+    return `当前由 ${actorRole || "执行角色"} 实施中`;
+  if (task.phase === "waiting_review")
+    return `实施已交付，下一步由 ${actorRole || "你"} 派发独立评审`;
+  if (task.phase === "changes_requested")
+    return `已退回修改，下一步由 ${actorRole || "你"} 安排修订`;
+  if (task.phase === "dispatch_pending")
+    return `已派发给 ${actorRole || "执行角色"}，等待宿主开始回执`;
+  if (task.phase === "paused")
+    return actor?.kind === "user"
+      ? "任务已暂停，等你决定何时恢复"
+      : `任务已暂停，待 ${actorRole} 跟进恢复`;
+  if (actor?.kind === "user")
+    return "下一步：选择合适角色并派发任务";
+  return `下一步：由 ${actorRole || "负责人"} 安排派发`;
+}
+
+async function createTask() {
+  if (!state.routes && state.project) {
+    state.routes = await api("route.list", projectParams()).catch(() => null);
+  }
+  const extra = el("div");
+  if (!state.roles.length) {
+    const hint = el("div", null, "inline-hint");
+    hint.append(
+      el("span", "可以先写下任务，创建后再添加负责这件事的工程师。"),
+    );
+    extra.append(hint);
+  }
+  const advanced = el("details", null, "advanced");
+  advanced.append(el("summary", "高级选项（工作流、完成方式、验收条件与范围）"));
+  const customTypeWrap = el("div");
+  customTypeWrap.hidden = true;
+  field(customTypeWrap, {
+    key: "custom_type",
+    label: "自定义任务类型标识",
+    placeholder: "例如 docs_sync 或路由表中的类型名",
+  });
+  field(advanced, {
+    key: "workflow",
+    label: "工作流",
+    options: [
+      ["independent_review", "独立评审（默认：实施后由独立角色复核）"],
+      ["simple", "简单修复（单人交付）"],
+      ["consultation", "咨询（直接交付结论）"],
+    ],
+  });
+  field(advanced, {
+    key: "acceptance_mode",
+    label: "完成方式",
+    options: [
+      ["", "按工作流默认"],
+      ["human", "人工签收"],
+      ["auto", "交付或独立评审通过后完成"],
+    ],
+  });
+  field(advanced, {
+    key: "acceptance",
+    label: "验收条件（每行一项，可选）",
+    multiline: true,
+    placeholder: "例如：主流程与单测均通过",
+  });
+  field(advanced, {
+    key: "allowed_paths",
+    label: "允许修改的路径（每行一条，可选）",
+    multiline: true,
+    placeholder: "例如：crew/web/",
+  });
+  extra.append(customTypeWrap, advanced);
+
+  const typeOptions = [...taskTypePresets];
+  const knownTypes = new Set(typeOptions.map(([v]) => v));
+  for (const r of state.routes?.items || []) {
+    if (r.type && !knownTypes.has(r.type)) {
+      knownTypes.add(r.type);
+      typeOptions.push([r.type, `${r.label || r.type}（${r.type}）`]);
+    }
+  }
+  typeOptions.push(["__custom__", "其他自定义类型…"]);
+
+  const fields = dialog(
+    "新建任务",
+    [
+      {
+        key: "title",
+        label: "要做什么",
+        required: true,
+        placeholder: "用日常语言写下这件事，例如：复核本地发布清单",
+      },
+      {
+        key: "goal",
+        label: "补充说明（可选）",
+        multiline: true,
+        placeholder: "写明背景、边界或预期结果；不填默认与上方内容相同",
+      },
+      {
+        key: "type_preset",
+        label: "工作类型",
+        options: typeOptions,
+        value: "backend_fix",
+      },
+      {
+        key: "accountable_role_id",
+        label: "负责人（可选）",
+        options: [
+          ["", state.roles.length ? "暂不指定（待我安排）" : "待指派（尚未创建角色）"],
+          ...state.roles.map((r) => [r.role_id, roleChoiceLabel(r)]),
+        ],
+      },
+    ],
+    async (data, requestId) => {
+      const resolvedType =
+        data.type_preset === "__custom__"
+          ? (data.custom_type || "").trim()
+          : data.type_preset;
+      if (!resolvedType) throw new Error("请填写自定义任务类型标识。");
+      const payload = {
+        ...projectParams(),
+        title: data.title.trim(),
+        goal: (data.goal || "").trim() || data.title.trim(),
+        type: resolvedType,
+        workflow: data.workflow || "independent_review",
+        acceptance: lines(data.acceptance),
+        request_id: requestId,
+      };
+      if (data.accountable_role_id)
+        payload.accountable_role_id = data.accountable_role_id;
+      if (data.acceptance_mode === "human") payload.acceptance_mode = "human";
+      else if (data.acceptance_mode === "auto")
+        payload.acceptance_mode =
+          payload.workflow === "independent_review" ? "review" : "delivery";
+      const allowedPaths = lines(data.allowed_paths);
+      if (allowedPaths.length) payload.scope = { allowed_paths: allowedPaths };
+      const result = await api("task.create", payload);
+      state.active = result.task_id;
+      state.filter = "";
+    },
+    { extra, submit: "创建任务" },
+  );
+
+  const presetSelect = fields.querySelector("[name=type_preset]");
+  const customInput = fields.querySelector("[name=custom_type]");
+  presetSelect.addEventListener("change", () => {
+    const custom = presetSelect.value === "__custom__";
+    customTypeWrap.hidden = !custom;
+    customInput.required = custom;
+    if (custom) customInput.focus();
+  });
+}
+
+function chooseDefaultTask(rows) {
+  if (!rows.length) return "";
+  const mine = rows.find(
+    (t) =>
+      t.next_actor?.kind === "user" &&
+      ["waiting_acceptance", "awaiting_acceptance", "ready"].includes(t.phase),
+  );
+  if (mine) return mine.task_id;
+  const anyMine = rows.find((t) => t.next_actor?.kind === "user");
+  if (anyMine) return anyMine.task_id;
+  const reconcile = rows.find((t) =>
+    ["needs_reconcile", "reconcile_required"].includes(t.phase),
+  );
+  if (reconcile) return reconcile.task_id;
+  const open = rows.find((t) => !CLOSED_PHASES.has(t.phase));
+  return (open || rows[0]).task_id;
+}
+
+function renderEmptyProjectTasks() {
+  const onboarding = panel("开始第一件事");
+  const body = el("div", null, "onboarding");
+  body.append(
+    el(
+      "p",
+      "这个项目还没有任务。你可以直接用日常语言记下第一件事，也可以先准备好项目成员和本机 CLI。",
+    ),
+  );
+  const setupFacts = [];
+  setupFacts.push([
+    "项目成员",
+    state.roles.length
+      ? `${state.roles.length} 位已就绪（${state.roles.map((r) => r.display_name).join("、")}）`
+      : "尚未添加成员（可以先记下任务，或现在添加协调/执行角色）",
+  ]);
+  setupFacts.push([
+    "本机执行端",
+    state.runtimes.length
+      ? `${state.runtimes.length} 个可用（${[...new Set(state.runtimes.map((r) => r.adapter))].join("、")}）`
+      : "尚未探测本机 CLI（Codex / agy / Claude Code）",
+  ]);
+  body.append(facts(setupFacts));
+  const actions = el("div", null, "actions");
+  actions.append(button("＋ 写下第一件事", createTask, "primary"));
+  if (!state.roles.length) {
+    actions.append(button("＋ 添加项目角色", () => editRole()));
+    if (state.projects.length > 1)
+      actions.append(button("引入跨项目角色", joinGlobalRoleDialog));
+  } else {
+    actions.append(
+      button("管理角色", () => {
+        state.view = "roles";
+        return refresh();
+      }),
+    );
+  }
+  if (!state.runtimes.length) {
+    actions.append(button("探测本机执行端", () => probeRuntimesInline()));
+  }
+  body.append(actions);
+  if (state.workspaceMode !== "workspace") {
+    const setup = el("div", null, "inline-hint");
+    setup.append(el("span", "要接收 Codex 或 Claude 的宿主事件，请先在项目设置中启用工作区。"),
+      button("项目设置", projectSettings));
+    body.append(setup);
+  }
+  onboarding.body.append(body);
+  $("content").replaceChildren(onboarding.node);
+}
+
+function updateTaskHeading() {
+  const loaded = state.tasks.length;
+  const countLabel =
+    loaded + (state.nextCursor != null ? "⁺（已加载，还有更多）" : "");
+  heading(
+    "任务",
+    "项目任务",
+    (state.filter || state.search ? "匹配 " : "") + countLabel + " 项任务 · " + state.roles.length + " 位角色",
+    [button("刷新", refresh), button("＋ 新建任务", createTask, "primary")],
+  );
+}
+
+async function renderTasks() {
+  updateTaskHeading();
+  if (!state.tasks.length && !state.filter && !state.search) {
+    renderEmptyProjectTasks();
+    return;
+  }
+  const toolbar = el("div", null, "toolbar"),
+    filters = el("div", null, "filters");
+  const filterEntries = [["", "全部"], ...Object.entries(attentionFilters)];
+  for (const [id, name] of filterEntries) {
+    const b = button(name, async () => {
+      clearTimeout(searchTimer);
+      state.filter = id;
+      await refresh(true);
+    });
+    b.setAttribute("aria-pressed", String(state.filter === id));
+    filters.append(b);
+  }
+  const search = el("input");
+  search.type = "search";
+  search.id = "taskSearch";
+  search.placeholder = "查找任务、角色或进展";
+  search.setAttribute("aria-label", "查找任务");
+  search.value = state.search;
+  search.addEventListener("input", () => {
+    state.search = search.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => refresh(true).catch(showError), 220);
+  });
+  toolbar.append(filters, search);
+  const board = el("div", null, "split"),
+    listPanel = panel("任务列表"),
+    detail = panel("任务详情");
+  listPanel.body.className = "list";
+  const list = listPanel.body;
+
+  function fillList() {
+    list.replaceChildren();
+    const rows = state.tasks;
+    if (!rows.length) {
+      const emptyBox = el("div", null, "empty");
+      emptyBox.append(
+        el(
+          "p",
+          state.nextCursor != null
+            ? "当前已加载的任务中没有匹配项，可清除筛选或继续加载更多任务。"
+            : "当前筛选条件下没有匹配任务。",
+        ),
+      );
+      if (state.filter || state.search) {
+        const actions = el("div", null, "actions");
+        actions.append(
+          button("查看全部任务", () => {
+            state.filter = "";
+            state.search = "";
+            return refresh(true);
+          }),
+        );
+        emptyBox.append(actions);
+      }
+      list.append(emptyBox);
+    }
+    for (const t of rows) {
+      const full = state.taskDetails.get(t.task_id) || t;
+      const row = el(
+        "div",
+        null,
+        "item" + (state.active === t.task_id ? " active" : ""),
+      );
+      const select = button(
+        "",
+        () => {
+          state.active = t.task_id;
+          if (state.mobileListOpen) {
+            state.mobileListOpen = false;
+            return renderTasks();
+          }
+          fillList();
+          return loadDetail(detail, t.task_id);
+        },
+        "item-main",
+      );
+      select.append(
+        el("span", t.title || t.goal || t.task_id, "title"),
+        el("span", "待行动 · " + nextName(full), "meta"),
+      );
+      if (t.summary && t.summary !== t.title) {
+        select.append(el("span", t.summary, "item-snippet"));
+      }
+      const target = primaryAvatarTarget(full);
+      if (target) {
+        row.append(
+          avatar(
+            target.role,
+            () =>
+              openSession(
+                t.task_id,
+                target.role.role_id,
+                target.attempt?.attempt_id,
+              ),
+            true,
+            { tag: target.tag },
+          ),
+        );
+      }
+      row.append(select, badge(t.phase));
+      if (target) {
+        const menuBtn = button("⋯", () => editRole(target.role), "icon-btn");
+        menuBtn.title = `${target.role.display_name} · 角色设置`;
+        menuBtn.setAttribute(
+          "aria-label",
+          `${target.role.display_name} · 角色设置`,
+        );
+        row.append(menuBtn);
+      }
+      list.append(row);
+    }
+    if (state.nextCursor != null) {
+      const footer = el("div", null, "item");
+      const more = button("加载更多任务", async () => {
+        more.disabled = true;
+        const serial = state.serial;
+        try {
+          const page = await api("task.list", {
+            ...listParams(),
+            after: state.nextCursor,
+          });
+          if (serial !== state.serial) return;
+          const ids = new Set(state.tasks.map((t) => t.task_id));
+          state.tasks.push(...page.items.filter((t) => !ids.has(t.task_id)));
+          state.nextCursor = page.next_cursor;
+          await renderTasks();
+        } finally {
+          more.disabled = false;
+        }
+      });
+      footer.append(more, el("span", `已加载 ${state.tasks.length} 项`, "small"));
+      list.append(footer);
+    }
+    return rows;
+  }
+
+  const rows = fillList();
+  if (rows.length && (!state.active || !rows.some((r) => r.task_id === state.active))) {
+    state.active = chooseDefaultTask(rows);
+    fillList();
+  }
+  const listToggle = button(state.mobileListOpen ? "收起任务列表" : "选择任务（" + rows.length + (state.nextCursor == null ? "" : "+") + "）", () => {
+    state.mobileListOpen = !state.mobileListOpen;
+    return renderTasks();
+  }, "mobile-list-toggle");
+  listPanel.node.id = "taskListPanel";
+  listToggle.setAttribute("aria-controls", "taskListPanel");
+  listToggle.setAttribute("aria-expanded", String(state.mobileListOpen || !state.active));
+  if (state.active && !state.mobileListOpen) listPanel.node.classList.add("mobile-collapsed");
+  if (rows.length) board.append(listToggle);
+  board.append(listPanel.node, detail.node);
+  const restoreSearch = document.activeElement?.id === "taskSearch";
+  $("content").replaceChildren(toolbar, board);
+  if (restoreSearch) {
+    search.focus();
+    search.setSelectionRange(search.value.length, search.value.length);
+  }
+
+  if (state.active) {
+    await loadDetail(detail, state.active);
+    if (list.isConnected) fillList();
+  } else {
+    detail.body.append(
+      el("p", "当前筛选暂无任务，切换筛选条件或新建任务后即可查看详情。", "muted"),
+    );
+  }
+
+
+}
+
+function lines(text) {
+  return (text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function humanOpenReason(result) {
+  if (result.action === "focus" && result.executed)
+    return "已聚焦到该会话所在的本机终端窗口。";
+  if (result.action === "open_requested")
+    return "已向本机终端发起打开请求；若窗口未弹出，可复制下方续接命令手动执行。";
+  const raw = result.reason || "";
+  if (/busy|idle state is unconfirmed/i.test(raw))
+    return "该会话当前可能仍在运行或尚未确认空闲，为避免并发写入未自动续接；请确认原窗口状态或改用定位信息。";
+  if (/no confirmed ID-based resume/i.test(raw))
+    return "当前执行端尚未确认按 ID 续接能力，请到「路由与执行端」重新探测，或使用下方会话标识手动进入。";
+  if (/could not be focused/i.test(raw))
+    return "原终端标签页未能自动聚焦，请切换至对应终端或复制下方命令。";
+  if (/No graphical terminal/i.test(raw))
+    return "当前环境未检测到可启动的图形终端，请复制下方命令在终端中运行。";
+  return raw || (result.executed ? "已打开会话" : "可按会话标识续接");
+}
+
+async function openSession(task, role, attempt, session) {
+  const args = {
+    ...projectParams(),
+    task_id: task,
+    role_id: role,
+    execute: true,
+    terminal: "desktop",
+  };
+  if (attempt) args.attempt_id = attempt;
+  if (session) args.session_id = session;
+  let result;
+  try {
+    result = await api("session.open", args);
+  } catch (error) {
+    if (error.code === "AMBIGUOUS_TARGET") {
+      const [sessionsRes, taskObj] = await Promise.all([
+        api("session.list", {
+          ...projectParams(),
+          task_id: task,
+          role_id: role,
+        }),
+        state.taskDetails.has(task)
+          ? Promise.resolve(state.taskDetails.get(task))
+          : api("task.get", { ...projectParams(), task_id: task }).catch(
+              () => null,
+            ),
+      ]);
+      const list = el("div", null, "member-list");
+      for (const item of sessionsRes.items) {
+        const rt = state.runtimes.find(
+          (r) => r.installation_id === item.installation_id,
+        );
+        const att = (taskObj?.attempts || [])
+          .slice()
+          .reverse()
+          .find(
+            (a) => a.session_id === item.session_id && a.role_id === role,
+          );
+        const choice = button(
+          "",
+          () => openSession(task, role, att?.attempt_id || null, item.session_id),
+          "session-choice",
+        );
+        choice.append(
+          el(
+            "strong",
+            [
+              rt?.adapter || "宿主",
+              item.native_id || item.session_id,
+            ].join(" · "),
+          ),
+          el(
+            "span",
+            [
+              att ? stageLabels[att.stage] || att.stage : "已关联此任务",
+              sessionStateLabel(item.state),
+              timeLabel(item.observed_at),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            "small",
+          ),
+        );
+        list.append(choice);
+      }
+      return dialog("选择此任务的会话", [], null, { extra: list });
+    }
+    if (error.code === "NOT_FOUND") {
+      const taskObj =
+        state.taskDetails.get(task) ||
+        (await api("task.get", { ...projectParams(), task_id: task }).catch(
+          () => null,
+        ));
+      const roleObj = roleLookup(role, taskObj);
+      const box = el("div");
+      const isCoord = roleObj?.group_name === "coordination";
+      box.append(
+        el(
+          "p",
+          isCoord
+            ? `角色「${roleName(role, taskObj)}」属于协调组，当前未在此任务上绑定执行会话。实际开发或评审会话通常归属于执行组成员。`
+            : `角色「${roleName(role, taskObj)}」目前还没有关联到此任务的宿主会话。`,
+          "body-copy",
+        ),
+      );
+      const otherAttempts = [];
+      const seenSessions = new Set();
+      for (const a of [...(taskObj?.attempts || [])].reverse()) {
+        const key = `${a.role_id}:${a.session_id}`;
+        if (a.role_id !== role && !seenSessions.has(key)) {
+          seenSessions.add(key);
+          otherAttempts.push(a);
+        }
+      }
+      if (otherAttempts.length) {
+        const alt = el("div", null, "actions");
+        for (const a of otherAttempts.slice(0, 3)) {
+          alt.append(
+            button(
+              `打开${stageLabels[a.stage] || "执行"}会话（${roleName(a.role_id, taskObj)}）`,
+              () => openSession(task, a.role_id, a.attempt_id),
+              "primary",
+            ),
+          );
+        }
+        box.append(block("此任务已有可执行会话", alt));
+      }
+      const nextActions = el("div", null, "actions");
+      nextActions.append(
+        button(
+          "为此角色绑定已有会话",
+          () => bindSession(task, role),
+          otherAttempts.length ? "" : "primary",
+        ),
+      );
+      if (roleObj) {
+        nextActions.append(
+          button("查看角色设置", () => editRole(roleObj)),
+        );
+      }
+      box.append(block("可行操作", nextActions));
+      return dialog("尚无关联会话", [], null, { extra: box });
+    }
+    throw error;
+  }
+
+  const info = facts([
+    ["角色", roleName(role)],
+    ["宿主", [result.adapter, result.profile].filter(Boolean).join(" · ")],
+    ["会话标识", result.native_id || result.session_id],
+    ["状态", sessionStateLabel(result.state)],
+    ["工作目录", result.workdir],
+    ["定位说明", humanOpenReason(result)],
+  ]);
+  const box = el("div");
+  box.append(info);
+  if (Array.isArray(result.argv) && result.argv.length) {
+    const shell = (s) => "'" + String(s).replaceAll("'", "'\"'\"'") + "'";
+    const cmdText = result.argv.map(shell).join(" ");
+    const cmdWrap = el("div");
+    cmdWrap.append(el("p", cmdText, "code"));
+    const copyBtn = button("复制续接命令", async () => {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cmdText);
+        copyBtn.textContent = "已复制";
+      } else {
+        status("当前浏览器不支持自动复制，请手动选择命令文本。");
+      }
+    });
+    cmdWrap.append(copyBtn);
+    box.append(block("续接命令", cmdWrap));
+  }
+  dialog(result.executed ? "已打开会话" : "会话位置", [], null, { extra: box });
+}
+
+async function bindSession(task, roleId = "") {
+  if (!state.roles.length) {
+    const box = el("div");
+    box.append(
+      el("p", "绑定会话前需要先有项目角色。", "body-copy"),
+      button("＋ 新建角色", () => editRole(), "primary"),
+    );
+    return dialog("先创建项目角色", [], null, { extra: box });
+  }
+  if (!state.runtimes.length) {
+    const box = el("div");
+    box.append(
+      el(
+        "p",
+        "尚未发现本机 CLI 执行端。你可以自动探测已安装的 Codex / agy / Claude Code，或手动指定可执行文件。",
+        "body-copy",
+      ),
+    );
+    const acts = el("div", null, "actions");
+    acts.append(
+      button(
+        "探测本机 CLI",
+        () => probeRuntimesInline(() => bindSession(task, roleId)),
+        "primary",
+      ),
+      button("手动登记执行端", runtimeRegister),
+    );
+    box.append(acts);
+    return dialog("先准备本机执行端", [], null, { extra: box });
+  }
+  dialog(
+    "绑定已有会话",
+    [
+      {
+        key: "role_id",
+        label: "项目角色",
+        options: state.roles.map((r) => [r.role_id, roleChoiceLabel(r)]),
+        value: roleId || undefined,
+        required: true,
+      },
+      {
+        key: "installation_id",
+        label: "CLI 执行端",
+        options: runtimeOptions(),
+        required: true,
+      },
+      {
+        key: "native_id",
+        label: "宿主会话 ID",
+        required: true,
+        placeholder: "粘贴宿主提供的精确会话 ID",
+      },
+      {
+        key: "state",
+        label: "最近确认的会话状态",
+        options: [
+          ["idle", "空闲（可复用）"],
+          ["stopped", "已停止（可按 ID 续接）"],
+          ["unknown", "未知"],
+          ["running", "运行中"],
+        ],
+        value: "idle",
+      },
+      { key: "workdir", label: "工作目录（可选，默认使用项目目录）" },
+    ],
+    (data) =>
+      api("session.bind", {
+        ...projectParams(),
+        ...(task ? { task_id: task } : {}),
+        ...data,
+      }),
+    { submit: "绑定会话" },
+  );
+}
+
+function runtimeOptions() {
+  return state.runtimes.map((r) => [
+    r.installation_id,
+    [r.adapter, r.profile, r.version || r.path].filter(Boolean).join(" · "),
+  ]);
+}
+
+async function discoverDispatchCandidates(task, route) {
+  const isReview = task.phase === "waiting_review";
+  const deliveredRoles = new Set();
+  const deliveredSessions = new Set();
+  if (isReview) {
+    for (const a of task.attempts || []) {
+      if (a.status === "delivered" || a.stage === "implementation") {
+        if (a.status === "delivered") {
+          deliveredRoles.add(a.role_id);
+          deliveredSessions.add(a.session_id);
+        }
+      }
+    }
+  }
+  const [projectSessions, linkedSessions] = await Promise.all([
+    api("session.list", projectParams()),
+    api("session.list", { ...projectParams(), task_id: task.task_id }),
+  ]);
+  const eligible = [], skipped = [], seen = new Set();
+  for (const role of state.roles) {
+    const linked = linkedSessions.items.filter((s) => s.role_id === role.role_id);
+    const entry = { role, linkedIds: new Set(linked.map((s) => s.session_id)) };
+    for (const s of [...linked, ...projectSessions.items.filter((s) => s.role_id === role.role_id)]) {
+      const key = `${entry.role.role_id}:${s.session_id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rt = state.runtimes.find(
+        (r) => r.installation_id === s.installation_id,
+      );
+      const adapter = rt?.adapter || "";
+      const linkedToTask = entry.linkedIds.has(s.session_id);
+      const candidate = {
+        role: entry.role,
+        session: s,
+        runtime: rt,
+        adapter,
+        linkedToTask,
+      };
+      if (!route) continue;
+      if (!["idle", "stopped"].includes(s.state)) {
+        skipped.push({ ...candidate, reason: "请先核对会话是否空闲" });
+        continue;
+      }
+      if (
+        entry.role.runtime_id &&
+        entry.role.runtime_id !== s.installation_id
+      ) {
+        skipped.push({ ...candidate, reason: "与角色默认执行端不一致" });
+        continue;
+      }
+      if (route?.role_type && entry.role.role_type !== route.role_type) {
+        skipped.push({
+          ...candidate,
+          reason: `角色类型为 ${entry.role.role_type}，与当前路由要求（${route.role_type}）不匹配`,
+        });
+        continue;
+      }
+      if (route?.adapter && adapter && adapter !== route.adapter) {
+        skipped.push({
+          ...candidate,
+          reason: `宿主为 ${adapter}，与当前路由（${route.adapter}）不匹配`,
+        });
+        continue;
+      }
+      if (
+        isReview &&
+        (deliveredRoles.has(entry.role.role_id) ||
+          deliveredSessions.has(s.session_id))
+      ) {
+        skipped.push({
+          ...candidate,
+          reason: "独立评审不能复用提交交付的同一角色或会话",
+        });
+        continue;
+      }
+      eligible.push(candidate);
+    }
+  }
+
+  const stateRank = (st) =>
+    st === "idle" ? 0 : st === "stopped" ? 1 : st === "unknown" ? 2 : 3;
+  const preferredRoleType = route?.preferred_role_type;
+  eligible.sort((a, b) => {
+    const sDiff = stateRank(a.session.state) - stateRank(b.session.state);
+    if (sDiff !== 0) return sDiff;
+    const pDiff =
+      Number(a.role.role_type !== preferredRoleType) -
+      Number(b.role.role_type !== preferredRoleType);
+    if (pDiff !== 0) return pDiff;
+    return Number(!a.linkedToTask) - Number(!b.linkedToTask);
+  });
+
+  return { eligible, skipped };
+}
+
+async function dispatch(task) {
+  const fullTask =
+    state.taskDetails.get(task.task_id) ||
+    (await api("task.get", { ...projectParams(), task_id: task.task_id }).catch(
+      () => task,
+    ));
+
+  if (!state.roles.length) {
+    const box = el("div");
+    box.append(
+      el(
+        "p",
+        "当前项目还没有可派发的角色。先添加一位执行角色（如实施者或评审者），再将任务交给它。",
+        "body-copy",
+      ),
+    );
+    const acts = el("div", null, "actions");
+    acts.append(button("＋ 新建角色", () => editRole(), "primary"));
+    if (state.projects.length > 1)
+      acts.append(button("引入跨项目角色", joinGlobalRoleDialog));
+    box.append(acts);
+    return dialog("派发前先添加角色", [], null, { extra: box });
+  }
+
+  if (!state.runtimes.length) {
+    const box = el("div");
+    box.append(
+      el(
+        "p",
+        "当前还没有可用的本机 CLI 执行端。先探测已安装的 Codex / agy / Claude Code，或手动登记路径。",
+        "body-copy",
+      ),
+    );
+    const acts = el("div", null, "actions");
+    acts.append(
+      button(
+        "探测本机 CLI",
+        () => probeRuntimesInline(() => dispatch(fullTask)),
+        "primary",
+      ),
+      button("手动登记执行端", runtimeRegister),
+    );
+    box.append(acts);
+    return dialog("派发前先准备执行端", [], null, { extra: box });
+  }
+
+  const routeType =
+    fullTask.phase === "waiting_review" ? "review" : fullTask.type;
+  let route = null,
+    routeError = "";
+  try {
+    route = await api("route.explain", {
+      ...projectParams(),
+      type: routeType,
+    });
+  } catch (err) {
+    routeError = err.message;
+  }
+
+  const { eligible, skipped } = await discoverDispatchCandidates(
+    fullTask,
+    route,
+  );
+  const suggestedRoleId =
+    route?.candidates?.[0]?.role_id ||
+    state.roles.find((r) => r.group_name === "execution")?.role_id ||
+    state.roles[0]?.role_id ||
+    "";
+
+  const routeBanner = el("div", null, "route-summary");
+  if (route) {
+    const stageText =
+      fullTask.phase === "waiting_review"
+        ? "独立评审"
+        : taskTypeLabel(routeType);
+    const modelBits = [route.adapter, route.model, route.effort]
+      .filter(Boolean)
+      .join(" · ");
+    routeBanner.textContent = `当前阶段（${stageText}）生效路由：${modelBits}（不会自动切换宿主或模型）`;
+  } else {
+    routeBanner.textContent = `当前路由未就绪：${routeError || "请先在「路由与执行端」核对规则"}`;
+  }
+
+  if (!eligible.length) {
+    const box = el("div");
+    box.append(routeBanner);
+    box.append(
+      el(
+        "p",
+        route
+          ? `项目内还没有符合当前路由（${route.adapter}）的可复用会话。你可以绑定工程师已有会话，或明确创建一条新宿主会话。`
+          : "请先确认路由配置，再绑定已有会话或新建宿主会话。",
+        "body-copy",
+      ),
+    );
+    if (skipped.length) {
+      const notes = skipped
+        .slice(0, 4)
+        .map(
+          (item) =>
+            `${item.role.display_name}（${item.session.native_id}）：${item.reason}`,
+        );
+      box.append(block("未自动选用的已有会话", bulletList(notes)));
+    }
+    const acts = el("div", null, "actions");
+    acts.append(
+      button(
+        "绑定已有会话",
+        () => bindSession(fullTask.task_id, suggestedRoleId),
+        "primary",
+      ),
+      button("新建宿主会话", () => startSession(fullTask, suggestedRoleId)),
+      button("＋ 新建角色", () => editRole()),
+    );
+    box.append(block("下一步", acts));
+    return dialog("派发任务 · 先选定对话", [], null, { extra: box });
+  }
+
+  const targets = eligible.map((c, index) => [
+    String(index),
+    [
+      c.role.display_name,
+      c.adapter || "宿主",
+      (eligible.filter((item) => item.role.role_id === c.role.role_id).length > 1) ? c.session.native_id : "",
+      sessionStateLabel(c.session.state),
+      c.linkedToTask ? "本任务已绑定" : "复用项目已有会话",
+    ].filter(Boolean).join(" · "),
+  ]);
+
+  const extra = el("div");
+  extra.append(routeBanner);
+  const attribution = el("details", null, "advanced");
+  attribution.append(el("summary", "派发来源与说明"));
+  const sources = state.bindings.filter((b) =>
+    !b.source.startsWith("session:") && roleLookup(b.role_id)?.group_name === "coordination");
+  if (sources.length) {
+    field(attribution, { key: "binding_id", label: "以谁的身份派发", options: [
+      ["", "我本人"], ...sources.map((b) => [b.binding_id, roleName(b.role_id) + " · " + b.source]),
+    ] });
+  }
+  field(attribution, { key: "reason", label: "派发说明（可选）", placeholder: "例如为什么交给这位工程师" });
+  extra.append(attribution);
+  const preview = el("p", "", "small");
+  const secondary = el("div", null, "actions");
+  secondary.append(
+    button("核对该角色路由", async () => {
+      try {
+        const select = $("fields").querySelector("[name=target]");
+        const target = eligible[Number(select.value)];
+        const r = await api("route.explain", {
+          ...projectParams(),
+          type: routeType,
+          role_id: target.role.role_id,
+        });
+        preview.textContent =
+          "命中规则：" +
+          [r.adapter, r.model, r.effort, r.source].filter(Boolean).join(" · ");
+      } catch (error) {
+        preview.textContent = error.message;
+      }
+    }),
+    button("绑定其他已有会话", () =>
+      bindSession(fullTask.task_id, suggestedRoleId),
+    ),
+    button("新建宿主会话", () => startSession(fullTask, suggestedRoleId)),
+  );
+  extra.append(secondary, preview);
+  if (skipped.length) {
+    const skippedDetails = el("details", null, "advanced");
+    skippedDetails.append(
+      el("summary", `已过滤 ${skipped.length} 条不适用会话`),
+      bulletList(
+        skipped.map(
+          (item) =>
+            `${item.role.display_name}（${item.session.native_id}）：${item.reason}`,
+        ),
+      ),
+    );
+    extra.append(skippedDetails);
+  }
+
+  dialog(
+    "派发任务",
+    [
+      {
+        key: "target",
+        label: "优先复用已有工程师会话",
+        options: targets,
+      },
+      {
+        key: "mode",
+        label: "派发方式",
+        options: [
+          ["manual", "仅登记派发（默认安全，不自动启动模型）"],
+          ["launch", "派发并立即启动本机宿主运行（将实际调用模型）"],
+        ],
+        value: "manual",
+      },
+    ],
+    async (data, requestId) => {
+      const target = eligible[Number(data.target)];
+      if (!target) throw new Error("请选择一个可用的角色与会话。");
+      if (!target.linkedToTask) {
+        await api("session.bind", {
+          ...projectParams(),
+          task_id: fullTask.task_id,
+          role_id: target.role.role_id,
+          installation_id: target.session.installation_id,
+          native_id: target.session.native_id,
+          workdir: target.session.workdir,
+        });
+      }
+      await api("task.dispatch", {
+        ...projectParams(),
+        task_id: fullTask.task_id,
+        expected_version: fullTask.revision,
+        request_id: requestId,
+        role_id: target.role.role_id,
+        session_id: target.session.session_id,
+        ...(data.binding_id ? { binding_id: data.binding_id } : {}),
+        ...(data.reason?.trim() ? { reason: data.reason.trim() } : {}),
+        launch: data.mode === "launch",
+      });
+    },
+    { extra, submit: "确认派发" },
+  );
+}
+
+function taskAction(task, action, caption, reconcileAttempt = null) {
+  const attempt = activeAttempt(task);
+  const base = {
+    ...projectParams(),
+    task_id: task.task_id,
+    expected_version: task.revision,
+  };
+  if (action === "reconcile" && reconcileAttempt) base.attempt_id = reconcileAttempt;
+  if (["finish", "request-changes"].includes(action)) base.deliverable_id = task.deliverable_id;
+  let defs;
+  if (["deliver", "review", "progress"].includes(action)) {
+    if (!attempt) throw new Error("尚无可关联的派发尝试。");
+    Object.assign(base, {
+      attempt_id: attempt.attempt_id,
+      session_id: attempt.session_id,
+      role_id: attempt.role_id,
+      policy_revision: task.policy_revision,
+    });
+    defs = [
+      {
+        key: "summary",
+        label: {
+          review: "评审说明",
+          deliver: "交付摘要",
+          progress: "阶段摘要",
+        }[action],
+        multiline: true,
+        required: true,
+      },
+    ];
+    if (action === "progress") {
+      for (const [key, label] of [
+        ["next", "下一步"],
+        ["blockers", "当前阻塞"],
+      ]) {
+        const previous = task.context?.[key] || [];
+        defs.push({
+          key,
+          label: label + "（每行一项）",
+          value: Array.isArray(previous) ? previous.join("\n") : previous,
+          multiline: true,
+        });
+      }
+      defs.push({
+        key: "evidence",
+        label: "进展证据（每行一项，可选）",
+        multiline: true,
+      });
+    } else if (action === "review") {
+      base.deliverable_id = task.latest_delivery?.deliverable_id;
+      defs.unshift({
+        key: "verdict",
+        label: "结论",
+        options: [
+          ["pass", "通过"],
+          ["changes", "退回修改"],
+        ],
+      });
+    } else
+      defs.push(
+        {
+          key: "evidence",
+          label: "验证证据（每行一项）",
+          multiline: true,
+          required: true,
+        },
+        { key: "files", label: "交付文件（每行一路径）", multiline: true },
+      );
+  } else {
+    defs = [
+      action === "finish"
+        ? {
+            key: "summary",
+            label: "签收说明（可选）",
+            multiline: true,
+            placeholder: "不填将沿用当前摘要",
+          }
+        : { key: "reason", label: action === "request-changes" ? "请告诉工程师哪里需要修改" : "原因", multiline: true, required: true },
+    ];
+    if (action === "reconcile")
+      defs.unshift({
+        key: "disposition",
+        label: "宿主核对结果",
+        options: [
+          ["not_started", "已确认未启动"],
+          ["stopped", "已确认停止"],
+        ],
+      });
+  }
+  dialog(
+    caption,
+    defs,
+    (data, requestId) => {
+      if ("evidence" in data) data.evidence = lines(data.evidence);
+      if ("files" in data) data.files = lines(data.files);
+      if (action === "progress") {
+        const updates = {};
+        for (const key of ["next", "blockers"]) {
+          const previous = task.context?.[key] || [];
+          const shown = Array.isArray(previous)
+            ? previous.join("\n")
+            : String(previous);
+          if (data[key] !== shown) updates[key] = lines(data[key]);
+          delete data[key];
+        }
+        if (Object.keys(updates).length) data.context = updates;
+      }
+      return api("task." + action, { ...base, ...data, request_id: requestId });
+    },
+    { submit: caption },
+  );
+}
+
+const operationLabels = {
+  dispatch: "派发",
+  progress: "更新进展",
+  deliver: "登记交付",
+  review: "登记评审",
+  finish: "确认签收",
+  "request-changes": "退回修改",
+  pause: "暂停",
+  resume: "继续",
+  cancel: "取消任务",
+  reconcile: "核对运行",
+};
+
+function taskActions(task) {
+  if (Array.isArray(task.allowed_actions))
+    return task.allowed_actions
+      .map((a) => a.replace(/^task\./, ""))
+      .filter((a) => a in operationLabels);
+  if (["done", "completed", "cancelled"].includes(task.phase)) return [];
+  if (["cancelling", "cancel_pending"].includes(task.phase))
+    return ["reconcile"];
+  if (["needs_reconcile", "dispatch_pending"].includes(task.phase))
+    return ["reconcile", "pause", "cancel"];
+  if (["paused", "blocked"].includes(task.phase)) return ["resume", "cancel"];
+  let step;
+  if (activeAttempt(task))
+    step = activeAttempt(task).stage === "review" ? "review" : "deliver";
+  else if (
+    [
+      "awaiting_acceptance",
+      "ready",
+      "ready_to_finish",
+      "waiting_acceptance",
+    ].includes(task.phase)
+  )
+    step = "finish";
+  else step = "dispatch";
+  return [
+    step,
+    ...(step === "finish" ? ["request-changes"] : []),
+    ...(["working", "reviewing"].includes(task.phase) ? ["progress"] : []),
+    "pause",
+    "cancel",
+  ];
+}
+
+function formatScope(scope) {
+  const knownLabels = {
+    allowed_paths: ["允许修改的路径", (v) => (Array.isArray(v) ? v.join("、") : String(v))],
+    denied_paths: ["禁止修改的路径", (v) => (Array.isArray(v) ? v.join("、") : String(v))],
+    allow_commit: ["允许提交（commit）", (v) => (v ? "允许" : "不允许")],
+    allow_push: ["允许推送（push）", (v) => (v ? "允许" : "不允许")],
+    allow_deploy: ["允许部署", (v) => (v ? "允许" : "不允许")],
+    read_only: ["只读约束", (v) => (v ? "是（仅允许读取）" : "否")],
+  };
+  const pairs = [];
+  for (const [k, v] of Object.entries(scope || {})) {
+    if (k in knownLabels) {
+      const [label, fmt] = knownLabels[k];
+      pairs.push([label, fmt(v)]);
+    } else if (Array.isArray(v)) {
+      pairs.push([k, v.join("、")]);
+    } else if (typeof v === "boolean") {
+      pairs.push([k, v ? "是" : "否"]);
+    } else if (v && typeof v === "object") {
+      pairs.push([k, JSON.stringify(v)]);
+    } else if (v != null && v !== "") {
+      pairs.push([k, String(v)]);
+    }
+  }
+  const wrap = el("div");
+  wrap.append(facts(pairs));
+  const raw = el("details");
+  raw.append(
+    el("summary", "查看原始授权 JSON", "small"),
+    el("pre", JSON.stringify(scope, null, 2), "code"),
+  );
+  wrap.append(raw);
+  return wrap;
+}
+
+function deliveryFiles(delivery, task) {
+  const links = el("div", null, "actions");
+  for (const path of Object.keys(delivery.files || {})) {
+    links.append(button("查看 " + path, async () => {
+      const file = await api("task.preview-file", {
+        ...projectParams(), task_id: task.task_id, deliverable_id: delivery.deliverable_id, path,
+      });
+      const preview = el("div");
+      preview.append("content" in file ? el("pre", file.content || "（空文件）", "code") : el("p", file.notice));
+      preview.append(el("p", file.path, "small"));
+      dialog(file.name, [], null, { extra: preview });
+    }));
+  }
+  return links;
+}
+
+function formatDelivery(delivery, task) {
+  const wrap = el("div");
+  const att = (task.attempts || []).find(
+    (a) => a.attempt_id === delivery.attempt_id,
+  );
+  if (delivery.summary)
+    wrap.append(el("p", delivery.summary, "body-copy"));
+  wrap.append(
+    facts([
+      ["交付角色", att ? roleName(att.role_id, task) : null],
+      ["交付时间", timeLabel(delivery.created_at)],
+      [
+        "授权版本",
+        delivery.policy_revision != null
+          ? "v" + delivery.policy_revision
+          : null,
+      ],
+    ]),
+  );
+  if (Array.isArray(delivery.evidence) && delivery.evidence.length) {
+    wrap.append(block("验证证据", bulletList(delivery.evidence)));
+  }
+  const raw = el("details");
+  raw.append(
+    el("summary", "查看文件指纹与原始交付记录", "small"),
+    el("pre", JSON.stringify(delivery, null, 2), "code"),
+  );
+  wrap.append(raw);
+  return wrap;
+}
+
+function editPolicyDialog(task, params) {
+  const scope = task.scope || {};
+  const extra = el("div");
+  const rawDetails = el("details", null, "advanced");
+  rawDetails.append(el("summary", "高级：直接编辑原始授权 JSON（可选）"));
+  field(rawDetails, {
+    key: "scope_json",
+    label: "原始授权 JSON（修改此项将优先采用）",
+    value: JSON.stringify(scope, null, 2),
+    multiline: true,
+  });
+  extra.append(rawDetails);
+  const originalScopeText = JSON.stringify(scope, null, 2);
+
+  dialog(
+    "修改任务约束",
+    [
+      {
+        key: "goal",
+        label: "目标",
+        value: task.goal,
+        multiline: true,
+        required: true,
+      },
+      {
+        key: "acceptance",
+        label: "验收条件（每行一项）",
+        value: (task.acceptance || []).join("\n"),
+        multiline: true,
+      },
+      {
+        key: "allowed_paths",
+        label: "允许修改的路径（每行一条）",
+        value: Array.isArray(scope.allowed_paths)
+          ? scope.allowed_paths.join("\n")
+          : "",
+        multiline: true,
+      },
+      {
+        key: "allow_commit",
+        label: "允许提交（commit）",
+        options: [
+          ["", "不限制 / 保持原样"],
+          ["false", "不允许"],
+          ["true", "允许"],
+        ],
+        value:
+          typeof scope.allow_commit === "boolean"
+            ? String(scope.allow_commit)
+            : "",
+      },
+      { key: "reason", label: "变更原因", required: true },
+    ],
+    (values, requestId) => {
+      let nextScope;
+      if (values.scope_json && values.scope_json !== originalScopeText) {
+        try {
+          nextScope = JSON.parse(values.scope_json);
+        } catch {
+          throw new Error("原始授权 JSON 格式无效，请检查括号与引号。");
+        }
+        if (!nextScope || typeof nextScope !== "object" || Array.isArray(nextScope))
+          throw new Error("授权 JSON 必须是一个对象（例如 {\"allowed_paths\": [\"crew/\"]}）。");
+      } else {
+        nextScope = { ...scope };
+        const paths = lines(values.allowed_paths);
+        if (paths.length) nextScope.allowed_paths = paths;
+        else delete nextScope.allowed_paths;
+        if (values.allow_commit === "true") nextScope.allow_commit = true;
+        else if (values.allow_commit === "false") nextScope.allow_commit = false;
+      }
+      return api("task.policy", {
+        ...params,
+        goal: values.goal,
+        reason: values.reason,
+        scope: nextScope,
+        acceptance: lines(values.acceptance),
+        expected_version: task.revision,
+        request_id: requestId,
+      });
+    },
+    { extra },
+  );
+}
+
+function renderEventBody(e, task) {
+  const payload = e.payload || {};
+  const frag = document.createDocumentFragment();
+  const type = e.type || e.event_type;
+
+  if (type === "task.reviewed") {
+    const verdict =
+      payload.verdict === "pass"
+        ? "评审通过"
+        : payload.verdict === "changes"
+          ? "退回修改"
+          : payload.verdict || "";
+    const text = [verdict, payload.summary].filter(Boolean).join(" · ");
+    if (text) frag.append(el("p", text, "body-copy"));
+  } else if (type === "attempt.dispatched") {
+    const who =
+      payload.display_name || roleName(payload.role_id, task) || "执行角色";
+    const stage = stageLabels[payload.stage] || payload.stage || "";
+    const ver =
+      payload.policy_revision != null
+        ? ` · 授权版本 v${payload.policy_revision}`
+        : "";
+    frag.append(
+      el("p", `派发给 ${who}${stage ? `（${stage}）` : ""}${ver}`, "body-copy"),
+    );
+    if (payload.reason) frag.append(el("p", payload.reason, "body-copy"));
+  } else if (type === "context.compacted") {
+    const trig = triggerLabels[payload.trigger] || payload.trigger || "";
+    const count =
+      payload.observed_count != null
+        ? `累计第 ${payload.observed_count} 次`
+        : "";
+    frag.append(
+      el("p", [trig, count].filter(Boolean).join(" · "), "body-copy"),
+    );
+  } else if (type === "context.compaction_warning") {
+    frag.append(
+      el(
+        "p",
+        `已达到压缩提醒阈值（${payload.observed_count ?? "?"} / ${payload.threshold ?? "?"}），建议核对最新约束。`,
+        "body-copy",
+      ),
+    );
+  } else if (type === "policy.updated") {
+    const changedKeys = Object.keys(payload.changes || {}).map(
+      (k) =>
+        ({
+          goal: "目标",
+          scope_json: "授权范围",
+          acceptance_json: "验收条件",
+          context_json: "上下文",
+        })[k] || k,
+    );
+    const parts = [
+      payload.reason,
+      changedKeys.length ? `变更项：${changedKeys.join("、")}` : "",
+      payload.policy_revision != null
+        ? `授权版本 v${payload.policy_revision}`
+        : "",
+    ].filter(Boolean);
+    if (parts.length) frag.append(el("p", parts.join(" · "), "body-copy"));
+  } else if (type === "task.reconcile") {
+    const disp = {
+      not_started: "已确认未启动",
+      stopped: "已确认停止",
+    }[payload.disposition];
+    const parts = [disp, payload.reason].filter(Boolean);
+    if (parts.length) frag.append(el("p", parts.join(" · "), "body-copy"));
+  } else {
+    const desc = payload.summary || payload.reason || payload.title;
+    if (desc) frag.append(el("p", desc, "body-copy"));
+  }
+
+  if (Array.isArray(payload.evidence) && payload.evidence.length) {
+    frag.append(
+      el("p", "证据：" + payload.evidence.join("；"), "small"),
+    );
+  }
+  const files =
+    payload.files && typeof payload.files === "object"
+      ? Object.keys(payload.files)
+      : [];
+  if (files.length) {
+    frag.append(el("p", "文件：" + files.join("、"), "small"));
+  }
+  if (payload.context && typeof payload.context === "object") {
+    for (const [k, label] of [
+      ["next", "下一步"],
+      ["blockers", "阻塞"],
+      ["decisions", "决定"],
+    ]) {
+      const vals = payload.context[k];
+      if (Array.isArray(vals) && vals.length)
+        frag.append(el("p", `${label}：${vals.join("；")}`, "small"));
+    }
+  }
+  return frag;
+}
+
+function eventList(task, page, body) {
+  const wrap = el("div"),
+    list = el("ol", null, "timeline");
+  const more = button("加载更多事件", async () => {
+    more.disabled = true;
+    try {
+      append(
+        await api("task.events", {
+          ...projectParams(),
+          task_id: task.task_id,
+          after: Number(more.dataset.after),
+          limit: 40,
+        }),
+      );
+    } finally {
+      more.disabled = false;
+    }
+  });
+  function append(result) {
+    const rows = result.items || [];
+    for (const e of rows) {
+      const li = el("li");
+      const head = el("div", null, "timeline-head");
+      head.append(el("strong", eventLabel(e.type || e.event_type)));
+      if (e.seq != null) head.append(el("span", "#" + e.seq, "timeline-seq"));
+      const via = e.binding_source || bindingSource(e.binding_id);
+      li.append(
+        head,
+        el(
+          "time",
+          [
+            timeLabel(e.occurred_at || e.recorded_at),
+            sourceLabel(e.source),
+            e.revision == null ? "" : "任务版本 " + e.revision,
+            e.actor_role_id ? roleName(e.actor_role_id, task) : "",
+            via ? "接入 " + via : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+        renderEventBody(e, task),
+      );
+      const evidence = el("details"),
+        summary = el("summary", "原始事件载荷", "small");
+      evidence.append(
+        summary,
+        el("pre", JSON.stringify(e.payload || {}, null, 2), "code"),
+      );
+      li.append(evidence);
+      list.append(li);
+    }
+    more.dataset.after = result.next_cursor ?? rows.at(-1)?.seq ?? 0;
+    more.hidden = rows.length < 40 || (!result.next_cursor && !rows.length);
+  }
+  append(page);
+  wrap.append(list, more);
+  if (!(page.items || []).length) wrap.prepend(el("p", "尚无事件", "muted"));
+  body.append(block("时间线", wrap));
+}
+
+function buildParticipantsSection(t, taskSessions) {
+  const id = t.task_id;
+  const sessionMap = new Map((taskSessions || []).map((s) => [s.session_id, s]));
+  const roleMap = new Map();
+
+  for (const person of t.participants || []) {
+    const role = roleLookup(person.role_id, t) || person;
+    roleMap.set(role.role_id, {
+      role,
+      attempts: [],
+      isOwner: role.role_id === t.accountable_role_id,
+    });
+  }
+  for (const a of t.attempts || []) {
+    if (!roleMap.has(a.role_id)) {
+      roleMap.set(a.role_id, {
+        role: roleLookup(a.role_id, t) || {
+          role_id: a.role_id,
+          display_name: a.role_name || a.role_id,
+        },
+        attempts: [],
+        isOwner: a.role_id === t.accountable_role_id,
+      });
+    }
+    roleMap.get(a.role_id).attempts.push(a);
+  }
+
+  const entries = [...roleMap.values()].sort(
+    (a, b) => Number(!b.attempts.length) - Number(!a.attempts.length),
+  );
+  if (!entries.length) return null;
+
+  const list = el("div", null, "member-list");
+  for (const entry of entries) {
+    const { role, attempts, isOwner } = entry;
+    const latest = attempts.at(-1) || null;
+    const sess = latest ? sessionMap.get(latest.session_id) : null;
+    const rt = sess
+      ? state.runtimes.find((r) => r.installation_id === sess.installation_id)
+      : null;
+    const dutyParts = [];
+    if (latest) {
+      dutyParts.push(
+        `${stageLabels[latest.stage] || latest.stage} · ${attemptStatusLabels[latest.status] || latest.status}`,
+      );
+    }
+    if (isOwner) dutyParts.push("负责人");
+    else if (!latest && role.group_name) dutyParts.push(groupName(role.group_name));
+    if (sess) {
+      dutyParts.push(
+        [rt?.adapter, sess.native_id].filter(Boolean).join(" "),
+      );
+    }
+
+    const row = el("div", null, "member-row");
+    const info = el("div", null, "grow");
+    info.append(
+      el("div", role.display_name || role.role_id, "title"),
+      el("div", dutyParts.filter(Boolean).join(" · "), "small"),
+    );
+    const acts = el("div", null, "actions");
+    if (latest) {
+      acts.append(
+        button("打开会话", () => openSession(id, role.role_id, latest.attempt_id)),
+      );
+    } else {
+      acts.append(button("绑定会话", () => bindSession(id, role.role_id)));
+    }
+    acts.append(button("设置", () => editRole(role)));
+    row.append(
+      avatar(
+        role,
+        () => openSession(id, role.role_id, latest?.attempt_id),
+        true,
+        { tag: latest ? stageLabels[latest.stage] || "执行" : "角色" },
+      ),
+      info,
+      acts,
+    );
+    list.append(row);
+  }
+  return block("参与角色与会话", list);
+}
+
+async function loadDetail(panel, id) {
+  const version = ++state.detailSerial,
+    project = state.project;
+  panel.body.replaceChildren(el("p", "正在读取…", "muted"));
+  const params = { project_id: project, task_id: id };
+  const [t, events, taskSessionsRes] = await Promise.all([
+    api("task.get", params),
+    api("task.events", { ...params, limit: 40 }),
+    api("session.list", params).catch(() => ({ items: [] })),
+  ]);
+  if (
+    version !== state.detailSerial ||
+    state.active !== id ||
+    state.project !== project ||
+    !panel.node.isConnected
+  )
+    return;
+  state.taskDetails.set(id, t);
+  const taskSessions = taskSessionsRes.items || [];
+  const sessionMap = new Map(taskSessions.map((s) => [s.session_id, s]));
+
+  panel.head.replaceChildren(el("h2", t.title || t.goal), badge(t.phase));
+  const body = panel.body;
+  body.replaceChildren();
+
+  for (const c of t.compactions || []) {
+    if (c.warned) {
+      const sess = sessionMap.get(c.session_id);
+      const who = sess?.native_id || c.session_id.slice(0, 8);
+      body.append(
+        el(
+          "div",
+          `压缩提醒：会话 ${who} 已观测到 ${c.observed_count} 次压缩（阈值 ${c.threshold}），建议核对任务约束或改用新会话。`,
+          "callout-warn",
+        ),
+      );
+    }
+  }
+  const active = activeAttempt(t);
+  if (
+    t.phase === "needs_reconcile" ||
+    active?.launch?.state === "unknown" ||
+    active?.launch?.state === "failed"
+  ) {
+    body.append(
+      el(
+        "div",
+        "运行待核对：" +
+          (active?.launch?.detail ||
+            "未能确认宿主运行状态，请先核对原会话后再继续或重派。"),
+        "callout-warn",
+      ),
+    );
+  }
+
+  const hero = el("div", null, "hero-action");
+  hero.append(el("div", nextHeadline(t), "hero-title"));
+  const primAttempt = primaryAttempt(t);
+  const deciding = t.phase === "waiting_acceptance";
+  if (deciding && t.summary) hero.append(el("p", t.summary, "decision-summary"));
+  if (deciding && t.latest_delivery) hero.append(deliveryFiles(t.latest_delivery, t));
+  const subBits = [
+    ...(deciding ? [] : ["待行动：" + nextName(t)]),
+    "负责人：" + roleName(t.accountable_role_id, t),
+  ];
+  if (primAttempt && primAttempt.role_id !== t.accountable_role_id) {
+    subBits.push((primAttempt.stage === "review" ? "评审人：" : "执行人：") + roleName(primAttempt.role_id, t));
+  }
+  if (!deciding && t.updated_at) subBits.push("更新于 " + timeLabel(t.updated_at));
+  hero.append(el("div", subBits.join(" · "), "hero-sub"));
+
+  const actionBox = el("div", null, "actions");
+  const secondaryBox = el("div", null, "actions");
+  const allowed = taskActions(t);
+  allowed.forEach((a, idx) => {
+    const cls =
+      idx === 0 && a !== "cancel" && a !== "pause"
+        ? "primary"
+        : a === "cancel"
+          ? "warn"
+          : "";
+    (["pause", "cancel"].includes(a) ? secondaryBox : actionBox).append(
+      button(
+        operationLabels[a],
+        () =>
+          a === "dispatch" ? dispatch(t) : taskAction(t, a, operationLabels[a]),
+        cls,
+      ),
+    );
+  });
+  if (primAttempt) {
+    const stageName = stageLabels[primAttempt.stage] || "执行";
+    actionBox.append(
+      button(
+        `打开${stageName}会话（${roleName(primAttempt.role_id, t)}）`,
+        () => openSession(id, primAttempt.role_id, primAttempt.attempt_id),
+      ),
+    );
+  }
+  hero.append(actionBox);
+
+  for (const attempt of t.attempts || []) {
+    if (attempt.attempt_id !== t.active_attempt_id && ["running", "unknown", "cancelling", "dispatch_pending"].includes(attempt.run_state)) {
+      secondaryBox.append(button("核对" + roleName(attempt.role_id, t) + "的运行状态",
+        () => taskAction(t, "reconcile", "核对运行状态", attempt.attempt_id)));
+    }
+  }
+  secondaryBox.append(
+    button("绑定会话", () => bindSession(id)),
+    button("新建宿主会话", () => startSession(t)),
+  );
+  if (
+    !CLOSED_PHASES.has(t.phase) &&
+    t.phase !== "cancelling" &&
+    t.phase !== "cancel_pending"
+  ) {
+    secondaryBox.append(
+      button("修改任务约束", () => editPolicyDialog(t, params)),
+    );
+  }
+  const moreActions = el("details", null, "more-actions");
+  moreActions.append(el("summary", "更多操作"), secondaryBox);
+  hero.append(moreActions);
+  body.append(hero);
+
+  if (t.summary && !deciding) {
+    const section = block(
+      "最近进展",
+      typeof t.summary === "string" ? t.summary : JSON.stringify(t.summary),
+    );
+    if (t.summary_event) {
+      section.append(
+        el(
+          "p",
+          [
+            "来源：" + sourceLabel(t.summary_event.source),
+            eventLabel(t.summary_event.type),
+            "事件 #" + t.summary_event.seq,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          "small",
+        ),
+      );
+    }
+    body.append(section);
+  }
+
+  for (const [key, label] of [
+    ["blockers", "当前阻塞"],
+    ["next", "下一步"],
+    ["progress", "阶段进展"],
+    ["decisions", "已定决策"],
+  ]) {
+    const value = t.context?.[key];
+    if (Array.isArray(value) ? value.length : value) {
+      const content = Array.isArray(value) ? bulletList(value) : value;
+      body.append(block(label, content));
+    }
+  }
+
+  // Keep evidence near the decision that depends on it.
+  if (t.latest_delivery) {
+    const evidence = formatDelivery(t.latest_delivery, t);
+    if (!deciding) evidence.append(deliveryFiles(t.latest_delivery, t));
+    body.append(block("最近交付证据", evidence));
+  }
+
+  const membersSection = buildParticipantsSection(t, taskSessions);
+  if (membersSection) body.append(membersSection);
+
+  if (t.goal && t.goal !== t.title) body.append(block("目标", t.goal));
+  if (t.acceptance?.length) {
+    body.append(
+      block(
+        "验收条件",
+        Array.isArray(t.acceptance) ? bulletList(t.acceptance) : t.acceptance,
+      ),
+    );
+  }
+  if (t.scope && Object.keys(t.scope).length) {
+    const scope = formatScope(t.scope);
+    scope.append(el("p", "Crew 会核对登记的交付。宿主中其他工具的读写权限由该宿主管理。", "small"));
+    body.append(block("允许范围与授权", scope));
+  }
+
+  if (t.compactions?.length) {
+    const group = el("div");
+    for (const c of t.compactions) {
+      const sess = sessionMap.get(c.session_id);
+      const att = (t.attempts || []).find((a) => a.session_id === c.session_id);
+      const sessionTitle = [
+        att ? roleName(att.role_id, t) : "",
+        sess?.native_id || c.session_id,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const thresholdText =
+        c.threshold === 0 ? "已关闭（0）" : `每会话 ${c.threshold} 次`;
+      const obsText = {
+        partial: `部分回调缺少唯一键（${c.unkeyed_callbacks || 0} 次待核对）`,
+        observed: "已完整观测",
+        unknown: "不可观测（宿主未上报压缩信号）",
+      }[c.observation];
+      const legacyText =
+        c.legacy_aggregate == null
+          ? null
+          : typeof c.legacy_aggregate === "object"
+            ? Object.entries(c.legacy_aggregate)
+                .map(([k, v]) => `${k}: ${v}`)
+                .join(" · ")
+            : String(c.legacy_aggregate);
+      group.append(
+        facts([
+          ["会话", sessionTitle],
+          [
+            "压缩次数",
+            c.observed_count == null
+              ? "不可观测"
+              : `${c.observed_count} 次` + (c.task_count == null ? "" : `（当前尝试 ${c.task_count} 次）`),
+          ],
+          ["提醒阈值", thresholdText],
+          [
+            "提醒状态",
+            c.warned
+              ? "已达到提醒阈值，建议核对约束或开启新会话"
+              : c.threshold === 0
+                ? "已关闭"
+                : c.observed_count == null ? "尚无可确认的计数" : "未达到阈值",
+          ],
+          ["观测范围", obsText],
+          ["最近压缩", c.at ? [triggerLabels[c.trigger] || "", timeLabel(c.at)].filter(Boolean).join(" · ") : null],
+          ["任务约束", c.needs_recovery === true ? "等待当前工程师恢复最新约束" : null],
+          ["已送达宿主", c.offered_revision ? "v" + c.offered_revision : null],
+          ["工程师已取回", c.fetched_revision ? "v" + c.fetched_revision : null],
+          ["已确认版本", c.confirmed_policy_revision ? "v" + c.confirmed_policy_revision : null],
+          ["观测开始", timeLabel(c.started_at)],
+          ["旧版汇总", legacyText],
+        ]),
+      );
+    }
+    const details = el("details", null, "advanced");
+    details.open = t.compactions.some((c) => c.warned || c.needs_recovery === true);
+    details.append(el("summary", "上下文压缩与恢复"), group);
+    body.append(details);
+  }
+
+  eventList(t, events, body);
+
+  const tech = el("details", null, "tech-meta");
+  tech.append(el("summary", "任务标识与技术信息"));
+  tech.append(
+    facts([
+      ["任务 ID", t.task_id],
+      ["修订号", t.revision],
+      ["授权版本", t.policy_revision],
+      ["工作类型", `${taskTypeLabel(t.type)}（${t.type}）`],
+      ["工作流", workflowLabels[t.workflow] || t.workflow],
+      ["完成方式", acceptanceModeLabels[t.acceptance_mode] || t.acceptance_mode],
+      ["创建时间", timeLabel(t.created_at)],
+      ["最近活动", timeLabel(t.updated_at)],
+    ]),
+  );
+  if (t.attempts?.length) {
+    const items = t.attempts.map((a, i) => {
+      const routeInfo = [a.route?.adapter, a.route?.model, a.route?.effort]
+        .filter(Boolean)
+        .join("/");
+      const launchInfo = a.launch?.state
+        ? `启动:${a.launch.state}${a.launch.detail ? `(${a.launch.detail})` : ""}`
+        : "";
+      return [
+        `#${i + 1}`,
+        roleName(a.role_id, t),
+        stageLabels[a.stage] || a.stage,
+        attemptStatusLabels[a.status] || a.status,
+        routeInfo,
+        launchInfo,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    });
+    tech.append(block("派发尝试记录", bulletList(items)));
+  }
+  body.append(tech);
+}
+
+function startSession(task, defaultRoleId = "") {
+  if (!state.runtimes.length || !state.roles.length) {
+    const box = el("div");
+    box.append(
+      el("p", "新建宿主会话前需要先登记本机 CLI 并创建项目角色。", "body-copy"),
+    );
+    const acts = el("div", null, "actions");
+    if (!state.runtimes.length)
+      acts.append(
+        button(
+          "探测本机 CLI",
+          () => probeRuntimesInline(() => startSession(task, defaultRoleId)),
+          "primary",
+        ),
+      );
+    if (!state.roles.length)
+      acts.append(button("＋ 新建角色", () => editRole()));
+    box.append(acts);
+    return dialog("先准备角色与执行端", [], null, { extra: box });
+  }
+  const extra = el(
+    "p",
+    "此操作会直接调用所选本机 CLI 创建新会话并发送首条消息，属于显式启动操作。",
+    "small",
+  );
+  dialog(
+    "新建宿主会话",
+    [
+      {
+        key: "role_id",
+        label: "角色",
+        options: state.roles.map((r) => [r.role_id, roleChoiceLabel(r)]),
+        value: defaultRoleId || undefined,
+      },
+      { key: "installation_id", label: "执行端", options: runtimeOptions() },
+      {
+        key: "prompt",
+        label: "首条消息",
+        multiline: true,
+        required: true,
+        value: task?.goal || task?.title || "",
+      },
+    ],
+    (data, requestId) =>
+      api("session.start", {
+        ...projectParams(),
+        ...data,
+        task_id: task.task_id,
+        execute: true,
+        request_id: requestId,
+      }),
+    { extra, submit: "创建并启动会话" },
+  );
+}
+
+async function prepareAvatar(file) {
+  if (
+    !["image/jpeg", "image/png"].includes(file.type) ||
+    file.size > 2 * 1024 * 1024
+  )
+    throw new Error("请选择 2 MiB 以内的 PNG 或 JPEG。");
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 192;
+    const size = Math.min(image.width, image.height);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, 192, 192);
+    ctx.drawImage(
+      image,
+      (image.width - size) / 2,
+      (image.height - size) / 2,
+      size,
+      size,
+      0,
+      0,
+      192,
+      192,
+    );
+    return canvas.toDataURL("image/jpeg", 0.84);
+  } finally {
+    image.close();
+  }
+}
+
+function roleOptions(group) {
+  return state.roles.filter((r) => !group || r.group_name === group);
+}
+
+async function editRole(roleRef = null) {
+  const p = projectParams();
+  let role = roleRef;
+  if (roleRef?.role_id) {
+    role = await api("role.get", { ...p, role_id: roleRef.role_id }).catch(
+      () => roleRef,
+    );
+  }
+  const [names, avatars, prompt, sessions] = await Promise.all([
+    api("role.names", { ...p, group: role?.group_name || "execution" }),
+    api("role.avatars", p),
+    role
+      ? api("role.prompt", { ...p, role_id: role.role_id })
+      : Promise.resolve({}),
+    role
+      ? api("session.list", { ...p, role_id: role.role_id })
+      : Promise.resolve({ items: [] }),
+  ]);
+  const defs = [
+    {
+      key: "display_name",
+      label: "显示名",
+      value: role?.display_name || names.items?.[0] || "",
+      required: true,
+    },
+    {
+      key: "group",
+      label: "职责组",
+      options: [
+        ["coordination", "协调组"],
+        ["execution", "执行组"],
+      ],
+      value: role?.group_name || "execution",
+    },
+    {
+      key: "role_type",
+      label: "角色类型",
+      value: role?.role_type || "implementer",
+      required: true,
+    },
+    {
+      key: "avatar_id",
+      label: "头像",
+      options: [
+        ...(role?.avatar_url ? [[role.avatar_id, "当前自定义头像"]] : []),
+        ...avatars.items.map((a) => [a, (avatarGlyphs[a] || "●") + " · " + a]),
+      ],
+      value: role?.avatar_id || avatars.items[0],
+    },
+    { key: "image", label: "使用本地头像（可选）", type: "file" },
+    {
+      key: "runtime_id",
+      label: "默认执行端",
+      options: [["", "暂未绑定"], ...runtimeOptions()],
+      value: role?.runtime_id || "",
+    },
+    {
+      key: "overlay",
+      label: "用户增量提示词",
+      multiline: true,
+      value: prompt.overlay || "",
+    },
+  ];
+  if (!role)
+    defs.splice(3, 0, {
+      key: "scope",
+      label: "角色适用范围",
+      options: [
+        ["project", "仅此项目"],
+        ["global", "可加入多个项目"],
+      ],
+    });
+  const extra = el("div");
+  if (!state.runtimes.length) {
+    const rtHint = el("div", null, "inline-hint");
+    rtHint.append(
+      el("span", "尚未探测本机 CLI，可先保存角色，或立即探测执行端。"),
+      button("探测本机 CLI", () =>
+        probeRuntimesInline(() => editRole(role)),
+      ),
+    );
+    extra.append(rtHint);
+  }
+  const fields = dialog(
+    role ? "角色设置" : "新建角色",
+    defs,
+    async (data, requestId) => {
+      if (!data.runtime_id) data.runtime_id = null;
+      const file = data.image;
+      delete data.image;
+      if (file?.size) {
+        data.avatar_data = await prepareAvatar(file);
+        delete data.avatar_id;
+      }
+      await api(role ? "role.update" : "role.create", {
+        ...p,
+        ...data,
+        ...(role
+          ? { role_id: role.role_id, expected_version: role.revision }
+          : {}),
+        request_id: requestId,
+      });
+    },
+    { extra },
+  );
+  fields.querySelector("[name=image]").accept = "image/jpeg,image/png";
+  if (!role) {
+    const typeInput = fields.querySelector("[name=role_type]");
+    let customType = false;
+    typeInput.addEventListener("input", () => {
+      customType = Boolean(typeInput.value);
+    });
+    fields.querySelector("[name=group]").addEventListener("change", (e) => {
+      if (!customType)
+        typeInput.value =
+          e.target.value === "coordination" ? "coordinator" : "implementer";
+    });
+  }
+  const input = fields.querySelector("[name=display_name]");
+  const options = el("datalist");
+  options.id = "crew-role-names";
+  for (const name of names.items || []) options.append(new Option(name));
+  input.setAttribute("list", options.id);
+  extra.append(options);
+  let index = 0;
+  const swapName = button("从命名库换一个", () => {
+    if (names.items?.length)
+      input.value = names.items[(index = (index + 1) % names.items.length)];
+  });
+  swapName.hidden = !(names.items?.length);
+  extra.append(swapName);
+  fields
+    .querySelector("[name=group]")
+    .addEventListener("change", async (e) => {
+      const group = e.target.value;
+      try {
+        const updated = await api("role.names", { ...p, group });
+        if (fields.querySelector("[name=group]")?.value !== group) return;
+        const wasSuggested = (names.items || []).includes(input.value);
+        names.items = updated.items || [];
+        index = 0;
+        options.replaceChildren(...names.items.map((v) => new Option(v)));
+        swapName.hidden = !names.items.length;
+        if (!role && wasSuggested && names.items.length)
+          input.value = names.items[0];
+      } catch (error) {
+        $("dialogError").textContent = error.message;
+      }
+    });
+  if (role) {
+    extra.append(
+      facts([
+        ["角色 ID", role.role_id],
+        ["适用范围", role.scope === "global" ? "可跨项目" : "仅本项目"],
+      ]),
+    );
+    const promptView = el("details", null, "advanced"),
+      result = el("pre", prompt.effective || "", "code");
+    const defaultText = prompt.default_prompt || "";
+    promptView.append(
+      el("summary", "预览提示词"),
+      block("默认模板", defaultText || "空模板"),
+      block("生效文本", result),
+    );
+    fields.querySelector("[name=overlay]").addEventListener("input", (e) => {
+      result.textContent = [defaultText, e.target.value]
+        .filter(Boolean)
+        .join("\n\n");
+    });
+    extra.append(promptView);
+    const box = el("div");
+    for (const s of sessions.items) {
+      const rt = state.runtimes.find(
+        (r) => r.installation_id === s.installation_id,
+      );
+      box.append(
+        el(
+          "p",
+          [
+            rt?.adapter,
+            s.native_id,
+            sessionStateLabel(s.state),
+            timeLabel(s.observed_at),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          "code",
+        ),
+      );
+    }
+    if (!sessions.items.length) box.append(el("p", "尚未绑定会话", "muted"));
+    extra.append(block("项目内会话", box));
+    const roleActions = el("div", null, "actions");
+    roleActions.append(
+      button("绑定接入来源", () =>
+        dialog(
+          "绑定角色接入来源",
+          [
+            {
+              key: "source",
+              label: "Bot、应用或 CLI 的接入标识",
+              required: true,
+              placeholder: "例如：app:desk",
+            },
+          ],
+          (data) =>
+            api("binding.bind", { ...p, ...data, role_id: role.role_id }),
+        ),
+      ),
+    );
+    if (role.scope === "global") {
+      const others = state.projects.filter(
+        (proj) => proj.project_id !== p.project_id,
+      );
+      if (others.length)
+        roleActions.append(
+          button("加入其他项目", () =>
+            dialog(
+              "加入其他项目",
+              [
+                {
+                  key: "project_id",
+                  label: "项目",
+                  options: choices(others, "project_id", "name"),
+                },
+              ],
+              (data) => api("role.join", { ...data, role_id: role.role_id }),
+            ),
+          ),
+        );
+    }
+    extra.append(roleActions);
+  }
+}
+
+function renderRoles() {
+  const top = [button("＋ 新建角色", () => editRole(), "primary")];
+  if (state.projects.length > 1)
+    top.unshift(button("引入跨项目角色", joinGlobalRoleDialog));
+  heading("角色", "项目角色", state.roles.length + " 位项目成员", top);
+  const content = $("content");
+  content.replaceChildren();
+  for (const key of ["coordination", "execution"]) {
+    const list = roleOptions(key),
+      section = panel(groupName(key));
+    section.head.append(el("span", list.length + " 位", "small"));
+    if (!list.length) section.body.append(el("p", "此组暂无角色", "muted"));
+    else {
+      const grid = el("div", null, "role-grid");
+      for (const role of list) {
+        const card = el("div", null, "role-card"),
+          info = el("div", null, "grow");
+        const runtime = state.runtimes.find(
+          (r) => r.installation_id === role.runtime_id,
+        );
+        info.append(
+          el("div", role.display_name, "title"),
+          el(
+            "div",
+            [
+              role.role_type,
+              runtime?.adapter,
+              role.scope === "global" ? "跨项目" : "",
+              role.role_id?.slice(0, 7),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            "small",
+          ),
+        );
+        card.append(
+          avatar(role, () => editRole(role), false),
+          info,
+          button("设置", () => editRole(role)),
+        );
+        grid.append(card);
+      }
+      section.body.append(grid);
+    }
+    content.append(section.node);
+  }
+}
+
+function runtimeRegister() {
+  dialog(
+    "登记本机执行端",
+    [
+      {
+        key: "adapter",
+        label: "适配器",
+        options: [
+          ["codex", "Codex"],
+          ["agy", "agy"],
+          ["claude", "Claude Code"],
+          ["custom", "自定义"],
+        ],
+      },
+      { key: "path", label: "可执行文件的绝对路径", required: true },
+      { key: "profile", label: "配置档", value: "default" },
+    ],
+    (data) => api("runtime.register", data),
+  );
+}
+
+function routeBind() {
+  dialog(
+    "选择项目路由表",
+    [{ key: "path", label: "Markdown 路由表路径", required: true }],
+    (data) => api("route.bind", { ...projectParams(), ...data }),
+  );
+}
+
+function renderRoutes(result) {
+  heading(
+    "路由与执行端",
+    "路由与执行端",
+    "按任务类型查看本项目采用的模型与宿主。",
+    [button("选择路由表", routeBind)],
+  );
+  const container = $("content");
+  container.replaceChildren();
+  const routes = panel("生效路由");
+  routes.body.append(el("p", result.source || "尚无路由来源", "code"));
+  for (const problem of result.problems || []) {
+    routes.body.append(el("p", `第 ${problem.line} 行 · ${problem.type || "路由"}：${problem.reason}`, "callout-warn"));
+  }
+  if (!result.items?.length) {
+    routes.body.append(
+      el("p", "此来源暂无可用路由", "empty"),
+      button("初始化项目路由", () =>
+        dialog("初始化项目路由", [], () => api("route.init", projectParams()), {
+          submit: "初始化",
+        }),
+      ),
+    );
+  } else {
+    const scroller = el("div", null, "table-scroll"),
+      table = el("table", null, "route-table"),
+      head = el("tr");
+    for (const label of ["任务类型", "执行端", "模型与强度", "操作"])
+      head.append(el("th", label));
+    table.append(head);
+    for (const route of result.items) {
+      const row = el("tr"),
+        action = el("td");
+      action.append(
+        button("预览", async () => {
+          const detail = await api("route.explain", {
+            ...projectParams(),
+            type: route.type,
+          });
+          dialog("路由预览", [], null, {
+            extra: facts([
+              ["类型", `${taskTypeLabel(detail.type)}（${detail.type}）`],
+              [
+                "候选角色",
+                detail.candidates?.length
+                  ? detail.candidates.map((c) => c.display_name).join("、")
+                  : "暂无匹配角色",
+              ],
+              ["执行端", detail.adapter],
+              ["模型", detail.model],
+              ["强度", detail.effort],
+              ["来源", detail.source],
+              ["版本", detail.digest],
+            ]),
+          });
+        }),
+      );
+      const editable = route.editable_fields || ["adapter", "model", "effort"];
+      if (result.writable)
+        action.append(
+          button("编辑", () =>
+            dialog(
+              "修改路由",
+              [
+                {
+                  key: "adapter",
+                  label: "执行端",
+                  value: route.adapter,
+                  required: true,
+                },
+                { key: "model", label: "模型", value: route.model },
+                { key: "effort", label: "强度", value: route.effort },
+              ].filter((spec) => editable.includes(spec.key)),
+              (values) =>
+                api("route.update", {
+                  ...projectParams(),
+                  type: route.type,
+                  expected_digest: result.digest,
+                  ...values,
+                }),
+            ),
+          ),
+        );
+      row.append(
+        el("td", route.label || taskTypeLabel(route.type)),
+        el("td", route.adapter),
+        el("td", [route.model, route.effort].filter(Boolean).join(" · ")),
+        action,
+      );
+      table.append(row);
+    }
+    scroller.append(table);
+    routes.body.append(scroller);
+  }
+  const rt = panel("本机执行端"),
+    controls = el("div", null, "actions");
+  controls.append(
+    button("探测已安装的 CLI", () => probeRuntimesInline()),
+    button("手动登记", runtimeRegister),
+  );
+  rt.head.append(controls);
+  for (const installation of state.runtimes) {
+    const row = el("div", null, "item"),
+      col = el("div");
+    col.append(
+      el(
+        "strong",
+        [installation.adapter, installation.version]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+      el("p", installation.path, "code"),
+      el(
+        "p",
+        [
+          installation.profile,
+          ...Object.entries(installation.capabilities || {}).map(
+            ([name, cap]) => name + " " + cap,
+          ),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        "meta",
+      ),
+    );
+    row.append(col);
+    rt.body.append(row);
+  }
+  if (!state.runtimes.length)
+    rt.body.append(
+      el("p", "尚未登记执行端，可探测本机或手动指定路径。", "muted"),
+    );
+  container.append(routes.node, rt.node);
+}
+
+$("closeDialog").onclick = () => $("dialog").close();
+$("addProject").onclick = register;
+$("projectSettings").onclick = () => projectSettings().catch(showError);
+$("projects").onchange = async (event) => {
+  resetProjectState(event.target.value);
+  if (state.view === "overview") state.view = "tasks";
+  $("content").replaceChildren();
+  try {
+    await refresh();
+  } catch (e) {
+    showError(e);
+  }
+};
+for (const nav of document.querySelectorAll("[data-view]"))
+  nav.onclick = async () => {
+    state.view = nav.dataset.view;
+    $("content").replaceChildren();
+    try {
+      await refresh();
+    } catch (e) {
+      showError(e);
+    }
+  };
+async function boot() {
+  if (!token) throw new Error("请使用启动 Crew 时终端显示的本机入口打开管台。");
+  await loadProjects();
+  await refresh();
+}
+boot().catch(showError);
+
+let polling = false;
+setInterval(async () => {
+  if (
+    polling ||
+    !state.project ||
+    state.view !== "tasks" ||
+    document.hidden ||
+    $("dialog").open ||
+    state.nextCursor != null ||
+    state.tasks.length > 100 ||
+    ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)
+  )
+    return;
+  polling = true;
+  const serial = state.serial,
+    project = state.project;
+  try {
+    const rows = (await api("task.list", listParams())).items;
+    if (
+      serial !== state.serial ||
+      state.project !== project ||
+      $("dialog").open
+    )
+      return;
+    const signature = (tasks) =>
+      tasks.map((t) => [t.task_id, t.revision]).join(";");
+    if (signature(rows) !== signature(state.tasks)) await refresh(true);
+  } catch (e) {
+    showError(e);
+  } finally {
+    polling = false;
+  }
+}, 8000);

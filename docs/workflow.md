@@ -12,7 +12,7 @@ crew workflow read --task '<task_id>'
 crew workflow dispatch --task '<task_id>' --expected-version 1 [--count 1]
 ```
 
-协调者把返回的 `dispatch_input`（并行时为 `dispatch_inputs` 列表）的 `agent_type`、`task_name`、`message` 原样用于宿主 `spawn_agent`——名字由 `workflow dispatch` 一次性算好并存入状态，Hook 会拦截不一致、缺少标记或自拟 `task_name` 的创建（见下方「命名约束」）。可在 message 后追加代码位置、相关资料和互不重叠的子任务范围。`--count` 受角色配置中的 `max_instances`（默认 `1`）限制，工作量较大时可按上限同时派发多个同类实例并行执行，并在名称后附加 `#1`、`#2` 区分。`dispatch_input.name`（及 `preflight.subagent_names`、`workflow report` 中的 `subagent_name`）按 `【模型名】角色名` 规范生成统一显示名（内置角色随 `--lang` 显示中英文，自定义角色保留角色 ID），底层 `agent_type`（`crew_<role>` / `crew-<role>`）保持不变以兼容宿主标识校验。Hook 通过显式标记和 tool_use_id 关联派发，再用成功返回的 agent_id 匹配生命周期事件。生命周期事件提前到达时暂存并按精确 ID 关联。
+协调者把返回的 `dispatch_input`（并行时为 `dispatch_inputs` 列表）的 `agent_type`、`task_name`、`message` 原样用于宿主 `spawn_agent`——名字由 `workflow dispatch` 一次性算好并存入状态，在宿主触发 PreToolUse 时，Hook 会拦截不一致、缺少标记或自拟 `task_name` 的创建（见下方「命名约束」）。可在 message 后追加代码位置、相关资料和互不重叠的子任务范围。`--count` 受角色配置中的 `max_instances`（默认 `1`）限制，工作量较大时可按上限同时派发多个同类实例并行执行，并在名称后附加 `#1`、`#2` 区分。`dispatch_input.name`（及 `preflight.subagent_names`、`workflow report` 中的 `subagent_name`）按 `【模型名】角色名` 规范生成统一显示名（内置角色随 `--lang` 显示中英文，自定义角色保留角色 ID），底层 `agent_type`（`crew_<role>` / `crew-<role>`）保持不变以兼容宿主标识校验。Hook 通过显式标记和 tool_use_id 关联派发，再用成功返回的 agent_id 匹配生命周期事件。生命周期事件提前到达时暂存并按精确 ID 关联。
 
 实施返回后，读取版本，再登记交付：
 
@@ -42,8 +42,8 @@ crew workflow finish --task ID --expected-version N
 
 因此 `[ ]`、`【 】`、`.` 与中文都**不能**进入 Codex 原生昵称或 `task_name`。Crew 的做法：
 
-1. `workflow dispatch` 一次性算出并保存每个槽位的 `display_name`（`【模型名】角色名`，并行时加 `#i`）、`task_name`（如 `gpt_6_1_sol_implementer`、并行 `_1`、重派 `_r2`）与原生昵称候选；之后的输出、报告与校验只读取这些已存值。
-2. `export` 为 Codex 角色写入 `nickname_candidates`（如 `gpt-6-1-sol implementer`，并行时带序号），使原生界面名称受控。
+1. `workflow dispatch` 一次性算出并保存每个槽位的 `display_name`（`【模型名】角色名`，并行时加 `#i`）、`task_name`（包含模型和角色短名、并行序号、重派序号以及 8 字符一次性派发后缀）与原生昵称候选；之后的输出、报告与校验只读取这些已存值。
+2. `export` 为 Codex 角色写入 `nickname_candidates`（如 `gpt-6-1-sol implementer`，并行时带序号），供 Codex 选择。已创建实例继续使用宿主记录的昵称，V2 调用本身无法指定昵称。
 3. PreToolUse 对工作流角色的 `spawn_agent` 强制比对：`agent_type`、`task_name`、派发标记、模型与强度必须与存档一致；缺少标记同样拒绝并给出应使用的值。
 4. `workflow report` 的 `native_nickname_observed` 记录 Codex 实际返回的昵称，便于核对。
 
@@ -131,6 +131,20 @@ kind 支持 process、tab、app、temporary、other。只登记本任务创建�
 资源台账由执行者显式登记。取消后仍可补登记迟发现的本任务既有资源；登记不会创建或关闭真实资源。`next` 清空本轮工作流及其中已处置/retained资源记录；它不是跨轮永久资产台账。需长期保留的交付说明应在共享上下文或项目文档中记录。`report` 只汇报当前轮，也不承担 token 统计。
 
 定位信息、创建/清理证据和测试说明请使用短句及文件位置，不要保存密钥、完整带token的URL或整段敏感日志。这些字段保存在本地，并可能进入审查任务包。
+
+## Codex V2 缺失派发回执时
+
+Codex 桌面构建 26.1111.21308（会话宿主 0.169.0-alpha.11.1）的实测中，V2 `spawn_agent` 返回完整任务路径，原生子会话元数据另有昵称。可在 Crew 的 dispatch、派发消息和 report 中查看稳定业务名 `【模型名】角色名`，在 report 的 `native_nickname_observed` 查看实际昵称。V2 源码会先发出带真实子会话 ID 的活动事件，再按宿主设置返回任务路径或任务路径与昵称。公开 Hook 文档允许部分工具路径跳过通用 Hook。桌面 UI 如何排列任务路径和原生昵称取决于客户端版本。 [Codex V2 派发源码](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs) · [工具 Hook 覆盖范围](https://learn.chatgpt.com/docs/hooks#tool-coverage)
+
+当 `workflow read` 显示派发未绑定，确认原生工具返回成功后，从同一任务的父会话记录补录。子会话记录可选，用于补全原生昵称。两个路径都应位于实际 Codex home 的 `sessions` 目录。
+
+```sh
+crew --host codex workflow reconcile --project PROJECT --task TASK \
+  --expected-version VERSION --parent-rollout PARENT_JSONL \
+  --child-rollout CHILD_JSONL
+```
+
+补录只接受原生派发调用、同一调用 ID 的成功输出和 Started 活动、同一个子会话 ID 及任务路径的 Completed 活动。旧派发需要日志中可读的派发标记或已绑定的调用 ID。新版派发将一次性后缀放在宿主可见的任务路径中，可在消息被宿主加密时核对。重试使用新标记和路径。遇到不匹配或不支持的记录格式，先保留当前任务，确认原派发失败或已关闭再重试。补录记录来源为 `codex_v2_rollout`，实际 Hook 事件仍由 Hook 自己记录。Codex rollout 格式随版本变化，该适配不应视为稳定的宿主接口。
 
 ## 原生 Codex CLI 的兼容包
 

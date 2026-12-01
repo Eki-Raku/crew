@@ -3,6 +3,7 @@
 A config file always uses the same layout: top-level role fields belong to Codex,
 ``hosts.claude`` belongs to Claude Code. Neither host falls back to the other.
 """
+import base64
 import json
 import os
 from pathlib import Path
@@ -111,6 +112,11 @@ def task_name(role_id, model, index=None, seq=1):
     if index is not None: name += f'_{int(index)}'
     if seq and seq > 1: name += f'_r{int(seq)}'
     return name
+
+
+def dispatch_suffix(token):
+    """Eight lowercase base32 characters from a dispatch's random token."""
+    return base64.b32encode(bytes.fromhex(token[:10])).decode('ascii').lower()
 
 
 NICKNAME_RULE = re.compile(r'^[A-Za-z0-9 _-]+$')  # Codex 0.169.0: ASCII letters, digits, spaces, hyphens, underscores

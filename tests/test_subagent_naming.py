@@ -138,7 +138,7 @@ class SubagentNamingTests(unittest.TestCase):
         # 2. Dispatch fixes task_name & display_name once; improvised task_name or missing marker is blocked.
         d = store.change(task, d['version'], 'dispatch')
         pkt = present(d)['dispatch_input']
-        self.assertEqual(pkt['task_name'], 'gpt_6_1_sol_implementer')
+        self.assertRegex(pkt['task_name'], r'^gpt_6_1_sol_implementer_[a-z2-7]{8}$')
 
         denied_bad_task_name = workflow_hooks.handle({
             'hook_event_name': 'PreToolUse',
@@ -191,7 +191,7 @@ class SubagentNamingTests(unittest.TestCase):
         d = store.change(task, d['version'], 'dispatch')
         en_packet = present(d)
         self.assertEqual(en_packet['dispatch_input']['agent_type'], 'crew_implementer')
-        self.assertEqual(en_packet['dispatch_input']['task_name'], 'gpt_6_1_sol_implementer')
+        self.assertRegex(en_packet['dispatch_input']['task_name'], r'^gpt_6_1_sol_implementer_[a-z2-7]{8}$')
         self.assertEqual(en_packet['dispatch_input']['name'], '【gpt-6.1-sol】implementer')
         self.assertEqual(en_packet['dispatch_input']['native_nickname_candidates'], ['gpt-6-1-sol implementer'])
         self.assertTrue(en_packet['dispatch_input']['message'].startswith(f"[crew-dispatch:{d['attempt']['token']}]\n"))
@@ -221,7 +221,7 @@ class SubagentNamingTests(unittest.TestCase):
         d = store.change(task, d['version'], 'dispatch')
         rev_pkt = present(d)['dispatch_input']
         self.assertEqual(rev_pkt['name'], '【gpt-6-astra】审查者')
-        self.assertEqual(rev_pkt['task_name'], 'gpt_6_astra_reviewer_r2')
+        self.assertRegex(rev_pkt['task_name'], r'^gpt_6_astra_reviewer_r2_[a-z2-7]{8}$')
         kw2 = dict(tool_name='spawn_agent', tool_use_id='call-2',
                    tool_input={'agent_type': 'crew_reviewer', 'task_name': rev_pkt['task_name'], 'message': rev_pkt['message']})
         workflow_hooks.handle(dict(hook_event_name='PreToolUse', session_id='sess-1', **kw2), self.project)

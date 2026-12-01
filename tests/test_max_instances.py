@@ -117,7 +117,8 @@ class MaxInstancesTests(unittest.TestCase):
         zh_p = present(d)
         self.assertEqual(len(zh_p['dispatch_inputs']), 2)
         self.assertEqual([x['name'] for x in zh_p['dispatch_inputs']], ['【gpt-6.1-sol】实施者#1', '【gpt-6.1-sol】实施者#2'])
-        self.assertEqual([x['task_name'] for x in zh_p['dispatch_inputs']], ['gpt_6_1_sol_implementer_1', 'gpt_6_1_sol_implementer_2'])
+        for index, item in enumerate(zh_p['dispatch_inputs'], 1):
+            self.assertRegex(item['task_name'], rf'^gpt_6_1_sol_implementer_{index}_[a-z2-7]{{8}}$')
         self.assertTrue(all(x['agent_type'] == 'crew_implementer' for x in zh_p['dispatch_inputs']))
         self.assertIn('子智能体命名：【gpt-6.1-sol】实施者#2\n', zh_p['dispatch_inputs'][1]['message'])
 

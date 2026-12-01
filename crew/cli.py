@@ -35,7 +35,10 @@ class Parser(argparse.ArgumentParser):
         return super().add_argument(*args, **kwargs)
 
 def parser():
-    p = Parser(description='Crew: local roles, setup and hook diagnostics; no model calls')
+    p = Parser(description='Crew: project workspaces, agent roles, tasks and local host integration')
+    p.epilog = ('Project workspace commands: project, role --workspace, task, runtime, session, '
+                'binding, route, workspace, dashboard, tui. Run crew project --help for an example. '
+                'Use crew tui --legacy for host-specific setup.')
     p.add_argument('--version', action='version', version='Crew ' + __version__)
     p.add_argument('--host', choices=hosts.HOSTS, help='Target host; defaults to CREW_HOST, then the detected environment, then codex')
     p.add_argument('--lang', choices=['zh', 'en'], help='UI language (also CREW_LANG)')
@@ -61,6 +64,10 @@ def parser():
 
 def run(args):
     project = str(c.project_root(args.project))
+    if args.cmd in ('context', 'workflow', 'tui', 'role', 'presets', 'init', 'enable', 'migrate'):
+        from .workspace import workspace_active, compatibility_command
+        if workspace_active(project):
+            return compatibility_command(args, project, hosts.CURRENT)
     if args.cmd == 'context': return context_cli.run(args, project)
     if args.cmd == 'workflow': return workflow_cli.run(args, project)
     if args.cmd == 'preflight': return c.preflight(project)
@@ -184,6 +191,9 @@ def _hook_receive(project, deadline):
         project = event.get('cwd', project)
         if not isinstance(project, str): raise c.Error('Invalid cwd')
         try:
+            from .workspace import Workspace, workspace_active
+            if workspace_active(project):
+                return Workspace().receive(project, hosts.CURRENT, event)
             c.record(event, project, lock_timeout=.15)
             from . import context_hooks
             result = context_hooks.handle(event, project, deadline=deadline)
@@ -336,10 +346,16 @@ def main():
     language_parser.add_argument('--host', choices=hosts.HOSTS)
     selected, _ = language_parser.parse_known_args()
     i18n.set_language(selected.lang)
-    hosts.select(selected.host)  # Before building the parser: paths and choices depend on the host.
     argparse._ = i18n.t  # Localize argparse's standard usage/error labels.
+    from . import workspace_cli
+    argv = sys.argv[1:]
+    if workspace_cli.is_workspace_command(argv):
+        sys.exit(workspace_cli.main(argv))
+    if workspace_cli.first_group(argv) in ('tui', 'role') and '--legacy' in argv:
+        argv = [item for item in argv if item != '--legacy']
+    hosts.select(selected.host)  # Native configuration and export are scoped to the selected host.
     try:
-        args = parser().parse_args()
+        args = parser().parse_args(argv)
         result = run(args)
         if args.cmd == 'context': print(json.dumps(i18n.localize(result), ensure_ascii=False, separators=(',', ':')))
         else: output(result)

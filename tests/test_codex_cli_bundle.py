@@ -23,6 +23,9 @@ class CodexCliBundleTests(unittest.TestCase):
                 self.assertEqual(manifest['version'],portable['version'])
                 self.assertEqual(manifest['hooks'],'./hooks/codex.json')
                 self.assertIn('crew/crew/workflow_hooks.py',names)
+                for path in ('workspace.py','workspace_hooks.py','runtime.py','web/index.html','web/app.js','web/style.css'):
+                    self.assertIn('crew/crew/' + path, names)
+                self.assertFalse(any(n.startswith(('crew/docs/','crew/tests/','.git/')) for n in names))
                 self.assertFalse(any('/.git/' in n or '__pycache__' in n for n in names))
     def test_existing_output_preserved(self):
         with tempfile.TemporaryDirectory() as d:

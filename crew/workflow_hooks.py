@@ -130,8 +130,6 @@ def handle(event, project, deadline=None):
         matched = next(((idx, s) for idx, s in enumerate(slots, 1) if s.get('agent_id') == event.get('agent_id')), None)
         if matched:
             label = slot_label(matched[1], matched[0], total)
-        elif slots:
-            label = slot_label(slots[0], 1, total)
         else:
             label = None
         prefix = (label + ' — ') if label else ''

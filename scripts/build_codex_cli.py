@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the native Codex CLI compatibility bundle from tracked source files.
+"""Build the native Codex CLI compatibility bundle from the runtime source.
 
 The portable plugin.json remains the primary App package. Codex CLI versions
 that skip AgentPlugin hooks need the documented legacy manifest discovery path.
@@ -20,7 +20,10 @@ def build(root, output):
     extension = portable['extensions']['com.openai']
     manifest = {k: portable[k] for k in ('name', 'version', 'description')}
     manifest.update(hooks=extension['hooks'], skills='./skills')
-    names = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z'], text=True).split('\0')
+    paths = ('bin/crew', 'crew/*.py', 'crew/web/*.html', 'crew/web/*.css', 'crew/web/*.js',
+             'hooks/*.json', 'skills/crew/SKILL.md', 'plugin.json', 'LICENSE')
+    names = subprocess.check_output(['git', '-C', str(root), 'ls-files', '--cached', '--others',
+                                     '--exclude-standard', '-z', '--', *paths], text=True).split('\0')
     members = []
     for name in filter(None, names):
         path = root / name

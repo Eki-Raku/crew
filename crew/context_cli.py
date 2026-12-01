@@ -41,8 +41,8 @@ def selected_provider(provider):
 def run(args, project):
     from .context_store import ContextStore
     args.provider = selected_provider(args.provider)
-    store = ContextStore(project)
     action = args.action
+    store = ContextStore(project, read_only=action in ('read', 'decisions', 'list', 'stats'))
     if action == 'open':
         required(args, 'session')
         return store.open_session(args.provider, args.session, task_id=args.task, title=args.title)

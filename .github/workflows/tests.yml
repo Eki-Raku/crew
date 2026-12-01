@@ -33,9 +33,12 @@ jobs:
           with zipfile.ZipFile('/tmp/crew-check.zip') as archive:
               required = {'crew/bin/crew', 'crew/crew/__init__.py', 'crew/plugin.json',
                           'crew/.claude-plugin/plugin.json', 'crew/hooks/codex.json',
-                          'crew/hooks/hooks.json', 'crew/skills/crew/SKILL.md', 'crew/LICENSE'}
+                          'crew/hooks/hooks.json', 'crew/skills/crew/SKILL.md', 'crew/LICENSE',
+                          'crew/crew/workspace.py', 'crew/crew/runtime.py', 'crew/crew/web/index.html',
+                          'crew/crew/web/style.css', 'crew/crew/web/app.js'}
               assert required <= set(archive.namelist())
               assert all('/.git/' not in name and '__pycache__' not in name for name in archive.namelist())
+              assert all(not name.startswith('crew/docs/') for name in archive.namelist())
               portable = json.loads(archive.read('crew/plugin.json'))
               claude = json.loads(archive.read('crew/.claude-plugin/plugin.json'))
               assert portable['version'] == claude['version']

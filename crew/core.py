@@ -323,7 +323,11 @@ def setup(apply=False):
     if hosts.CURRENT != 'codex': return {'host': hosts.CURRENT, 'status': 'not_applicable', 'changed': False, 'applied': False, 'note': NO_ENTRY}
     p = agents_target()
     command = str(Path(__file__).resolve().parents[1] / 'bin' / 'crew')
-    line = f'Before project work, run the Crew CLI at {json.dumps(command)} with `preflight --project <project-path> --json`; if setup is needed, present its questions and apply the user answers. Respect project disablement.'
+    line = (f'Before project work, run the Crew CLI at {json.dumps(command)} '
+            'with `preflight --project <project-path> --json`. If the host Hook advertises a different Crew CLI, '
+            'use its executable path. If the recorded path is missing after an update, use `codex plugin list --json` '
+            'to identify the installed, enabled Crew version from the same configured marketplace and verify its CLI '
+            'with `--version`. If setup is needed, present its questions and apply the user answers. Respect project disablement.')
     with lock(p):
         old = read_text(p) if p.exists() else ''
         clean = entry_remove(old)

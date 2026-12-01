@@ -6,7 +6,8 @@ from .workflow import WorkflowStore, instruction, slot_label
 
 def register(command):
     p = command('workflow')
-    p.add_argument('action', choices=['start', 'next', 'read', 'report', 'dispatch', 'retry', 'deliver', 'review', 'finish', 'pause', 'resume', 'cancel', 'resource-add', 'resource-release', 'resource-retain'])
+    p.add_argument('action', choices=['start', 'next', 'read', 'report', 'reconcile', 'dispatch', 'retry', 'deliver', 'review', 'finish', 'pause', 'resume', 'cancel', 'resource-add', 'resource-release', 'resource-retain'])
+    p.add_argument('--parent-rollout'); p.add_argument('--child-rollout', action='append', default=[])
     p.add_argument('--task'); p.add_argument('--session'); p.add_argument('--expected-version', type=int)
     p.add_argument('--edit-policy', choices=['identity', 'stage'], help='Identity checks for edits, or explicit stage-only compatibility')
     p.add_argument('--goal'); p.add_argument('--acceptance'); p.add_argument('--implementer'); p.add_argument('--reviewer')
@@ -22,10 +23,23 @@ def _slots(data):
     return [data['attempt']] if data.get('attempt') else []
 
 
+def dispatch_diagnostics(data, slots):
+    evidence = {}
+    if any(slot.get('codex_receipt') for slot in slots):
+        evidence['dispatch_evidence'] = 'codex_v2_rollout_and_available_hooks'
+    if data['phase'] in ('dispatch_pending', 'implementing', 'reviewing') and any(not slot['stopped'] for slot in slots):
+        evidence['dispatch_diagnostic'] = (
+            'Crew is waiting for a correlated host start or completion receipt. Check the native spawn result. '
+            'For a successful Codex V2 task path, run workflow reconcile with the parent rollout. '
+            'Retry only after confirming the earlier spawn failed or closed.')
+    return evidence
+
+
 def present(data):
     result = dict(data, next=instruction(data), edit_protection=data.get('edit_policy', 'stage'), verification='local_hook_observations',
                   host_enforcement='not_verified')
     slots = _slots(data)
+    result.update(dispatch_diagnostics(data, slots))
     if slots:
         total = len(slots)
         inputs = [{
@@ -53,6 +67,7 @@ def report(data):
     if data.get('reason'): result['waiting_or_cancel_reason'] = data['reason']
     if data.get('resume_evidence'): result['resume_evidence'] = data['resume_evidence']
     slots = _slots(data)
+    result.update(dispatch_diagnostics(data, slots))
     if slots:
         total = len(slots)
         assignments = []
@@ -62,6 +77,8 @@ def report(data):
                         native_nickname_candidates=slot.get('native_nicknames') or [],
                         native_nickname_observed=slot.get('native_nickname'),
                         configured_model=slot['model'], configured_effort=slot['effort'])
+            if slot.get('codex_receipt'):
+                item['codex_receipt'] = slot['codex_receipt']
             assignments.append(item)
         result['assignment'] = assignments[0]
         if total > 1:
@@ -99,7 +116,7 @@ def run(args, project):
         raise core.Error('Edit policy can be selected only when starting a workflow cycle')
     if args.count is not None and args.action != 'dispatch':
         raise core.Error('--count can only be used with dispatch')
-    store = WorkflowStore(project)
+    store = WorkflowStore(project, read_only=args.action in ('read', 'report'))
     if args.action == 'start':
         required(args, 'session', 'goal', 'implementer', 'reviewer', 'acceptance')
         if not core.effective(project)['enabled']: raise core.Error('Crew is disabled')
@@ -110,6 +127,9 @@ def run(args, project):
     if args.action == 'read': return present(store.read(args.task))
     if args.action == 'report': return report(store.read(args.task))
     required(args, 'expected_version')
+    if args.action == 'reconcile':
+        required(args, 'parent_rollout')
+        return present(store.reconcile_codex(args.task, args.expected_version, args.parent_rollout, args.child_rollout))
     fields = {'resource-add': ['kind', 'locator', 'owner', 'purpose', 'creation_evidence'], 'resource-release': ['resource_id', 'evidence'], 'resource-retain': ['resource_id', 'evidence'], 'next': ['goal', 'acceptance'], 'retry': ['reason'], 'pause': ['reason'], 'resume': ['reason'], 'cancel': ['reason'],
               'deliver': ['files', 'summary', 'tests'], 'review': ['verdict', 'summary']}.get(args.action, [])
     required(args, *fields)

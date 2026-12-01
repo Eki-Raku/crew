@@ -107,8 +107,8 @@ Hook 的内部共享预算为 2 秒，Unix 主进程外层时限为 2.5 秒，�
 1. 先停止旧版本的 Hook 写入，例如关闭使用它的宿主会话。备份项目 `.crew`、项目导出的 `crew-*` 文件，以及各宿主 home 下的 `crew` 目录。Codex home 默认 `~/.codex`，可由 `CODEX_HOME` 改写；Claude 默认 `~/.claude`，可由 `CLAUDE_CONFIG_DIR` 改写；`CREW_DATA_HOME` 若设置，数据库在该目录。复制 SQLite 时应停止所有写入并连同现存 sidecar 一起备份，或使用 SQLite 在线备份 API，不要在写入中只拷贝主文件。
 2. 用新源码目录或新发行包替换插件。保留旧目录以便回退。Git 源码修复不自动更新已有 release ZIP；以实际版本为准。
 3. 对每个使用的宿主运行 `--host HOST doctor`、`--host HOST export`；检查目标、增删文件和未知字段报错，再执行 `--host HOST export --apply`。全局导出需要另外明确 `--scope global`，不会从项目复制覆盖值。
-4. 如果之前为 Codex 执行过 `setup --apply` 且插件路径变了，重新预览 `setup` 再 `setup --apply`，更新全局入口中的绝对路径。Claude 不需要该入口。重新开启宿主会话，使新 Hook 和首次创建的 agents 目录生效。
-5. 回退时停止新 Hook，换回保留的旧插件，再从备份恢复配置/导出；0.5.1 不改变数据库 schema，旧配置与既有工作流记录均可直接兼容。回退也会恢复旧版本的已知问题，不建议继续处理不可信项目。`uninstall --apply` 仅移除 Crew 标记入口，不删除配置、任务或导出；`export --clean --apply` 只清理当前作用域的受管理导出。
+4. 如果之前为 Codex 执行过 `setup --apply` 且插件路径变了，重新预览 `setup` 再 `setup --apply`，更新全局入口中的绝对路径。Claude 不需要该入口。在同一 Codex 对话发下一条消息，检查 Hook 给出的 CLI 路径和任务 ID。若仍指向旧版本，重载桌面宿主，在插件管理中核对新 Hook 的信任状态，再打开原对话继续。保留原项目作用域及数据目录，使用原 task ID 读回版本、决策、工作流和派发记录。新开对话会产生新的会话身份。
+5. 回退时停止新 Hook，换回保留的旧插件，再按需从备份恢复配置和导出；0.5.2 不改变数据库 schema，旧配置与既有工作流记录均可直接兼容。回退也会恢复旧版本的已知问题，不建议继续处理不可信项目。`uninstall --apply` 仅移除 Crew 标记入口，不删除配置、任务或导出；`export --clean --apply` 只清理当前作用域的受管理导出。
 
 ## 独立验证
 

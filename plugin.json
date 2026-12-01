@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "crew",
-  "version": "0.5.1",
-  "description": "Agent roles, a guided setup and task state for Codex and Claude Code, each host with its own configuration and tasks.",
+  "version": "0.5.2",
+  "description": "Local project roles, task routing and cross-host collaboration with a CLI, TUI and web dashboard.",
   "extensions": {
     "com.openai": {
       "hooks": "./hooks/codex.json",

@@ -1,2 +1,2 @@
-"""Crew: local agent roles, hooks and task state for Codex and Claude Code."""
-__version__ = '0.5.1'
+"""Crew manages agent roles, sessions and tasks in a shared local workspace."""
+__version__ = '0.5.2'

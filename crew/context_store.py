@@ -134,6 +134,7 @@ def project_scope(project, *, deadline=None):
     """
     root = core.project_root(project)
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env['LC_ALL'] = 'C'  # The diagnostic below distinguishes a missing repository from access errors.
     try:
         result = subprocess.run(['git', '-C', str(root), 'rev-parse', '--git-common-dir'],
                                 capture_output=True, text=True, timeout=_remaining(deadline, 5), env=env)
@@ -157,7 +158,7 @@ def project_scope(project, *, deadline=None):
 
 
 class ContextStore:
-    def __init__(self, project, data_home=None, *, deadline=None, busy_timeout=10.0):
+    def __init__(self, project, data_home=None, *, deadline=None, busy_timeout=10.0, read_only=False):
         self.deadline = deadline
         self.busy_timeout = busy_timeout
         self.project = Path(project).expanduser().resolve()
@@ -171,13 +172,17 @@ class ContextStore:
         else:
             self.data_home = core.home() / 'crew'
         core.safe_path(self.data_home)
-        self.data_home.mkdir(parents=True, exist_ok=True, mode=0o700)
         filename = 'context.sqlite3' if hosts.CURRENT == 'codex' else 'context.claude.sqlite3'
         self.path = self.data_home / filename
         # New files are private from creation; never change existing permissions.
         self._check_paths()
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        os.close(fd)
+        # Preserve first-use behavior for an absent database. Existing stores
+        # can be inspected even when the command sandbox denies writes to home.
+        self.read_only = read_only and self.path.is_file()
+        if not self.read_only:
+            self.data_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            os.close(fd)
         try:
             self._initialize()
         except sqlite3.Error as exc:
@@ -197,7 +202,8 @@ class ContextStore:
     def _connect(self):
         self._check_paths()
         timeout = _remaining(self.deadline, self.busy_timeout)
-        conn = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
+        target = self.path.as_uri() + '?mode=ro' if self.read_only else self.path
+        conn = sqlite3.connect(target, uri=self.read_only, timeout=timeout, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys=ON')
         conn.execute('PRAGMA busy_timeout=' + str(max(0, int(timeout * 1000))))
@@ -212,6 +218,8 @@ class ContextStore:
                 raise ContextError(f'Unsupported context schema {existing}; keep a backup before migrating')
             if existing == SCHEMA_VERSION:
                 return  # Current databases must not acquire a schema write lock on each hook.
+            if self.read_only:
+                raise ContextError('Context database is uninitialized; open a session in a writable host first')
             _remaining(self.deadline, self.busy_timeout)
             conn.execute('PRAGMA journal_mode=WAL')
             conn.executescript('''
