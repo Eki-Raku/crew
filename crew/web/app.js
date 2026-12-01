@@ -134,6 +134,7 @@ const ticketStateLabels = {
   worker_requested: "已请求后台启动",
   open_requested: "已请求开窗",
   claimed: "已认领",
+  opened: "已打开（旧版）",
   awaiting_receipt: "等待宿主回执",
   bound: "已绑定会话",
   running: "运行中",
@@ -150,9 +151,65 @@ const processObsLabels = {
   unverifiable: "无法核实（unverifiable）",
 };
 
+const obsKeyLabels = {
+  worker: "工作进程（worker）",
+  launcher: "启动器（launcher）",
+  host: "宿主进程（host）",
+  group: "进程组（group）",
+  terminal: "原终端（terminal）",
+};
+
 const ticketKindLabel = (kind) => ticketKindLabels[kind] || kind || "票据";
 const ticketStateLabel = (value) => ticketStateLabels[value] || value || "未知";
 const processObsLabel = (value) => processObsLabels[value] || value || "未知";
+const obsKeyLabel = (key) => obsKeyLabels[key] || key;
+
+function isLegacyOpenedTicket(ticket) {
+  return Boolean(
+    ticket &&
+      ticket.kind === "open" &&
+      ticket.legacy &&
+      ticket.state === "opened",
+  );
+}
+
+function ticketStatusParams(ticketRef, fallbackProject = state.project) {
+  const params = {
+    project_id: ticketRef?.project_id || fallbackProject,
+    kind: ticketRef?.kind,
+    ticket_id:
+      ticketRef?.ticket_id || ticketRef?.open_id || ticketRef?.start_id,
+  };
+  if (ticketRef?.session_id) params.session_id = ticketRef.session_id;
+  return params;
+}
+
+function renderObservations(
+  observations,
+  title = "进程观测（只读）",
+  showEmpty = false,
+) {
+  const entries = Object.entries(observations || {});
+  if (!entries.length) {
+    if (!showEmpty) return null;
+    return block(
+      title,
+      el("p", "当前无活动进程或原终端匹配记录（observations 为空）。", "small"),
+    );
+  }
+  return block(
+    title,
+    facts(entries.map(([k, v]) => [obsKeyLabel(k), processObsLabel(v)])),
+  );
+}
+
+function formatObservationsSummary(observations) {
+  const entries = Object.entries(observations || {});
+  if (!entries.length) return "";
+  return entries
+    .map(([k, v]) => `${obsKeyLabel(k)}：${processObsLabel(v)}`)
+    .join("；");
+}
 
 const sourceLabels = {
   user: "用户",
@@ -317,10 +374,12 @@ function buildErrorDetailsNode(error) {
         head,
         facts([
           ["项目", projectDisplayName(t.project_id || details.project_id)],
-          ["精确票号", t.ticket_id],
+          [t.legacy ? "原票号" : "精确票号", t.ticket_id],
           ["已知会话", t.session_id || "无（尚未绑定）"],
           ["revision", t.revision != null ? String(t.revision) : "—"],
-          ["说明", t.reason || t.detail],
+          ["已记录终端", t.terminal],
+          ["说明", t.detail || t.reason],
+          ["当前观测", formatObservationsSummary(t.observations)],
         ]),
       );
       const acts = el("div", null, "actions");
@@ -348,25 +407,86 @@ function buildErrorDetailsNode(error) {
       ),
       ticketStateBadge(details.state),
     );
+    const isReconcileRequired =
+      error?.code === "RECONCILE_REQUIRED" ||
+      details.error_code === "RECONCILE_REQUIRED";
+    const ticketDetail =
+      details.detail ||
+      (details.reason && details.reason !== details.state ? details.reason : "");
+    const reasonText = isReconcileRequired
+      ? error?.rawMessage || ticketDetail || details.reason || ""
+      : ticketDetail || details.reason || "";
     card.append(
       head,
       facts([
         ["项目", projectDisplayName(details.project_id || state.project)],
-        ["精确票号", details.ticket_id],
+        [details.legacy ? "原票号" : "精确票号", details.ticket_id],
         ["已知会话", details.session_id || "无（尚未绑定）"],
-        ["revision", details.revision != null ? String(details.revision) : "—"],
+        ["精确安装 ID", details.installation_id],
+        ["原生会话 ID", details.native_id],
+        ["当前 revision", details.revision != null ? String(details.revision) : "—"],
+        ["唤醒代数（wake_gen）", details.wake_gen != null ? String(details.wake_gen) : null],
+        ["已记录终端", details.terminal],
+        [
+          "错误码",
+          error?.code === "RECONCILE_REQUIRED"
+            ? "RECONCILE_REQUIRED"
+            : details.error_code,
+        ],
+        ["原因", reasonText],
+        [
+          "票据说明",
+          isReconcileRequired && ticketDetail && ticketDetail !== reasonText
+            ? ticketDetail
+            : null,
+        ],
       ]),
     );
+    const obsBlock = renderObservations(
+      details.observations,
+      "当前观测（observations）",
+      isReconcileRequired,
+    );
+    if (obsBlock) card.append(obsBlock);
+    const ticketPayload = {
+      ...details,
+      project_id: details.project_id || state.project,
+    };
     const acts = el("div", null, "actions");
     acts.append(
-      button("查看最新票据状态", () =>
-        openTicketDialog({
-          ...details,
-          project_id: details.project_id || state.project,
-        }),
-      ),
+      button("查看最新票据状态", () => openTicketDialog(ticketPayload)),
     );
+    if (Array.isArray(details.actions) && details.actions.includes("reconcile")) {
+      acts.append(
+        button("按最新状态核对", () => openTicketReconcileDialog(ticketPayload)),
+      );
+    }
     card.append(acts);
+    wrap.append(card);
+    return wrap;
+  }
+  const hasObs =
+    details.observations &&
+    typeof details.observations === "object" &&
+    Object.keys(details.observations).length > 0;
+  const fallbackReason =
+    details.detail ||
+    details.reason ||
+    (error?.code === "RECONCILE_REQUIRED" ? error.rawMessage : "");
+  if (hasObs || (error?.code === "RECONCILE_REQUIRED" && fallbackReason)) {
+    const card = el("div", null, "ticket-card");
+    card.append(
+      facts([
+        ["错误码", error?.code || details.error_code],
+        ["原因", fallbackReason || error?.rawMessage],
+      ]),
+    );
+    const obsBlock = renderObservations(
+      details.observations,
+      "当前观测（observations）",
+      error?.code === "RECONCILE_REQUIRED",
+    );
+    if (obsBlock) card.append(obsBlock);
     wrap.append(card);
     return wrap;
   }
@@ -431,7 +551,10 @@ async function api(command, params = {}) {
       REQUEST_CONFLICT: "该请求 ID 已用于其他输入，请重新发起操作。",
       UNAUTHENTICATED: "请从启动 Crew 的终端重新打开工作台。",
     };
-    const message = hints[envelope.error?.code] || envelope.error?.message || "操作未完成";
+    const message =
+      envelope.error?.code === "RECONCILE_REQUIRED"
+        ? `需人工核对（RECONCILE_REQUIRED）：${envelope.error?.message || "请核实运行状态与当前观测"}`
+        : hints[envelope.error?.code] || envelope.error?.message || "操作未完成";
     const error = new Error(message);
     error.code = envelope.error?.code;
     error.rawMessage = envelope.error?.message;
@@ -556,7 +679,10 @@ function dialog(title, fields = [], save, options = {}) {
   if (options.intro) fieldBox.append(options.intro);
   for (const spec of fields) field(fieldBox, spec);
   if (options.extra) fieldBox.append(options.extra);
-  const close = button(save ? "取消" : "关闭", () => dlg.close());
+  const close = button(
+    options.cancel || (save ? "取消" : "关闭"),
+    () => dlg.close(),
+  );
   const actions = $("dialogActions");
   actions.replaceChildren(close);
   if (save) {
@@ -1570,12 +1696,13 @@ function ticketStateBadge(value) {
   node.dataset.ticketState = raw;
   if (["running", "bound", "finished"].includes(raw)) node.classList.add("running");
   else if (["unknown", "failed"].includes(raw)) node.classList.add("danger");
-  else if (["reserved", "worker_requested", "open_requested", "claimed", "awaiting_receipt"].includes(raw))
+  else if (["reserved", "worker_requested", "open_requested", "claimed", "opened", "awaiting_receipt"].includes(raw))
     node.classList.add("waiting");
   return node;
 }
 
 function describeOpenEntry(ticket) {
+  const legacyOpened = isLegacyOpenedTicket(ticket);
   const windowRequested = Boolean(ticket?.window_requested_at);
   const openRequested =
     ticket?.state === "open_requested" || ticket?.action === "open_requested";
@@ -1589,6 +1716,10 @@ function describeOpenEntry(ticket) {
     windowStatus = `已请求开窗（${timeLabel(ticket.window_requested_at)}）`;
   } else if (openRequested) {
     windowStatus = "已提交桌面开窗请求（等待终端启动器）";
+  } else if (legacyOpened) {
+    windowStatus = ticket?.terminal
+      ? `旧版打开记录（已记录终端：${ticket.terminal}）`
+      : "旧版打开记录（未记录终端 TTY）";
   } else if (ticket?.channel === "current") {
     windowStatus = "当前终端通道（无需另开桌面窗口）";
   } else {
@@ -1602,6 +1733,8 @@ function describeOpenEntry(ticket) {
     enteredStatus = `已实际授权并进入原生会话（${timeLabel(ticket.authorized_at)}）`;
   } else if (entered) {
     enteredStatus = "已实际进入原生会话";
+  } else if (legacyOpened) {
+    enteredStatus = "旧版打开占用（opened），需核实原终端已关闭且原生会话已停止";
   } else if (ticket?.state === "claimed") {
     enteredStatus = "终端已认领票据，尚未完成最终授权进入";
   } else if (ticket?.state === "not_started") {
@@ -1618,6 +1751,9 @@ function describeOpenEntry(ticket) {
   } else if (entered) {
     summaryNote =
       "已实际进入原生会话（区别于仅请求开窗：终端已认领票据并获得最终执行授权）。";
+  } else if (legacyOpened) {
+    summaryNote =
+      "旧版打开记录处于已打开占用（opened），此状态只允许核实后提交 stopped；仅观察不到窗口时请保留占用。";
   } else if (windowRequested || openRequested) {
     summaryNote =
       "当前仅处于「已请求开窗」阶段，尚未确认实际进入原生会话（consumed_at / authorized_at 尚未记录）。请通过只读票据状态查询确认是否已实际进入。";
@@ -1633,22 +1769,27 @@ function describeOpenEntry(ticket) {
   return { windowStatus, enteredStatus, summaryNote };
 }
 
-function renderTicketFacts(ticket, knownNativeId = "") {
+function renderTicketFacts(ticket, knownNativeId = "", knownInstallationId = "") {
   const wrap = el("div");
+  const nativeId = ticket.native_id || knownNativeId || "";
+  const installationId = ticket.installation_id || knownInstallationId || "";
   const sessionText = ticket.session_id
-    ? knownNativeId
-      ? `${ticket.session_id}（原生 ID：${knownNativeId}）`
+    ? nativeId
+      ? `${ticket.session_id}（原生 ID：${nativeId}）`
       : ticket.session_id
     : "无（尚未绑定会话）";
   const pairs = [
     ["项目", projectDisplayName(ticket.project_id || state.project)],
     ["票种", `${ticketKindLabel(ticket.kind)}（${ticket.kind}）`],
-    ["精确票号", ticket.ticket_id],
-    ["已知会话", sessionText],
+    [ticket.legacy ? "原票号" : "精确票号", ticket.ticket_id],
+    ["会话", sessionText],
+    ["精确安装 ID（installation_id）", installationId || null],
+    ["原生会话 ID（native_id）", nativeId || null],
     ["当前状态", `${ticketStateLabel(ticket.state)}（${ticket.state}）`],
-    ["修订号（revision）", ticket.revision != null ? String(ticket.revision) : "—"],
+    ["当前 revision", ticket.revision != null ? String(ticket.revision) : "—"],
     ["唤醒代数（wake_gen）", ticket.wake_gen != null ? String(ticket.wake_gen) : null],
-    ["旧版记录", ticket.legacy ? "是（legacy opening）" : null],
+    ["旧版记录", ticket.legacy ? "是（legacy=true）" : null],
+    ["已记录原终端（terminal）", ticket.terminal || null],
   ];
   let openNote = "";
   if (ticket.kind === "open") {
@@ -1667,26 +1808,36 @@ function renderTicketFacts(ticket, knownNativeId = "") {
     );
     openNote = entry.summaryNote;
   }
+  const ticketReason =
+    ticket.detail ||
+    (ticket.reason && ticket.reason !== ticket.state ? ticket.reason : null);
   pairs.push(
     ["消费时间（consumed_at）", timeLabel(ticket.consumed_at)],
     ["授权时间（authorized_at）", timeLabel(ticket.authorized_at)],
     ["完成时间（finished_at）", timeLabel(ticket.finished_at)],
     ["错误码", ticket.error_code],
-    ["说明", ticket.detail || ticket.reason],
+    ["原因 / 说明", ticketReason],
   );
+  if (ticket.error_code === "RECONCILE_REQUIRED") {
+    const reconcileReason = ticketReason || "需核实后继续处理";
+    wrap.append(
+      el(
+        "div",
+        `RECONCILE_REQUIRED：${reconcileReason}`,
+        "callout-warn",
+      ),
+    );
+  }
   wrap.append(facts(pairs));
   if (openNote) {
     wrap.append(el("p", openNote, "ticket-meta-note"));
   }
-  const obsEntries = Object.entries(ticket.observations || {});
-  if (obsEntries.length) {
-    wrap.append(
-      block(
-        "进程观测（只读）",
-        facts(obsEntries.map(([k, v]) => [k, processObsLabel(v)])),
-      ),
-    );
-  }
+  const obsBlock = renderObservations(
+    ticket.observations,
+    "进程观测（只读）",
+    ticket.error_code === "RECONCILE_REQUIRED",
+  );
+  if (obsBlock) wrap.append(obsBlock);
   return wrap;
 }
 
@@ -1730,10 +1881,11 @@ async function openTicketListDialog(projectId = state.project) {
       );
       const cardPairs = [
         ["项目", projectDisplayName(t.project_id || pid)],
-        ["精确票号", t.ticket_id],
+        [t.legacy ? "原票号" : "精确票号", t.ticket_id],
         ["已知会话", t.session_id || "无（尚未绑定会话）"],
         ["revision", String(t.revision ?? 0)],
       ];
+      if (t.terminal) cardPairs.push(["已记录终端", t.terminal]);
       if (t.kind === "open") {
         const entry = describeOpenEntry(t);
         cardPairs.push(
@@ -1741,7 +1893,14 @@ async function openTicketListDialog(projectId = state.project) {
           ["实际进入", entry.enteredStatus],
         );
       }
-      if (t.detail || t.reason) cardPairs.push(["说明", t.detail || t.reason]);
+      if (t.error_code === "RECONCILE_REQUIRED") {
+        cardPairs.push(["错误码", "RECONCILE_REQUIRED"]);
+      }
+      const cardReason =
+        t.detail || (t.reason && t.reason !== t.state ? t.reason : null);
+      if (cardReason) cardPairs.push(["原因 / 说明", cardReason]);
+      const obsSummary = formatObservationsSummary(t.observations);
+      if (obsSummary) cardPairs.push(["当前观测", obsSummary]);
       card.append(head, facts(cardPairs));
       const acts = el("div", null, "actions");
       acts.append(
@@ -1832,7 +1991,11 @@ async function openTicketDialog(ticketRef) {
 
   const renderCurrent = () => {
     bodyBox.replaceChildren(
-      renderTicketFacts(current, knownSession?.native_id || ""),
+      renderTicketFacts(
+        current,
+        knownSession?.native_id || "",
+        knownSession?.installation_id || "",
+      ),
     );
     actionBar.replaceChildren();
     actionBar.append(
@@ -1880,25 +2043,42 @@ async function openTicketDialog(ticketRef) {
     if (busy || !bodyBox.isConnected) return;
     busy = true;
     try {
-      const latest = await api("session.ticket-status", {
-        project_id: pid,
-        kind,
-        ticket_id: ticketId,
-      });
+      const latest = await api(
+        "session.ticket-status",
+        ticketStatusParams(
+          {
+            project_id: pid,
+            kind,
+            ticket_id: ticketId,
+            session_id: current?.session_id || ticketRef.session_id,
+          },
+          pid,
+        ),
+      );
       if (!bodyBox.isConnected) return;
       current = latest;
       renderCurrent();
       if (current.finished_at) stopDialogPoll();
+    } catch (error) {
+      if (error?.code === "NOT_FOUND") stopDialogPoll();
+      else throw error;
     } finally {
       busy = false;
     }
   };
 
-  current = await api("session.ticket-status", {
-    project_id: pid,
-    kind,
-    ticket_id: ticketId,
-  });
+  current = await api(
+    "session.ticket-status",
+    ticketStatusParams(
+      {
+        project_id: pid,
+        kind,
+        ticket_id: ticketId,
+        session_id: ticketRef.session_id,
+      },
+      pid,
+    ),
+  );
   if (current.session_id) {
     knownSession = await lookupKnownSession(pid, current.session_id);
   }
@@ -1911,17 +2091,26 @@ async function openTicketDialog(ticketRef) {
 
 async function openTicketWakeDialog(ticketRef) {
   const pid = ticketRef.project_id || state.project;
-  const fresh = await api("session.ticket-status", {
-    project_id: pid,
-    kind: ticketRef.kind,
-    ticket_id: ticketRef.ticket_id,
-  });
+  const fresh = await api(
+    "session.ticket-status",
+    ticketStatusParams(ticketRef, pid),
+  );
+  if (fresh.finished_at) {
+    return openTicketDialog(fresh);
+  }
   const knownSession = fresh.session_id
     ? await lookupKnownSession(pid, fresh.session_id)
     : null;
   const intro = el("div");
   intro.append(
-    block("待唤醒票据信息", renderTicketFacts(fresh, knownSession?.native_id || "")),
+    block(
+      "待唤醒票据信息",
+      renderTicketFacts(
+        fresh,
+        knownSession?.native_id || "",
+        knownSession?.installation_id || "",
+      ),
+    ),
     el(
       "p",
       "唤醒仅对尚未消费的非 open 票据生效，将提交 expected_revision 与独立 request_id。",
@@ -1956,17 +2145,26 @@ async function openTicketWakeDialog(ticketRef) {
 
 async function openTicketCancelDialog(ticketRef) {
   const pid = ticketRef.project_id || state.project;
-  const fresh = await api("session.ticket-status", {
-    project_id: pid,
-    kind: ticketRef.kind,
-    ticket_id: ticketRef.ticket_id,
-  });
+  const fresh = await api(
+    "session.ticket-status",
+    ticketStatusParams(ticketRef, pid),
+  );
+  if (fresh.finished_at) {
+    return openTicketDialog(fresh);
+  }
   const knownSession = fresh.session_id
     ? await lookupKnownSession(pid, fresh.session_id)
     : null;
   const intro = el("div");
   intro.append(
-    block("待撤销票据信息", renderTicketFacts(fresh, knownSession?.native_id || "")),
+    block(
+      "待撤销票据信息",
+      renderTicketFacts(
+        fresh,
+        knownSession?.native_id || "",
+        knownSession?.installation_id || "",
+      ),
+    ),
   );
   let updated = null;
   dialog(
@@ -2007,32 +2205,50 @@ async function openTicketCancelDialog(ticketRef) {
 
 async function openTicketReconcileDialog(ticketRef) {
   const pid = ticketRef.project_id || state.project;
-  const fresh = await api("session.ticket-status", {
-    project_id: pid,
-    kind: ticketRef.kind,
-    ticket_id: ticketRef.ticket_id,
-  });
+  const fresh = await api(
+    "session.ticket-status",
+    ticketStatusParams(ticketRef, pid),
+  );
+  if (fresh.finished_at) {
+    return openTicketDialog(fresh);
+  }
   const knownSession = fresh.session_id
     ? await lookupKnownSession(pid, fresh.session_id)
     : null;
-  const knownNativeId = knownSession?.native_id || "";
-  const canNeverStarted = Boolean(fresh.actions?.includes("cancel"));
+  const knownInstallationId =
+    fresh.installation_id || knownSession?.installation_id || "";
+  const knownNativeId = fresh.native_id || knownSession?.native_id || "";
+  const recordedTerminal = fresh.terminal || "";
+  const legacyOpened = isLegacyOpenedTicket(fresh);
+  const canNeverStarted =
+    !legacyOpened && Boolean(fresh.actions?.includes("cancel"));
   const hasMatching = Object.values(fresh.observations || {}).includes("matching");
 
   const intro = el("div");
   intro.append(
-    block("待核对票据信息", renderTicketFacts(fresh, knownNativeId)),
+    block(
+      "待核对票据信息",
+      renderTicketFacts(fresh, knownNativeId, knownInstallationId),
+    ),
   );
   if (hasMatching) {
     intro.append(
       el(
         "div",
-        "进程观测显示仍有匹配进程在运行（matching），请先确认 worker 已隔离且宿主进程已退出后再提交核对。",
+        "当前观测显示仍有匹配进程或原终端处于活跃状态（matching），请先确认原终端已关闭、worker 已隔离且宿主进程已退出后再提交核对。",
         "callout-warn",
       ),
     );
   }
-  if (fresh.session_id) {
+  if (legacyOpened) {
+    intro.append(
+      el(
+        "div",
+        "旧打开票据（kind=open、legacy=true、state=opened）仅允许核实后提交 stopped。请核实上方项目、会话、原票号、当前 revision、精确安装 ID 与原生会话 ID，确认原终端已关闭、原生会话已停止且旧 worker 执行环境已退出或被可靠隔离；仅观察不到窗口时请取消并保留占用。",
+        "callout-warn",
+      ),
+    );
+  } else if (fresh.session_id) {
     intro.append(
       el(
         "p",
@@ -2053,66 +2269,144 @@ async function openTicketReconcileDialog(ticketRef) {
     ]);
   }
 
+  const formSpecs = legacyOpened
+    ? [
+        {
+          key: "disposition",
+          label: "核对结论（disposition，旧打开票据仅允许 stopped）",
+          options: [["stopped", "已确认停止（stopped）"]],
+          value: "stopped",
+          required: true,
+        },
+        {
+          key: "installation_id",
+          label: "精确安装 ID（installation_id，请核实）",
+          value: knownInstallationId,
+          required: true,
+          placeholder: "对应会话的精确 installation_id",
+        },
+        {
+          key: "native_target",
+          label: "精确原生会话 ID（native_target，请核实）",
+          value: knownNativeId,
+          required: true,
+          placeholder: "对应会话的精确原生 ID（native_id）",
+        },
+        {
+          key: "terminal",
+          label: recordedTerminal
+            ? "原终端标识（terminal，已带入状态查询返回的 TTY）"
+            : "原终端标识（terminal，必填）",
+          value: recordedTerminal,
+          required: true,
+          placeholder: "例如：/dev/ttys003 或用户核实的原终端标识",
+        },
+        {
+          key: "terminal_closed",
+          type: "checkbox",
+          value: "true",
+          label:
+            "我已明确核实上述原终端已关闭（提交 terminal_closed=true；仅观察不到窗口时请勿勾选并保留占用）",
+          required: true,
+        },
+        {
+          key: "worker_verification",
+          label: "旧 worker 执行环境核实过程（worker_verification，必填）",
+          multiline: true,
+          required: true,
+          placeholder:
+            "描述如何核实旧 worker 的执行环境已退出或被可靠隔离（例如：已核对原托管终端与进程树，确认无残留执行进程）",
+        },
+        {
+          key: "method",
+          label: "核实方式（method，须同时核实原生会话已停止）",
+          required: true,
+          placeholder: "例如：检查原生会话历史与原终端进程，确认原生会话已停止",
+        },
+        {
+          key: "worker_disposition",
+          label: "持权 worker 处置（worker_disposition）",
+          options: workerDispOptions,
+          value: "exited",
+          required: true,
+        },
+        {
+          key: "observation",
+          label: "已核实宿主结论（observation，须确认原生会话已停止）",
+          options: [["stopped", "已核实原生会话停止（stopped）"]],
+          value: "stopped",
+          required: true,
+        },
+        {
+          key: "reason",
+          label: "核对理由（reason，必填）",
+          multiline: true,
+          required: true,
+          placeholder: "说明核实依据与停止结论",
+        },
+      ]
+    : [
+        {
+          key: "disposition",
+          label: "核对结论（disposition）",
+          options: [
+            ["stopped", "已确认停止（stopped）"],
+            ["not_started", "已确认未启动（not_started）"],
+          ],
+          value: "stopped",
+          required: true,
+        },
+        {
+          key: "native_target",
+          label: "已核实原生目标（native_target）",
+          value: knownNativeId || fresh.session_id || "",
+          required: true,
+          placeholder: fresh.session_id
+            ? "填写原生会话 ID 或 session_id"
+            : "例如：核实过的首轮会话记录或宿主目标标识",
+        },
+        {
+          key: "method",
+          label: "核实方式（method）",
+          required: true,
+          placeholder: "例如：检查宿主会话历史 / 检查终端与进程列表",
+        },
+        {
+          key: "worker_disposition",
+          label: "持权 worker 处置（worker_disposition）",
+          options: workerDispOptions,
+          value: "exited",
+          required: true,
+        },
+        {
+          key: "observation",
+          label: "已核实宿主结论（observation，须与 disposition 一致）",
+          options: [
+            ["stopped", "已核实停止（stopped）"],
+            ["not_started", "已核实未启动（not_started）"],
+          ],
+          value: "stopped",
+          required: true,
+        },
+        {
+          key: "reason",
+          label: "核对理由（reason，必填）",
+          multiline: true,
+          required: true,
+          placeholder: "说明核对依据与结论",
+        },
+      ];
+
   let updated = null;
   const fields = dialog(
-    "人工核对运行票据",
-    [
-      {
-        key: "disposition",
-        label: "核对结论（disposition）",
-        options: [
-          ["stopped", "已确认停止（stopped）"],
-          ["not_started", "已确认未启动（not_started）"],
-        ],
-        value: "stopped",
-        required: true,
-      },
-      {
-        key: "native_target",
-        label: "已核实原生目标（native_target）",
-        value: knownNativeId || fresh.session_id || "",
-        required: true,
-        placeholder: fresh.session_id
-          ? "填写原生会话 ID 或 session_id"
-          : "例如：核实过的首轮会话记录或宿主目标标识",
-      },
-      {
-        key: "method",
-        label: "核实方式（method）",
-        required: true,
-        placeholder: "例如：检查宿主会话历史 / 检查终端与进程列表",
-      },
-      {
-        key: "worker_disposition",
-        label: "持权 worker 处置（worker_disposition）",
-        options: workerDispOptions,
-        value: "exited",
-        required: true,
-      },
-      {
-        key: "observation",
-        label: "已核实宿主结论（observation，须与 disposition 一致）",
-        options: [
-          ["stopped", "已核实停止（stopped）"],
-          ["not_started", "已核实未启动（not_started）"],
-        ],
-        value: "stopped",
-        required: true,
-      },
-      {
-        key: "reason",
-        label: "核对理由（reason，必填）",
-        multiline: true,
-        required: true,
-        placeholder: "说明核对依据与结论",
-      },
-    ],
+    legacyOpened ? "人工核对旧打开票据" : "人工核对运行票据",
+    formSpecs,
     async (data, requestId) => {
       const reason = (data.reason || "").trim();
       const nativeTarget = (data.native_target || "").trim();
       const method = (data.method || "").trim();
-      const disposition = data.disposition;
-      const observation = data.observation;
+      const disposition = legacyOpened ? "stopped" : data.disposition;
+      const observation = legacyOpened ? "stopped" : data.observation;
       const workerDisposition = data.worker_disposition;
       if (!reason) throw new Error("请填写核对理由。");
       if (!nativeTarget || !method) {
@@ -2123,16 +2417,73 @@ async function openTicketReconcileDialog(ticketRef) {
           "observation 必须与 disposition 一致（同为 stopped 或同为 not_started）。",
         );
       }
-      if (
-        fresh.session_id &&
-        knownNativeId &&
-        nativeTarget !== fresh.session_id &&
-        nativeTarget !== knownNativeId
-      ) {
-        throw new Error(
-          `已绑定目标的 native_target 必须填写原生 ID（${knownNativeId}）或 session_id（${fresh.session_id}）。`,
-        );
+
+      let evidence;
+      if (legacyOpened) {
+        const installationId = (data.installation_id || "").trim();
+        const terminal = (data.terminal || "").trim();
+        const terminalClosed = data.terminal_closed === "true";
+        const workerVerification = (data.worker_verification || "").trim();
+        if (!installationId) {
+          throw new Error("请核实并填写精确安装 ID（installation_id）。");
+        }
+        if (knownInstallationId && installationId !== knownInstallationId) {
+          throw new Error(
+            `installation_id 必须与当前会话的精确安装 ID 一致（${knownInstallationId}）。`,
+          );
+        }
+        if (knownNativeId && nativeTarget !== knownNativeId) {
+          throw new Error(
+            `旧打开票据的 native_target 必须填写精确原生会话 ID（${knownNativeId}）。`,
+          );
+        }
+        if (!terminal) {
+          throw new Error("请填写已核实的原终端标识（terminal）。");
+        }
+        if (recordedTerminal && terminal !== recordedTerminal) {
+          throw new Error(
+            `状态查询已记录原终端 TTY（${recordedTerminal}），请核实并使用该终端标识。`,
+          );
+        }
+        if (!terminalClosed) {
+          throw new Error(
+            "请明确确认原终端已关闭（terminal_closed）；仅观察不到窗口时请保留占用。",
+          );
+        }
+        if (!workerVerification) {
+          throw new Error(
+            "请填写旧 worker 执行环境核实过程（worker_verification）。",
+          );
+        }
+        evidence = {
+          installation_id: installationId,
+          native_target: nativeTarget,
+          terminal,
+          terminal_closed: true,
+          worker_verification: workerVerification,
+          method,
+          worker_disposition: workerDisposition,
+          observation: "stopped",
+        };
+      } else {
+        if (
+          fresh.session_id &&
+          knownNativeId &&
+          nativeTarget !== fresh.session_id &&
+          nativeTarget !== knownNativeId
+        ) {
+          throw new Error(
+            `已绑定目标的 native_target 必须填写原生 ID（${knownNativeId}）或 session_id（${fresh.session_id}）。`,
+          );
+        }
+        evidence = {
+          native_target: nativeTarget,
+          method,
+          worker_disposition: workerDisposition,
+          observation,
+        };
       }
+
       const payload = {
         project_id: fresh.project_id || pid,
         kind: fresh.kind,
@@ -2140,12 +2491,7 @@ async function openTicketReconcileDialog(ticketRef) {
         expected_revision: Number(fresh.revision),
         disposition,
         reason,
-        evidence: {
-          native_target: nativeTarget,
-          method,
-          worker_disposition: workerDisposition,
-          observation,
-        },
+        evidence,
         request_id: requestId,
       };
       if (fresh.session_id) payload.session_id = fresh.session_id;
@@ -2153,7 +2499,8 @@ async function openTicketReconcileDialog(ticketRef) {
     },
     {
       intro,
-      submit: "提交人工核对",
+      cancel: legacyOpened ? "取消（保留占用）" : undefined,
+      submit: legacyOpened ? "核实并提交已停止" : "提交人工核对",
       afterSave: async () => {
         status(`已完成人工核对（状态：${updated?.state || ""}）`);
         if (updated) await openTicketDialog(updated);
@@ -2172,7 +2519,7 @@ async function openTicketReconcileDialog(ticketRef) {
     const datalist = el("datalist");
     datalist.id = listId;
     if (knownNativeId) datalist.append(new Option(knownNativeId));
-    datalist.append(new Option(fresh.session_id));
+    if (!legacyOpened) datalist.append(new Option(fresh.session_id));
     targetInput?.setAttribute("list", listId);
     fields.append(datalist);
   }
@@ -2380,6 +2727,14 @@ function humanOpenReason(result) {
   if (result.action === "open_requested" || result.state === "open_requested")
     return "已向本机终端发起开窗请求（尚未确认实际进入原生会话）；请通过只读票据状态查询确认进入进度。";
   const raw = result.reason || "";
+  if (/Terminal is waiting to enter the session/i.test(raw))
+    return "已有终端正在等待进入该会话，请检查既有终端或系统自动化提示；也可在下方查看当前票据并选择撤销或核对。";
+  if (/session opening is recorded, but its terminal cannot be verified/i.test(raw))
+    return "系统记录该会话已有打开占用，但未能自动核实原终端；仅观察不到窗口时请保留占用，核实后再对下方当前票据处理。";
+  if (/attached interactive terminal is required/i.test(raw))
+    return "需要附着的交互式终端才能直接进入，请复制下方命令在终端中运行。";
+  if (/cached target has no execution receipt/i.test(raw))
+    return "请检查既有终端；缓存目标没有执行回执，未自动重新打开。";
   if (/busy|idle state is unconfirmed/i.test(raw))
     return "该会话当前可能仍在运行或尚未确认空闲，为避免并发写入未自动续接；请确认原窗口状态或改用定位信息。";
   if (/no confirmed ID-based resume/i.test(raw))
@@ -2549,17 +2904,71 @@ async function openSession(task, role, attempt, session) {
     throw error;
   }
 
-  const openTicketId = result.ticket_id || result.open_id || "";
   const pid = result.project_id || state.project;
+  const locateOpeningTicket =
+    result.action === "locate" &&
+    result.opening_ticket &&
+    result.opening_ticket.ticket_id
+      ? {
+          project_id: result.opening_ticket.project_id || pid,
+          session_id: result.opening_ticket.session_id || result.session_id || "",
+          kind: result.opening_ticket.kind || "open",
+          ticket_id: result.opening_ticket.ticket_id,
+        }
+      : null;
+
+  const openTicketId = locateOpeningTicket
+    ? locateOpeningTicket.ticket_id
+    : result.ticket_id || result.open_id || "";
   let currentResult = result;
+  let trackedTicket = null;
+  let ticketQueryError = null;
   let pollBusy = false;
+
+  if (locateOpeningTicket) {
+    try {
+      trackedTicket = await api(
+        "session.ticket-status",
+        ticketStatusParams(locateOpeningTicket, pid),
+      );
+    } catch (error) {
+      ticketQueryError = error;
+    }
+  } else if (
+    openTicketId &&
+    !result.finished_at &&
+    result.error_code === "RECONCILE_REQUIRED"
+  ) {
+    try {
+      const latest = await api(
+        "session.ticket-status",
+        ticketStatusParams(
+          {
+            project_id: pid,
+            session_id: result.session_id,
+            kind: "open",
+            ticket_id: openTicketId,
+          },
+          pid,
+        ),
+      );
+      currentResult = { ...currentResult, ...latest };
+    } catch {
+      // Keep the returned open result if immediate status probing fails.
+    }
+  }
 
   const box = el("div");
   const infoHost = el("div");
   const actionRow = el("div", null, "actions");
   box.append(infoHost);
 
-  const openTitleFor = (item) => {
+  const openTitleFor = (item, ticket = null) => {
+    if (locateOpeningTicket) {
+      if (ticket?.finished_at) return "原打开票据已结束";
+      if (isLegacyOpenedTicket(ticket)) return "已有占用中的旧打开票据";
+      return "已有进行中的打开票据";
+    }
     if (item.action === "focus" && item.executed) return "已聚焦会话窗口";
     if (item.authorized_at || (item.action === "resume" && item.executed))
       return "已实际进入原生会话";
@@ -2578,7 +2987,144 @@ async function openSession(task, role, attempt, session) {
 
   const renderOpenBody = () => {
     infoHost.replaceChildren();
+    actionRow.replaceChildren();
+
+    if (locateOpeningTicket) {
+      if (result.error_code === "RECONCILE_REQUIRED") {
+        infoHost.append(
+          el(
+            "div",
+            `RECONCILE_REQUIRED：${result.detail || result.reason || "需核实后继续处理"}`,
+            "callout-warn",
+          ),
+        );
+      }
+      infoHost.append(
+        facts([
+          ["角色", roleName(role)],
+          ["宿主", [result.adapter, result.profile].filter(Boolean).join(" · ")],
+          ["会话标识", result.native_id || result.session_id],
+          ["工作目录", result.workdir],
+          ["错误码", result.error_code],
+          ["定位说明", humanOpenReason(result)],
+        ]),
+      );
+      const locateObs = renderObservations(
+        result.observations,
+        "本次定位观测（只读）",
+        false,
+      );
+      if (locateObs) infoHost.append(locateObs);
+      if (isLegacyOpenedTicket(trackedTicket)) {
+        infoHost.append(
+          el(
+            "div",
+            "该会话存在旧打开票据占用（kind=open、legacy=true、state=opened）。仅观察不到窗口时请保留占用；核实原终端已关闭、原生会话已停止且旧 worker 已退出或隔离后，再点击下方「人工核对」提交停止结论。",
+            "callout-warn",
+          ),
+        );
+      }
+      if (ticketQueryError) {
+        if (ticketQueryError.code === "NOT_FOUND" && trackedTicket) {
+          infoHost.append(
+            el(
+              "div",
+              "原打开票据已不再处于待处理状态（可能已完成或释放），可关闭弹窗后重新打开会话。",
+              "callout-warn",
+            ),
+          );
+        } else {
+          infoHost.append(
+            el(
+              "div",
+              ticketQueryError.message || "查询当前打开票据失败。",
+              "callout-error",
+            ),
+          );
+          const errNode = buildErrorDetailsNode(ticketQueryError);
+          if (errNode) infoHost.append(errNode);
+        }
+      } else if (trackedTicket) {
+        infoHost.append(
+          block(
+            "当前打开票据（session.ticket-status 只读查询）",
+            renderTicketFacts(
+              trackedTicket,
+              result.native_id || "",
+              result.installation_id || "",
+            ),
+          ),
+        );
+      } else {
+        infoHost.append(
+          facts([
+            ["当前票据", `${ticketKindLabel(locateOpeningTicket.kind)}（${locateOpeningTicket.kind}） · ${locateOpeningTicket.ticket_id}`],
+            ["票据状态", `${ticketStateLabel(result.opening_ticket?.state)}（${result.opening_ticket?.state || "unknown"}）`],
+          ]),
+        );
+      }
+
+      const ticketTarget = trackedTicket || locateOpeningTicket;
+      const allowed = trackedTicket?.actions || [];
+      actionRow.append(
+        button("刷新票据状态（只读）", async () => {
+          await refreshOpenTicket();
+        }),
+      );
+      if (allowed.includes("cancel")) {
+        actionRow.append(
+          button("撤销（cancel）", () => openTicketCancelDialog(ticketTarget)),
+        );
+      }
+      if (allowed.includes("reconcile")) {
+        actionRow.append(
+          button(
+            "人工核对（reconcile）",
+            () => openTicketReconcileDialog(ticketTarget),
+            "primary",
+          ),
+        );
+      }
+      actionRow.append(
+        button("查看票据详情", () => openTicketDialog(ticketTarget)),
+      );
+      if (
+        result.ticket_id &&
+        !result.finished_at &&
+        result.ticket_id !== locateOpeningTicket.ticket_id
+      ) {
+        actionRow.append(
+          button("查看本次聚焦票据", () =>
+            openTicketDialog({
+              ...result,
+              project_id: pid,
+              kind: "open",
+              ticket_id: result.ticket_id,
+            }),
+          ),
+        );
+      }
+      if (result.session_id && result.installation_id && result.native_id) {
+        actionRow.append(
+          button("重绑工作目录", () => rebindSessionDialog(result, pid)),
+        );
+      }
+      if (actionRow.childNodes.length) {
+        infoHost.append(actionRow);
+      }
+      return;
+    }
+
     const entry = describeOpenEntry({ ...currentResult, kind: "open" });
+    if (currentResult.error_code === "RECONCILE_REQUIRED") {
+      infoHost.append(
+        el(
+          "div",
+          `RECONCILE_REQUIRED：${currentResult.detail || currentResult.reason || "需核实后继续处理"}`,
+          "callout-warn",
+        ),
+      );
+    }
     infoHost.append(
       facts([
         ["角色", roleName(role)],
@@ -2595,26 +3141,51 @@ async function openSession(task, role, attempt, session) {
         ["精确票号", openTicketId || null],
         ["修订号（revision）", currentResult.revision != null ? String(currentResult.revision) : null],
         ["工作目录", currentResult.workdir],
+        ["错误码", currentResult.error_code],
         ["定位说明", humanOpenReason(currentResult)],
       ]),
     );
     if (entry.summaryNote) {
       infoHost.append(el("p", entry.summaryNote, "ticket-meta-note"));
     }
-    actionRow.replaceChildren();
+    const obsBlock = renderObservations(
+      currentResult.observations,
+      "进程观测（只读）",
+      currentResult.error_code === "RECONCILE_REQUIRED",
+    );
+    if (obsBlock) infoHost.append(obsBlock);
     if (openTicketId) {
+      const ticketTarget = {
+        ...currentResult,
+        project_id: pid,
+        kind: "open",
+        ticket_id: openTicketId,
+      };
+      const allowed = currentResult.actions || [];
       actionRow.append(
         button("刷新票据状态（只读）", async () => {
           await refreshOpenTicket();
         }),
-        button("查看 / 处理此票据", () =>
-          openTicketDialog({
-            ...currentResult,
-            project_id: pid,
-            kind: "open",
-            ticket_id: openTicketId,
-          }),
-        ),
+      );
+      if (allowed.includes("cancel")) {
+        actionRow.append(
+          button("撤销（cancel）", () => openTicketCancelDialog(ticketTarget)),
+        );
+      }
+      if (allowed.includes("reconcile")) {
+        actionRow.append(
+          button(
+            "人工核对（reconcile）",
+            () => openTicketReconcileDialog(ticketTarget),
+            currentResult.state === "unknown" ||
+              currentResult.error_code === "RECONCILE_REQUIRED"
+              ? "primary"
+              : "",
+          ),
+        );
+      }
+      actionRow.append(
+        button("查看 / 处理此票据", () => openTicketDialog(ticketTarget)),
       );
     }
     if (currentResult.session_id && currentResult.installation_id && currentResult.native_id) {
@@ -2631,16 +3202,35 @@ async function openSession(task, role, attempt, session) {
     if (!openTicketId || pollBusy || !infoHost.isConnected) return;
     pollBusy = true;
     try {
-      const latest = await api("session.ticket-status", {
-        project_id: pid,
-        kind: "open",
-        ticket_id: openTicketId,
-      });
+      const queryParams = locateOpeningTicket
+        ? ticketStatusParams(locateOpeningTicket, pid)
+        : ticketStatusParams(
+            {
+              project_id: pid,
+              session_id: currentResult.session_id,
+              kind: "open",
+              ticket_id: openTicketId,
+            },
+            pid,
+          );
+      const latest = await api("session.ticket-status", queryParams);
       if (!infoHost.isConnected) return;
-      currentResult = { ...currentResult, ...latest };
-      $("dialogTitle").textContent = openTitleFor(currentResult);
+      if (locateOpeningTicket) {
+        trackedTicket = latest;
+        ticketQueryError = null;
+      } else {
+        currentResult = { ...currentResult, ...latest };
+      }
+      $("dialogTitle").textContent = openTitleFor(currentResult, trackedTicket);
       renderOpenBody();
       if (latest.finished_at) stopDialogPoll();
+    } catch (error) {
+      if (locateOpeningTicket) {
+        ticketQueryError = error;
+        if (infoHost.isConnected) renderOpenBody();
+      }
+      if (error?.code === "NOT_FOUND") stopDialogPoll();
+      else if (!locateOpeningTicket) throw error;
     } finally {
       pollBusy = false;
     }
@@ -2664,9 +3254,12 @@ async function openSession(task, role, attempt, session) {
     cmdWrap.append(copyBtn);
     box.append(block("续接命令", cmdWrap));
   }
-  const titleText = openTitleFor(currentResult);
+  const titleText = openTitleFor(currentResult, trackedTicket);
   dialog(titleText, [], null, { extra: box });
-  if (openTicketId && !result.finished_at) {
+  const shouldPoll = locateOpeningTicket
+    ? !ticketQueryError && !trackedTicket?.finished_at
+    : Boolean(openTicketId && !result.finished_at);
+  if (shouldPoll) {
     startDialogPoll(refreshOpenTicket, 3000);
   }
 }
@@ -4156,15 +4749,23 @@ async function loadDetail(panel, id) {
       );
       const pairs = [
         ["项目", projectDisplayName(tk.project_id || project)],
-        ["精确票号", tk.ticket_id],
+        [tk.legacy ? "原票号" : "精确票号", tk.ticket_id],
         ["已知会话", tk.session_id || "无（尚未绑定会话）"],
         ["revision", String(tk.revision ?? 0)],
       ];
+      if (tk.terminal) pairs.push(["已记录终端", tk.terminal]);
       if (tk.kind === "open") {
         const entry = describeOpenEntry(tk);
         pairs.push(["开窗请求", entry.windowStatus], ["实际进入", entry.enteredStatus]);
       }
-      if (tk.detail || tk.reason) pairs.push(["说明", tk.detail || tk.reason]);
+      if (tk.error_code === "RECONCILE_REQUIRED") {
+        pairs.push(["错误码", "RECONCILE_REQUIRED"]);
+      }
+      const tkReason =
+        tk.detail || (tk.reason && tk.reason !== tk.state ? tk.reason : null);
+      if (tkReason) pairs.push(["原因 / 说明", tkReason]);
+      const obsSummary = formatObservationsSummary(tk.observations);
+      if (obsSummary) pairs.push(["当前观测", obsSummary]);
       card.append(head, facts(pairs));
       const acts = el("div", null, "actions");
       acts.append(

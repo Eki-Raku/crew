@@ -26,9 +26,9 @@ def inventory(db, project, kinds=TABLES, session=None, ticket=None):
             continue
         for row in db.execute("""WITH owners AS (SELECT session_id,project_id FROM bindings UNION
                 SELECT session_id,project_id FROM session_links)
-                SELECT o.*, (SELECT count(*) FROM owners WHERE session_id=o.session_id) AS owners
-                FROM runtime_openings o JOIN owners s USING(session_id) WHERE s.project_id=?
-                AND NOT EXISTS (SELECT 1 FROM runtime_open_ops x WHERE x.ticket=o.ticket)
+                SELECT o.*, t.tty,t.pid,t.process_start, (SELECT count(*) FROM owners WHERE session_id=o.session_id) AS owners
+                FROM runtime_openings o JOIN owners s USING(session_id) LEFT JOIN runtime_terminals t USING(session_id) WHERE s.project_id=?
+                AND NOT EXISTS (SELECT 1 FROM runtime_open_ops x WHERE x.ticket=o.ticket AND x.session_id=o.session_id AND x.finished_at IS NULL)
                 AND (? IS NULL OR o.session_id=?) AND (? IS NULL OR o.ticket=?)""",
                               (project, session, session, ticket, ticket)):
             yield dict(row, legacy=True, project_id=project, kind=kind, ticket_id=row['ticket'], revision=0,
@@ -41,8 +41,28 @@ def observed(row):
     if cache is not None:
         if raw not in cache:
             raise WorkspaceError('VERSION_CONFLICT', 'Process evidence changed during observation')
-        return cache[raw]
-    return processes.observations(raw)
+        states = cache[raw]
+    else:
+        states = processes.observations(raw)
+    # Earlier focus receipts kept the caller's PID after the synchronous call returned.
+    if 'action' in row.keys() and row['action'] == 'focus' and row['state'] == 'unknown':
+        states = {key: value for key, value in states.items() if key != 'worker'}
+    if 'tty' in row.keys() and row['tty']:
+        terminal = (row['pid'], row['tty'], row['process_start'])
+        if cache is not None:
+            if terminal not in cache:
+                raise WorkspaceError('VERSION_CONFLICT', 'Terminal changed during observation')
+            status = cache[terminal]
+        else:
+            status = terminal_status(terminal)
+        return dict(states, terminal=status)
+    return states
+
+
+def terminal_status(terminal):
+    from .runtime import _process_start
+    pid, tty, birth = terminal
+    return processes.MATCH if birth and _process_start(pid, tty) == birth else processes.UNKNOWN
 
 
 def pending(row):
@@ -70,6 +90,23 @@ def unconsumed(row):
     return state in ('reserved', 'open_requested')
 
 
+def start_wakeable(row):
+    if row.get('session_id') or not unconsumed(row) or not row.get('auth_snapshot') or not row.get('workdir_identity'):
+        return False
+    try:
+        prompt = json.loads(row['prompt'])
+        auth = json.loads(row['auth_snapshot'])
+    except (TypeError, ValueError):
+        return False
+    return (isinstance(auth, dict) and auth.get('v') == 1 and auth.get('capability') == 'start'
+            and all(auth.get(k) == row[k] for k in ('project_id', 'task_id', 'role_id', 'installation_id', 'policy_revision'))
+            and {'model', 'effort'} <= auth.keys() and isinstance(prompt, dict)
+            and prompt.get('route_digest') == auth.get('route_digest')
+            and {'purpose', 'scope', 'goal', 'acceptance', 'role_prompt', 'route_digest'} <= prompt.keys()
+            and all(prompt.get(k) == row[k] for k in ('project_id', 'task_id', 'role_id', 'workdir', 'policy_revision'))
+            and isinstance(prompt.get('initial_message'), str) and bool(prompt['initial_message'].strip()))
+
+
 def project_view(row, *, probe=True):
     view = {key: row.get(key) for key in ('kind', 'ticket_id', 'project_id', 'session_id', 'state', 'revision',
             'wake_gen', 'consumed_at', 'authorized_at', 'finished_at', 'error_code', 'detail')}
@@ -78,13 +115,18 @@ def project_view(row, *, probe=True):
         actions.append('reconcile')
         if unconsumed(row):
             actions.append('cancel')
-            if row['kind'] != 'open' and row.get('auth_snapshot') and row.get('workdir_identity'):
+            if (row['kind'] == 'start' and start_wakeable(row) or
+                    row['kind'] == 'launch' and row.get('auth_snapshot') and row.get('workdir_identity')):
                 actions.append('wake')
+    reason = row.get('detail') or row['state']
     if row.get('owners',1) != 1:
         actions.clear()
+        reason = 'Ticket ownership is ambiguous'
     if row['kind'] == 'open':
         view.update(channel=row.get('channel'),window_requested_at=row.get('woken_at'))
-    return dict(view, actions=actions, legacy=bool(row.get('legacy')), reason=row.get('detail') or row['state'],
+    if row.get('legacy') and row.get('tty'):
+        view['terminal'] = row['tty']
+    return dict(view, actions=actions, legacy=bool(row.get('legacy')), reason=reason,
                 observations=observed(row) if probe else {})
 
 
@@ -117,6 +159,14 @@ def handle(db, command, p, *, verified_wake=False):
         raise WorkspaceError('RECONCILE_REQUIRED', 'Ticket ownership is ambiguous')
     view = project_view(row)
     if op == 'status':
+        if kind == 'open':
+            session = db.execute('SELECT installation_id,native_id FROM sessions WHERE session_id=?',
+                                 (row['session_id'],)).fetchone()
+            view.update(dict(session))
+            result = json.loads(row.get('result_json') or '{}')
+            for field in ('action', 'executed', 'exit_code', 'reason'):
+                if field in result and (field != 'reason' or result[field] and not row.get('detail')):
+                    view[field] = result[field]
         view['process_evidence'] = json.loads(row['process_evidence'] or 'null')
         return view
     from .task_engine import require_human_acceptance
@@ -149,7 +199,22 @@ def handle(db, command, p, *, verified_wake=False):
             required = ('native_target', 'method', 'worker_disposition', 'observation')
             if not all(isinstance(evidence.get(k), str) and evidence[k].strip() for k in required):
                 raise WorkspaceError('INVALID_INPUT', 'Required evidence fields: ' + ', '.join(required))
+            if row.get('legacy') and row['state'] == 'opened':
+                session = db.execute('SELECT installation_id,native_id FROM sessions WHERE session_id=?', (sid,)).fetchone()
+                terminal = evidence.get('terminal')
+                if (disp != 'stopped' or evidence.get('installation_id') != session['installation_id']
+                        or evidence['native_target'].strip() != session['native_id']
+                        or not isinstance(terminal, str) or not terminal.strip()
+                        or row.get('tty') and terminal.strip() != row['tty']
+                        or evidence.get('terminal_closed') is not True
+                        or not isinstance(evidence.get('worker_verification'), str)
+                        or not evidence['worker_verification'].strip()):
+                    raise WorkspaceError('RECONCILE_REQUIRED', 'Verify the exact installation, native session, '
+                                         'closed terminal and former worker environment', view)
+                required += ('installation_id', 'terminal', 'worker_verification')
             evidence = {k: evidence[k].strip() for k in required}
+            if row.get('legacy') and row['state'] == 'opened':
+                evidence['terminal_closed'] = True
             if evidence['worker_disposition'] not in ('exited','isolated','never_started'):
                 raise WorkspaceError('RECONCILE_REQUIRED', 'Confirm that the worker has exited or been isolated', view)
             if evidence['observation'] != disp or evidence['worker_disposition'] == 'never_started' and not unconsumed(row):
@@ -160,6 +225,14 @@ def handle(db, command, p, *, verified_wake=False):
                     raise WorkspaceError('RECONCILE_REQUIRED','Evidence refers to another session',view)
             never_authorized = (row.get('auth_snapshot') and row.get('consumed_at') and not row.get('authorized_at')
                                 and row['state'] in ('claimed','awaiting_receipt'))
+            if (kind == 'open' and never_authorized and processes.MATCH in view['observations'].values()):
+                # Revoke the outstanding grant generation while retaining the mutex.
+                # The service reports the refusal after this change and its request key commit.
+                if row.get('error_code') != 'RECONCILE_REQUIRED':
+                    db.execute("""UPDATE runtime_open_ops SET wake_gen=wake_gen+1,revision=revision+1,
+                               error_code='RECONCILE_REQUIRED',detail=? WHERE open_id=?""",
+                               ('Start permission withheld. Verify worker isolation and host exit.', key))
+                return project_view(next(inventory(db, p['project_id'], kinds, sid, key)))
             if (processes.MATCH in view['observations'].values()
                     or disp == 'not_started' and not (unconsumed(row) or never_authorized)):
                 raise WorkspaceError('RECONCILE_REQUIRED', 'Verify worker isolation and host exit', view)
@@ -185,7 +258,7 @@ def handle(db, command, p, *, verified_wake=False):
             if row['state'] == 'open_requested' or row.get('woken_at'):
                 action = 'open_requested'
             result.update(action=action, executed=False, exit_code=None, reason=reason)
-            db.execute('UPDATE runtime_open_ops SET result_json=? WHERE open_id=?', (json.dumps(result), key))
+            db.execute('UPDATE runtime_open_ops SET result_json=?,error_code=NULL WHERE open_id=?', (json.dumps(result), key))
         clear = {'launch': ',packet=NULL', 'start': ',prompt=NULL', 'open': ''}[kind]
         db.execute(f'UPDATE {table} SET state=?,finished_at=?,detail=?,wake_gen=wake_gen+1,revision=revision+1{clear} WHERE {field}=?',
                    (disp, now(), reason, key))

@@ -1,4 +1,5 @@
 """Project-scoped runtime installations, session identities and local handoff."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -475,12 +476,15 @@ def _opening(db, p):
     argv = _resume_argv(runtime, session['native_id'])
     occupied = db.execute("SELECT 1 FROM attempts WHERE session_id=? AND run_state IN ('dispatch_pending','running','cancelling','unknown')",
                           (session['session_id'],)).fetchone()
-    opening = db.execute('SELECT state FROM runtime_openings WHERE session_id=?', (session['session_id'],)).fetchone()
+    opening = db.execute('SELECT ticket,state FROM runtime_openings WHERE session_id=?', (session['session_id'],)).fetchone()
+    if opening:
+        session['opening_ticket'] = dict(kind='open', ticket_id=opening['ticket'], state=opening['state'],
+                                         session_id=session['session_id'], project_id=project)
     reason = None
     focus = _focus_target(db, session['session_id']) if opening else None
     if focus:
         return {**session, 'action':'focus', 'reason':None, 'role_id':role, 'task_id':task, 'project_id':project,
-                'argv':[], 'adapter':runtime['adapter'], 'profile':runtime['profile'], 'executed':False}
+                'focus_tty':focus, 'argv':[], 'adapter':runtime['adapter'], 'profile':runtime['profile'], 'executed':False}
     if opening:
         argv = []
         reason = ('Terminal is waiting to enter the session; check the terminal and any automation prompt'
@@ -497,7 +501,7 @@ def _opening(db, p):
 
 def handle(db, command, p):
     if command == 'session.open' and p.get('execute') is True:
-        return open_tickets.reserve(db, p, p.get('terminal', 'current'))
+        return open_tickets.reserve(db, p, open_tickets.prepare(db, p, p.get('terminal', 'current')))
     if command == 'session.rebind':
         return _rebind(db, p)
     if command.startswith('session.ticket-'):
@@ -586,7 +590,8 @@ def _focus_target(db, session):
 
 def _focus_terminal(db, target):
     tty = _focus_target(db, target['session_id'])
-    if tty:
+    opening = db.execute('SELECT ticket FROM runtime_openings WHERE session_id=?', (target['session_id'],)).fetchone()
+    if tty and tty == target.get('focus_tty') and opening and opening[0] == target['opening_ticket']['ticket_id']:
         script = ('on run argv\nset targetTty to item 1 of argv\ntell application "Terminal"\n'
                   'repeat with w in windows\nrepeat with t in tabs of w\n'
                   'if tty of t is targetTty then\nset selected tab of w to t\nset index of w to 1\n'
@@ -597,12 +602,15 @@ def _focus_terminal(db, target):
                                     capture_output=True, text=True, timeout=5)
             if result.returncode == 0 and result.stdout.strip() == 'focused':
                 return dict(target, executed=True)
+            if result.returncode != 0 or result.stdout.strip() != 'absent':
+                return dict(target, action='locate', reason='Terminal focus outcome could not be verified',
+                            error_code='RECONCILE_REQUIRED')
         except (OSError, subprocess.TimeoutExpired):
-            pass
+            return dict(target, reason='Terminal focus outcome could not be verified', error_code='RECONCILE_REQUIRED')
     return dict(target, action='locate', reason='The verified terminal tab could not be focused')
 
 
-def _remember_terminal(db, session, pid):
+def _remember_terminal(db, session, pid, ticket=None):
     if sys.platform != 'darwin' or os.environ.get('TERM_PROGRAM') != 'Apple_Terminal':
         return
     try:
@@ -611,7 +619,9 @@ def _remember_terminal(db, session, pid):
         return
     start = _process_start(pid, tty)
     if start:
-        db.execute('INSERT OR REPLACE INTO runtime_terminals VALUES(?,?,?,?)', (session, tty, pid, start))
+        db.execute('''INSERT OR REPLACE INTO runtime_terminals(session_id,tty,pid,process_start)
+                      SELECT session_id,?,?,? FROM runtime_openings WHERE session_id=? AND state='opened'
+                      AND (? IS NULL OR ticket=?)''', (tty, pid, start, session, ticket, ticket))
         db.commit()
 
 
@@ -620,10 +630,13 @@ def _interactive(db, ticket, generation):
 
 
 def open_session(db, params, *, terminal=None):
-    with db:
-        db.execute('BEGIN IMMEDIATE')
-        result = open_tickets.reserve(db, params, terminal)
-    return open_tickets.execute(db, result['open_id'])
+    from .workspace import Workspace
+    if db.in_transaction:
+        raise WorkspaceError('INVALID_INPUT', 'Commit before opening a native session')
+    if terminal is None:
+        terminal = params.get('terminal', 'current' if sys.stdin.isatty() else 'desktop')
+    channel = 'current' if terminal in (True, 'current') else 'desktop'
+    return Workspace.existing(_database_file(db))._execute_open(db, dict(params, execute=True, terminal=channel))
 
 
 def _validate_options(runtime, model, effort):
@@ -868,6 +881,8 @@ def _inspect_claim(db, kind, ticket, generation, state):
     if (type(generation) is not int or generation <= 0 or row['wake_gen'] != generation
             or row['finished_at'] or row['state'] != state or not row['auth_snapshot']):
         return None
+    if kind == 'start' and not tickets.start_wakeable(dict(row, kind=kind)):
+        return None
     failure = None
     try:
         verify_ticket(db,dict(row,kind=kind,ticket_id=ticket))
@@ -978,13 +993,13 @@ def reserve_attempt(db, attempt_id, *, packet, model=None, effort=None):
                (attempt_id, session['session_id'], stamp, stamp, model, effort, payload, session['workdir_identity'], json.dumps(auth)))
 
 
-def _ready_to_wake(db, kind, key):
-    table, column = tickets.TABLES[kind]
+def _ready_to_wake_launch(db, key):
+    table, column = tickets.TABLES['launch']
     row = _one(db,f'SELECT * FROM {table} WHERE {column}=?',(key,), 'Ticket')
     if row['state'] != 'reserved' or row['finished_at'] or not row['auth_snapshot']:
         return False
     try:
-        verify_ticket(db,dict(row,kind=kind,ticket_id=key))
+        verify_ticket(db,dict(row,kind='launch',ticket_id=key))
     except WorkspaceError as exc:
         with db:
             db.execute('BEGIN IMMEDIATE')
@@ -992,13 +1007,9 @@ def _ready_to_wake(db, kind, key):
                                  "AND state='reserved' AND consumed_at IS NULL AND finished_at IS NULL",
                                  (key,row['revision'],row['wake_gen'])).fetchone()
             if current:
-                if kind == 'launch':
-                    attempt = _one(db,'SELECT * FROM attempts WHERE attempt_id=?',(key,),'Assignment')
-                    db.execute('UPDATE runtime_launches SET error_code=? WHERE attempt_id=?',(exc.code,key))
-                    _record_dispatch_outcome(db,attempt,'not_started','failed',exc.message)
-                else:
-                    db.execute("""UPDATE runtime_starts SET state='not_started',prompt=NULL,error_code=?,
-                               detail=?,revision=revision+1,finished_at=? WHERE start_id=?""",(exc.code,exc.message,now(),key))
+                attempt = _one(db,'SELECT * FROM attempts WHERE attempt_id=?',(key,),'Assignment')
+                db.execute('UPDATE runtime_launches SET error_code=? WHERE attempt_id=?',(exc.code,key))
+                _record_dispatch_outcome(db,attempt,'not_started','failed',exc.message)
         return False
     return True
 
@@ -1008,7 +1019,7 @@ def launch_attempt(db, attempt_id):
     if db.in_transaction:
         raise WorkspaceError('INVALID_INPUT', 'Commit the dispatch before launching its process')
     launch = launch_status(db, attempt_id)
-    if launch and launch['state'] == 'reserved' and launch['wake_gen'] > 0 and _ready_to_wake(db,'launch',attempt_id):
+    if launch and launch['state'] == 'reserved' and launch['wake_gen'] > 0 and _ready_to_wake_launch(db,attempt_id):
         wake_worker(db,launch)
     return _launch_view(db,attempt_id) if launch else None
 
@@ -1097,31 +1108,58 @@ def wake_worker(db, view):
                      view['ticket_id'], str(view['wake_gen'])])
     except OSError:
         table, key = tickets.TABLES[view['kind']]
-        db.execute(f"UPDATE {table} SET state='reserved',detail=?,revision=revision+1 WHERE {key}=? AND wake_gen=? "
-                   "AND consumed_at IS NULL AND finished_at IS NULL",
-                   ('Local worker could not be started', view['ticket_id'], view['wake_gen']))
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute(f"UPDATE {table} SET state='reserved',detail=?,revision=revision+1 WHERE {key}=? "
+                       "AND state=? AND revision=? AND wake_gen=? AND consumed_at IS NULL "
+                       "AND authorized_at IS NULL AND finished_at IS NULL",
+                       ('Local worker could not be started', view['ticket_id'],
+                        'worker_requested' if view['kind'] == 'start' else 'reserved', view['revision'], view['wake_gen']))
+
+
+# Allow the detached interpreter time to claim before another replay supersedes it.
+START_WAKE_TIMEOUT = 30
 
 
 def start_session(db, start_id):
-    """A repeated request only reads the original creation ticket."""
     if db.in_transaction:
         raise WorkspaceError('INVALID_INPUT', 'Commit the new-session request first')
     _database_file(db)
-    if not _ready_to_wake(db,'start',start_id):
-        return _start_view(db,start_id)
-    db.execute('BEGIN IMMEDIATE')
-    try:
-        changed = db.execute("UPDATE runtime_starts SET state='worker_requested',wake_gen=wake_gen+1,revision=revision+1,woken_at=? WHERE start_id=? AND state='reserved' AND auth_snapshot IS NOT NULL",
-                             (now(),start_id)).rowcount
-        result = _start_view(db, start_id)
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
-    if changed:
-        wake_worker(db, result)
-        result = _start_view(db, start_id)
-    return result
+
+    def inspect():
+        row = dict(_one(db, 'SELECT * FROM runtime_starts WHERE start_id=?', (start_id,), 'Creation ticket'),
+                   kind='start', ticket_id=start_id)
+        if not tickets.pending(row) or not tickets.start_wakeable(row):
+            return None
+        if row['state'] == 'worker_requested' and row['woken_at']:
+            try:
+                age = (datetime.now(timezone.utc) - datetime.fromisoformat(row['woken_at'])).total_seconds()
+                if 0 <= age < START_WAKE_TIMEOUT:
+                    return None
+            except (TypeError, ValueError):
+                pass
+        try:
+            verify_ticket(db, row)
+        except WorkspaceError as exc:
+            if exc.code == 'HOST_DISABLED':
+                return exc
+            if exc.code in runtime_auth.TRANSIENT_ERRORS:
+                raise
+            return None
+        return row
+
+    with runtime_auth.observed_write(db, inspect) as candidate:
+        if isinstance(candidate, WorkspaceError):
+            db.execute("""UPDATE runtime_starts SET state='not_started',prompt=NULL,error_code=?,detail=?,
+                       revision=revision+1,finished_at=? WHERE start_id=?""",
+                       (candidate.code, candidate.message, now(), start_id))
+        elif candidate:
+            db.execute("""UPDATE runtime_starts SET state='worker_requested',wake_gen=wake_gen+1,
+                       revision=revision+1,woken_at=?,detail=NULL WHERE start_id=?""", (now(), start_id))
+            wake = _start_view(db, start_id)
+    if isinstance(candidate, dict):
+        wake_worker(db, wake)
+    return _start_view(db, start_id)
 
 
 def _run_start(db, start_id, generation):
@@ -1143,6 +1181,14 @@ def _run_start(db, start_id, generation):
             return
         argv, stdin = _dispatch_argv(rt, None, row['model'], row['effort'], row['prompt'])
         db.execute("UPDATE runtime_starts SET state='awaiting_receipt',prompt=NULL,consumed_at=?,revision=revision+1,process_evidence=? WHERE start_id=?", (now(), json.dumps(dict(v=1,worker=worker)),start_id))
+    def owned():
+        current = _one(db, 'SELECT * FROM runtime_starts WHERE start_id=?', (start_id,), 'Creation ticket')
+        if (current['wake_gen'] == generation and not current['finished_at']
+                and current['state'] in ('awaiting_receipt', 'bound')
+                and json.loads(current['process_evidence'] or '{}').get('worker') == worker):
+            return current
+        return None
+
     seen = None
     invalid = False
     with tempfile.TemporaryFile() as source:
@@ -1162,8 +1208,8 @@ def _run_start(db, start_id, generation):
                     seen = native
                     db.execute('BEGIN IMMEDIATE')
                     try:
-                        current = _start_view(db, start_id)
-                        if current['wake_gen'] != generation or current['finished_at'] or not current['authorized_at']:
+                        current = owned()
+                        if not current or not current['authorized_at']:
                             db.rollback()
                             return
                         if db.execute('SELECT 1 FROM sessions WHERE installation_id=? AND native_id=?',
@@ -1190,15 +1236,17 @@ def _run_start(db, start_id, generation):
         except (OSError, WorkspaceError) as exc:
             if getattr(exc, 'code', None) in runtime_auth.TRANSIENT_ERRORS:
                 raise
-            db.execute("""UPDATE runtime_starts SET state=CASE WHEN authorized_at IS NULL THEN 'not_started' ELSE 'unknown' END,
-                       finished_at=CASE WHEN authorized_at IS NULL THEN ? END,error_code=?,detail=?,revision=revision+1
-                       WHERE start_id=? AND wake_gen=? AND finished_at IS NULL""",
-                       (now(), getattr(exc, 'code', 'CAPABILITY_UNAVAILABLE'), str(exc), start_id, generation))
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                if owned():
+                    db.execute("""UPDATE runtime_starts SET state=CASE WHEN authorized_at IS NULL THEN 'not_started' ELSE 'unknown' END,
+                               finished_at=CASE WHEN authorized_at IS NULL THEN ? END,error_code=?,detail=?,revision=revision+1
+                               WHERE start_id=?""", (now(), getattr(exc, 'code', 'CAPABILITY_UNAVAILABLE'), str(exc), start_id))
             return
     db.execute('BEGIN IMMEDIATE')
     try:
-        current = _start_view(db, start_id)
-        if current['wake_gen'] != generation or current['finished_at']:
+        current = owned()
+        if not current:
             db.rollback()
             return
         if current['session_id']:
@@ -1222,7 +1270,8 @@ def _run_start(db, start_id, generation):
 if __name__ == '__main__':
     from contextlib import closing
     from crew.workspace import _connect, _require_current, _version
-    if len(sys.argv) != 5 or not sys.argv[4].isdecimal() or sys.argv[1] not in ('open', 'dispatch', 'start'):
+    if (len(sys.argv) != 5 or sys.argv[1] not in ('open', 'dispatch', 'start') or not sys.argv[3].strip()
+            or not sys.argv[4].isdecimal() or int(sys.argv[4]) <= 0):
         sys.exit('Expected an internal opening or dispatch ticket')
     with closing(_connect(Path(sys.argv[2]),create=False)) as connection:
         _require_current(_version(connection))

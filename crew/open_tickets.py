@@ -23,9 +23,9 @@ def view(db, key):
             'open_id':key, 'reason':row['detail'] or result.get('reason')}
 
 
-def reserve(db, p, terminal, *, target=None):
+def prepare(db, p, terminal):
     from . import runtime
-    target = dict(target) if target is not None else runtime._opening(db, p)
+    target = runtime._opening(db, p)
     if target.get('error_code'):
         raise WorkspaceError(target['error_code'], target['reason'])
     key = uid()
@@ -36,6 +36,13 @@ def reserve(db, p, terminal, *, target=None):
             target.update(action='locate', reason='An attached interactive terminal is required')
         elif not current and not runtime._desktop_launcher(runtime._terminal_command(runtime._database_file(db), key, 1)):
             target.update(action='locate', reason='No graphical terminal available; run the exact command in a terminal')
+    target.setdefault('exit_code', None)
+    return key, channel, target
+
+
+def reserve(db, p, prepared):
+    from . import runtime
+    key, channel, target = prepared
     session = runtime._one(db, 'SELECT * FROM sessions WHERE session_id=?', (target['session_id'],), 'Session')
     inst = runtime._runtime(db, session['installation_id'])
     auth = runtime_auth.snapshot(db, target['project_id'], target['task_id'], target['role_id'], inst, 'focus' if target['action'] == 'focus' else 'resume', session)
@@ -72,14 +79,22 @@ def check(db, key, generation, states):
     return row, inst
 
 
-def finish(db, key, generation, result, state, code=None, *, expected=None):
+def finish(db, key, generation, result, state, code=None, *, expected=None, worker=None):
     with db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM runtime_open_ops WHERE open_id=?', (key,)).fetchone()
-        if row['wake_gen'] == generation and not row['finished_at'] and (not expected or row['state'] == expected):
-            db.execute("""UPDATE runtime_open_ops SET state=?,finished_at=?,result_json=?,error_code=?,detail=?,
+        owns_claim = worker is None or json.loads(row['process_evidence'] or '{}').get('worker') == worker
+        if (owns_claim and row['wake_gen'] == generation and not row['finished_at']
+                and (not expected or row['state'] == expected)):
+            evidence = row['process_evidence']
+            if row['action'] == 'focus' and worker is not None:
+                # The synchronous call ended. Its owner may serve other requests indefinitely.
+                records = json.loads(evidence)
+                del records['worker']
+                evidence = json.dumps(records)
+            db.execute("""UPDATE runtime_open_ops SET state=?,finished_at=?,result_json=?,error_code=?,detail=?,process_evidence=?,
                        revision=revision+1 WHERE open_id=?""",
-                       (state,now() if state in tickets.TERMINAL else None,json.dumps(result),code,result.get('reason'),key))
+                       (state,now() if state in tickets.TERMINAL else None,json.dumps(result),code,result.get('reason'),evidence,key))
             if row['ticket'] and state in tickets.TERMINAL:
                 db.execute('DELETE FROM runtime_openings WHERE ticket=? AND session_id=?',
                            (row['ticket'], row['session_id']))
@@ -107,24 +122,36 @@ def execute(db, key):
     gen = result['wake_gen']
     if result['finished_at']:
         return result
+    worker = process_evidence.capture(os.getpid()) if result['action'] == 'focus' else None
     with claim(db,key,gen,['reserved']) as (row, _):
         if row['action'] == 'focus':
             db.execute("""UPDATE runtime_open_ops SET state='claimed',consumed_at=?,authorized_at=?,
                        revision=revision+1,process_evidence=? WHERE open_id=?""",
-                       (now(),now(),json.dumps(dict(v=1,worker=process_evidence.capture(os.getpid()))),key))
+                       (now(),now(),json.dumps(dict(v=1,worker=worker)),key))
         elif row['channel'] == 'desktop':
             result.update(action='open_requested', argv=[], reason='Terminal launch requested; native session entry is pending')
             db.execute("UPDATE runtime_open_ops SET state='open_requested',result_json=?,revision=revision+1 WHERE open_id=?",
                        (json.dumps(result),key))
     if row['action'] == 'focus':
-        return finish(db, key, gen, runtime._focus_terminal(db, result), 'finished')
+        try:
+            focused = runtime._focus_terminal(db, result)
+        except BaseException:
+            finish(db, key, gen, dict(result, reason='Terminal focus was interrupted'), 'claimed',
+                   'RECONCILE_REQUIRED', expected='claimed', worker=worker)
+            raise
+        uncertain = focused.get('error_code') == 'RECONCILE_REQUIRED'
+        return finish(db, key, gen, focused, 'unknown' if uncertain else 'finished',
+                      focused.get('error_code'), expected='claimed', worker=worker)
     if row['channel'] == 'current':
         interactive(db, key, gen)
     else:
         try:
             runtime._background(runtime._terminal_command(runtime._database_file(db), key, gen))
         except OSError as exc:
-            finish(db, key, gen, dict(result, reason=str(exc)), 'not_started', 'CAPABILITY_UNAVAILABLE', expected='open_requested')
+            settled = finish(db, key, gen, dict(result, reason=str(exc)), 'not_started',
+                             'CAPABILITY_UNAVAILABLE', expected='open_requested')
+            if settled['state'] != 'not_started':
+                return settled
             raise WorkspaceError('CAPABILITY_UNAVAILABLE', 'Cannot start terminal; retry or use an attached terminal') from exc
     return view(db, key)
 
@@ -137,6 +164,8 @@ def interactive(db, ticket, gen):
     states = ['open_requested'] if desktop else ['reserved','open_requested']
     with claim(db,key,gen,states) as (row, inst):
         result = json.loads(row['result_json'])
+        if row['action'] != 'resume':
+            raise WorkspaceError('VERSION_CONFLICT', 'Only the original resume operation may enter a terminal')
         if desktop and row['channel'] != 'desktop':
             raise WorkspaceError('RECONCILE_REQUIRED','An attached terminal is required')
         if not desktop and row['channel'] == 'desktop' and not row['woken_at']:
@@ -162,20 +191,21 @@ def interactive(db, ticket, gen):
     try:
         with runtime_auth.gated_process(db,'open',key,gen,worker,result['workdir'],runtime._resume_argv(inst,result['native_id']),
                                        env=runtime._environment(inst)) as proc:
-            runtime._remember_terminal(db, row['session_id'], proc.pid)
+            runtime._remember_terminal(db, row['session_id'], proc.pid, key)
             code = proc.wait()
         if proc.exec_failed or proc.cwd_changed:
             return_code = 'WORKDIR_CHANGED' if proc.cwd_changed else 'CAPABILITY_UNAVAILABLE'
-            finish(db,key,gen,dict(result,executed=False,reason='Native session did not start'), 'not_started',return_code)
+            finish(db,key,gen,dict(result,executed=False,reason='Native session did not start'), 'not_started',return_code, expected='claimed', worker=worker)
             return code
         if proc.exit_confirmed:
-            finish(db,key,gen,dict(result, action='resume', executed=True, exit_code=code), 'finished')
+            finish(db,key,gen,dict(result, action='resume', executed=True, exit_code=code), 'finished', expected='claimed', worker=worker)
         else:
-            finish(db,key,gen,dict(result,reason='Native host exit could not be verified'),'unknown')
+            finish(db,key,gen,dict(result,reason='Native host exit could not be verified'),'unknown', expected='claimed', worker=worker)
         return code
     except (OSError,WorkspaceError) as exc:
         if getattr(exc, 'code', None) in runtime_auth.TRANSIENT_ERRORS:
             raise
         state = 'unknown' if view(db,key)['authorized_at'] else 'not_started'
-        finish(db,key,gen,dict(result,reason=str(exc)),state,getattr(exc,'code','CAPABILITY_UNAVAILABLE'))
+        finish(db,key,gen,dict(result,reason=str(exc)),state,getattr(exc,'code','CAPABILITY_UNAVAILABLE'),
+               expected='claimed', worker=worker)
         raise

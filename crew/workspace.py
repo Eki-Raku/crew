@@ -273,7 +273,8 @@ class Workspace:
                 if row['fingerprint'] != fingerprint:
                     raise WorkspaceError('REQUEST_CONFLICT', 'This request ID was already used with different input')
                 cached_result = json.loads(row['result'])
-        if (p.get('project_id') and not command.startswith(('project.', 'workspace.', 'runtime.'))
+        cached_session_execution = cached_result is not None and p.get('execute') and command in ('session.open', 'session.start')
+        if (not cached_session_execution and p.get('project_id') and not command.startswith(('project.', 'workspace.', 'runtime.'))
                 and action not in ('ticket-status','ticket-list','ticket-cancel', 'ticket-reconcile') and (action not in READ_ACTIONS or p.get('execute'))):
             row = db.execute('SELECT mode, rollback_path FROM workspace_cutovers WHERE project_id=?',
                              (p['project_id'],)).fetchone()
@@ -293,7 +294,7 @@ class Workspace:
             if command == 'session.rebind':
                 result = module._rebind(db,p,target=target)
             elif command == 'session.open':
-                result = module.open_tickets.reserve(db,p,p.get('terminal','current'),target=target)
+                result = module.open_tickets.reserve(db, p, target)
             elif command == 'session.start':
                 result = module.reserve_start(db,target)
             else:
@@ -328,10 +329,9 @@ class Workspace:
                     prepared_cwd = objects, workdir_identity.witness(objects)
                     stack.callback(workdir_identity.prepared_identity.reset,
                                    workdir_identity.prepared_identity.set(prepared_cwd))
-            if not cached and p.get('execute') and command in ('session.open','session.start'):
+            if not cached and p.get('execute') and command == 'session.start':
                 version = db.execute('PRAGMA data_version').fetchone()[0]
-                target = (module._opening(db,p) if command == 'session.open'
-                          else module._prepare_start(db,p,prepare_only=True))
+                target = module._prepare_start(db,p,prepare_only=True)
                 local = version, target
             if not cached and command == 'session.rebind':
                 version = db.execute('PRAGMA data_version').fetchone()[0]
@@ -340,7 +340,7 @@ class Workspace:
                 version = db.execute('PRAGMA data_version').fetchone()[0]
                 rows = list(tickets.inventory(db,p['project_id'],[p['kind']],p.get('session_id'),p.get('ticket_id')))
                 if (len(rows) == 1 and rows[0]['revision'] == p.get('expected_revision')
-                        and tickets.pending(rows[0]) and tickets.unconsumed(rows[0])):
+                        and 'wake' in tickets.project_view(rows[0], probe=False)['actions']):
                     module.verify_ticket(db,rows[0])
                     local = version, True
             rule_actions = ('task.dispatch','task.recover','task.policy','task.review','task.progress','task.deliver')
@@ -367,11 +367,37 @@ class Workspace:
                 kinds = [p['kind']] if isinstance(p.get('kind'),str) and p['kind'] in tickets.TABLES else tickets.TABLES
                 if command.startswith('task.'):
                     kinds = ['launch']
-                evidence = {row['process_evidence'] for row in tickets.inventory(
-                    db,p['project_id'],kinds,p.get('session_id'),p.get('ticket_id') or p.get('attempt_id'))}
+                rows = list(tickets.inventory(db,p['project_id'],kinds,p.get('session_id'),
+                                              p.get('ticket_id') or p.get('attempt_id')))
+                evidence = {row['process_evidence'] for row in rows}
                 states = {raw: tickets.processes.observations(raw) for raw in evidence}
+                for row in rows:
+                    if row.get('tty'):
+                        terminal = (row['pid'], row['tty'], row['process_start'])
+                        states[terminal] = tickets.terminal_status(terminal)
                 stack.callback(tickets.prepared_processes.reset,tickets.prepared_processes.set(states))
         return local
+
+    def _execute_open(self, db, p):
+        from . import runtime
+        request_id = p.get('request_id')
+        self._project(db, 'session.open', p)
+
+        def observe():
+            if request_id and db.execute('SELECT 1 FROM workspace_requests WHERE scope=? AND request_id=?',
+                                         (p['project_id'], request_id)).fetchone():
+                return None
+            version = db.execute('PRAGMA data_version').fetchone()[0]
+            return version, runtime.open_tickets.prepare(db, p, p.get('terminal', 'current'))
+
+        with runtime.runtime_auth.observed_write(db, observe) as local:
+            result, replay = self._apply(db, 'session.open', p, request_id, local=local)
+        if not replay:
+            return runtime.open_tickets.execute(db, result['open_id'])
+        if result.get('open_id'):
+            return runtime.open_tickets.view(db, result['open_id'])
+        return dict(result, action='locate', state='unknown', executed=False, argv=[],
+                    reason='Check the existing terminal. The cached target has no execution receipt.')
 
     def call(self, command, params=None):
         if not isinstance(command, str) or not command or params is not None and not isinstance(params, dict):
@@ -398,6 +424,8 @@ class Workspace:
         dispatch_launch = command == 'task.dispatch' and (p.get('launch') is True or p.get('execute') is True)
         try:
             with closing(_connect(self.path, read_only=readonly_query)) as db:
+                if command == 'session.open' and p.get('execute') is True:
+                    return self._execute_open(db, p)
                 probe = command.startswith('runtime.') and module.needs_probe(command, p)
                 prepared = None
                 if probe:
@@ -418,7 +446,7 @@ class Workspace:
                         db.commit()
                 preview = command == 'workspace.migrate' and not p.get('apply')
                 pure_read = readonly_query or operation in ('ticket-status', 'ticket-list', 'overview')
-                if command == 'session.start' and not p.get('execute'):
+                if command in ('session.start', 'session.open') and not p.get('execute'):
                     pure_read = True
                 if preview or pure_read:
                     request_id = None
@@ -435,15 +463,10 @@ class Workspace:
                     db.execute('BEGIN' if read else 'BEGIN IMMEDIATE')
                     result, replay = self._apply(db, command, p, request_id, prepared, local)
                     db.commit()
-                if command == 'session.open' and p.get('execute') is True:
-                    if result.get('open_id'):
-                        return module.open_tickets.view(db,result['open_id']) if replay else module.open_tickets.execute(db,result['open_id'])
-                    if replay:
-                        return dict(result, action='locate', state='unknown', executed=False, argv=[],
-                                    reason='Check the existing terminal. The cached target has no execution receipt.')
-                    return module.open_session(db, p, terminal=p.get('terminal', 'current') == 'current')
                 if command == 'session.start' and p.get('execute') is True:
                     return module.start_session(db, result['start_id'])
+                if command == 'session.ticket-reconcile' and not result['finished_at'] and result['error_code'] == 'RECONCILE_REQUIRED':
+                    raise WorkspaceError('RECONCILE_REQUIRED', result['reason'], result)
                 if command == 'session.ticket-wake' and not replay:
                     module.wake_worker(db, result)
                 if dispatch_launch:

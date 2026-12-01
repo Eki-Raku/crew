@@ -172,6 +172,284 @@ class TicketContract(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT count(*) FROM runtime_ticket_decisions').fetchone()[0],1)
         self.assertIsNone(self.db.execute('SELECT prompt FROM runtime_starts').fetchone()[0])
 
+    def test_contract_start_replay_recovers_committed_reservation_and_expired_wake(self):
+        params = dict(self.base, execute=True, prompt='first message', request_id='recover')
+        with patch.object(runtime, 'start_session', side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.ws.call('session.start', params)
+        key = self.db.execute('SELECT start_id FROM runtime_starts').fetchone()[0]
+        cached = json.loads(self.db.execute("SELECT result FROM workspace_requests WHERE request_id='recover'").fetchone()[0])
+        self.assertEqual(cached['start_id'], key)
+        with patch.object(runtime, '_background', side_effect=OSError):
+            failed = self.ws.call('session.start', params)
+        self.assertEqual(failed['state'], 'reserved')
+        self.assertEqual(json.loads(self.db.execute('SELECT prompt FROM runtime_starts').fetchone()[0])['initial_message'],
+                         params['prompt'])
+        with patch.object(runtime, '_background') as spawn:
+            first = self.ws.call('session.start', params)
+            self.assertEqual(self.ws.call('session.start', params), first)
+            spawn.assert_called_once()
+            self.db.execute("UPDATE runtime_starts SET woken_at='2000-01-01T00:00:00+00:00'")
+            second = self.ws.call('session.start', params)
+            self.assertEqual((second['start_id'], second['wake_gen']), (key, first['wake_gen'] + 1))
+            self.assertEqual(spawn.call_args.args[0][-4:], ['start', str(self.ws.path), key, str(second['wake_gen'])])
+        # The previous caller's failed spawn must not roll back the newer request.
+        with patch.object(runtime, '_background', side_effect=OSError):
+            runtime.wake_worker(self.db, first)
+        self.assertEqual(runtime._start_view(self.db, key), second)
+
+        marker = self.folder / 'received'
+        script = """import json, sys
+with open(sys.argv[1], 'a') as marker:
+    print(sys.stdin.read(), file=marker)
+print(json.dumps(dict(type='thread.started', thread_id='new-native')))
+"""
+        real_gate = runtime.runtime_auth.gated_process
+        seen = []
+
+        @contextmanager
+        def inspect_gate(*args, **options):
+            seen.append(self.ws.call('session.start', params))
+            with real_gate(*args, **options) as child:
+                seen.append(self.ws.call('session.start', params))
+                yield child
+                seen.append(self.ws.call('session.start', params))
+
+        with patch.object(runtime.runtime_auth, 'gated_process', inspect_gate), patch.object(runtime, '_background') as wake, \
+                patch.object(runtime, '_dispatch_argv', return_value=([sys.executable, '-c', script, str(marker)], 'one')):
+            runtime._run_start(self.db, key, second['wake_gen'])
+            runtime._run_start(self.db, key, first['wake_gen'])
+            finished = self.ws.call('session.start', params)
+            wake.assert_not_called()
+        self.assertEqual([(r['state'], bool(r['authorized_at'])) for r in seen],
+                         [('awaiting_receipt', False), ('awaiting_receipt', True), ('bound', True)])
+        self.assertEqual(finished['session_id'], seen[-1]['session_id'])
+        self.assertTrue(finished['finished_at'])
+        self.assertEqual(marker.read_text().splitlines(), ['one'])
+        version = self.db.execute('PRAGMA data_version').fetchone()[0]
+        for op in ('status', 'list'):
+            self.ws.call('session.ticket-' + op, dict(project_id=self.project, kind='start', ticket_id=key,
+                                                      request_id='readonly'))
+        self.assertEqual(self.db.execute('PRAGMA data_version').fetchone()[0], version)
+
+    def test_contract_partial_prompt_cannot_wake_or_claim(self):
+        first = self.start()
+        self.db.execute("UPDATE runtime_starts SET prompt='{}',woken_at=NULL")
+        with patch.object(runtime, '_background') as spawn, patch.object(runtime, '_dispatch_argv') as host:
+            current = self.ws.call('session.start', dict(self.base, execute=True, prompt='private message', request_id='first'))
+            self.assertNotIn('wake', current['actions'])
+            runtime._run_start(self.db, first['start_id'], first['wake_gen'])
+            host.assert_not_called()
+            spawn.assert_not_called()
+        self.assertIsNone(current['consumed_at'])
+
+    def test_contract_racing_opens_reserve_one_window(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        sid = self.bind()['session_id']
+        base = dict(self.base, session_id=sid, execute=True, terminal='desktop')
+        for keyed in (False, True):
+            params = dict(base, request_id='race') if keyed else base
+            barrier = Barrier(2)
+            def submit(_):
+                barrier.wait(timeout=5)
+                return self.ws.call('session.open', params)
+            with self.subTest(keyed=keyed), patch.object(runtime, '_desktop_launcher', return_value=['fixture']), \
+                    patch.object(runtime, '_background') as wake, ThreadPoolExecutor(max_workers=2) as callers:
+                results = list(callers.map(submit, range(2)))
+                wake.assert_called_once()
+                self.assertEqual(len({r['open_id'] for r in results}), 1 if keyed else 2)
+                if not keyed:
+                    self.assertEqual({r['action'] for r in results}, {'open_requested', 'locate'})
+            ticket = self.db.execute('SELECT ticket FROM runtime_openings').fetchone()[0]
+            selector = dict(project_id=self.project, session_id=sid, kind='open', ticket_id=ticket)
+            current = self.ws.call('session.ticket-status', selector)
+            self.ws.call('session.ticket-cancel', dict(selector, request_id='cancel-' + ticket,
+                         expected_revision=current['revision'], reason='cancel unclaimed window'))
+
+    def test_contract_ambiguous_or_colliding_legacy_open_is_preserved(self):
+        sid = self.bind()['session_id']
+        self.db.execute("INSERT INTO runtime_openings VALUES(?,'original','opened','time')", (sid,))
+        other = self.folder / 'other'
+        other.mkdir()
+        pid = self.ws.call('project.register', dict(path=str(other)))['project_id']
+        self.db.execute("INSERT INTO bindings VALUES('other',?,?,'import',?)", (pid, self.role, sid))
+        selector = dict(project_id=self.project, session_id=sid, kind='open', ticket_id='original')
+        self.assertEqual(self.ws.call('session.ticket-status', selector)['actions'], [])
+        evidence = dict(installation_id=self.install, native_target='native-1', terminal='console A',
+                        terminal_closed=True, worker_verification='retired old VM', worker_disposition='isolated',
+                        observation='stopped', method='checked native history')
+        decision = dict(selector, expected_revision=0, request_id='resolve', disposition='stopped',
+                        evidence=evidence, reason='terminated original host')
+        self.error('RECONCILE_REQUIRED', 'session.ticket-reconcile', decision)
+        self.db.execute("DELETE FROM bindings WHERE binding_id='other'")
+        self.error('NOT_FOUND', 'session.ticket-status', dict(selector, project_id=pid))
+        self.db.execute("""INSERT INTO runtime_open_ops(open_id,project_id,session_id,action,state,created_at,finished_at)
+                        VALUES('original',?,?,'locate','finished','time','later')""", (pid, sid))
+        self.error('VERSION_CONFLICT', 'session.ticket-reconcile', decision)
+        self.assertEqual(self.db.execute('SELECT ticket FROM runtime_openings').fetchone()[0], 'original')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM runtime_ticket_decisions').fetchone()[0], 0)
+
+    def test_contract_direct_open_and_service_share_interrupted_request(self):
+        sid = self.bind()['session_id']
+        params = dict(self.base, session_id=sid, request_id='open-key', terminal='desktop', execute=True)
+        with patch.object(runtime, '_desktop_launcher', return_value=['fixture']), \
+                patch.object(runtime.open_tickets, 'execute', side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            runtime.open_session(self.db, params, terminal='desktop')
+        with patch.object(runtime, '_background') as spawn:
+            result = self.ws.call('session.open', params)
+            self.assertEqual(result['state'], 'reserved')
+            self.assertEqual(runtime.open_session(self.db, params, terminal='desktop'), result)
+            self.error('REQUEST_CONFLICT', 'session.open', dict(params, terminal='current'))
+            new = self.ws.call('session.open', dict(params, request_id='another'))
+            self.assertEqual((new['action'], new['opening_ticket']['ticket_id']), ('locate', result['open_id']))
+            self.assertNotEqual(new['open_id'], result['open_id'])
+            spawn.assert_not_called()
+
+    def test_contract_focus_claim_survives_interrupted_action(self):
+        sid = self.bind()['session_id']
+        self.db.execute("UPDATE runtimes SET capabilities=json_set(capabilities,'$.focus','declared')")
+        self.db.execute("INSERT INTO runtime_openings VALUES(?,'existing','opened','time')", (sid,))
+        params = dict(self.base, session_id=sid, request_id='focus', execute=True)
+        with patch.object(runtime, '_focus_target', return_value='/dev/ttys123'), \
+                patch.object(runtime, '_focus_terminal', side_effect=InterruptedError) as focus:
+            with self.assertRaises(InterruptedError):
+                self.ws.call('session.open', params)
+            replay = self.ws.call('session.open', params)
+            self.assertEqual((replay['state'], replay['actions']), ('claimed', ['reconcile']))
+            focus.assert_called_once()
+        self.settle_focus(sid, replay)
+
+    def settle_focus(self, sid, operation):
+        selector = dict(project_id=self.project, session_id=sid, kind='open', ticket_id=operation['open_id'])
+        decision = dict(selector, request_id='settle-' + operation['open_id'], expected_revision=operation['revision'],
+                        reason='checked focus call', disposition='stopped', evidence=dict(native_target='native-1',
+                        method='checked focus invocation', worker_disposition='exited', observation='stopped'))
+        self.assertEqual(self.ws.call('session.ticket-reconcile', decision)['state'], 'stopped')
+        self.assertEqual(self.db.execute('SELECT ticket FROM runtime_openings').fetchone()[0], 'existing')
+
+    def test_contract_failed_focus_can_be_reconciled_in_same_process(self):
+        sid = self.bind()['session_id']
+        self.db.execute("UPDATE runtimes SET capabilities=json_set(capabilities,'$.focus','declared')")
+        self.db.execute("INSERT INTO runtime_openings VALUES(?,'existing','opened','time')", (sid,))
+        for case in ('nonzero', 'timeout', 'old-receipt'):
+            params = dict(self.base, session_id=sid, request_id=case, execute=True)
+            with self.subTest(case=case), patch.object(runtime, '_focus_target', return_value='/dev/ttys123'), \
+                    patch.object(runtime.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, ''),
+                                 side_effect=subprocess.TimeoutExpired('osascript', 5) if case == 'timeout' else None) as focus:
+                opened = self.ws.call('session.open', params)
+                self.assertEqual((opened['state'], opened['error_code']), ('unknown', 'RECONCILE_REQUIRED'))
+                if case == 'old-receipt':
+                    self.db.execute('UPDATE runtime_open_ops SET process_evidence=? WHERE open_id=?',
+                                    (json.dumps(dict(v=1, worker=proc.capture(os.getpid()))), opened['open_id']))
+                self.settle_focus(sid, opened)
+                replay = self.ws.call('session.open', params)
+                self.assertEqual((replay['open_id'], replay['state']), (opened['open_id'], 'stopped'))
+                focus.assert_called_once()
+
+    @unittest.skipUnless(os.name == 'posix', 'The real interactive worker fixture requires a POSIX PTY')
+    def test_contract_terminal_worker_killed_while_host_still_alive(self):
+        host = self.folder / 'fixture host'
+        release = self.root / 'release'
+        ready = self.root / 'entered'
+        host.write_text(f"""#!{sys.executable}
+import time
+from pathlib import Path
+Path('entered').write_text('received')
+end = time.monotonic() + 10
+while not Path('release').exists() and time.monotonic() < end:
+    time.sleep(.02)
+""")
+        host.chmod(0o700)
+        self.db.execute('UPDATE runtimes SET path=?,fingerprint=? WHERE installation_id=?',
+                        (str(host), runtime._fingerprint(host), self.install))
+        sid = self.bind()['session_id']
+        params = dict(self.base, session_id=sid, terminal='desktop', execute=True, request_id='open')
+        with patch.object(runtime, '_background') as background, patch.object(runtime, '_desktop_launcher', return_value=['fixture']):
+            opened = self.ws.call('session.open', params)
+            argv = background.call_args.args[0]
+            with patch.object(runtime.subprocess, 'call', return_value=0):
+                runtime._interactive(self.db, opened['open_id'], opened['wake_gen'])
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        with subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=subprocess.PIPE) as worker:
+            try:
+                end = time.monotonic() + 5
+                while not ready.exists() and worker.poll() is None and time.monotonic() < end:
+                    time.sleep(.02)
+                self.assertTrue(ready.exists(), worker.stderr.read() if worker.poll() is not None else 'host not ready')
+                worker.kill()
+                worker.wait(3)
+                claimed = self.ws.call('session.open', params)
+                self.assertEqual((claimed['state'], bool(claimed['authorized_at'])), ('claimed', True))
+                selector = dict(project_id=self.project, kind='open', ticket_id=opened['open_id'], session_id=sid)
+                decision = dict(selector, request_id='settle', expected_revision=claimed['revision'], reason='checked fixture',
+                                disposition='stopped', evidence=dict(native_target='native-1', method='checked fixture exit',
+                                worker_disposition='exited', observation='stopped'))
+                blocked = self.error('RECONCILE_REQUIRED', 'session.ticket-reconcile', decision)
+                self.assertEqual(blocked.details['observations']['host'], proc.MATCH)
+            finally:
+                release.touch()
+                if worker.poll() is None:
+                    worker.kill()
+        end = time.monotonic() + 5
+        while self.ws.call('session.ticket-status', selector)['observations']['host'] == proc.MATCH and time.monotonic() < end:
+            time.sleep(.02)
+        self.assertEqual(self.ws.call('session.ticket-reconcile', decision)['state'], 'stopped')
+        self.assertEqual(self.ws.call('session.open', params)['state'], 'stopped')
+        with patch.object(runtime, '_background'), patch.object(runtime, '_desktop_launcher', return_value=['fixture']):
+            new = self.ws.call('session.open', dict(params, request_id='new-open'))
+        runtime.open_tickets.finish(self.db, opened['open_id'], opened['wake_gen'], claimed, 'finished')
+        self.assertEqual(self.db.execute('SELECT ticket FROM runtime_openings').fetchone()[0], new['open_id'])
+
+    def test_contract_reconciliation_fences_ungranted_terminal_without_unlocking(self):
+        sid = self.bind()['session_id']
+        params = dict(self.base, session_id=sid, terminal='desktop', execute=True, request_id='open')
+        with patch.object(runtime, '_desktop_launcher', return_value=['fixture']), patch.object(runtime, '_background'):
+            opened = self.ws.call('session.open', params)
+        worker = proc.capture(os.getpid())
+        key = opened['open_id']
+        self.db.execute("""UPDATE runtime_open_ops SET state='claimed',consumed_at='claimed',revision=revision+1,
+                        process_evidence=? WHERE open_id=?""", (json.dumps(dict(v=1, worker=worker)), key))
+        self.db.execute("UPDATE runtime_openings SET state='opened' WHERE ticket=?", (key,))
+        selector = dict(project_id=self.project, kind='open', ticket_id=key, session_id=sid)
+        decision = dict(selector, request_id='check', expected_revision=opened['revision']+1, reason='checked host',
+                        disposition='not_started', evidence=dict(native_target='native-1', method='history',
+                        worker_disposition='isolated', observation='not_started'))
+        refused = self.error('RECONCILE_REQUIRED', 'session.ticket-reconcile', decision)
+        self.assertEqual(refused.details['wake_gen'], opened['wake_gen']+1)
+        self.assertEqual(self.error('RECONCILE_REQUIRED', 'session.ticket-reconcile', decision).details, refused.details)
+        self.assertEqual(self.db.execute('SELECT ticket FROM runtime_openings').fetchone()[0], key)
+        with self.assertRaises(WorkspaceError) as late, patch.object(runtime.subprocess, 'Popen') as host:
+            with runtime.runtime_auth.gated_process(self.db, 'open', key, opened['wake_gen'], worker, str(self.root), []):
+                self.fail('stale terminal received a grant')
+        self.assertEqual(late.exception.code, 'VERSION_CONFLICT')
+        host.assert_not_called()
+
+    def test_contract_legacy_opened_needs_closed_terminal_host_and_worker(self):
+        sid = self.bind()['session_id']
+        self.db.execute("INSERT INTO runtime_openings VALUES(?,'legacy','opened','time')", (sid,))
+        self.db.execute("INSERT INTO runtime_terminals VALUES(?,'/dev/ttys123',124,'birth')", (sid,))
+        selector = dict(project_id=self.project, session_id=sid, kind='open', ticket_id='legacy',
+                        expected_revision=0, request_id='close', reason='checked former terminal')
+        evidence = dict(method='native session history', native_target='native-1', observation='stopped',
+                        worker_disposition='isolated')
+        params = dict(selector, disposition='stopped', evidence=evidence)
+        self.error('RECONCILE_REQUIRED', 'session.ticket-cancel', selector)
+        self.error('RECONCILE_REQUIRED', 'session.ticket-reconcile', params)
+        evidence.update(installation_id=self.install, terminal='/dev/ttys123', terminal_closed=True,
+                        worker_verification='Terminated the original managed execution environment')
+        with patch.object(runtime, '_process_start', return_value='birth'):
+            self.error('RECONCILE_REQUIRED', 'session.ticket-reconcile', params)
+        with patch.object(runtime, '_process_start', return_value=None):
+            closed = self.ws.call('session.ticket-reconcile', params)
+        self.assertEqual(closed['state'], 'stopped')
+        self.assertEqual(self.ws.call('session.ticket-reconcile', params), closed)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM runtime_terminals').fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM runtime_openings').fetchone()[0], 0)
+        audit = self.db.execute('SELECT source,evidence_json FROM runtime_ticket_decisions').fetchone()
+        self.assertEqual((audit['source'], json.loads(audit['evidence_json'])), ('user', evidence))
+
     def test_contract_open_reserved_before_dispatch_and_rollback(self):
         sid = self.bind()['session_id']
         def after_commit(db,key):
