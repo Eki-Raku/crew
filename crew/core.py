@@ -31,6 +31,10 @@ END = '<!-- crew:end -->'
 class Error(Exception):
     pass
 
+if os.name == 'nt':
+    from . import _windows_files
+
+
 def home():
     # Each host keeps its own global configuration, receipts and task store.
     return hosts.home()
@@ -68,7 +72,10 @@ def safe_path(p):
     User-selected home/project roots are resolved by their callers. Components
     below those roots must remain ordinary directories/files, never redirects.
     """
-    p = Path(os.path.abspath(Path(p).expanduser()))
+    p = Path(p).expanduser()
+    if os.name == 'nt':
+        _windows_files.check_path(p)
+    p = Path(os.path.abspath(p))
     for candidate in (p, *p.parents):
         if candidate.is_symlink():
             raise Error(f'Unsafe managed path is a symlink: {candidate}')
@@ -79,6 +86,10 @@ def safe_path(p):
 def directory_fd(p, create=False):
     """Walk directories without following links; keep writes on the opened inode."""
     p = safe_path(p)
+    if os.name == 'nt':
+        with _windows_files.directory_handle(p, create) as handle:
+            yield handle
+        return
     fd = os.open(p.anchor, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for part in p.parts[1:]:
@@ -101,14 +112,26 @@ def _regular_file(fd, p):
         raise Error(f'Managed path is not a regular file: {p}')
 
 
+def open_regular_at(parent, name):
+    """Open one regular file below directory_fd(); caller owns the returned CRT/POSIX fd."""
+    if not isinstance(name, str) or name in ('', '.', '..') or Path(name).name != name:
+        raise Error(f'Expected a single file name: {name!r}')
+    if os.name == 'nt':
+        return _windows_files.open_read(parent, name)
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    try:
+        _regular_file(fd, name)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def read_text(p):
     p = safe_path(p)
     with directory_fd(p.parent) as parent:
-        fd = os.open(p.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-        try:
-            _regular_file(fd, p)
-            with os.fdopen(fd, encoding='utf-8', closefd=False) as f: return f.read()
-        finally: os.close(fd)
+        with os.fdopen(open_regular_at(parent, p.name), encoding='utf-8') as f:
+            return f.read()
 
 
 @contextlib.contextmanager
@@ -117,6 +140,11 @@ def lock(p, timeout=2):
     lp = p.with_name(p.name + '.lock')
     safe_path(lp)
     with directory_fd(p.parent, create=True) as parent:
+        if os.name == 'nt':
+            with _windows_files.lock(parent, lp.name, timeout):
+                safe_path(p)
+                yield
+            return
         start = time.monotonic()
         while True:
             try:
@@ -169,6 +197,9 @@ def atomic(p, text):
     p = safe_path(p)
     with directory_fd(p.parent, create=True) as parent:
         tmp = '.' + p.name + '.' + uuid.uuid4().hex
+        if os.name == 'nt':
+            _windows_files.atomic(parent, p.name, tmp, text)
+            return
         fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=parent)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -185,6 +216,9 @@ def atomic(p, text):
 def remove_file(p):
     p = safe_path(p)
     with directory_fd(p.parent) as parent:
+        if os.name == 'nt':
+            _windows_files.remove(parent, p.name)
+            return
         info = os.stat(p.name, dir_fd=parent, follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode): raise Error(f'Managed path is not a regular file: {p}')
         os.unlink(p.name, dir_fd=parent)

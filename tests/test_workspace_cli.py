@@ -3,8 +3,6 @@ from contextlib import redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
-import pty
-import select
 import subprocess
 import sys
 import tempfile
@@ -14,6 +12,11 @@ from unittest.mock import Mock, call, patch
 
 from crew.workspace_cli import parse_command, write_result
 from crew.workspace_tui import Terminal, report
+
+
+if os.name == 'posix':
+    import pty
+    import select
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +120,7 @@ class WorkspaceCommands(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(legacy, {})
 
+    @unittest.skipUnless(os.name == 'posix', 'requires a real POSIX PTY')
     def test_terminal_project_selection(self):
         project = self.ok('project', 'register', '--path', '.', '--name', 'Crew test')['project_id']
         owner = self.ok('role', 'create', 'coordinator', '--group', 'coordination',
@@ -129,6 +133,7 @@ class WorkspaceCommands(unittest.TestCase):
         self.assertIn(task['title'], output)
         self.assertIn('Timeline', output)
 
+    @unittest.skipUnless(os.name == 'posix', 'requires a real POSIX PTY')
     def test_cli_task_can_be_assigned_to_existing_session_from_tui(self):
         project = self.ok('project', 'register', '--path', '.')['project_id']
         runtime = self.ok('runtime', 'register', '--adapter', 'codex',
@@ -172,6 +177,7 @@ class WorkspaceCommands(unittest.TestCase):
             write_result(value)
         self.assertEqual(json.loads(machine.getvalue())['items'][0]['avatar_url'], url)
 
+    @unittest.skipUnless(os.name == 'posix', 'requires a real POSIX PTY')
     def test_acceptance_can_be_selected_from_both_interfaces(self):
         project = self.ok('project', 'register', '--path', '.')['project_id']
         reviewed = self.ok('task', 'create', '--title', 'Agent review', '--workflow', 'independent_review',
@@ -181,6 +187,7 @@ class WorkspaceCommands(unittest.TestCase):
         tasks = self.ok('task', 'list', '--project-id', project)['items']
         self.assertEqual(next(task for task in tasks if task['title'] == 'Read back task')['acceptance_mode'], 'human')
 
+    @unittest.skipUnless(os.name == 'posix', 'requires a real POSIX PTY')
     def test_tui_first_time_no_project_guides_registration(self):
         output = self.terminal(None, b't\n+\n\nDemo App\nq\n', lang='zh')
         self.assertIn('当前目录尚未登记项目', output)
@@ -198,6 +205,7 @@ class WorkspaceCommands(unittest.TestCase):
         self.assertIn('No project selected', en_output)
         self.assertIn('press p to select an existing project, or + to register this directory', en_output)
 
+    @unittest.skipUnless(os.name == 'posix', 'requires a real POSIX PTY')
     def test_tui_day_two_overview_numbered_signoff_handoff_and_json_details(self):
         project = self.ok('project', 'register', '--path', '.', '--name', 'Demo App')['project_id']
         rt_codex = self.ok('runtime', 'register', '--adapter', 'codex', '--path', sys.executable)['installation_id']
@@ -324,6 +332,7 @@ class WorkspaceCommands(unittest.TestCase):
         ])
         view.assert_called_once_with('T2')
 
+    @unittest.skipUnless(os.name == 'posix', 'requires a real POSIX PTY')
     def test_tui_policy_delivery_changes_and_exact_host_reconcile(self):
         project = self.ok('project', 'register', '--path', '.')['project_id']
         runtime = self.ok('runtime', 'register', '--adapter', 'codex',

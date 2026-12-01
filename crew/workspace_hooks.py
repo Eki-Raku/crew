@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import shlex
-import stat
 import sys
 
 from . import core
@@ -206,11 +205,9 @@ def _rollout_compactions(profile_dir, native_id, event):
         return []
     try:
         with core.directory_fd(path.parent) as parent:
-            fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+            fd = core.open_regular_at(parent, path.name)
             with os.fdopen(fd, "rb") as file:
                 info = os.fstat(file.fileno())
-                if not stat.S_ISREG(info.st_mode):
-                    return []
                 header = file.readline(_ROLLOUT_BYTES)
                 if not header.endswith(b"\n"):
                     return []

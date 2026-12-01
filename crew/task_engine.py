@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import stat
 from pathlib import Path
 
 from . import core
@@ -747,11 +746,9 @@ def preview_delivery_file(db, task, p):
     limit = 256 * 1024
     try:
         with core.directory_fd(full.parent) as parent:
-            fd = os.open(full.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            fd = core.open_regular_at(parent, full.name)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                fail("INVALID_EVIDENCE", "交付位置已发生变化。")
             data = stream.read(limit + 1) if info.st_size <= limit else None
     except (core.Error, OSError):
         fail("INVALID_EVIDENCE", "无法读取原交付位置，请向工程师核对文件。")
