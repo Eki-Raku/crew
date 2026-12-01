@@ -14,25 +14,23 @@ from .workspace_migration import host_enabled
 _ROLLOUT_BYTES = 512 * 1024
 
 
-def receive(db, project_id, adapter, event, profile=None):
+def receive(db, project_id, adapter, event, profile=None, *, begin_write, worker, deadline):
     name = event.get("hook_event_name")
     native_id = event.get("agent_id") or event.get("session_id")
-    if (
-        not native_id
-        or not isinstance(native_id, str)
-        or event.get("simulated")
-        or not host_enabled(db, project_id, adapter)
-    ):
+    exact_id, installation_id = worker
+    edit = name == "PreToolUse" and event.get("tool_name") == "apply_patch"
+    if event.get("simulated") or not host_enabled(db, project_id, adapter):
         return {}
+    if not native_id or not isinstance(native_id, str):
+        return _deny("Verify the native session for this Crew edit and retry") if edit else {}
     if name not in {"PostCompact", "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse"}:
         return {}
-    if name == "SessionEnd" and not os.environ.get("CREW_ATTEMPT_ID"):
+    if name == "SessionEnd" and not exact_id:
         return {}
     sql = """SELECT DISTINCT s.session_id,i.profile_dir FROM sessions s JOIN runtimes i USING(installation_id)
              JOIN session_links l USING(session_id)
              WHERE l.project_id=? AND i.adapter=? AND s.native_id=?"""
     args = [project_id, adapter, native_id]
-    installation_id = os.environ.get("CREW_INSTALLATION_ID")
     if installation_id:
         sql += " AND i.installation_id=?"
         args.append(installation_id)
@@ -41,21 +39,11 @@ def receive(db, project_id, adapter, event, profile=None):
         args.append(profile)
     sessions = db.execute(sql, args).fetchall()
     if len(sessions) != 1:
-        exact_worker = os.environ.get("CREW_ATTEMPT_ID")
-        if (
-            exact_worker
-            and name == "PreToolUse"
-            and event.get("tool_name") == "apply_patch"
-            and db.execute(
-                "SELECT 1 FROM attempts a JOIN tasks t USING(task_id) WHERE attempt_id=? AND project_id=?",
-                (exact_worker, project_id),
-            ).fetchone()
-        ):
+        if edit and (exact_id or len(sessions) > 1):
             return _deny("The editing session does not match this Crew assignment")
         return {}
     sid, profile_dir = sessions[0]
     rollout_profile = profile_dir if adapter == "codex" else None
-    exact_id = os.environ.get("CREW_ATTEMPT_ID")
     args = [project_id, sid]
     sql = """SELECT a.*,t.phase,t.active_attempt_id FROM attempts a JOIN tasks t USING(task_id)
              WHERE t.project_id=? AND a.session_id=?"""
@@ -66,7 +54,7 @@ def receive(db, project_id, adapter, event, profile=None):
         sql += " AND a.attempt_id=t.active_attempt_id"
     matches = db.execute(sql, args).fetchall()
     if len(matches) != 1:
-        if exact_id and name == "PreToolUse" and event.get("tool_name") == "apply_patch":
+        if edit and (exact_id or len(matches) > 1):
             return _deny("The editing session does not match this Crew assignment")
         if name == "PostCompact" and not exact_id:
             # At most one project was resolved. A shared session may have no active task.
@@ -77,7 +65,7 @@ def receive(db, project_id, adapter, event, profile=None):
             if link:
                 return _compact(
                     db, {"project_id": project_id, "task_id": link[0], "session_id": sid},
-                    event, native_id, rollout_profile,
+                    event, native_id, rollout_profile, begin_write,
                 )
         return {}
     attempt = matches[0]
@@ -91,6 +79,7 @@ def receive(db, project_id, adapter, event, profile=None):
         # Crew's child-process monitor owns its exit receipt until the process exits.
         managed = db.execute("SELECT 1 FROM runtime_launches WHERE attempt_id=?", (exact_id,)).fetchone()
         if not managed and attempt["run_state"] in tasks.LIVE:
+            begin_write()
             tasks.handle(db, "task.observe", {**p, "type": "attempt.stopped", "source": "host_hook",
                                               "source_event_key": "session-end:" + exact_id})
         return {}
@@ -102,7 +91,7 @@ def receive(db, project_id, adapter, event, profile=None):
         ):
             # In a reused native session an uncorrelated callback may belong to an earlier attempt.
             recover_attempt = p.pop("attempt_id")
-        return _compact(db, p, event, native_id, rollout_profile, recover_attempt)
+        return _compact(db, p, event, native_id, rollout_profile, begin_write, recover_attempt)
     if attempt["attempt_id"] != attempt["active_attempt_id"] or attempt["phase"] in tasks.CLOSED:
         if exact_id and name == "PreToolUse" and event.get("tool_name") == "apply_patch":
             return _deny("This Crew attempt has already handed over its task")
@@ -110,7 +99,9 @@ def receive(db, project_id, adapter, event, profile=None):
     if name == "PreToolUse" and event.get("tool_name") != "apply_patch":
         return {}
     task = tasks.get_task(db, p)
-    packet = tasks.recovery(db, task, p)
+    workdir = db.execute("SELECT workdir FROM sessions WHERE session_id=?", (sid,)).fetchone()[0]
+    sources = tasks.rules(workdir, deadline=deadline)
+    packet = tasks.recovery(db, task, p, sources=sources)
     state = tasks.recovery_state(db, task, attempt, packet)
     if name == "PreToolUse":
         rejected = _gate(attempt, event, packet)
@@ -118,10 +109,10 @@ def receive(db, project_id, adapter, event, profile=None):
             return rejected
         if not state["needs_recovery"]:
             return {}
-    return _offer(db, task, p, name, event, packet, state)
+    return _offer(db, task, p, name, event, packet, state, begin_write)
 
 
-def _offer(db, task, p, name, event, packet, state):
+def _offer(db, task, p, name, event, packet, state, begin_write):
     full = (
         name == "SessionStart"
         or state["needs_recovery"]
@@ -150,7 +141,25 @@ def _offer(db, task, p, name, event, packet, state):
             )
         }
         packet["read_full_before_continuing"] = True
+    output = {"hookEventName": name, "additionalContext": f"Crew {tasks.dump(packet)}"}
+    if not delivered:
+        command = shlex.join([
+            sys.executable, str(Path(__file__).resolve().parents[1] / "bin" / "crew"),
+            "task", "recover", "--project-id", p["project_id"], "--task", p["task_id"],
+            "--attempt", p["attempt_id"], "--session", p["session_id"], "--role", packet["role_id"],
+        ])
+        output["additionalContext"] += f"\nRead current constraints before continuing: {command}"
+        if large:
+            output["additionalContext"] += (
+                "\nFor a manually opened session, run as the assigned worker with its session's --binding-id."
+            )
+    if name == "PreToolUse" and not delivered:
+        output.update(
+            permissionDecision="deny",
+            permissionDecisionReason="Fetch the full Crew recovery packet from the assigned session before editing.",
+        )
     if full:
+        begin_write()
         tasks.add_event(
             db,
             task,
@@ -169,23 +178,6 @@ def _offer(db, task, p, name, event, packet, state):
             """UPDATE recovery_status SET offered_revision=?,
             needs_recovery=CASE WHEN ? THEN 0 ELSE needs_recovery END WHERE attempt_id=?""",
             (task["policy_revision"], delivered, p["attempt_id"]),
-        )
-    output = {"hookEventName": name, "additionalContext": f"Crew {tasks.dump(packet)}"}
-    if not delivered:
-        command = shlex.join([
-            sys.executable, str(Path(__file__).resolve().parents[1] / "bin" / "crew"),
-            "task", "recover", "--project-id", p["project_id"], "--task", p["task_id"],
-            "--attempt", p["attempt_id"], "--session", p["session_id"], "--role", packet["role_id"],
-        ])
-        output["additionalContext"] += f"\nRead current constraints before continuing: {command}"
-        if large:
-            output["additionalContext"] += (
-                "\nFor a manually opened session, run as the assigned worker with its session's --binding-id."
-            )
-    if name == "PreToolUse" and not delivered:
-        output.update(
-            permissionDecision="deny",
-            permissionDecisionReason="Fetch the full Crew recovery packet from the assigned session before editing.",
         )
     return {"hookSpecificOutput": output}
 
@@ -252,10 +244,11 @@ def _rollout_compactions(profile_dir, native_id, event):
     return list(keys)
 
 
-def _compact(db, p, event, native_id, rollout_profile, recover_attempt=None):
+def _compact(db, p, event, native_id, rollout_profile, begin_write, recover_attempt=None):
     explicit = event.get("compaction_id") or event.get("event_id")
     keys = [explicit] if _identifier(explicit) else _rollout_compactions(rollout_profile, native_id, event)
     trigger = event.get("trigger")
+    begin_write()
     warning = None
     for key in keys or (None,):
         result = tasks.handle(

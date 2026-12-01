@@ -72,10 +72,10 @@ def _project(db, project_id):
     return dict(row)
 
 
-def _scope(path, *, explicit=False):
+def _scope(path, *, explicit=False, deadline=None):
     root = core.project_root(path)
     try:
-        key, identity = project_scope(root)
+        key, identity = project_scope(root, deadline=deadline)
     except core.Error as exc:
         raise WorkspaceError("INVALID_PATH", str(exc)) from exc
     git = identity.startswith("git:")
@@ -83,6 +83,21 @@ def _scope(path, *, explicit=False):
         root = path
         key = hashlib.sha256(("directory:" + str(path)).encode()).hexdigest()
     return root, key, git
+
+
+def _find_project(db, path, scope, *, inherit):
+    found = db.execute("SELECT project_id FROM projects WHERE scope_key=?", (scope,)).fetchone()
+    if inherit:
+        # Explicit registration may nest independent non-Git projects. Only an
+        # implicit lookup should inherit its nearest registered directory.
+        for directory in (path, *path.parents):
+            nearest = db.execute(
+                "SELECT project_id FROM project_paths WHERE path=?", (str(directory),)
+            ).fetchone()
+            if nearest:
+                found = nearest
+                break
+    return found
 
 
 def _project_action(db, action, p):
@@ -94,17 +109,7 @@ def _project_action(db, action, p):
         raise WorkspaceError("INVALID_COMMAND", "Unknown project action")
     path = _directory(p)
     root, scope, git = _scope(path, explicit=action != "resolve")
-    found = db.execute("SELECT project_id FROM projects WHERE scope_key=?", (scope,)).fetchone()
-    if not git and action == "resolve":
-        # Explicit registration may nest independent non-Git projects. Only an
-        # implicit lookup should inherit its nearest registered directory.
-        for directory in (path, *path.parents):
-            nearest = db.execute(
-                "SELECT project_id FROM project_paths WHERE path=?", (str(directory),)
-            ).fetchone()
-            if nearest:
-                found = nearest
-                break
+    found = _find_project(db, path, scope, inherit=not git and action == "resolve")
     if action == "resolve":
         return _project(db, found[0] if found else None)
     if action == "rebind":

@@ -65,7 +65,7 @@ ACTIONS = {
         'settings': 'threshold scope', 'reconcile': 'task_id attempt_id session_id target expected_version reason disposition',
     },
     'workspace': {
-        'migrate': 'apply legacy_scope', 'activate': '', 'rollback': '', 'status': '', 'history': 'task_id kind',
+        'upgrade': '', 'migrate': 'apply legacy_scope', 'activate': '', 'rollback': '', 'status': '', 'history': 'task_id kind',
     },
 }
 
@@ -244,19 +244,24 @@ def execute(workspace, command, values):
 
 
 def main(argv):
+    from . import core
     from .workspace import Workspace
     from .workspace_base import WorkspaceError
     try:
         command, params = parse_command(argv)
         if command == 'tui' and (not sys.stdin.isatty() or not sys.stdout.isatty()):
             raise InputError('TUI requires a terminal; use crew project list --json')
-        result = execute(Workspace(), command, params)
+        result = Workspace.upgrade() if command == 'workspace.upgrade' else execute(Workspace(), command, params)
         if result is not None:
             write_result({'api_version': 1, 'ok': True, **result})
         return 0
     except WorkspaceError as error:
         write_result({'api_version': 1, 'ok': False, 'error': {'code': error.code, 'message': str(error)}})
         return 2 if error.code in {'INVALID_INPUT', 'INVALID_ARGUMENT'} else 1
+    except core.Error as error:
+        code = 'DATABASE_BUSY' if 'lock' in str(error).lower() else 'STORAGE_ERROR'
+        write_result({'api_version': 1, 'ok': False, 'error': {'code': code, 'message': str(error)}})
+        return 1
     except (ValueError, OSError, sqlite3.Error) as error:
         code = 'INVALID_INPUT' if isinstance(error, ValueError) else 'IO_ERROR'
         write_result({'api_version': 1, 'ok': False, 'error': {'code': code, 'message': str(error)}})

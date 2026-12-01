@@ -22,6 +22,8 @@ Run `crew workspace activate` to route the host's enabled, trusted hooks to this
 
 ## Existing installations
 
+If a v1 workspace reports `SCHEMA_UPGRADE_REQUIRED`, stop the old scheduling clients and run `crew workspace upgrade` locally. This upgrades the entire workspace and lists tickets that need verification.
+
 Run `crew workspace migrate` to inspect the proposed import. Then run `crew workspace migrate --apply`, stop older plugin clients, and switch with `crew workspace activate`. New projects can activate directly. Use `crew workspace status` to inspect the active mode and `crew workspace rollback` to preserve post-cutover data and return to the legacy entry point. The original `crew migrate` command handles RolePilot imports.
 
 For automation, see `crew task --help`. Mutations support request IDs and task revisions. Available session actions depend on the installed host and the evidence it exposes.

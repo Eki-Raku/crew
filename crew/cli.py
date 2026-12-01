@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import signal
+import sqlite3
 import threading
 import time
 from . import __version__
@@ -14,6 +15,7 @@ from . import i18n
 from . import wizard
 from . import context_cli
 from . import workflow_cli
+from .workspace_hooks import _deny
 
 def print(value=''):
     builtins.print(i18n.t(value))
@@ -63,6 +65,8 @@ def parser():
     return p
 
 def run(args):
+    if args.cmd == 'hook' and args.action == 'receive':
+        return hook_receive(args.project)
     project = str(c.project_root(args.project))
     if args.cmd in ('context', 'workflow', 'tui', 'role', 'presets', 'init', 'enable', 'migrate'):
         from .workspace import workspace_active, compatibility_command
@@ -149,10 +153,24 @@ class HookDeadline(BaseException):
     """Bypass inner diagnostic handlers, so a spent budget cannot restart work."""
 
 
-def hook_receive(project):
-    # Supported hosts run hooks in a Unix main process. Bound *all* work, not
-    # each SQLite/Git/receipt wait separately, below the shortest host timeout.
+def hook_receive(project, *, emit=False):
     deadline = time.monotonic() + 2.0
+    context = {'event': None, 'legacy': False, 'host': hosts.CURRENT,
+               'attempt': os.environ.get('CREW_ATTEMPT_ID'),
+               'installation': os.environ.get('CREW_INSTALLATION_ID')}
+    done = threading.Event()
+    output_lock = threading.Lock()
+    if os.name == 'nt' and emit:
+        # A blocked filesystem read cannot be cancelled by a Python signal on
+        # Windows. Keep the watchdog in this CLI, sharing the parsed event.
+        def watchdog():
+            if not done.wait(max(0, deadline + .5 - time.monotonic())):
+                with output_lock:
+                    if not done.is_set():
+                        payload = _hook_failure(context, HookDeadline())
+                        os.write(1, (json.dumps(payload) + '\n').encode())
+                        os._exit(0)
+        threading.Thread(target=watchdog, daemon=True).start()
     timed = hasattr(signal, 'setitimer') and threading.current_thread() is threading.main_thread()
     if timed:
         old_handler = signal.getsignal(signal.SIGALRM)
@@ -162,10 +180,26 @@ def hook_receive(project):
         signal.signal(signal.SIGALRM, expired)
         signal.setitimer(signal.ITIMER_REAL, min(2.5, old_timer[0]) if old_timer[0] else 2.5)
     try:
-        return _hook_receive(project, deadline)
-    except HookDeadline:
-        return {'systemMessage': 'Crew hook exceeded its time budget. Continue with current work; shared context is temporarily unavailable. No lifecycle deletion was inferred.'}
+        try:
+            result = _hook_receive(project, deadline, context, emit)
+            encoded = json.dumps(i18n.localize(result)) if emit else None
+            if time.monotonic() >= deadline:
+                raise HookDeadline()
+            if emit:
+                with output_lock:
+                    sys.stdout.write(encoded + '\n')
+                    sys.stdout.flush()
+                    done.set()
+        except (Exception, HookDeadline) as error:
+            result = _hook_failure(context, error)
+            if emit:
+                with output_lock:
+                    sys.stdout.write(json.dumps(result) + '\n')
+                    sys.stdout.flush()
+                    done.set()
+        return result
     finally:
+        done.set()
         if timed:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, old_handler)
@@ -173,57 +207,98 @@ def hook_receive(project):
                 signal.setitimer(signal.ITIMER_REAL, max(.001, old_timer[0] - (time.monotonic() - started)), old_timer[1])
 
 
-def _hook_receive(project, deadline):
-    """Handle one host hook event. Never exits nonzero: exit code 2 would block the user's prompt."""
-    event = None
+def _hook_failure(context, error):
+    event = context['event']
+    expired = isinstance(error, HookDeadline)
+    if (event and event.get('hook_event_name') == 'PreToolUse' and event.get('tool_name') == 'apply_patch'
+            and not event.get('simulated') and not context['legacy']):
+        code = getattr(error, 'code', 'HOOK_TIMEOUT' if expired else 'STORAGE_ERROR')
+        if isinstance(error, sqlite3.Error) and ('locked' in str(error) or 'busy' in str(error)):
+            code = 'DATABASE_BUSY'
+        action = {
+            'SCHEMA_UPGRADE_REQUIRED': 'Run crew workspace upgrade locally, then retry this edit.',
+            'UNSUPPORTED_SCHEMA': 'Check the workspace version with a compatible Crew installation before retrying.',
+            'DATABASE_BUSY': 'Wait for the current workspace operation to finish, then retry this edit.',
+            'HOOK_TIMEOUT': 'Wait for Crew to respond, then retry this edit.',
+        }.get(code, 'Check the project rules and workspace access, then retry this edit.')
+        return _deny(f'{code}: {action}')
+    if expired:
+        return {'systemMessage': 'Crew hook exceeded its time budget. Shared context is temporarily unavailable.'}
+    return hook_notice(event, i18n.t('Crew hook skipped: ') + i18n.t(str(error))[:400])
+
+
+def _hook_receive(project, deadline, context, emit):
+    stream = getattr(sys.stdin, 'buffer', sys.stdin)
+    raw = stream.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024: raise c.Error('Hook input too large')
+    try: event = json.loads(raw)
+    except ValueError as e: raise c.Error(f'Invalid hook JSON: {e}')
+    if not isinstance(event, dict): raise c.Error('Hook input must be JSON object')
+    context['event'] = event
+    name = event.get('hook_event_name')
+    actual = hosts.mismatch()
+    if actual and hosts.SOURCE == 'flag':
+        context['legacy'] = True
+        # The other host's hooks file was loaded here. Touch nothing and say so.
+        return hook_notice(event, i18n.f('Crew: the {declared} hooks file was loaded inside {actual} ({evidence}). Nothing was read or written. Use hooks/hooks.json for Claude Code and hooks/codex.json for Codex.',
+                                         declared=hosts.label(), actual=hosts.label(actual), evidence=hosts.DETECTED[1]))
+    project = event.get('cwd', project)
+    context['cwd'] = project
+    if os.name == 'nt' and emit:
+        from ._windows_hook import contain_children
+        contain_children()
+    if not isinstance(project, str): raise c.Error('Invalid cwd')
     try:
-        raw = sys.stdin.read(1024 * 1024 + 1)
-        if len(raw) > 1024 * 1024: raise c.Error('Hook input too large')
-        try: event = json.loads(raw)
-        except ValueError as e: raise c.Error(f'Invalid hook JSON: {e}')
-        if not isinstance(event, dict): event = None; raise c.Error('Hook input must be JSON object')
-        name = event.get('hook_event_name')
-        actual = hosts.mismatch()
-        if actual and hosts.SOURCE == 'flag':
-            # The other host's hooks file was loaded here. Touch nothing and say so.
-            return hook_notice(event, i18n.f('Crew: the {declared} hooks file was loaded inside {actual} ({evidence}). Nothing was read or written. Use hooks/hooks.json for Claude Code and hooks/codex.json for Codex.',
-                                             declared=hosts.label(), actual=hosts.label(actual), evidence=hosts.DETECTED[1]))
-        project = event.get('cwd', project)
-        if not isinstance(project, str): raise c.Error('Invalid cwd')
-        try:
-            from .workspace import Workspace, workspace_active
-            if workspace_active(project):
-                return Workspace().receive(project, hosts.CURRENT, event)
-            c.record(event, project, lock_timeout=.15)
-            from . import context_hooks
-            result = context_hooks.handle(event, project, deadline=deadline)
-            if name == 'SessionStart':
-                state = c.preflight(project)
-                summary = {k: state[k] for k in ('host', 'status', 'enabled', 'roles', 'subagent_names', 'max_instances', 'stale_exports')}
-                extra = 'Crew configuration: ' + json.dumps(summary, ensure_ascii=False, separators=(',', ':'))
-                if result:
-                    result['hookSpecificOutput']['additionalContext'] += '\n' + extra
-                else:
-                    result = {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': extra}}
-                if event.get('source') != 'compact': result['systemMessage'] = hook_banner(state)
-            from . import workflow_hooks
-            workflow = workflow_hooks.handle(event, project, deadline=deadline)
-            if workflow:
-                if 'decision' in workflow: return workflow
-                if 'hookSpecificOutput' in workflow:
-                    addition = workflow['hookSpecificOutput']
-                    if 'hookSpecificOutput' in result:
-                        existing = result['hookSpecificOutput']
-                        existing['additionalContext'] = existing.get('additionalContext', '') + '\n' + addition.get('additionalContext', '')
-                        existing.update({k: v for k, v in addition.items() if k != 'additionalContext'})
-                    else: result.update(workflow)
-            return result
-        except (c.Error, OSError, ValueError) as exc:
-            if name in ('SessionStart', 'UserPromptSubmit', 'SubagentStart'):
-                return {'hookSpecificOutput': {'hookEventName': name, 'additionalContext': 'Crew state could not be read; workflow unavailable: ' + str(exc)[:400] + '. Continue cautiously; no record was deleted.'}}
-            return {}
-    except Exception as exc:  # Any failure here must stay a notice, never a blocked prompt.
-        return hook_notice(event, i18n.t('Crew hook skipped: ') + i18n.t(str(exc))[:400])
+        from .workspace import HOOK_INACTIVE, Workspace, _selected, _remaining
+        from .workspace_base import WorkspaceError
+        ws = Workspace.existing()
+        worker = context['attempt'], context['installation']
+        managed = any(worker)
+        while True:
+            route = _selected(project, ws.path, False, deadline=deadline, adapter=context['host'],
+                              managed=managed, event=event)
+            if route is HOOK_INACTIVE:
+                context['legacy'] = True
+                return {}
+            if not route:
+                break
+            try:
+                return ws.receive(project, context['host'], event, route=route, deadline=deadline, worker=worker)
+            except WorkspaceError as error:
+                if error.code != 'ROUTE_CHANGED':
+                    raise
+                managed = True  # Re-resolve; a missing database is now ambiguous.
+        context['legacy'] = True
+        c.record(event, project, lock_timeout=_remaining(deadline, .15))
+        from . import context_hooks
+        result = context_hooks.handle(event, project, deadline=deadline)
+        if name == 'SessionStart':
+            state = c.preflight(project)
+            summary = {k: state[k] for k in ('host', 'status', 'enabled', 'roles', 'subagent_names', 'max_instances', 'stale_exports')}
+            extra = 'Crew configuration: ' + json.dumps(summary, ensure_ascii=False, separators=(',', ':'))
+            if result:
+                result['hookSpecificOutput']['additionalContext'] += '\n' + extra
+            else:
+                result = {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': extra}}
+            if event.get('source') != 'compact': result['systemMessage'] = hook_banner(state)
+        from . import workflow_hooks
+        workflow = workflow_hooks.handle(event, project, deadline=deadline)
+        if workflow:
+            if 'decision' in workflow: return workflow
+            if 'hookSpecificOutput' in workflow:
+                addition = workflow['hookSpecificOutput']
+                if 'hookSpecificOutput' in result:
+                    existing = result['hookSpecificOutput']
+                    existing['additionalContext'] = existing.get('additionalContext', '') + '\n' + addition.get('additionalContext', '')
+                    existing.update({k: v for k, v in addition.items() if k != 'additionalContext'})
+                else: result.update(workflow)
+        return result
+    except (c.Error, OSError, ValueError) as exc:
+        if not context['legacy'] and name == 'PreToolUse':
+            raise
+        if name in ('SessionStart', 'UserPromptSubmit', 'SubagentStart'):
+            return {'hookSpecificOutput': {'hookEventName': name, 'additionalContext': 'Crew state could not be read; workflow unavailable: ' + str(exc)[:400] + '. Continue cautiously; no record was deleted.'}}
+        return {}
 
 def ask(label, default=''):
     value = input(i18n.t(label) + (f' [{default}]' if default else '') + ': ').strip()
@@ -349,19 +424,27 @@ def main():
     argparse._ = i18n.t  # Localize argparse's standard usage/error labels.
     from . import workspace_cli
     argv = sys.argv[1:]
-    if workspace_cli.is_workspace_command(argv):
-        sys.exit(workspace_cli.main(argv))
+    from .workspace_base import WorkspaceError
+    try:
+        if workspace_cli.is_workspace_command(argv):
+            sys.exit(workspace_cli.main(argv))
+    except WorkspaceError as error:
+        workspace_cli.write_result({'ok': False, 'api_version': 1, 'error': {'code': error.code, 'message': str(error)}})
+        sys.exit(1)
     if workspace_cli.first_group(argv) in ('tui', 'role') and '--legacy' in argv:
         argv = [item for item in argv if item != '--legacy']
     hosts.select(selected.host)  # Native configuration and export are scoped to the selected host.
     try:
         args = parser().parse_args(argv)
+        if args.cmd == 'hook' and args.action == 'receive':
+            hook_receive(args.project, emit=True)
+            return
         result = run(args)
         if args.cmd == 'context': print(json.dumps(i18n.localize(result), ensure_ascii=False, separators=(',', ':')))
         else: output(result)
     except (c.Error, OSError, ValueError) as e:
         error = {'status': 'error', 'message': str(e), 'error_type': type(e).__name__}
-        for field in ('expected_version', 'current_version'):
+        for field in ('code', 'expected_version', 'current_version'):
             if hasattr(e, field): error[field] = getattr(e, field)
         output(error); sys.exit(2)
     except (KeyboardInterrupt, EOFError):

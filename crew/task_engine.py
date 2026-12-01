@@ -3,6 +3,8 @@
 import hashlib
 import json
 import os
+import stat
+import time
 from pathlib import Path
 
 from . import core
@@ -288,20 +290,33 @@ def worker(db, task, p):
     return a
 
 
-def rules(workdir):
+def _rule_digest(file, deadline):
+    if deadline is None:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+    digest = hashlib.sha256()
+    while time.monotonic() < deadline:
+        block = file.read(65536)
+        if not block:
+            return digest.hexdigest()
+        digest.update(block)
+    fail("HOOK_TIMEOUT", "Rule verification timed out")
+
+
+def rules(workdir, *, deadline=None):
     directory = Path(workdir).resolve()
     home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
     sources = {}
     for folder in dict.fromkeys([home, *reversed(directory.parents), directory]):
         for name in ("AGENTS.override.md", "AGENTS.md"):
             path = folder / name
-            if path.is_file():
-                try:
-                    with path.open("rb") as file:
-                        sources[str(path)] = hashlib.file_digest(file, "sha256").hexdigest()
-                except FileNotFoundError:
+            try:
+                if not stat.S_ISREG(path.stat().st_mode):
                     continue
-                break
+                with path.open("rb") as file:
+                    sources[str(path)] = _rule_digest(file, deadline)
+            except FileNotFoundError:
+                continue
+            break
     return sources
 
 
@@ -698,9 +713,9 @@ def observe(db, task, p, *, process_exited=False, never_started=False):
             terminal = run_state in ("stopped", "failed")
             db.execute(
                 """UPDATE runtime_launches SET state=?,detail=?,observed_at=?,
-                   packet=CASE WHEN ? THEN NULL ELSE packet END WHERE attempt_id=?""",
+                   finished_at=coalesce(finished_at,?), packet=CASE WHEN ? THEN NULL ELSE packet END WHERE attempt_id=?""",
                 (run_state, detail if isinstance(detail, str) else None, now(),
-                 terminal or launch["state"] == "reserved", a["attempt_id"]),
+                 now() if terminal else None, terminal or launch["state"] == "reserved", a["attempt_id"]),
             )
     add_event(
         db,
@@ -1141,8 +1156,8 @@ def reconcile(db, task, p, reason):
             db.execute("UPDATE sessions SET state='stopped',observed_at=? WHERE session_id=?",
                        (now(), a["session_id"]))
         if launch:
-            db.execute("""UPDATE runtime_launches SET state=?,packet=NULL,detail=?,observed_at=?
-                          WHERE attempt_id=?""", (disposition, reason, now(), attempt_id))
+            db.execute("""UPDATE runtime_launches SET state=?,packet=NULL,detail=?,observed_at=?,finished_at=?
+                          WHERE attempt_id=?""", (disposition, reason, now(), now(), attempt_id))
     if active:
         new_phase = "cancelled" if phase == "cancelling" else (
             "waiting_review" if a["stage"] == "review" else "changes_requested"
@@ -1384,7 +1399,7 @@ def fetch_recovery(db, task, p):
     return packet
 
 
-def recovery(db, task, p):
+def recovery(db, task, p, *, sources=None):
     a = current_attempt(db, task, p)
     if a["attempt_id"] != task["active_attempt_id"]:
         fail("STALE_ASSIGNMENT", "Task has a newer assignment")
@@ -1409,7 +1424,7 @@ def recovery(db, task, p):
     result["policy_digest"] = hashlib.sha256(
         dump([result[k] for k in ("goal", "scope", "acceptance")]).encode()
     ).hexdigest()
-    result["rule_sources"] = rules(s[0])
+    result["rule_sources"] = rules(s[0]) if sources is None else sources
     result["rule_sources_changed"] = rules_changed(db, a, result["rule_sources"])
     return result
 

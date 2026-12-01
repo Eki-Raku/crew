@@ -15,17 +15,8 @@ import unittest
 from unittest.mock import patch
 
 from crew import catalog, runtime
+from crew.workspace import Workspace
 from crew.workspace_base import WorkspaceError
-
-
-TABLES = """
-CREATE TABLE tasks (task_id TEXT PRIMARY KEY, project_id TEXT, type TEXT DEFAULT 'backend_fix',
-                    goal TEXT DEFAULT 'test', phase TEXT DEFAULT 'todo', scope_json TEXT DEFAULT '{}',
-                    acceptance_json TEXT DEFAULT '[]', policy_revision INTEGER DEFAULT 1);
-CREATE TABLE attempts (attempt_id TEXT PRIMARY KEY, task_id TEXT, role_id TEXT, session_id TEXT, status TEXT,
-                       run_state TEXT NOT NULL DEFAULT 'dispatch_pending',
-                       route_json TEXT DEFAULT '{}', prompt_json TEXT DEFAULT '{}');
-"""
 
 
 class NativeReceiptTests(unittest.TestCase):
@@ -68,14 +59,15 @@ class RuntimeTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
-        self.db = sqlite3.connect(self.root / 'workspace.db', isolation_level=None)
+        ws = Workspace(self.root / 'workspace.db')
+        self.db = sqlite3.connect(ws.path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.addCleanup(self.db.close)
-        self.db.executescript(catalog.SCHEMA + TABLES + runtime.SCHEMA)
         self.project = catalog.handle(self.db, 'project.register', {'path': str(self.root)})['project_id']
         self.role = catalog.handle(self.db, 'role.create', {'project_id': self.project, 'group': 'execution', 'role_type': 'tester'})['role_id']
         catalog.handle(self.db, 'route.init', {'project_id': self.project})
-        self.db.execute('INSERT INTO tasks(task_id,project_id) VALUES(?,?)', ('task', self.project))
+        task = ws.call('task.create', {'project_id': self.project, 'title': 'test'})
+        self.task_id = task['task_id']
         self.binary = self.root / 'mock host'
         self.binary.write_text("""#!/bin/sh
 case "$*" in
@@ -86,16 +78,19 @@ esac
 """)
         self.binary.chmod(0o700)
         self.install = runtime.handle(self.db, 'runtime.register', {'adapter': 'codex', 'path': str(self.binary), 'probe': True})
-        self.base = {'project_id': self.project, 'role_id': self.role, 'task_id': 'task'}
+        self.base = {'project_id': self.project, 'role_id': self.role, 'task_id': self.task_id}
 
     def bind(self, native='exact-1', **kwargs):
         return runtime.handle(self.db, 'session.bind', dict(self.base, installation_id=self.install['installation_id'],
                                                              native_id=native, **kwargs))
 
     def attempt(self, session, attempt='one'):
-        self.db.execute("UPDATE tasks SET phase='dispatch_pending' WHERE task_id='task'")
-        self.db.execute("INSERT INTO attempts(attempt_id,task_id,role_id,session_id,status) VALUES(?,?,?,?, 'dispatch_pending')",
-                        (attempt, 'task', self.role, session))
+        self.db.execute("UPDATE tasks SET phase='dispatch_pending', active_attempt_id=? WHERE task_id=?",
+                        (attempt, self.task_id))
+        self.db.execute("""INSERT INTO attempts(attempt_id,task_id,role_id,session_id,status,stage,role_name,
+                        route_json,prompt_json,scope_json,policy_revision,created_at,updated_at)
+                        VALUES(?,?,?,?, 'dispatch_pending','implementation','test','{}','{}','{}',1,'now','now')""",
+                        (attempt, self.task_id, self.role, session))
 
     def test_probe_is_syntax_evidence_and_a_replaced_executable_requires_reprobe(self):
         self.assertEqual(self.install['capabilities']['resume'], 'declared')

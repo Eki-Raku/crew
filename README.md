@@ -22,6 +22,8 @@ crew dashboard
 
 ## 接入已有项目
 
+已有 v1 工作区提示 `SCHEMA_UPGRADE_REQUIRED` 时，先退出旧版调度入口，在本机运行 `crew workspace upgrade`。该命令升级整个工作区，并列出需要核对的票据。
+
 ```sh
 crew workspace migrate
 crew workspace migrate --apply

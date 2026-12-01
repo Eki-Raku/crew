@@ -611,7 +611,7 @@ def open_session(db, params, *, terminal=None):
             if not _desktop_launcher(_terminal_command(path, ticket)):
                 db.commit()
                 return dict(target, action='locate', reason='No graphical terminal available; run the exact command in a terminal')
-        db.execute("INSERT INTO runtime_openings VALUES(?,?,'reserved',?)", (target['session_id'], ticket, now()))
+        db.execute("INSERT INTO runtime_openings(session_id,ticket,state,created_at) VALUES(?,?,'reserved',?)", (target['session_id'], ticket, now()))
         db.commit()
     except BaseException:
         db.rollback()
@@ -667,8 +667,10 @@ def _dispatch_argv(runtime, native, model, effort, packet):
 
 
 def _record_launch(db, attempt_id, state, detail=None):
-    db.execute('UPDATE runtime_launches SET state=?,detail=?,observed_at=? WHERE attempt_id=?',
-               (state, detail, now(), attempt_id))
+    stamp = now()
+    finished = stamp if state in ('not_started', 'stopped', 'failed') else None
+    db.execute('UPDATE runtime_launches SET state=?,detail=?,observed_at=?,finished_at=coalesce(finished_at,?) '
+               'WHERE attempt_id=?', (state, detail, stamp, finished, attempt_id))
 
 
 def _launch_view(db, attempt_id):
@@ -1090,7 +1092,7 @@ def start_session(db, start_id):
         try:
             _background([sys.executable, str(Path(__file__).resolve()), 'start', path, start_id])
         except OSError:
-            db.execute("UPDATE runtime_starts SET state='not_started', detail='Local worker failed' WHERE start_id=?", (start_id,))
+            db.execute("UPDATE runtime_starts SET state='not_started', detail='Local worker failed',finished_at=? WHERE start_id=?", (now(), start_id))
             result = _start_view(db, start_id)
     return result
 
@@ -1105,7 +1107,7 @@ def _run_start(db, start_id):
         rt = _view(_runtime(db, row['installation_id']))
         revision = _one(db, 'SELECT policy_revision FROM tasks WHERE task_id=?', (row['task_id'],), 'Task')['policy_revision']
         if not rt['fresh'] or revision != row['policy_revision']:
-            db.execute("UPDATE runtime_starts SET state='not_started',prompt=NULL,detail='Installation or task policy changed' WHERE start_id=?", (start_id,))
+            db.execute("UPDATE runtime_starts SET state='not_started',prompt=NULL,detail='Installation or task policy changed',finished_at=? WHERE start_id=?", (now(), start_id))
             db.commit()
             return
         argv, stdin = _dispatch_argv(rt, None, row['model'], row['effort'], row['prompt'])
@@ -1124,7 +1126,7 @@ def _run_start(db, start_id):
             process = subprocess.Popen(argv, cwd=row['workdir'], env=_environment(rt), stdin=source,
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError:
-            db.execute("UPDATE runtime_starts SET state='not_started',detail='Native process failed to start' WHERE start_id=?", (start_id,))
+            db.execute("UPDATE runtime_starts SET state='not_started',detail='Native process failed to start',finished_at=? WHERE start_id=?", (now(), start_id))
             return
         with process, process.stdout:
             for native in _native_ids(process.stdout, rt['adapter']):
@@ -1160,6 +1162,8 @@ def _run_start(db, start_id):
         if not current['session_id'] or invalid or process.returncode:
             db.execute("UPDATE runtime_starts SET state='unknown',detail='New session identity or final status needs reconciliation' WHERE start_id=?",
                        (start_id,))
+        else:
+            db.execute("UPDATE runtime_starts SET finished_at=? WHERE start_id=?", (now(), start_id))
         db.commit()
     except BaseException:
         db.rollback()

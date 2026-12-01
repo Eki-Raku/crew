@@ -6,12 +6,13 @@ from pathlib import Path
 import sqlite3
 import stat
 import tempfile
+import time
 from contextlib import closing
 
 from . import core
 from .workspace_base import WorkspaceError, database_path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 REQUESTS = """
 CREATE TABLE IF NOT EXISTS workspace_requests (
     scope TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -44,7 +45,7 @@ def _handler(command):
     raise WorkspaceError('INVALID_COMMAND', f'Unknown workspace command: {command}')
 
 
-def _connect(path, *, read_only=False, timeout=3):
+def _connect(path, *, read_only=False, timeout=3, create=True):
     # Check the database and sidecar names without opening any of their inodes.
     missing = False
     for suffix in ('', '-wal', '-shm', '-journal'):
@@ -57,7 +58,7 @@ def _connect(path, *, read_only=False, timeout=3):
             continue
         if not stat.S_ISREG(mode):
             raise WorkspaceError('INVALID_PATH', f'Invalid workspace database file: {leaf}')
-    if missing and not read_only:
+    if missing and not read_only and create:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix='.workspace-', dir=path.parent)
         try:
@@ -77,60 +78,175 @@ def _connect(path, *, read_only=False, timeout=3):
     return db
 
 
-def _selected(path, db_path, include_registered):
-    """Check compatibility routing without creating a database on legacy installs."""
+def _version(db):
+    version = db.execute('PRAGMA user_version').fetchone()[0]
+    if version == 0 and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' LIMIT 1"
+    ).fetchone():
+        raise WorkspaceError('UNSUPPORTED_SCHEMA', 'Unversioned nonempty workspace database')
+    if version not in (0, 1, SCHEMA_VERSION):
+        raise WorkspaceError('UNSUPPORTED_SCHEMA', f'Unsupported workspace schema {version}')
+    return version
+
+
+def _require_current(version):
+    if version == 1:
+        raise WorkspaceError('SCHEMA_UPGRADE_REQUIRED', 'Run crew workspace upgrade locally, then retry.')
+    if version != SCHEMA_VERSION:
+        raise WorkspaceError('UNSUPPORTED_SCHEMA', 'Workspace initialization is incomplete')
+
+
+def _remaining(deadline, cap):
+    if deadline is None:
+        return cap
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise WorkspaceError('HOOK_TIMEOUT', 'Hook time budget exhausted')
+    return min(cap, left)
+
+
+def _hook_budget(db, deadline):
+    db.execute(f'PRAGMA busy_timeout={int(_remaining(deadline, .12) * 1000)}')
+    if deadline is not None:
+        db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 500)
+
+
+HOOK_INACTIVE = object()
+
+
+def _selected(path, db_path, include_registered, *, deadline=None, adapter=None, managed=False, event=None):
+    """Return resolved routing evidence without initializing a legacy installation."""
     target = database_path(db_path)
-    if not target.is_file():
-        return False
-    from . import catalog, workspace_migration
-    with closing(_connect(target, read_only=True, timeout=.2)) as db:
-        version = db.execute('PRAGMA user_version').fetchone()[0]
-        if version == 0:
-            return False
-        if version != SCHEMA_VERSION:
-            raise WorkspaceError('UNSUPPORTED_SCHEMA', f'Unsupported workspace schema {version}')
+    try:
+        target.lstat()
+    except FileNotFoundError:
+        if managed:
+            raise WorkspaceError('STORAGE_ERROR', 'Assigned workspace is missing')
+        return None
+    with closing(_connect(target, read_only=True, timeout=_remaining(deadline, .2))) as db:
+        _hook_budget(db, deadline)
+        db.execute('BEGIN')
+        version = _version(db)
+        if not version:
+            if event and Path(str(target) + '.lock').exists():
+                raise WorkspaceError('DATABASE_BUSY', 'Workspace initialization is in progress')
+            if managed:
+                _require_current(version)
+            return None
         try:
-            project = catalog.handle(db, 'project.resolve', {'path': str(path)})
-        except WorkspaceError as exc:
-            if exc.code in ('NOT_FOUND', 'PROJECT_NOT_FOUND', 'NO_PROJECT'):
-                return False
+            return _project_route(db, version, path, include_registered, deadline, adapter, managed, event)
+        except (sqlite3.Error, core.Error, OSError, ValueError) as exc:
+            if version == 1 and getattr(exc, 'code', None) != 'SCHEMA_UPGRADE_REQUIRED':
+                if getattr(exc, 'sqlite_errorname', '') not in ('SQLITE_BUSY', 'SQLITE_LOCKED'):
+                    _require_current(version)
             raise
-        pid = project['project_id']
-        cutover = db.execute('SELECT mode FROM workspace_cutovers WHERE project_id=?', (pid,)).fetchone()
-        if cutover:
-            return cutover[0] == 'workspace'
-        return include_registered and not workspace_migration.has_legacy_project(db, pid)
+
+
+def _project_route(db, version, path, include_registered, deadline, adapter, managed, event):
+    from . import catalog, workspace_migration
+    directory = catalog._directory({'path': str(path)})
+    _, scope, git = catalog._scope(directory, deadline=deadline)
+    identity = (directory, scope, git)
+    found = catalog._find_project(db, directory, scope, inherit=not git)
+    if not found:
+        if managed:
+            _require_current(version)
+            raise WorkspaceError('PROJECT_NOT_FOUND', 'Cannot resolve the assigned project')
+        return None
+    pid = found[0]
+    cutover = db.execute('SELECT mode FROM workspace_cutovers WHERE project_id=?', (pid,)).fetchone()
+    if cutover and cutover[0] not in ('workspace', 'legacy'):
+        if version == 1:
+            _require_current(version)
+        raise WorkspaceError('STORAGE_ERROR', 'Unknown project cutover mode')
+    selected = (cutover[0] == 'workspace' if cutover else
+                include_registered and not workspace_migration.has_legacy_project(db, pid))
+    if version == 1 and event is not None and (selected or not cutover):
+        if not workspace_migration.host_enabled(db, pid, adapter):
+            return HOOK_INACTIVE if selected else None
+        native = event.get('agent_id') or event.get('session_id')
+        if not managed and isinstance(native, str) and native and not db.execute(
+            'SELECT 1 FROM session_links JOIN sessions USING(session_id) JOIN runtimes USING(installation_id) '
+            'WHERE project_id=? AND adapter=? AND native_id=? LIMIT 1', (pid, adapter, native)
+        ).fetchone():
+            return HOOK_INACTIVE if selected else None
+        _require_current(version)
+    if selected:
+        _require_current(version)
+        return pid, identity
+    if managed and not cutover:
+        _require_current(version)
+        raise WorkspaceError('ROUTE_CHANGED', 'Cannot verify the assigned workspace cutover')
+    return None
 
 
 def workspace_active(path, *, db_path=None):
     """Whether host hooks have been explicitly switched to the workspace."""
-    return _selected(path, db_path, False)
+    return bool(_selected(path, db_path, False))
 
 
 def workspace_selected(path, *, db_path=None):
     """Prefer the project directory for new users; preserve existing legacy callers."""
-    return _selected(path, db_path, True)
+    return bool(_selected(path, db_path, True))
+
+
+def _pending_view(rows):
+    return [dict(kind=kind, ticket_id=ticket, state=state) for kind, ticket, state in rows]
 
 
 class Workspace:
     def __init__(self, path=None):
         self.path = database_path(path)
         with closing(_connect(self.path)) as db:
-            version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version == SCHEMA_VERSION:
+            if db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION:
                 return
-            # Two first-time clients cannot both upgrade SQLite's journal mode.
-            # The lock is needed only until one client has published the schema.
-            lock_path = self.path.parent.resolve() / self.path.name
+            self._initialize(db, upgrade=False)
+
+    @classmethod
+    def upgrade(cls, path=None):
+        ws = cls.existing(path)
+        with closing(_connect(ws.path)) as db:
+            return ws._initialize(db, upgrade=True)
+
+    @classmethod
+    def existing(cls, path=None):
+        ws = cls.__new__(cls)
+        ws.path = database_path(path)
+        return ws
+
+    def _initialize(self, db, *, upgrade):
+        from . import workspace_upgrade
+        lock_path = self.path.parent.resolve() / self.path.name
+        while True:
+            tickets = []
+            live = []
+            generation = None
+            if upgrade and db.execute('PRAGMA user_version').fetchone()[0] == 1:
+                generation = db.execute('PRAGMA data_version').fetchone()[0]
+                tickets = workspace_upgrade.candidates(db)
+                live = workspace_upgrade.live_workers(self.path, tickets)
             with core.lock(lock_path, timeout=3):
-                version = db.execute('PRAGMA user_version').fetchone()[0]
+                version = _version(db)
                 if version == SCHEMA_VERSION:
-                    return
-                if version:
-                    raise WorkspaceError('UNSUPPORTED_SCHEMA', f'Unsupported workspace schema {version}')
-                db.execute('PRAGMA journal_mode=WAL')
-                schema = '\n'.join(module.SCHEMA for module in _modules())
-                db.executescript(f'BEGIN IMMEDIATE;\n{schema}\n{REQUESTS}\nPRAGMA user_version={SCHEMA_VERSION};\nCOMMIT;')
+                    return dict(schema_version=version, upgraded=False,
+                                pending=_pending_view(workspace_upgrade.candidates(db, current=True)) if upgrade else [])
+                if version == 1 and not upgrade:
+                    _require_current(version)
+                if version == 0:
+                    db.execute('PRAGMA journal_mode=WAL')
+                    schema = '\n'.join(module.SCHEMA for module in _modules())
+                    db.executescript('BEGIN IMMEDIATE;\n' + schema + REQUESTS)
+                else:
+                    db.execute('BEGIN IMMEDIATE')
+                    if (_version(db) != version or db.execute('PRAGMA data_version').fetchone()[0] != generation
+                            or tickets != workspace_upgrade.candidates(db)):
+                        db.rollback()
+                        continue
+                    if live:
+                        raise WorkspaceError('WORKSPACE_RUNTIME_BUSY', 'Stop old workers for tickets: ' + ', '.join(live))
+                workspace_upgrade.install(db)
+                db.commit()
+                return dict(schema_version=SCHEMA_VERSION, upgraded=True, pending=_pending_view(tickets))
 
     def _project(self, db, command, p):
         from . import catalog
@@ -174,18 +290,20 @@ class Workspace:
                 if command == 'task.dispatch' and (p.get('launch') is True or p.get('execute') is True):
                     from . import runtime
                     runtime.reconcile_legacy_dispatch(db, result['attempt_id'])
-                return result
+                return result, True
         module = _handler(command)
         result = (module.apply_probes(db, command, p, prepared) if prepared is not None
                   else module.handle(db, command, p))
         if request_id is not None:
             db.execute('INSERT INTO workspace_requests VALUES(?,?,?,?)',
                        (scope, request_id, fingerprint, json.dumps(result, ensure_ascii=False)))
-        return result
+        return result, False
 
     def call(self, command, params=None):
         if not isinstance(command, str) or not command or params is not None and not isinstance(params, dict):
             raise WorkspaceError('INVALID_INPUT', 'Expected a command and an object of parameters')
+        if command == 'workspace.upgrade':
+            return self.upgrade(self.path)
         p = dict(params or {})
         for key in BOOLEAN_OPTIONS.intersection(p):
             if type(p[key]) is not bool:
@@ -223,9 +341,12 @@ class Workspace:
                     request_id = None
                 read = preview or (operation in READ_ACTIONS and request_id is None and not probe)
                 db.execute('BEGIN' if read else 'BEGIN IMMEDIATE')
-                result = self._apply(db, command, p, request_id, prepared)
+                result, replay = self._apply(db, command, p, request_id, prepared)
                 db.commit()
                 if command == 'session.open' and p.get('execute') is True:
+                    if replay:
+                        return dict(result, action='locate', state='unknown', executed=False, argv=[],
+                                    reason='Check the existing terminal. The cached target has no execution receipt.')
                     return module.open_session(db, p, terminal=p.get('terminal', 'current') == 'current')
                 if command == 'session.start' and p.get('execute') is True:
                     return module.start_session(db, result['start_id'])
@@ -242,14 +363,54 @@ class Workspace:
         except core.Error as exc:
             raise WorkspaceError('INVALID_INPUT', str(exc)) from exc
 
-    def receive(self, project, adapter, event):
+    def receive(self, project, adapter, event, *, route=None, deadline=None, worker=None):
         from . import catalog, workspace_hooks
-        with closing(_connect(self.path, timeout=.12)) as db:
-            db.execute('BEGIN IMMEDIATE')
-            project_id = catalog.handle(db, 'project.resolve', {'path': project})['project_id']
-            result = workspace_hooks.receive(db, project_id, adapter, event)
-            db.commit()
-            return result
+        if worker is None:
+            worker = (os.environ.get('CREW_ATTEMPT_ID'), os.environ.get('CREW_INSTALLATION_ID'))
+        if deadline is None:
+            deadline = time.monotonic() + 2
+        with closing(_connect(self.path, create=False, timeout=_remaining(deadline, .12))) as db:
+            while True:
+                _hook_budget(db, deadline)
+                db.execute('BEGIN')
+                generation = db.execute('PRAGMA data_version').fetchone()[0]
+                _require_current(_version(db))
+                if route:
+                    pid, (directory, scope, git) = route
+                    found = catalog._find_project(db, directory, scope, inherit=not git)
+                    cutover = db.execute('SELECT mode FROM workspace_cutovers WHERE project_id=?', (pid,)).fetchone()
+                    if not found or found[0] != pid or not cutover or cutover[0] != 'workspace':
+                        raise WorkspaceError('ROUTE_CHANGED', 'Workspace routing changed. Retry the event.')
+                else:
+                    pid = catalog.handle(db, 'project.resolve', {'path': project})['project_id']
+
+                def begin_write():
+                    db.rollback()
+                    _hook_budget(db, deadline)
+                    db.execute('BEGIN IMMEDIATE')
+                    # Same connection: any intervening commit invalidates all
+                    # observations, including binding, cutover and recovery state.
+                    if db.execute('PRAGMA data_version').fetchone()[0] != generation:
+                        raise _SnapshotChanged
+                    _require_current(_version(db))
+
+                try:
+                    result = workspace_hooks.receive(db, pid, adapter, event, begin_write=begin_write,
+                                                     worker=worker, deadline=deadline)
+                    _remaining(deadline, .12)
+                    db.commit()
+                    if db.execute('PRAGMA data_version').fetchone()[0] == generation:
+                        return result
+                    # Our own commit never changes data_version. Once a write
+                    # is committed its receipt must not be replayed.
+                    if db.total_changes:
+                        return result
+                except _SnapshotChanged:
+                    db.rollback()
+
+
+class _SnapshotChanged(Exception):
+    pass
 
 
 def compatibility_command(args, project, host):

@@ -16,17 +16,12 @@ class SettingsContract(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / '工作区 #1.sqlite3'
+        self.ws = workspace.Workspace(path)
         with closing(sqlite3.connect(path)) as db:
-            db.execute('PRAGMA journal_mode=WAL')
-            for module in workspace._modules():
-                db.executescript(module.SCHEMA)
-            db.executescript(workspace.REQUESTS)
-            db.execute(f'PRAGMA user_version={workspace.SCHEMA_VERSION}')
             for project in ('A', 'B'):
                 db.execute('INSERT INTO projects(project_id,name,root,scope_key,created_at) VALUES(?,?,?,?,?)',
                            (project, project, str(path.parent / project), project, 'today'))
             db.commit()
-        self.ws = workspace.Workspace(path)
 
     def settings(self, project='A', **params):
         return self.ws.call('task.settings', dict(project_id=project, **params))
