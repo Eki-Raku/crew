@@ -62,7 +62,7 @@ ACTIONS = {
         'recover': 'task_id attempt_id role_id session_id',
         'compact': 'task_id attempt_id session_id source_event_key trigger',
         'policy': 'task_id expected_version reason',
-        'settings': 'threshold scope', 'reconcile': 'task_id attempt_id expected_version reason disposition',
+        'settings': 'threshold scope', 'reconcile': 'task_id attempt_id session_id target expected_version reason disposition',
     },
     'workspace': {
         'migrate': 'apply legacy_scope', 'activate': '', 'rollback': '', 'status': '', 'history': 'task_id kind',
@@ -143,6 +143,8 @@ def add_option(parser, group, field):
     elif field == 'acceptance_mode':
         parser.add_argument(*names, choices=('human', 'delivery', 'review'),
                             help='human sign-off, delivery for simple tasks, or independent review')
+    elif field == 'target' and group == 'task':
+        parser.add_argument(*names, choices=('legacy_import',), help='verify an imported run without an attempt; requires stopped, expected version and reason')
     elif field == 'attention':
         from .task_engine import ATTENTION_FILTERS
 

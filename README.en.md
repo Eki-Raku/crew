@@ -14,7 +14,7 @@ crew runtime list --probe
 crew dashboard
 ```
 
-In the dashboard, write the first task in one sentence. Add an engineer and dispatch the task to their existing conversation. Choose the launch option to start the model. For keyboard control, run `crew tui`.
+Write your first task in the dashboard and add an engineer. Bind an existing session by exact native ID with `session bind`. A plain dispatch records the assignment. Launching immediately (`task dispatch --launch`) asks the local CLI to run it. You can also create a session before dispatch. Submitting the new-session form requests that the CLI send your opening message. In the TUI, preview the message and confirm to send it, equivalent to `session start --execute`. Either launch may use model quota or incur charges. If the outcome is unclear, check the original ticket and host receipt. For keyboard control, run `crew tui`.
 
 When you return, a task awaiting your acceptance appears first. Open a delivery file to preview its text, or select the reviewer to return to their conversation. If it needs work, request changes and explain why. The original delivery and review stay in its history.
 

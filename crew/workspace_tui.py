@@ -143,6 +143,8 @@ def run_state_label(state):
 
 def action_label(action, task=None):
     phase = (task or {}).get('phase')
+    if action == 'reconcile' and (task or {}).get('reconcile_target') == 'legacy_import':
+        return label('Verify legacy run', '核对旧运行')
     if action == 'dispatch' and phase == 'waiting_review':
         return label('Dispatch for review', '转交评审')
     if action == 'dispatch' and phase == 'changes_requested':
@@ -637,6 +639,10 @@ class Terminal:
                 ))
                 if delivery.get('files'):
                     print(visible(label('Files', '交付文件') + ' · ' + ' · '.join(delivery['files'])))
+            if task.get('reconcile_target') == 'legacy_import':
+                source = task['reconcile_source']
+                print(visible(f"{source['host']} · {source['legacy_task_id']} · {source['legacy_phase']} · {source['source']}"))
+                self.legacy_sessions(task)
             active = task.get('active_attempt')
             if active:
                 stage_text = label('review', '评审') if active.get('stage') == 'review' else label('implementation', '实施')
@@ -785,6 +791,18 @@ class Terminal:
                 changes[field] = updates if replace else {**current, **updates}
         return changes
 
+    def legacy_sessions(self, task):
+        try:
+            sessions = self.call('session.list', task_id=task['task_id'])['items']
+        except WorkspaceError as exc:
+            print(visible(label('Session status unavailable', '无法获取会话状态') + ' · ' + str(exc)))
+            return
+        for session in sessions:
+            print(visible(' · '.join(str(session[k]) for k in ('session_id', 'role_id', 'adapter', 'state'))))
+            if session['state'] == 'unknown':
+                print(label('Verify this session or choose a verified idle session.',
+                            '请核实该会话，或选择另一条已核实空闲的会话。'))
+
     def select_reconcile_attempt(self, task):
         def describe(attempt):
             return ' · '.join((
@@ -923,6 +941,13 @@ class Terminal:
             reason = ask('Reason for updating the policy (optional)', '变更原因（可选）')
             if reason:
                 data['reason'] = reason
+        elif name == 'reconcile' and task.get('reconcile_target') == 'legacy_import':
+            if ask('Have you verified the old host has stopped? (y/N)', '已核实旧宿主停止？（y/N）').lower() != 'y':
+                return
+            reason = ask('Verification reason (required)', '核对说明（必填）')
+            if not reason:
+                return
+            data.update(target='legacy_import', disposition='stopped', reason=reason)
         elif name == 'reconcile':
             attempt = self.select_reconcile_attempt(task)
             if not attempt:
@@ -939,6 +964,8 @@ class Terminal:
             if reason:
                 data['reason'] = reason
         result = self.call('task.' + name, **data)
+        if data.get('target') == 'legacy_import':
+            self.legacy_sessions(task)
         print_task_result(name, result, role_names or self.role_names(), prior_task=task)
 
     def settings(self):
@@ -947,11 +974,13 @@ class Terminal:
         if scope not in {'global', 'project'}:
             raise ValueError(label('Choose project or global', '请选择 project 或 global'))
         current = self.call('task.settings', scope=scope)
-        print(label('Effective threshold', '当前生效阈值'), current['threshold'])
+        caption = (label('Global threshold', '全局阈值') if scope == 'global' else
+                   label('Effective project threshold', '当前项目生效阈值'))
+        print(caption, current['threshold'])
         raw = ask('New threshold (0 disables, Enter to return)', '新阈值（0 关闭，回车返回）')
         if raw:
             updated = self.call('task.settings', scope=scope, threshold=int(raw))
-            print(visible(f"{label('Updated threshold', '已更新压缩提醒阈值')}: {updated['threshold']}"))
+            print(visible(f"{label('Updated', '已更新') + ' · ' + caption}: {updated['threshold']}"))
 
     def routes(self):
         action = ask('l List   e Explain   u Edit   b Bind source   i Initialize',

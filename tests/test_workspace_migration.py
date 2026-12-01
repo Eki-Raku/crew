@@ -23,7 +23,7 @@ class WorkspaceMigrationTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
-        self.project = self.root / 'repo'
+        self.project = self.root / '项目 #1'
         self.project.mkdir()
         env = patch.dict(os.environ, {
             'CODEX_HOME': str(self.root / 'codex'), 'CLAUDE_CONFIG_DIR': str(self.root / 'claude'),
@@ -42,6 +42,204 @@ class WorkspaceMigrationTests(unittest.TestCase):
             task = store.open_session(host, sid, title='一项已有任务')
             store.patch(task['task_id'], task['version'], {'summary': '进度', 'decisions': ['保留所有证据']})
         return store, task['task_id']
+
+    def test_contract_hook_preview_incremental_and_active_display_repair(self):
+        from crew import context_hooks
+        store, normal = self.old_task()
+        with patch.object(hosts, 'CURRENT', 'codex'):
+            context_hooks.handle({'hook_event_name': 'SessionStart', 'session_id': 'untitled'}, self.project)
+        preview = self.call('workspace.migrate', request_id='preview')
+        self.assertEqual(preview['generated_title_count'], 1)
+        self.assertFalse((self.ws.path.parent / 'migration-backups').exists())
+        with closing(sqlite3.connect(self.ws.path)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM workspace_requests').fetchone()[0], 0)
+        applied = self.call('workspace.migrate', apply=True)
+        mappings = self.call('workspace.history', kind='task')['items']
+        untitled = next(r for r in mappings if r['legacy_key'] != normal)
+        self.assertEqual(untitled['payload']['title'], '')
+        target = untitled['target_id']
+        title = f"迁入任务（codex / {untitled['legacy_key']}）"
+        before = self.call('task.get', task_id=target)
+        self.assertEqual((before['title'], before['goal']), (title, title))
+        for stage in ('same', 'incremental', 'active'):
+            if stage == 'incremental':
+                store.patch(normal, store.read(normal)['version'], {'goal': 'changed'})
+            elif stage == 'active':
+                self.call('workspace.activate')
+            with closing(sqlite3.connect(self.ws.path)) as db:
+                db.execute('UPDATE tasks SET goal=? WHERE task_id=?', ('\t\n', target))
+                db.commit()
+            repaired = self.call('workspace.migrate', apply=True)
+            self.assertFalse(repaired['unchanged'])
+            if stage != 'incremental':
+                self.assertEqual(repaired['backup_path'], applied['backup_path'])
+            applied = repaired
+            after = self.call('task.get', task_id=target)
+            self.assertEqual((after['revision'], after['goal']), (before['revision'] + 1, title))
+            self.assertTrue(self.call('workspace.migrate', apply=True)['unchanged'])
+            before = after
+        events = self.call('task.events', task_id=target)['items']
+        self.assertEqual(sum(e['type'] == 'task.imported' for e in events), 1)
+
+    def test_contract_display_repair_conflict_rolls_back(self):
+        self.old_task()
+        self.old_task(sid='another')
+        applied = self.call('workspace.migrate', apply=True)
+        with closing(sqlite3.connect(self.ws.path)) as db:
+            db.execute("UPDATE tasks SET title=''")
+            db.execute('UPDATE tasks SET revision=revision+1 WHERE rowid=(SELECT max(rowid) FROM tasks)')
+            db.commit()
+            before = list(db.execute('SELECT * FROM workspace_imports'))
+            with self.assertRaises(WorkspaceError) as error:
+                self.call('workspace.migrate', apply=True)
+            self.assertEqual(error.exception.code, 'MIGRATION_TARGET_CHANGED')
+            self.assertEqual(list(db.execute('SELECT * FROM workspace_imports')), before)
+            self.assertEqual(db.execute("SELECT count(*) FROM tasks WHERE title=''").fetchone()[0], 2)
+        self.assertEqual(self.call('workspace.status')['backup_path'], applied['backup_path'])
+
+    def test_contract_preview_and_apply_reject_damaged_source(self):
+        store, old_id = self.old_task()
+        applied = self.call('workspace.migrate', apply=True)
+        before = self.call('workspace.history')
+        with closing(sqlite3.connect(store.path)) as db:
+            db.execute('CREATE TABLE workflows(task_id TEXT PRIMARY KEY,version INTEGER,data TEXT)')
+            db.execute('INSERT INTO workflows VALUES(?,1,?)', (old_id, '{}'))
+            for field, bad in [('title', b'invalid'), ('state', 'bad json'), ('state', '[]'), ('state', '{"goal":[2]}'),
+                               ('data', 'null'), ('data', 'broken'), ('data', '{"acceptance":[""]}')]:
+                table = 'workflows' if field == 'data' else 'tasks'
+                db.execute(f'UPDATE {table} SET {field}=?', (bad,))
+                db.commit()
+                for apply in (False, True):
+                    with self.subTest(field=field, bad=bad, apply=apply), self.assertRaisesRegex(
+                            WorkspaceError, old_id) as error:
+                        self.call('workspace.migrate', apply=apply)
+                    self.assertEqual(error.exception.code, 'MIGRATION_SOURCE_INVALID')
+                db.execute(f'UPDATE {table} SET {field}=?', ('{}',))
+                db.commit()
+        self.assertEqual(self.call('workspace.history'), before)
+        self.assertEqual(self.call('workspace.status')['backup_path'], applied['backup_path'])
+
+    def test_contract_reconcile_imported_workflows_and_dispatch(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from crew.workspace_cli import parse_command
+        home = Path(os.environ['CODEX_HOME'])
+        home.mkdir(exist_ok=True)
+        installation = self.call('runtime.register', adapter='codex', path=sys.executable, profile_dir=str(home))
+        role = {'description': 'd', 'model': 'm', 'effort': 'low', 'instructions': 'p'}
+        core.save(self.project/'.crew/config.json', {'schema_version': 1, 'roles': {'implementer': role}})
+        store, unique = self.old_task(sid='legacy-session')
+        _, ambiguous = self.old_task(sid='ambiguous')
+        _, missing = self.old_task(sid='missing')
+        with closing(sqlite3.connect(store.path)) as db:
+            db.execute('CREATE TABLE workflows(task_id TEXT PRIMARY KEY,version INTEGER,data TEXT)')
+            for key, sid, roles in [(unique, 'legacy-session', ['implementer']), (missing, 'missing', []),
+                                    (ambiguous, 'ambiguous', ['implementer', 'other'])]:
+                data = dict(phase='implementing', attempts=[dict(agent_id=sid, role=r) for r in roles])
+                db.execute('INSERT INTO workflows VALUES(?,1,?)', (key, json.dumps(data)))
+            db.commit()
+        self.call('workspace.migrate', apply=True)
+        self.call('workspace.activate')
+        self.call('route.init', path=str(self.project/'routes.md'))
+        role_id = self.call('role.list')['items'][0]['role_id']
+        for mapping in self.call('workspace.history', kind='task')['items']:
+            target = mapping['target_id']
+            task = self.call('task.get', task_id=target)
+            self.assertEqual(task['reconcile_target'], 'legacy_import')
+            sessions = self.call('session.list', task_id=target)['items']
+            self.assertEqual(len(sessions), int(mapping['legacy_key'] == unique))
+            command, args = parse_command(['task', 'reconcile', '--task', target, '--target', 'legacy_import',
+                                           '--disposition', 'stopped', '--reason', '已核实停止',
+                                           '--expected-version', str(task['revision'])])
+            for extra, code in [({'session_id': ''}, 'STALE_ASSIGNMENT'), ({'attempt_id': ''}, 'STALE_ASSIGNMENT'),
+                                ({'attempt_id': 'wrong'}, 'STALE_ASSIGNMENT'), ({'target': 'other'}, 'INVALID_INPUT'),
+                                ({'disposition': 'not_started'}, 'INVALID_INPUT'), ({'reason': ''}, 'INVALID_INPUT')]:
+                with self.assertRaises(WorkspaceError) as error:
+                    self.call(command, **(args | extra))
+                self.assertEqual(error.exception.code, code)
+
+            def submit(key):
+                try:
+                    return self.call(command, **args, request_id=key)
+                except WorkspaceError as exc:
+                    return exc.code
+
+            keys = [target + '-1', target + '-2']
+            with ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(submit, keys))
+            self.assertIn('VERSION_CONFLICT', results)
+            winner = next(i for i, result in enumerate(results) if isinstance(result, dict))
+            result = results[winner]
+            self.assertEqual(submit(keys[winner]), result)
+            self.assertEqual((result['phase'], result['revision'], result['attempts']),
+                             ('changes_requested', task['revision'] + 1, []))
+            self.assertEqual(self.call('session.list', task_id=target)['items'], sessions)
+            events = [e for e in self.call('task.events', task_id=target)['items'] if e['type'] == 'task.reconcile']
+            self.assertEqual(len(events), 1)
+            self.assertEqual((events[0]['source'], events[0]['attempt_id'], events[0]['session_id']),
+                             ('user', None, None))
+            self.assertEqual(events[0]['payload']['legacy_task_id'], mapping['legacy_key'])
+            self.assertEqual(self.call('workspace.history', task_id=target, kind='task')['items'][0]['target_revision'],
+                             str(task['revision']))
+            bound = self.call('session.bind', task_id=target, role_id=role_id, native_id='new-' + target,
+                              state='idle', installation_id=installation['installation_id'])
+            dispatched = self.call('task.dispatch', task_id=target, role_id=role_id, session_id=bound['session_id'],
+                                   expected_version=result['revision'])
+            self.call('task.reconcile', task_id=target, attempt_id=dispatched['attempt_id'],
+                      expected_version=dispatched['revision'], disposition='not_started', reason='manual dispatch only')
+        with closing(sqlite3.connect(store.path)) as db:
+            self.assertTrue(all(json.loads(row[0])['phase'] == 'implementing' for row in db.execute('SELECT data FROM workflows')))
+
+    def test_contract_incremental_display_and_backup_failure(self):
+        from crew import workspace_migration
+        store, key = self.old_task()
+        applied = self.call('workspace.migrate', apply=True)
+        mapping = self.call('workspace.history', kind='task')['items'][0]
+        target = mapping['target_id']
+        with closing(sqlite3.connect(store.path)) as old:
+            old.execute("UPDATE tasks SET title=?, state=?", (' \t', json.dumps({'goal': ['新', '目标']})))
+            old.execute('CREATE TABLE workflows(task_id TEXT PRIMARY KEY,version INTEGER,data TEXT)')
+            old.execute('INSERT INTO workflows VALUES(?,1,?)', (key, json.dumps({'goal': ' ', 'acceptance': ' OK '})))
+            old.commit()
+        previous = self.call('task.get', task_id=target)
+        with patch.object(workspace_migration, '_save_text', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(WorkspaceError, 'disk full'):
+                self.call('workspace.migrate', apply=True)
+        self.assertEqual(self.call('task.get', task_id=target), previous)
+        self.assertEqual(self.call('workspace.history', kind='task')['items'], [mapping])
+        backup = Path(applied['backup_path'])
+        self.assertEqual(list(backup.parent.iterdir()), [backup])
+        self.call('workspace.migrate', apply=True)
+        after = self.call('task.get', task_id=target)
+        self.assertEqual((after['title'], after['goal'], after['summary'], after['acceptance']),
+                         (f'迁入任务（codex / {key}）', '新\n目标', '新\n目标', ['OK']))
+
+    def test_contract_legacy_reconcile_requires_unique_present_source(self):
+        from crew import task_engine
+        store, key = self.old_task()
+        with closing(sqlite3.connect(store.path)) as old:
+            old.execute('CREATE TABLE workflows(task_id TEXT PRIMARY KEY,version INTEGER,data TEXT)')
+            old.execute('INSERT INTO workflows VALUES(?,1,?)', (key, json.dumps({'phase': 'implementing'})))
+            old.commit()
+        self.call('workspace.migrate', apply=True)
+        task = self.call('task.list')['items'][0]
+        with closing(sqlite3.connect(self.ws.path)) as db:
+            db.row_factory = sqlite3.Row
+            for sql, params in [
+                ("UPDATE workspace_imports SET present=0 WHERE kind='workflow'", ()),
+                ("UPDATE workspace_imports SET present=0 WHERE kind='task'", ()),
+                ("UPDATE workspace_imports SET source='unrelated' WHERE kind='workflow'", ()),
+                ("UPDATE workspace_imports SET payload=? WHERE kind='workflow'",
+                 (json.dumps(dict(task_id=key, data=dict(phase='completed'))),)),
+                ("INSERT INTO workspace_imports SELECT project_id,source_key || 'copy',host,source,kind,legacy_key,"
+                 "payload,target_id,target_revision,present FROM workspace_imports WHERE kind='task'", ())
+            ]:
+                db.execute(sql, params)
+                row = task_engine.get_task(db, task)
+                self.assertNotIn('reconcile_target', task_engine.task_view(db, row))
+                with self.assertRaises(WorkspaceError) as error:
+                    task_engine.reconcile(db, row, dict(target='legacy_import', disposition='stopped'), 'verified')
+                self.assertEqual(error.exception.code, 'STALE_ASSIGNMENT')
+                db.rollback()
 
     def test_isolation_prompt_provenance_wal_and_idempotent_import(self):
         role = dict(model='model', effort='low', instructions=' 行一\n行二\n', description='implement', max_instances=3)

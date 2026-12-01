@@ -125,6 +125,41 @@ def imported_task(db, project_id, host, legacy_task_id):
     return rows[0][0] if len(rows) == 1 else None
 
 
+def reconcile_source(db, task):
+    """Identify one active imported task and its matching in-flight workflow snapshot."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_imports'").fetchone():
+        return None
+    tasks = db.execute("SELECT host,source,legacy_key,payload FROM workspace_imports "
+                       "WHERE project_id=? AND target_id=? AND kind='task' AND present=1",
+                       (task['project_id'], task['task_id'])).fetchall()
+    if len(tasks) != 1:
+        return None
+    host, source, key, payload = tasks[0]
+    rows = db.execute("SELECT payload FROM workspace_imports WHERE project_id=? AND host=? AND source=? "
+                      "AND legacy_key=? AND kind='workflow' AND present=1",
+                      (task['project_id'], host, source, key)).fetchall()
+    if len(rows) != 1:
+        return None
+    try:
+        old = json.loads(payload)
+        snapshot = json.loads(rows[0][0])
+    except (ValueError, TypeError):
+        return None
+    if (not isinstance(old, dict) or old.get('task_id') != key or old.get('status') != 'active'
+            or not isinstance(snapshot, dict) or snapshot.get('task_id') != key):
+        return None
+    workflow = snapshot.get('data')
+    if not isinstance(workflow, dict) or not workflow:
+        return None
+    try:
+        _display_fields(SourceRecord(host, source, 'task', key, old), workflow)
+    except WorkspaceError:
+        return None
+    if workflow.get('phase') in ('completed', 'cancelled'):
+        return None
+    return {'host': host, 'legacy_task_id': key, 'legacy_phase': workflow.get('phase'), 'source': source}
+
+
 def _roots(p):
     roots = {}
     for host in ('codex', 'claude'):
@@ -179,8 +214,11 @@ def _pending_backup(db):
     directory = _backup_folder(db)
     try:
         yield directory
-    except BaseException:
-        shutil.rmtree(directory)
+    except BaseException as exc:
+        try:
+            shutil.rmtree(directory)
+        except OSError as cleanup:
+            exc.add_note(f"Backup cleanup failed at {directory}: {cleanup}")
         raise
 
 
@@ -210,6 +248,22 @@ def _save_text(folder, key, value):
         core.atomic(folder / key, value)
 
 
+def _invalid(host, key, field):
+    return WorkspaceError('MIGRATION_SOURCE_INVALID', f'{host} task {key}: invalid {field}')
+
+
+def _decode_field(item, host, field):
+    value = item.get(field)
+    if value is None and field == 'state':
+        return
+    try:
+        item[field] = json.loads(value)
+    except (TypeError, ValueError) as exc:
+        raise _invalid(host, item['task_id'], field) from exc
+    if not isinstance(item[field], dict) and not (field == 'state' and item[field] is None):
+        raise _invalid(host, item['task_id'], field)
+
+
 def _old_rows(host, path, scope, backup):
     records, other = [], []
     core.safe_path(path)
@@ -227,7 +281,9 @@ def _old_rows(host, path, scope, backup):
             "WHERE scope_id NOT IN (?, 'global') ORDER BY scope_id", (scope,))]
         for r in old.execute('SELECT * FROM tasks WHERE scope_id=?', (scope,)):
             item = dict(r)
-            item['state'] = json.loads(item['state'])
+            if item.get('title') is not None and not isinstance(item['title'], str):
+                raise _invalid(host, r['task_id'], 'title')
+            _decode_field(item, host, 'state')
             records.append(_record(host, path, 'task', r['task_id'], item))
         for r in old.execute('SELECT * FROM sessions WHERE scope_id=?', (scope,)):
             records.append(_record(host, path, 'session', r['session_id'], dict(r)))
@@ -241,7 +297,7 @@ def _old_rows(host, path, scope, backup):
         if 'workflows' in tables:
             for r in old.execute('SELECT w.*, t.scope_id FROM workflows w JOIN tasks t USING(task_id) WHERE t.scope_id=?', (scope,)):
                 item = dict(r)
-                item['data'] = json.loads(item['data'])
+                _decode_field(item, host, 'data')
                 records.append(_record(host, path, 'workflow', r['task_id'], item))
     return records, other
 
@@ -439,13 +495,22 @@ def _runtime_ids(db, roots, hosts_needed):
     return result
 
 
-def _known_owners(workflow):
-    slots = list(workflow.get('attempts') or [])
-    slots.extend(item for item in (workflow.get('attempt'), workflow.get('delivery'), workflow.get('review')) if item)
+def _known_owners(workflow, host, key):
+    attempts = workflow.get('attempts')
+    if attempts is not None and not isinstance(attempts, list):
+        raise _invalid(host, key, 'workflow.attempts')
+    slots = [('attempts', attempt) for attempt in attempts or []]
+    slots.extend((field, workflow[field]) for field in ('attempt', 'delivery', 'review')
+                 if workflow.get(field) is not None)
     result = {}
-    for slot in slots:
-        if slot.get('agent_id') and slot.get('role'):
-            result.setdefault(slot['agent_id'], set()).add(slot['role'])
+    for field, slot in slots:
+        if not isinstance(slot, dict):
+            raise _invalid(host, key, 'workflow.' + field)
+        agent, role = slot.get('agent_id'), slot.get('role')
+        if any(value is not None and not isinstance(value, str) for value in (agent, role)):
+            raise _invalid(host, key, 'workflow.' + field)
+        if agent and role:
+            result.setdefault(agent, set()).add(role)
     return result
 
 
@@ -458,7 +523,7 @@ def _bind_known_sessions(db, project, rows, runtime_ids, workflows):
             continue
         old_task = row.data['task_id']
         workflow = workflows.get((row.host, row.path, old_task), {})
-        role_names = _known_owners(workflow).get(row.key, set())
+        role_names = _known_owners(workflow, row.host, old_task).get(row.key, set())
         if len(role_names) != 1:
             continue
         candidate = db.execute("SELECT i.target_id FROM workspace_imports i JOIN memberships m ON "
@@ -475,7 +540,7 @@ def _bind_known_sessions(db, project, rows, runtime_ids, workflows):
                    (session['session_id'], project, row.identity))
 
 
-def _import(db, project, rows, snapshot, roots):
+def _import(db, project, rows, snapshot, roots, displays):
     runtime_ids = _runtime_ids(db, roots, {r.host for r in rows if r.kind in ('role','session')})
     previous = _all(db, project)
     old_workflows = {(r['host'], r['source'], r['legacy_key']): json.loads(r['payload'])['data']
@@ -503,7 +568,9 @@ def _import(db, project, rows, snapshot, roots):
             # The workflow can change independently of its associated context.
             old_workflow = old_workflows.get((row.host, row.path, row.key))
             if not unchanged or old_workflow != workflow:
-                target, version = _import_task(db, project, row, workflow, target, version, snapshot)
+                target, version = _import_task(db, project, row, workflow, displays[row.identity], target, version, snapshot)
+            else:
+                version = _repair_display(db, project, row, displays[row.identity], target, version)
         _persist_record(db, project, row, target, version)
     _bind_known_sessions(db, project, rows, runtime_ids, workflows)
     for old in previous.values():
@@ -554,20 +621,28 @@ def _run(db, command, p, project_id, root, registered_scope):
     if command == 'workspace.migrate':
         roots = _roots(p)
         records, digest, unknown = _inventory(root, registered_scope, roots)
-        result = {'project_id': project_id, 'mode': mode(db, project_id), 'source_digest': digest,
+        workflows = {(r.host, r.path, r.key): r.data['data'] for r in records if r.kind == 'workflow'}
+        tasks = {r.identity: r for r in records if r.kind == 'task'}
+        displays = {key: _display_fields(r, workflows.get((r.host, r.path, r.key))) for key, r in tasks.items()}
+        result = {'generated_title_count': sum(not (r.data.get('title') or '').strip() for r in tasks.values()),
+                  'project_id': project_id, 'mode': mode(db, project_id), 'source_digest': digest,
                   'counts': _stats(records), 'unclaimed_scopes': unknown, 'applied': False}
         if not p.get('apply'):
             return result
         same_source = current and current['source_digest'] == digest and json.loads(current['sources']) == roots
         if same_source and _backup_intact(current['backup_path'], digest):
-            return {**result, 'applied': True, 'unchanged': True, 'backup_path': current['backup_path']}
+            repaired = _repair_mapped_tasks(db, project_id, tasks, displays)
+            return {**result, 'applied': True, 'unchanged': not repaired, 'backup_path': current['backup_path']}
         if current and current['mode'] == 'workspace' and not same_source:
             raise WorkspaceError('MIGRATION_ACTIVE', 'The workspace is already active; reconcile legacy writes before replacing imported state.')
         with _pending_backup(db) as folder:
             records, saved_digest, _ = _inventory(root, registered_scope, roots, folder)
             if saved_digest != digest:
                 raise WorkspaceError('MIGRATION_SOURCE_CHANGED', 'Sources changed during backup. Pause legacy writers and retry.')
-            _import(db, project_id, records, digest, roots)
+            if same_source:
+                _repair_mapped_tasks(db, project_id, tasks, displays)
+            else:
+                _import(db, project_id, records, digest, roots, displays)
             _save_text(folder, 'manifest.json', _json({'project_id': project_id, 'sources': roots,
                        'source_digest': digest, 'counts': result['counts'], 'created_at': now(), 'checksums': _checksums(folder)}))
             db.execute('''INSERT INTO workspace_cutovers(project_id,source_digest,sources,backup_path) VALUES(?,?,?,?)
@@ -700,23 +775,85 @@ def _import_role(db, project, row, target, unchanged, version, runtime_id):
     return target, _role_version(db, target)
 
 
-def _display_text(value, fallback):
-    # All legacy state fields accept either text or a list. The exact value is
-    # retained in context_json even when the workspace title field is shorter.
-    if isinstance(value, list):
-        value = '\n'.join(value)
-    return (value.strip() or fallback)[:4096] if isinstance(value, str) else fallback
+def _display_fields(row, workflow):
+    from . import task_engine
+
+    def text(value, field):
+        if value is None:
+            return ''
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            value = '\n'.join(value)
+        if not isinstance(value, str):
+            raise _invalid(row.host, row.key, field)
+        return value.strip()[:4096].rstrip()
+
+    title = row.data.get('title')
+    if title is not None and not isinstance(title, str):
+        raise _invalid(row.host, row.key, 'title')
+    title = text(title, 'title')
+    if not title:
+        title = f'迁入任务（{row.host} / {row.key}）'
+        if len(title) > 4096:
+            suffix = '…' + _digest((row.host, row.key)) + '）'
+            title = title[:4096 - len(suffix)] + suffix
+    state = row.data.get('state')
+    if state is None:
+        state = {}
+    if not isinstance(state, dict):
+        raise _invalid(row.host, row.key, 'state')
+    if workflow is None:
+        workflow = {}
+    if not isinstance(workflow, dict):
+        raise _invalid(row.host, row.key, 'workflow.data')
+    if workflow.get('phase') is not None and not isinstance(workflow['phase'], str):
+        raise _invalid(row.host, row.key, 'workflow.phase')
+    _known_owners(workflow, row.host, row.key)
+    workflow_goal = text(workflow.get('goal'), 'workflow.goal')
+    context_goal = text(state.get('goal'), 'state.goal')
+    goal = workflow_goal or context_goal or title
+    summary = text(state.get('summary'), 'state.summary') or goal
+    acceptance = workflow.get('acceptance')
+    try:
+        acceptance = task_engine.strings([] if acceptance is None else acceptance, 'acceptance')
+    except WorkspaceError as exc:
+        raise _invalid(row.host, row.key, 'workflow.acceptance') from exc
+    return title, goal, summary, acceptance
 
 
-def _import_task(db, project, row, workflow, target, version, digest):
+def _repair_display(db, project, row, fields, target, version):
+    task = db.execute('SELECT title,goal,revision FROM tasks WHERE project_id=? AND task_id=?',
+                      (project, target)).fetchone()
+    if task and task['title'].strip() and task['goal'].strip():
+        return version
+    if not task or str(task['revision']) != version:
+        raise WorkspaceError('MIGRATION_TARGET_CHANGED', f'Imported task {row.key} changed or was removed')
+    db.execute('UPDATE tasks SET title=?,goal=?,summary=?,revision=revision+1 WHERE task_id=?',
+               (*fields[:3], target))
+    return str(task['revision'] + 1)
+
+
+def _repair_mapped_tasks(db, project_id, tasks, displays):
+    repaired = False
+    for mapping in db.execute("SELECT * FROM workspace_imports WHERE project_id=? AND kind='task' AND present=1",
+                              (project_id,)):
+        key = mapping['source_key']
+        if key not in tasks:
+            raise WorkspaceError('MIGRATION_TARGET_CHANGED', 'Task mapping does not match the source snapshot')
+        version = _repair_display(db, project_id, tasks[key], displays[key],
+                                  mapping['target_id'], mapping['target_revision'])
+        if version != mapping['target_revision']:
+            db.execute('UPDATE workspace_imports SET target_revision=? WHERE project_id=? AND source_key=?',
+                       (version, project_id, key))
+            repaired = True
+    return repaired
+
+
+def _import_task(db, project, row, workflow, fields, target, version, digest):
     from . import task_engine
     data = row.data
-    state = data['state']
+    state = data.get('state') or {}
     workflow = workflow or {}
-    goal = _display_text(workflow.get('goal') or state.get('goal'), data['title'])
-    acceptance = workflow.get('acceptance') or []
-    if isinstance(acceptance, str):
-        acceptance = [acceptance]
+    title, goal, summary, acceptance = fields
     phase = data['status'] if data['status'] != 'active' else 'todo'
     if phase == 'todo' and workflow:
         phase = {'cancelled': 'cancelled', 'completed': 'completed'}.get(workflow.get('phase'), 'needs_reconcile')
@@ -725,14 +862,13 @@ def _import_task(db, project, row, workflow, target, version, digest):
         if not found or str(found['revision']) != version:
             raise WorkspaceError('MIGRATION_TARGET_CHANGED', 'Imported task and legacy context diverged. Inspect both snapshots.')
         db.execute('UPDATE tasks SET revision=revision+1, title=?, goal=?, acceptance_json=? WHERE task_id=?',
-                   (data['title'], goal, _json(acceptance), target))
+                   (title, goal, _json(acceptance), target))
     else:
         task = task_engine.handle(db, 'task.create', {
-            'project_id': project, 'title': data['title'], 'goal': goal, 'acceptance': acceptance, 'context': state,
+            'project_id': project, 'title': title, 'goal': goal, 'acceptance': acceptance,
             'workflow': 'independent_review' if workflow else 'simple', 'source': 'legacy_import',
         })
         target = task['task_id']
-    summary = _display_text(state.get('summary'), goal)
     db.execute('UPDATE tasks SET phase=?, summary=?, context_json=? WHERE task_id=?', (phase, summary, _json(state), target))
     task = db.execute('SELECT * FROM tasks WHERE task_id=?', (target,)).fetchone()
     task_engine.add_event(db, task, 'task.imported', {'host': row.host, 'legacy_task_id': row.key,
@@ -783,14 +919,14 @@ def _context_read(db, project_id, host, args):
         )
     if data['status'] == 'trashed':
         raise DeletedTaskError('Task was deleted; use an explicit workspace restore before reading it.')
-    result = {key: data[key] for key in ('task_id', 'title', 'version', 'status')}
+    result = {key: data.get(key) for key in ('task_id', 'title', 'version', 'status')}
+    state = data.get('state') or {}
     if args.since is None:
-        return dict(result, state=data['state'], mode='full')
+        return dict(result, state=state, mode='full')
     if args.since > data['version']:
         raise ConflictError(args.since, data['version'])
     versions = json.loads(data['field_versions'])
     changed = {key for key, revision in versions.items() if revision > args.since}
-    state = data['state']
     return dict(result, mode='delta', since=args.since,
                 changes={key: state[key] for key in sorted(changed) if key in state},
                 removed=sorted(changed - state.keys()))
@@ -807,7 +943,7 @@ def _context_list(db, project_id, host, args):
         if not args.include_archived and (
                 data['status'] != 'active' or row['phase'] in ('archived','trashed','deleted')):
             continue
-        item = ContextStore._brief(data)
+        item = ContextStore._brief({'title': None, **data})
         item['session_count'] = session_counts[data['task_id']]
         if _workspace_changed(row):
             # Metadata above belongs to one vintage. Identify the current task

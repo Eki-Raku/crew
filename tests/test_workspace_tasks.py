@@ -159,6 +159,8 @@ class WorkspaceTasks(unittest.TestCase):
             summary="changed file",
         )
         self.assertEqual("changes_requested", returned["phase"])
+        self.act("archive", reason="file")
+        self.assertEqual(self.act("restore", reason="continue")["next_actor"], returned["next_actor"])
         ai2 = self.start(self.impl)
         self.close_worker(ai2)
         delivered = self.submit(ai2, files=["src/file"])
@@ -181,6 +183,43 @@ class WorkspaceTasks(unittest.TestCase):
         self.assertEqual(items[-1]["seq"], self.call("events", after=items[-2]["seq"])["next_cursor"])
         self.act("archive", reason="done")
         self.assertEqual("completed", self.act("restore", reason="reopen record")["phase"])
+
+    def test_contract_restore_preserves_actor_and_replay(self):
+        def restore(phase, role):
+            self.act("archive", reason="archive")
+            args = dict(expected_version=self.call("get")["revision"], reason="restore", request_id=phase)
+            restored = self.call("restore", args)
+            self.assertEqual(self.call("restore", args), restored)
+            self.assertEqual(restored["phase"], phase)
+            self.assertEqual((restored["next_actor"] or {}).get("id"), role)
+            with sqlite3.connect(self.ws.path) as db:
+                self.assertEqual(db.execute("SELECT next_role_id,previous_phase,previous_next_role FROM tasks "
+                                            "WHERE task_id=?", (self.task["task_id"],)).fetchone(), (role, None, None))
+            return restored
+
+        impl = self.start(self.impl)
+        self.close_worker(impl)
+        delivery = self.submit(impl)
+        review = self.start(self.reviewer)
+        self.close_worker(review)
+        self.act("review", **review, deliverable_id=delivery["deliverable_id"], policy_revision=1,
+                 verdict="pass", summary="ready")
+        restored = restore("waiting_acceptance", None)
+        self.assertEqual(restored["next_actor"]["kind"], "user")
+        self.assertIn(restored["task_id"], [r["task_id"] for r in self.call("list", attention="mine")["items"]])
+        self.act("finish")
+        restore("completed", None)
+        events = self.call("events")["items"]
+        self.assertEqual(sum(e["type"] == "task.restored" for e in events), 2)
+
+    def test_contract_restore_no_history_and_cancelled(self):
+        with sqlite3.connect(self.ws.path) as db:
+            db.execute("UPDATE tasks SET phase='archived',next_role_id=NULL WHERE task_id=?", (self.task["task_id"],))
+        restored = self.act("restore", reason="legacy record")
+        self.assertEqual((restored["phase"], restored["next_actor"]["id"]), ("todo", self.owner))
+        self.act("cancel", reason="stop")
+        self.act("archive", reason="file")
+        self.assertIsNone(self.act("restore", reason="reopen")["next_actor"])
 
     def test_human_return_after_review_requires_redelivery_and_fresh_review(self):
         def deliver_and_review():

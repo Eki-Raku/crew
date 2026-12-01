@@ -129,7 +129,10 @@ const sourceLabels = {
   native_cli: "本机 CLI",
   crew: "Crew 系统",
   migration: "旧数据迁移",
+  legacy_import: "旧运行迁入",
 };
+
+const pendingReconcileRequests = new Map();
 
 const eventTypeLabels = {
   "task.created": "创建任务",
@@ -324,6 +327,18 @@ function facts(pairs) {
 }
 
 function field(form, spec) {
+  if (spec.type === "checkbox") {
+    const wrap = el("label", null, "check-field");
+    const input = el("input");
+    input.type = "checkbox";
+    input.name = spec.key;
+    input.value = spec.value != null ? String(spec.value) : "true";
+    if (spec.checked) input.checked = true;
+    if (spec.required) input.required = true;
+    wrap.append(input, el("span", spec.label));
+    form.append(wrap);
+    return input;
+  }
   const wrap = el("label", null, "field");
   wrap.append(el("span", spec.label));
   const input = el(
@@ -355,6 +370,7 @@ function dialog(title, fields = [], save, options = {}) {
   $("dialogTitle").textContent = title;
   $("dialogError").textContent = "";
   fieldBox.replaceChildren();
+  if (options.intro) fieldBox.append(options.intro);
   for (const spec of fields) field(fieldBox, spec);
   if (options.extra) fieldBox.append(options.extra);
   const close = button(save ? "取消" : "关闭", () => dlg.close());
@@ -384,6 +400,7 @@ function dialog(title, fields = [], save, options = {}) {
         await save(values, requestId);
         dlg.close();
         await refresh();
+        if (options.afterSave) options.afterSave();
       } catch (error) {
         if (dlg.open) $("dialogError").textContent = error.message;
         else showError(error);
@@ -409,6 +426,7 @@ function resetProjectState(projectId) {
   state.bindings = [];
   state.routes = null;
   state.taskDetails.clear();
+  pendingReconcileRequests.clear();
   state.nextCursor = null;
   sessionStorage.setItem("crew-project", state.project);
 }
@@ -755,6 +773,8 @@ const avatarGlyphs = {
 
 function badge(phase) {
   const node = el("span", statusLabel(phase), "badge");
+  node.dataset.phase = phase || "";
+  if (phase) node.title = phase;
   if (/work|running|implement|active/.test(phase))
     node.classList.add("running");
   else if (/reconcile|changes_requested|changes_needed|fail/.test(phase))
@@ -865,6 +885,8 @@ function nextName(task) {
       return "你（待签收）";
     if (task.phase === "todo") return "你（待安排）";
     if (task.phase === "paused") return "你（已暂停）";
+    if (task.phase === "changes_requested") return "你（待安排修订）";
+    if (task.phase === "needs_reconcile") return "你（待核对）";
     return "你";
   }
   const name = roleName(
@@ -889,7 +911,9 @@ function nextHeadline(task) {
   if (["waiting_acceptance", "awaiting_acceptance", "ready"].includes(task.phase))
     return "请核对本次交付";
   if (task.phase === "needs_reconcile")
-    return "下一步：核对宿主运行状态后再决定继续或重派";
+    return task.reconcile_target === "legacy_import"
+      ? "下一步：核对迁入的旧运行，确认旧宿主已停止后再安排后续派发"
+      : "下一步：核对宿主运行状态后再决定继续或重派";
   if (task.phase === "cancelling")
     return "已请求取消，等待确认宿主运行已停止";
   if (task.phase === "reviewing")
@@ -1885,6 +1909,175 @@ async function dispatch(task) {
   );
 }
 
+function renderLegacyReconcileSource(source) {
+  const src = source || {};
+  const legacyPhase = src.legacy_phase
+    ? statusLabel(src.legacy_phase) !== src.legacy_phase
+      ? `${statusLabel(src.legacy_phase)}（${src.legacy_phase}）`
+      : src.legacy_phase
+    : "—";
+  return facts([
+    ["旧宿主（host）", src.host || "—"],
+    ["旧任务 ID（legacy_task_id）", src.legacy_task_id || "—"],
+    ["迁入前阶段（legacy_phase）", legacyPhase],
+    ["来源（source）", src.source || "—"],
+  ]);
+}
+
+function sessionStateBadge(stateValue) {
+  const raw = stateValue || "unknown";
+  const node = el("span", `${sessionStateLabel(raw)}（${raw}）`, "badge");
+  node.dataset.sessionState = raw;
+  if (raw === "idle" || raw === "running") node.classList.add("running");
+  else if (raw === "unknown") node.classList.add("waiting");
+  return node;
+}
+
+function renderTaskSessions(sessions, sessionsError, task) {
+  if (sessionsError) {
+    const err = el(
+      "div",
+      "关联会话查询失败：" + (sessionsError?.message || String(sessionsError)),
+      "callout-error",
+    );
+    err.setAttribute("role", "alert");
+    return err;
+  }
+  if (!sessions?.length) {
+    return el("p", "当前任务暂无关联会话。", "muted");
+  }
+  const list = el("div", null, "member-list");
+  for (const s of sessions) {
+    const rt = state.runtimes.find(
+      (r) => r.installation_id === s.installation_id,
+    );
+    const adapter = s.adapter || rt?.adapter || "—";
+    const displayRole = roleName(s.role_id, task);
+    const roleText =
+      displayRole && displayRole !== s.role_id
+        ? `${displayRole}（${s.role_id}）`
+        : s.role_id || "—";
+    const item = el("div", null, "session-item");
+    const head = el("div", null, "session-item-head");
+    head.append(
+      el("strong", [adapter, displayRole || s.role_id].filter(Boolean).join(" · ")),
+      sessionStateBadge(s.state),
+    );
+    item.append(
+      head,
+      facts([
+        ["session_id", s.session_id || "—"],
+        ["role_id", roleText],
+        ["adapter", adapter],
+        ["state", `${sessionStateLabel(s.state)}（${s.state || "unknown"}）`],
+      ]),
+    );
+    if (s.state === "unknown") {
+      item.append(
+        el(
+          "p",
+          "此会话状态未知：请先核实该会话，或选择另一条已核实空闲的会话。",
+          "session-note",
+        ),
+      );
+    }
+    list.append(item);
+  }
+  return list;
+}
+
+async function reconcileLegacyImport(task) {
+  const projectId = task.project_id || state.project;
+  let sessions = [];
+  let sessionsError = null;
+  try {
+    const res = await api("session.list", {
+      project_id: projectId,
+      task_id: task.task_id,
+    });
+    sessions = res.items || [];
+  } catch (error) {
+    sessionsError = error;
+  }
+  if (state.project !== projectId || state.active !== task.task_id) return;
+
+  const intro = el("div");
+  intro.append(
+    block("迁入来源", renderLegacyReconcileSource(task.reconcile_source)),
+    block("关联会话", renderTaskSessions(sessions, sessionsError, task)),
+  );
+
+  dialog(
+    "核对旧运行",
+    [
+      {
+        key: "disposition",
+        type: "checkbox",
+        value: "stopped",
+        label: "已核实旧宿主停止",
+        required: true,
+      },
+      {
+        key: "reason",
+        label: "核对理由",
+        multiline: true,
+        required: true,
+        placeholder: "例如：已在旧宿主确认运行结束",
+      },
+    ],
+    async (data, requestId) => {
+      if (data.disposition !== "stopped") {
+        throw new Error("请先确认「已核实旧宿主停止」。");
+      }
+      const reason = (data.reason || "").trim();
+      if (!reason) {
+        throw new Error("请填写核对理由。");
+      }
+      const decisionKey = JSON.stringify([
+        projectId,
+        task.task_id,
+        task.revision,
+        "legacy_import",
+        "stopped",
+        reason,
+      ]);
+      const effectiveRequestId =
+        pendingReconcileRequests.get(decisionKey) || requestId;
+      pendingReconcileRequests.set(decisionKey, effectiveRequestId);
+      try {
+        await api("task.reconcile", {
+          project_id: projectId,
+          task_id: task.task_id,
+          expected_version: task.revision,
+          target: "legacy_import",
+          disposition: "stopped",
+          reason,
+          request_id: effectiveRequestId,
+        });
+        pendingReconcileRequests.delete(decisionKey);
+      } catch (error) {
+        if (error.code === "VERSION_CONFLICT") {
+          pendingReconcileRequests.delete(decisionKey);
+          state.taskDetails.delete(task.task_id);
+          $("dialog").close();
+          await refresh(true).catch(() => {});
+          throw new Error(
+            "任务记录已更新（版本冲突），已重新加载最新详情，请核对后再操作。",
+          );
+        }
+        throw error;
+      }
+    },
+    {
+      intro,
+      submit: "确认旧宿主已停止",
+      afterSave: () => {
+        status("已核对旧运行，当前阶段：待修订（changes_requested）");
+      },
+    },
+  );
+}
+
 function taskAction(task, action, caption, reconcileAttempt = null) {
   const attempt = activeAttempt(task);
   const base = {
@@ -1892,7 +2085,18 @@ function taskAction(task, action, caption, reconcileAttempt = null) {
     task_id: task.task_id,
     expected_version: task.revision,
   };
-  if (action === "reconcile" && reconcileAttempt) base.attempt_id = reconcileAttempt;
+  if (action === "reconcile") {
+    const targetAttempt = reconcileAttempt
+      ? (task.attempts || []).find((a) => a.attempt_id === reconcileAttempt) ||
+        null
+      : attempt;
+    if (targetAttempt) {
+      base.attempt_id = targetAttempt.attempt_id;
+      if (targetAttempt.session_id) base.session_id = targetAttempt.session_id;
+    } else if (reconcileAttempt) {
+      base.attempt_id = reconcileAttempt;
+    }
+  }
   if (["finish", "request-changes"].includes(action)) base.deliverable_id = task.deliverable_id;
   let defs;
   if (["deliver", "review", "progress"].includes(action)) {
@@ -1977,7 +2181,7 @@ function taskAction(task, action, caption, reconcileAttempt = null) {
   dialog(
     caption,
     defs,
-    (data, requestId) => {
+    async (data, requestId) => {
       if ("evidence" in data) data.evidence = lines(data.evidence);
       if ("files" in data) data.files = lines(data.files);
       if (action === "progress") {
@@ -1992,7 +2196,19 @@ function taskAction(task, action, caption, reconcileAttempt = null) {
         }
         if (Object.keys(updates).length) data.context = updates;
       }
-      return api("task." + action, { ...base, ...data, request_id: requestId });
+      try {
+        return await api("task." + action, { ...base, ...data, request_id: requestId });
+      } catch (error) {
+        if (action === "reconcile" && error.code === "VERSION_CONFLICT") {
+          state.taskDetails.delete(task.task_id);
+          $("dialog").close();
+          await refresh(true).catch(() => {});
+          throw new Error(
+            "任务记录已更新（版本冲突），已重新加载最新详情，请核对后再操作。",
+          );
+        }
+        throw error;
+      }
     },
     { submit: caption },
   );
@@ -2273,12 +2489,26 @@ function renderEventBody(e, task) {
     ].filter(Boolean);
     if (parts.length) frag.append(el("p", parts.join(" · "), "body-copy"));
   } else if (type === "task.reconcile") {
-    const disp = {
-      not_started: "已确认未启动",
-      stopped: "已确认停止",
-    }[payload.disposition];
+    const disp =
+      payload.target === "legacy_import" && payload.disposition === "stopped"
+        ? "已核实旧宿主停止"
+        : {
+            not_started: "已确认未启动",
+            stopped: "已确认停止",
+          }[payload.disposition];
     const parts = [disp, payload.reason].filter(Boolean);
     if (parts.length) frag.append(el("p", parts.join(" · "), "body-copy"));
+    if (payload.target === "legacy_import") {
+      const meta = [
+        "迁入旧运行",
+        payload.host,
+        payload.legacy_task_id,
+        payload.phase
+          ? `阶段：${statusLabel(payload.phase)}（${payload.phase}）`
+          : "",
+      ].filter(Boolean);
+      if (meta.length) frag.append(el("p", meta.join(" · "), "small"));
+    }
   } else {
     const desc = payload.summary || payload.reason || payload.title;
     if (desc) frag.append(el("p", desc, "body-copy"));
@@ -2459,10 +2689,19 @@ async function loadDetail(panel, id) {
     project = state.project;
   panel.body.replaceChildren(el("p", "正在读取…", "muted"));
   const params = { project_id: project, task_id: id };
-  const [t, events, taskSessionsRes] = await Promise.all([
+  let taskSessions = [];
+  let taskSessionsError = null;
+  const [t, events] = await Promise.all([
     api("task.get", params),
     api("task.events", { ...params, limit: 40 }),
-    api("session.list", params).catch(() => ({ items: [] })),
+    api("session.list", params).then(
+      (res) => {
+        taskSessions = res.items || [];
+      },
+      (err) => {
+        taskSessionsError = err;
+      },
+    ),
   ]);
   if (
     version !== state.detailSerial ||
@@ -2472,8 +2711,8 @@ async function loadDetail(panel, id) {
   )
     return;
   state.taskDetails.set(id, t);
-  const taskSessions = taskSessionsRes.items || [];
   const sessionMap = new Map(taskSessions.map((s) => [s.session_id, s]));
+  const isLegacyReconcile = t.reconcile_target === "legacy_import";
 
   panel.head.replaceChildren(el("h2", t.title || t.goal), badge(t.phase));
   const body = panel.body;
@@ -2493,7 +2732,15 @@ async function loadDetail(panel, id) {
     }
   }
   const active = activeAttempt(t);
-  if (
+  if (isLegacyReconcile) {
+    body.append(
+      el(
+        "div",
+        "迁入旧运行待核对：此任务由旧工作流迁入，请核实旧宿主已停止后再继续或派发新尝试。",
+        "callout-warn",
+      ),
+    );
+  } else if (
     t.phase === "needs_reconcile" ||
     active?.launch?.state === "unknown" ||
     active?.launch?.state === "failed"
@@ -2528,6 +2775,9 @@ async function loadDetail(panel, id) {
   const actionBox = el("div", null, "actions");
   const secondaryBox = el("div", null, "actions");
   const allowed = taskActions(t);
+  if (isLegacyReconcile && !allowed.includes("reconcile")) {
+    allowed.unshift("reconcile");
+  }
   allowed.forEach((a, idx) => {
     const cls =
       idx === 0 && a !== "cancel" && a !== "pause"
@@ -2535,11 +2785,19 @@ async function loadDetail(panel, id) {
         : a === "cancel"
           ? "warn"
           : "";
+    const label =
+      a === "reconcile" && isLegacyReconcile
+        ? "核对旧运行"
+        : operationLabels[a];
     (["pause", "cancel"].includes(a) ? secondaryBox : actionBox).append(
       button(
-        operationLabels[a],
+        label,
         () =>
-          a === "dispatch" ? dispatch(t) : taskAction(t, a, operationLabels[a]),
+          a === "dispatch"
+            ? dispatch(t)
+            : a === "reconcile" && isLegacyReconcile
+              ? reconcileLegacyImport(t)
+              : taskAction(t, a, label),
         cls,
       ),
     );
@@ -2578,6 +2836,13 @@ async function loadDetail(panel, id) {
   moreActions.append(el("summary", "更多操作"), secondaryBox);
   hero.append(moreActions);
   body.append(hero);
+
+  if (isLegacyReconcile) {
+    body.append(
+      block("核对旧运行 · 迁入来源", renderLegacyReconcileSource(t.reconcile_source)),
+      block("关联会话", renderTaskSessions(taskSessions, taskSessionsError, t)),
+    );
+  }
 
   if (t.summary && !deciding) {
     const section = block(
@@ -2624,6 +2889,11 @@ async function loadDetail(panel, id) {
 
   const membersSection = buildParticipantsSection(t, taskSessions);
   if (membersSection) body.append(membersSection);
+  if (!isLegacyReconcile && (taskSessions.length || taskSessionsError)) {
+    body.append(
+      block("关联会话", renderTaskSessions(taskSessions, taskSessionsError, t)),
+    );
+  }
 
   if (t.goal && t.goal !== t.title) body.append(block("目标", t.goal));
   if (t.acceptance?.length) {
@@ -2708,6 +2978,7 @@ async function loadDetail(panel, id) {
   tech.append(
     facts([
       ["任务 ID", t.task_id],
+      ["当前阶段", `${statusLabel(t.phase)}（${t.phase}）`],
       ["修订号", t.revision],
       ["授权版本", t.policy_revision],
       ["工作类型", `${taskTypeLabel(t.type)}（${t.type}）`],

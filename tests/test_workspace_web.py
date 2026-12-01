@@ -77,6 +77,10 @@ class DashboardHTTPTests(unittest.TestCase):
         code, body = self.post("role.update", {"role_id": "R", "expected_version": 1})
         self.assertEqual((code, body["error"]["code"]), (409, "VERSION_CONFLICT"))
         self.assertEqual(self.post("workspace.rollback")[0], 404)
+        decision = dict(task_id="T", project_id="P", target="legacy_import", expected_version=2,
+                        reason="Confirmed old host stopped", disposition="stopped")
+        self.assertEqual(self.post("task.reconcile", decision)[0], 200)
+        self.assertEqual(self.workspace.calls[-1], ("task.reconcile", decision))
         self.assertEqual(self.post("task.request-changes")[0], 200)
         self.assertEqual(self.post("task.preview-file")[0], 200)
         self.post("session.open", {"execute": True, "terminal": "current"})

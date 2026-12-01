@@ -218,7 +218,10 @@ class Workspace:
                         for launch in runtime.lost_dispatches(db, *scope):
                             runtime.observe_lost_dispatch(db, launch)
                         db.commit()
-                read = operation in READ_ACTIONS and request_id is None and not probe
+                preview = command == 'workspace.migrate' and not p.get('apply')
+                if preview:
+                    request_id = None
+                read = preview or (operation in READ_ACTIONS and request_id is None and not probe)
                 db.execute('BEGIN' if read else 'BEGIN IMMEDIATE')
                 result = self._apply(db, command, p, request_id, prepared)
                 db.commit()

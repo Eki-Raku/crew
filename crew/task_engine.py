@@ -342,6 +342,11 @@ def task_view(db, row, detail=True):
         WHERE a.task_id=? ORDER BY (a.attempt_id=?) DESC,a.rowid DESC LIMIT 1""",
         (value["task_id"], value["active_attempt_id"]),
     ).fetchone()
+    if value["phase"] == "needs_reconcile" and not value["active_attempt_id"] and not display_attempt:
+        from .workspace_migration import reconcile_source
+        source = reconcile_source(db, row)
+        if source:
+            value.update(reconcile_target="legacy_import", reconcile_source=source)
     value["display_attempt"] = dict(display_attempt) if display_attempt else None
     last = db.execute(
         "SELECT seq,type,source,recorded_at FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 1",
@@ -1023,7 +1028,8 @@ def control(db, task, p, op):
             db,
             task["task_id"],
             phase=restored,
-            next_role_id=task["previous_next_role"] or task["accountable_role_id"],
+            next_role_id=(task["previous_next_role"] if task["previous_phase"] else
+                          task["previous_next_role"] or task["accountable_role_id"]),
             previous_phase=None,
             previous_next_role=None,
         )
@@ -1088,11 +1094,35 @@ def reconcile(db, task, p, reason):
     disposition = p.get("disposition")
     if disposition not in ("not_started", "stopped"):
         fail("INVALID_INPUT", "Provide the verified or explicitly resolved stop disposition")
-    attempt_id = p.get("attempt_id") or task["active_attempt_id"]
+    if p.get("target") not in (None, "legacy_import"):
+        fail("INVALID_INPUT", "Unknown reconciliation target")
+    if p.get("target") == "legacy_import":
+        from .workspace_migration import reconcile_source
+        if p.get("attempt_id") is not None or p.get("session_id") is not None:
+            fail("STALE_ASSIGNMENT", "An imported workflow has no local attempt or session selector")
+        require_human_acceptance(p)
+        check_phase(task, "needs_reconcile")
+        if task["active_attempt_id"] or db.execute("SELECT 1 FROM attempts WHERE task_id=? LIMIT 1",
+                                                   (task["task_id"],)).fetchone():
+            fail("STALE_ASSIGNMENT", "Select the local attempt")
+        source = reconcile_source(db, task)
+        if not source:
+            fail("STALE_ASSIGNMENT", "A unique in-flight legacy workflow is required")
+        if disposition != "stopped":
+            fail("INVALID_INPUT", "Confirm the legacy host has stopped")
+        role = db.execute("SELECT role_id FROM memberships JOIN roles USING(role_id) "
+                          "WHERE project_id=? AND role_id=? AND archived=0",
+                          (task["project_id"], task["accountable_role_id"])).fetchone()
+        change(db, task["task_id"], phase="changes_requested", next_role_id=role[0] if role else None,
+               summary=reason)
+        add_event(db, task, "task.reconcile", {**source, "target": "legacy_import", "disposition": disposition,
+                                               "phase": "changes_requested", "reason": reason})
+        return
+    attempt_id = p.get("attempt_id") if p.get("attempt_id") is not None else task["active_attempt_id"]
     a = db.execute(
         "SELECT * FROM attempts WHERE task_id=? AND attempt_id=?", (task["task_id"], attempt_id)
     ).fetchone()
-    if not a or (p.get("session_id") and p["session_id"] != a["session_id"]):
+    if not a or (p.get("session_id") is not None and p["session_id"] != a["session_id"]):
         fail("STALE_ASSIGNMENT", "Select the exact attempt whose host state was verified")
     active = attempt_id == task["active_attempt_id"]
     phase = task["phase"]
@@ -1131,8 +1161,8 @@ def reconcile(db, task, p, reason):
     )
 
 
-def threshold(db, project):
-    for scope in (project, "*"):
+def threshold(db, scope_key):
+    for scope in (("*",) if scope_key == "*" else (scope_key, "*")):
         row = db.execute("SELECT compact_threshold FROM task_settings WHERE scope=?", (scope,)).fetchone()
         if row is not None:
             return row[0]
@@ -1140,6 +1170,8 @@ def threshold(db, project):
 
 
 def settings(db, p):
+    if p.get("scope") not in (None, "project", "global"):
+        fail("INVALID_INPUT", "Choose project or global scope")
     scope = "*" if p.get("scope") == "global" else p["project_id"]
     if "threshold" in p:
         value = integer(p["threshold"], "threshold")
@@ -1148,7 +1180,7 @@ def settings(db, p):
             SET compact_threshold=excluded.compact_threshold""",
             (scope, value),
         )
-    return {"threshold": threshold(db, p["project_id"]), "scope": scope}
+    return {"threshold": threshold(db, scope), "scope": scope}
 
 
 def compact_info(db, sid, project, task_id):
