@@ -14,7 +14,9 @@ crew runtime list --probe
 crew dashboard
 ```
 
-在工作台点「写下第一件事」，写下目标并添加工程师。可用 `session bind` 按精确的宿主会话 ID 绑定已有会话。「仅登记派发」记录分配，「派发并立即启动」（`task dispatch --launch`）会请求本机 CLI 执行任务。任务建好后，也可以在派发前新建会话。Web 提交「创建并启动会话」时会请求发送首条消息；TUI 先预览，确认后才发送（CLI 对应 `session start --execute`）。立即启动和发送首条消息都可能消耗模型额度或产生费用。结果不明时，先核对原票及宿主回执。
+在工作台点「写下第一件事」，写下目标并添加工程师。可用 `session bind` 按精确的宿主会话 ID 绑定已有会话。「仅登记派发」记录分配，「派发并立即启动」（`task dispatch --launch`）会请求本机 CLI 执行任务。任务建好后，也可以在派发前新建会话。Web 提交「创建并启动会话」时会请求发送首条消息；TUI 先预览，确认后才发送（CLI 对应 `session start --execute`）。立即启动和发送首条消息都可能消耗模型额度或产生费用。预览若返回 `can_execute=false`，请查看原因。例如 `HOST_DISABLED` 表示该宿主已禁用。即使预览通过，启动前仍会复核授权。
+
+若提交后失联，用 `crew session ticket-list --project-id P` 列出项目 P 的未结算票据。用 `crew session ticket-status --project-id P --kind start --ticket-id S` 只读查询原票，S 为返回的 `start_id`。同键同参重试沿用原票，已消费的消息不会重发，打开会话的重试只回读结果。结果仍不明时，保留占用并核对宿主回执，勿换键重发。
 
 下次从项目目录打开，待签收任务会优先显示。点交付文件可预览文本，点评审头像可回到对应会话。需要重做时点「退回修改」，写下原因，原交付和评审记录都会保留。喜欢键盘操作可以运行 `crew tui`。
 
