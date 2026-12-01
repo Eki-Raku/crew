@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from crew import catalog, runtime
+from crew import catalog, runtime, process_evidence
 from crew.workspace import Workspace
 from crew.workspace_base import WorkspaceError
 
@@ -176,8 +176,8 @@ esac
         self.assertEqual(saved['model'], 'test-model')
         self.assertEqual(json.loads(saved['packet'])['goal'], 'test')
         with patch('crew.runtime._task_observation'), patch('crew.runtime.subprocess.Popen', side_effect=OSError) as popen:
-            runtime._run_attempt(self.db, 'one')
-            runtime._run_attempt(self.db, 'one')
+            runtime._run_attempt(self.db, 'one', 1)
+            runtime._run_attempt(self.db, 'one', 1)
         popen.assert_called_once()
         self.assertEqual(runtime.launch_status(self.db, 'one')['state'], 'not_started')
 
@@ -188,9 +188,9 @@ esac
         self.attempt(one['session_id'])
         runtime.reserve_attempt(self.db, 'one', packet={'goal': 'test'})
         with patch('crew.runtime._task_observation') as observe:
-            runtime._run_attempt(self.db, 'one')
+            runtime._run_attempt(self.db, 'one', 1)
             self.assertEqual([c.args[-1] for c in observe.call_args_list], ['started','stopped'])
-            runtime._run_attempt(self.db, 'one')
+            runtime._run_attempt(self.db, 'one', 1)
             self.assertEqual(observe.call_count, 2)
         self.assertEqual(runtime._launch_view(self.db, 'one')['state'], 'stopped')
         self.assertIsNone(self.db.execute('SELECT packet FROM runtime_launches').fetchone()[0])
@@ -215,7 +215,7 @@ esac
         self.attempt(session['session_id'])
         runtime.reserve_attempt(self.db, 'one', packet='work')
         with patch('crew.runtime._task_observation') as observe:
-            runtime._run_attempt(self.db, 'one')
+            runtime._run_attempt(self.db, 'one', 1)
             self.assertEqual([c.args[-1] for c in observe.call_args_list], ['started', 'unknown'])
         self.assertEqual(runtime._launch_view(self.db, 'one')['state'], 'unknown')
 
@@ -233,8 +233,8 @@ esac
             runtime.start_session(self.db, ticket)
             runtime.start_session(self.db, ticket)
             self.assertEqual(worker.call_count, 1)
-        runtime._run_start(self.db, ticket)
-        runtime._run_start(self.db, ticket)
+        runtime._run_start(self.db, ticket, 1)
+        runtime._run_start(self.db, ticket, 1)
         self.assertEqual(runtime._start_view(self.db,ticket)['state'], 'bound')
         target = runtime.handle(self.db, 'session.open', self.base)
         self.assertEqual(target['native_id'], 'brand-new')
@@ -309,17 +309,17 @@ esac
             self.assertEqual((first['action'], first['executed'], first['argv']), ('open_requested', False, []))
             worker = background.call_args.args[0]
             ticket = self.db.execute('SELECT ticket FROM runtime_openings').fetchone()[0]
-            self.assertEqual(worker[-3:], ['open', str(self.root / 'workspace.db'), 'desktop:' + ticket])
+            self.assertEqual(worker[-4:], ['open', str(self.root / 'workspace.db'), ticket, '1'])
 
             pending = runtime.open_session(self.db, self.base, terminal='desktop')
             self.assertEqual((pending['action'], pending['argv']), ('locate', []))
             background.assert_called_once()
 
-            observer = sqlite3.connect(worker[-2], isolation_level=None)
+            observer = sqlite3.connect(worker[-3], isolation_level=None)
             self.addCleanup(observer.close)
             observer.row_factory = sqlite3.Row
             with patch.object(runtime.subprocess, 'call', return_value=1) as spawn:
-                self.assertEqual(runtime._interactive(observer, worker[-1]), 1)
+                self.assertEqual(runtime._interactive(observer, worker[-2], int(worker[-1])), 1)
                 spawn.assert_called_once_with(launcher)
             self.assertIsNone(self.db.execute('SELECT 1 FROM runtime_openings WHERE session_id=?', (sid,)).fetchone())
             retry = runtime.handle(self.db, 'session.open', self.base)
@@ -328,34 +328,37 @@ esac
             self.assertEqual(runtime.open_session(self.db, self.base, terminal='desktop')['action'], 'open_requested')
             self.assertEqual(background.call_count, 2)
             with patch.object(runtime.subprocess, 'Popen') as native, self.assertRaises(WorkspaceError) as exc:
-                runtime._interactive(self.db, ticket)
+                runtime._interactive(self.db, ticket, 1)
             native.assert_not_called()
-            self.assertEqual(exc.exception.code, 'NOT_FOUND')
+            self.assertEqual(exc.exception.code, 'VERSION_CONFLICT')
             self.assertNotEqual(self.db.execute('SELECT ticket FROM runtime_openings').fetchone()[0], ticket)
 
     def test_desktop_acknowledgement_and_signal_leave_reservation_pending(self):
         sid = self.bind(state='idle')['session_id']
-        self.db.execute("INSERT INTO runtime_openings VALUES(?,?,'reserved','time')", (sid, 'open-ticket'))
+        with patch.object(runtime, '_desktop_launcher',return_value=['fixture']), patch.object(runtime,'_background'):
+            key = runtime.open_session(self.db,self.base,terminal='desktop')['open_id']
         for exit_status in (0, -15):
             with self.subTest(exit_status=exit_status), patch.object(runtime, '_desktop_launcher', return_value=['fixture']), \
                     patch.object(runtime.subprocess, 'call', return_value=exit_status):
-                runtime._interactive(self.db, 'desktop:open-ticket')
+                runtime._interactive(self.db, key, 1)
                 pending = runtime.handle(self.db, 'session.open', self.base)
                 self.assertEqual((pending['action'], pending['executed']), ('locate', False))
                 self.assertEqual(self.db.execute('SELECT state FROM runtime_openings').fetchone()[0], 'reserved')
 
     def test_desktop_failure_does_not_remove_a_claimed_terminal(self):
         sid = self.bind(state='idle')['session_id']
-        self.db.execute("INSERT INTO runtime_openings VALUES(?,?,'reserved','time')", (sid, 'open-ticket'))
+        with patch.object(runtime, '_desktop_launcher',return_value=['fixture']), patch.object(runtime,'_background'):
+            key = runtime.open_session(self.db,self.base,terminal='desktop')['open_id']
 
         def claim_before_launcher_fails(_):
-            self.db.execute("UPDATE runtime_openings SET state='opened' WHERE ticket='open-ticket'")
+            self.db.execute("UPDATE runtime_open_ops SET state='claimed',consumed_at='now' WHERE open_id=?", (key,))
+            self.db.execute("UPDATE runtime_openings SET state='opened' WHERE ticket=?", (key,))
             self.db.execute("INSERT INTO runtime_terminals VALUES(?, '/dev/ttys123', 100, 'C birth time')", (sid,))
             return 1
 
         with patch.object(runtime, '_desktop_launcher', return_value=['fixture']), \
                 patch.object(runtime.subprocess, 'call', side_effect=claim_before_launcher_fails):
-            runtime._interactive(self.db, 'desktop:open-ticket')
+            runtime._interactive(self.db, key, 1)
         self.assertEqual(self.db.execute('SELECT state FROM runtime_openings').fetchone()[0], 'opened')
         self.assertEqual(self.db.execute('SELECT pid FROM runtime_terminals').fetchone()[0], 100)
 
@@ -373,7 +376,7 @@ esac
         runtime.reserve_attempt(self.db, 'one', packet={'goal':'old work'})
         self.db.execute("UPDATE tasks SET phase='paused'")
         with patch('crew.runtime._task_observation'), patch('crew.runtime.subprocess.Popen') as native:
-            runtime._run_attempt(self.db, 'one')
+            runtime._run_attempt(self.db, 'one', 1)
             native.assert_not_called()
         self.assertEqual(runtime.launch_status(self.db, 'one')['state'], 'not_started')
 
@@ -382,7 +385,7 @@ esac
         self.attempt(session['session_id'])
         runtime.reserve_attempt(self.db, 'one', packet='work')
         with patch('crew.runtime._task_observation') as observe:
-            runtime._run_attempt(self.db, 'one')
+            runtime._run_attempt(self.db, 'one', 1)
             self.assertEqual([c.args[-1] for c in observe.call_args_list], ['unknown'])
         self.assertEqual(runtime._launch_view(self.db, 'one')['state'], 'unknown')
 
@@ -458,10 +461,11 @@ else:
             self.assertEqual(get()['active_attempt']['launch']['state'], 'awaiting_receipt')
             with sqlite3.connect(root / 'workspace.db') as db:
                 group = json.loads(db.execute('SELECT packet FROM runtime_launches').fetchone()[0])
+                leader = json.loads(db.execute('SELECT process_evidence FROM runtime_launches').fetchone()[0])['launcher']
             worker = next(proc for proc in workers if proc.pid == group['worker_pid'])
             worker.kill()
             self.assertEqual(worker.wait(4), -signal.SIGKILL)
-            self.assertTrue(runtime._process_alive(group['process_group'], group=True))
+            self.assertTrue(process_evidence.group_state(leader) == process_evidence.MATCH)
             lost = get()
             self.assertEqual((lost['phase'], lost['active_attempt']['launch']['state']), ('needs_reconcile', 'unknown'))
             self.assertEqual(get()['revision'], lost['revision'])
@@ -479,7 +483,7 @@ else:
                 relaunch.assert_not_called()
             self.assertEqual(len(starts.read_text().splitlines()), 1)
             (root / 'release').touch()
-            self.wait_for(lambda: not runtime._process_alive(group['process_group'], group=True), bool)
+            self.wait_for(lambda: process_evidence.group_state(leader) == process_evidence.GONE, bool)
             stopped = workspace.call('task.observe', dict(receipt, type='attempt.stopped', source_event_key='end'))
             self.assertEqual((stopped['phase'], stopped['active_attempt']['run_state'],
                               stopped['active_attempt']['launch']['state']), ('working', 'stopped', 'stopped'))

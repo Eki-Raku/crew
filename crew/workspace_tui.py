@@ -236,23 +236,6 @@ def available_actions(task):
     return actions
 
 
-def task_priority(task):
-    phase = task.get('phase')
-    is_user = (task.get('next_actor') or {}).get('kind') == 'user'
-    has_blockers = bool((task.get('context') or {}).get('blockers'))
-    if phase == 'needs_reconcile':
-        return 0
-    if phase == 'waiting_acceptance' or is_user:
-        return 1
-    if phase in ('waiting_review', 'changes_requested', 'todo'):
-        return 2
-    if phase in ('working', 'reviewing'):
-        return 3 if has_blockers else 4
-    if phase in ('dispatch_pending', 'paused', 'cancelling'):
-        return 5
-    return 6
-
-
 def format_task_brief(task, role_names=None, include_meta=False):
     phase = phase_label(task.get('phase'))
     who = actor_name(task, role_names)
@@ -385,6 +368,9 @@ def print_session_result(kind, result):
         ]
         print(visible(f"{label('Session bound', '会话已绑定')}: " + ' · '.join(p for p in parts if p)))
     elif kind == 'start_preview':
+        if result.get('can_execute') is False:
+            print(visible(result.get('reason') or result['error_code']))
+            return
         parts = [result.get('adapter'), result.get('model') or label('default model', '默认模型'), result.get('workdir')]
         print(visible(f"{label('Ready to start new session', '待新建会话预览')}: " + ' · '.join(p for p in parts if p)))
     elif kind == 'start_exec':
@@ -752,7 +738,10 @@ class Terminal:
         elif mode == '2':
             data['prompt'] = ask('Opening message', '首条消息')
             if data['prompt']:
-                print_session_result('start_preview', self.call('session.start', **data))
+                preview = self.call('session.start', **data)
+                print_session_result('start_preview', preview)
+                if preview.get('can_execute') is not True:
+                    return
                 if ask('Send this message and start? [y/N]', '发送消息并启动会话？[y/N]').lower() == 'y':
                     print_session_result('start_exec', self.call('session.start', **data, request_id=uuid4().hex, execute=True))
 
@@ -954,6 +943,13 @@ class Terminal:
                 return
             data['attempt_id'] = attempt['attempt_id']
             data['session_id'] = attempt['session_id']
+            if launch := attempt.get('launch'):
+                print(visible(f"{launch['ticket_id']} · {data['session_id']} · revision {launch['revision']}"))
+                data.update(expected_revision=launch['revision'],request_id=uuid4().hex)
+                data['evidence'] = dict(native_target=ask('Verified native target','已核实的原生目标'),
+                                        method=ask('Verification method','核实方式'),
+                                        worker_disposition=ask('Worker disposition (exited / isolated)','持权 worker 处置（exited / isolated）'),
+                                        observation=ask('Verified host outcome (stopped / not_started)','已核实的宿主结论（stopped / not_started）'))
             disp = ask('Host status (1 not_started / 2 stopped)', '宿主核对结果（1 已确认未启动 not_started / 2 已确认停止 stopped）')
             data['disposition'] = {'1': 'not_started', '2': 'stopped'}.get(disp, disp)
             reason = ask('Reason', '核对说明')
@@ -1021,6 +1017,14 @@ class Terminal:
             return
         if self.project:
             params.setdefault('project_id', self.project['project_id'])
+        if cmd in ('session.ticket-wake','session.ticket-cancel','session.ticket-reconcile'):
+            selector = {k: params[k] for k in ('project_id','kind','ticket_id','session_id') if k in params}
+            status = self.service.call('session.ticket-status',selector)
+            print(visible(f"{status['ticket_id']} · {status['session_id']} · revision {status['revision']}"))
+            if ask('Apply this ticket action? [y/N]', '确认处理这张票据？[y/N]').lower() != 'y':
+                return
+            params.setdefault('expected_revision',status['revision'])
+            params.setdefault('request_id',uuid4().hex)
         report(execute(self.service, cmd, params))
 
     def _home_overview(self):
@@ -1050,39 +1054,27 @@ class Terminal:
 
         roles = self.call('role.list')['items']
         names = {r['role_id']: r['display_name'] for r in roles}
-        page = self.call('task.list', limit=50)
-        items = page['items']
-        active = [t for t in items if t.get('phase') not in CLOSED_PHASES]
-        closed_count = len(items) - len(active)
+        page = self.call('task.overview')
+        closed_count = page['closed_count']
         print(visible(f"\nCrew  /  {self.project['name']}"))
 
-        if active:
-            mine = sum(1 for t in active if (t.get('next_actor') or {}).get('kind') == 'user')
-            verify = sum(1 for t in active if t.get('phase') == 'needs_reconcile')
-            handoff = sum(
-                1 for t in active
-                if t.get('phase') in ('todo', 'waiting_review', 'changes_requested')
-                and (t.get('next_actor') or {}).get('kind') != 'user'
-            )
-            working = sum(1 for t in active if t.get('phase') in ('working', 'reviewing'))
-            waiting = sum(1 for t in active if t.get('phase') in ('dispatch_pending', 'paused', 'cancelling'))
+        if page['active_count']:
             summary_parts = [
                 f"{label(en, zh)} {count}"
                 for count, en, zh in (
-                    (mine, 'Needs you', '等我处理'),
-                    (verify, 'Verify', '待核对'),
-                    (handoff, 'Ready to dispatch', '待派发/评审'),
-                    (working, 'Working', '工作中'),
-                    (waiting, 'Waiting', '等待外部'),
+                    (page['mine'], 'Needs you', '等我处理'),
+                    (page['verify'], 'Verify', '待核对'),
+                    (page['handoff'], 'Ready to dispatch', '待派发/评审'),
+                    (page['working'], 'Working', '工作中'),
+                    (page['waiting'], 'Waiting', '等待外部'),
                 ) if count
             ]
             if summary_parts:
                 print(visible(' · '.join(summary_parts) + label('   (enter a number to open)', '   （输入序号可直接进入任务）')))
-            ordered = sorted(active, key=task_priority)
-            shown = ordered[:5]
+            shown = page['items']
             for idx, task in enumerate(shown, 1):
                 print(f" {idx:2}. {visible(format_task_brief(task, names)).replace(chr(10), ' ')}")
-            if len(ordered) > 5 or page.get('next_cursor') is not None:
+            if page['active_count'] > 5:
                 print(visible(label('  ... press t to view all tasks', '  … 更多任务请按 t 查看全部')))
         else:
             shown = []
@@ -1141,6 +1133,8 @@ class Terminal:
                     self.settings()
             except (WorkspaceError, ValueError, OSError) as exc:
                 print(visible(str(exc)))
+                if isinstance(exc,WorkspaceError) and exc.details:
+                    report(exc.details)
 
 
 def run(service, project_id=None, path=None):

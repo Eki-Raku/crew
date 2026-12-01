@@ -480,8 +480,13 @@ dialog {
   max-height: 88vh;
   box-shadow: 0 24px 90px #132b202c;
 }
+dialog:modal {
+  overscroll-behavior: contain;
+}
 dialog::backdrop {
   background: #12241e66;
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 dialog form {
   padding: 22px;
@@ -850,4 +855,63 @@ dialog form {
 @media (max-width: 800px) {
   .mobile-list-toggle { display: inline-flex; justify-self: start; }
   .mobile-collapsed { display: none; }
+}
+
+.error-details {
+  margin: 8px 0 12px;
+  display: grid;
+  gap: 8px;
+}
+.error-details[hidden] {
+  display: none;
+}
+.ticket-list {
+  display: grid;
+  gap: 8px;
+}
+.ticket-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.ticket-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ticket-meta-note {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #f2f6f0;
+  border: 1px solid #d4dfd3;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.rule-sources-list {
+  display: grid;
+  gap: 6px;
+}
+.rule-source-row {
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fafbf8;
+}
+.rebind-grid {
+  display: grid;
+  gap: 10px;
+}
+.submit-blocked:disabled {
+  cursor: not-allowed;
+}
+#status .error-details {
+  margin: 10px 0 0;
 }

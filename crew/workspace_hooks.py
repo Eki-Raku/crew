@@ -1,5 +1,6 @@
 """Bind bounded host notifications to a registered workspace session."""
 
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -65,7 +66,7 @@ def receive(db, project_id, adapter, event, profile=None, *, begin_write, worker
             if link:
                 return _compact(
                     db, {"project_id": project_id, "task_id": link[0], "session_id": sid},
-                    event, native_id, rollout_profile, begin_write,
+                    event, native_id, rollout_profile, begin_write, deadline=deadline,
                 )
         return {}
     attempt = matches[0]
@@ -91,7 +92,7 @@ def receive(db, project_id, adapter, event, profile=None, *, begin_write, worker
         ):
             # In a reused native session an uncorrelated callback may belong to an earlier attempt.
             recover_attempt = p.pop("attempt_id")
-        return _compact(db, p, event, native_id, rollout_profile, begin_write, recover_attempt)
+        return _compact(db, p, event, native_id, rollout_profile, begin_write, recover_attempt, deadline=deadline)
     if attempt["attempt_id"] != attempt["active_attempt_id"] or attempt["phase"] in tasks.CLOSED:
         if exact_id and name == "PreToolUse" and event.get("tool_name") == "apply_patch":
             return _deny("This Crew attempt has already handed over its task")
@@ -99,8 +100,7 @@ def receive(db, project_id, adapter, event, profile=None, *, begin_write, worker
     if name == "PreToolUse" and event.get("tool_name") != "apply_patch":
         return {}
     task = tasks.get_task(db, p)
-    workdir = db.execute("SELECT workdir FROM sessions WHERE session_id=?", (sid,)).fetchone()[0]
-    sources = tasks.rules(workdir, deadline=deadline)
+    sources = tasks.rule_snapshot(db, project_id, sid, deadline=deadline)
     packet = tasks.recovery(db, task, p, sources=sources)
     state = tasks.recovery_state(db, task, attempt, packet)
     if name == "PreToolUse":
@@ -244,27 +244,29 @@ def _rollout_compactions(profile_dir, native_id, event):
     return list(keys)
 
 
-def _compact(db, p, event, native_id, rollout_profile, begin_write, recover_attempt=None):
+def _compact(db, p, event, native_id, rollout_profile, begin_write, recover_attempt=None, *, deadline=None):
     explicit = event.get("compaction_id") or event.get("event_id")
     keys = [explicit] if _identifier(explicit) else _rollout_compactions(rollout_profile, native_id, event)
     trigger = event.get("trigger")
-    begin_write()
-    warning = None
-    for key in keys or (None,):
-        result = tasks.handle(
-            db,
-            "task.compact",
-            {
-                **p,
-                "source": "host_hook",
-                "source_event_key": key,
-                "trigger": trigger if trigger in ("auto", "manual") else "unspecified",
-            },
-        )
-        if recover_attempt and not result.get("duplicate"):
-            tasks.require_recovery(db, recover_attempt)
-        if result.get("warning"):
-            warning = result["compaction"]["observed_count"]
+    with ExitStack() as stack:
+        tasks.prepare_rule_read(db,p['project_id'],p['session_id'],stack,deadline=deadline,projection=True)
+        begin_write()
+        warning = None
+        for key in keys or (None,):
+            result = tasks.handle(
+                db,
+                "task.compact",
+                {
+                    **p,
+                    "source": "host_hook",
+                    "source_event_key": key,
+                    "trigger": trigger if trigger in ("auto", "manual") else "unspecified",
+                },
+            )
+            if recover_attempt and not result.get("duplicate"):
+                tasks.require_recovery(db, recover_attempt)
+            if result.get("warning"):
+                warning = result["compaction"]["observed_count"]
     if warning is not None:
         return {"systemMessage": f"Crew observed {warning} context compactions in this session. Recover the current task constraints."}
     return {}

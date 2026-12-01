@@ -265,7 +265,7 @@ with closing(sqlite3.connect(sys.argv[1])) as writer, writer:
         def run_worker(argv):
             interpreter.unlink()
             with closing(_connect(self.db)) as db:
-                runtime._run_attempt(db, argv[-1])
+                runtime._run_attempt(db, argv[-2], int(argv[-1]))
 
         with patch('crew.runtime._background', side_effect=run_worker):
             failed = self.workspace.call('task.dispatch', dispatch)
@@ -292,7 +292,10 @@ with closing(sqlite3.connect(sys.argv[1])) as writer, writer:
         current = self.workspace.call('task.get', {'task_id': dispatch['task_id']})
         self.assertEqual((current['phase'], current['active_attempt']['run_state']), ('needs_reconcile', 'unknown'))
         cleared = self.workspace.call('task.reconcile', {'task_id':current['task_id'],
-            'expected_version':current['revision'], 'disposition':'not_started', 'reason':'No worker was created'})
+            'expected_version':current['revision'], 'attempt_id':reserved['attempt_id'],'session_id':dispatch['session_id'],
+            'expected_revision':replay['launch']['revision'], 'request_id':'clear-old-launch',
+            'disposition':'stopped', 'reason':'Verified old host stopped',
+            'evidence':dict(native_target=dispatch['session_id'], method='fixture ledger',worker_disposition='isolated',observation='stopped')})
         with patch('crew.runtime._background'):
             retried = self.workspace.call('task.dispatch', dict(dispatch, expected_version=cleared['revision'],
                                           request_id='new-after-reconcile'))

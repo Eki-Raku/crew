@@ -7,7 +7,6 @@ import queue
 import re
 import shlex
 import shutil
-import socket
 import sqlite3
 import subprocess
 import sys
@@ -19,6 +18,9 @@ import time
 if __package__ in (None, ''):  # A user's terminal or a detached worker invokes this file directly.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = 'crew'
+from crew import open_tickets
+from crew import process_evidence as processes, runtime_auth, workdir_identity, tickets
+from crew.runtime_auth import verify_ticket
 from crew.workspace_base import WorkspaceError, uid, now
 
 
@@ -131,13 +133,17 @@ def _registration(p):
         raise WorkspaceError('CAPABILITY_UNAVAILABLE', 'This adapter cannot select a named CLI profile')
     if not isinstance(profile, str) or not profile.strip() or len(profile) > 255:
         raise WorkspaceError('INVALID_INPUT', 'Invalid profile name')
-    return dict(adapter=adapter, path=path, profile=profile, profile_dir=profile_dir)
+    return dict(adapter=adapter, path=path, profile=profile, profile_dir=profile_dir, explicit_profile_dir=bool(p.get('profile_dir')))
 
 
 def _existing_registration(db, definition):
     for row in db.execute('SELECT * FROM runtimes WHERE adapter=? AND profile=?',
                           (definition['adapter'], definition['profile'])):
         if os.path.realpath(row['path']) == os.path.realpath(definition['path']):
+            if row['adapter'] == 'codex' and row['profile_dir'] is None:
+                if not definition.get('explicit_profile_dir'):
+                    raise WorkspaceError('ROUTE_CONFLICT', 'Register Codex with an explicit profile directory')
+                return dict(row)
             if row['profile_dir'] != definition['profile_dir']:
                 raise WorkspaceError('VERSION_CONFLICT', 'The registered profile points to a different configuration directory')
             return dict(row)
@@ -147,6 +153,10 @@ def _existing_registration(db, definition):
 def _save_registration(db, definition):
     existing = _existing_registration(db, definition)
     if existing:
+        if existing['profile_dir'] is None and definition.get('explicit_profile_dir'):
+            db.execute('UPDATE runtimes SET profile_dir=? WHERE installation_id=? AND profile_dir IS NULL',
+                       (definition['profile_dir'],existing['installation_id']))
+            existing = _runtime(db,existing['installation_id'])
         return _view(existing)
     key = uid()
     db.execute('INSERT INTO runtimes(installation_id,adapter,path,profile,profile_dir) VALUES(?,?,?,?,?)',
@@ -223,6 +233,8 @@ def _candidate(db, p):
     definition = _registration(p)
     existing = _existing_registration(db, definition)
     # A discovered binary has no durable installation ID until the final transaction.
+    if existing and existing['profile_dir'] is None and definition.get('explicit_profile_dir'):
+        existing = dict(existing, profile_dir=definition['profile_dir'], explicit_profile_dir=True)
     return existing or dict(definition, installation_id=None, probed_at=None)
 
 
@@ -255,7 +267,9 @@ def apply_probes(db, command, p, prepared):
     result = None
     for measurement in prepared:
         snap = measurement['snapshot']
-        if snap['installation_id']:
+        if snap['installation_id'] and snap.get('explicit_profile_dir') and command == 'runtime.register':
+            row = _save_registration(db,snap)
+        elif snap['installation_id']:
             row = _runtime(db, snap['installation_id'])
         else:
             row = _save_registration(db, snap)
@@ -276,26 +290,31 @@ def apply_probes(db, command, p, prepared):
 
 
 def _member(db, project, role):
-    _one(db, 'SELECT role_id FROM memberships WHERE project_id=? AND role_id=?', (project, role), 'Project member')
+    return _one(db, 'SELECT r.* FROM memberships m JOIN roles r USING(role_id) WHERE m.project_id=? AND r.role_id=? AND r.archived=0',
+                (project, role), 'Project member')
 
 
-def _session_bind(db, p):
+def _session_bind(db, p, *, authorized=False):
     project, role = _text(p, 'project_id'), _text(p, 'role_id', 'role')
-    _member(db, project, role)
+    member = _member(db, project, role)
     task = p.get('task_id') or p.get('task')
     if task:
         _one(db, 'SELECT task_id FROM tasks WHERE project_id=? AND task_id=?', (project, task), 'Project task')
     runtime = _runtime(db, _text(p, 'installation_id', 'runtime'))
+    if not authorized and member['runtime_id'] and member['runtime_id'] != runtime['installation_id']:
+        raise WorkspaceError('ROUTE_CONFLICT','Role uses another runtime installation')
+    if not authorized:
+        runtime_auth.active(db, project)
+        runtime_auth.enabled(db, project, runtime['adapter'])
     native = _text(p, 'native_id')
     if not SAFE_NATIVE.fullmatch(native):
         raise WorkspaceError('INVALID_INPUT', 'Supply an exact native session identifier')
     root = _one(db, 'SELECT root FROM projects WHERE project_id=?', (project,), 'Project')['root']
-    workdir = Path(p.get('workdir') or root).expanduser().resolve()
+    workdir = workdir_identity.selected_path(p.get('workdir') or root)
     if not workdir.is_dir():
         raise WorkspaceError('INVALID_INPUT', 'Session working directory does not exist')
-    from . import catalog
-    if catalog.handle(db, 'project.resolve', {'path': str(workdir)})['project_id'] != project:
-        raise WorkspaceError('INVALID_INPUT', 'Session working directory belongs to another project')
+    identity = workdir_identity.collect(project,root,workdir)
+    workdir_identity.verify_owner(db,project,workdir,identity)
     state = p.get('state') or 'unknown'
     if state not in ('idle', 'running', 'unknown', 'stopped'):
         raise WorkspaceError('INVALID_INPUT', 'Unknown native session state')
@@ -304,32 +323,78 @@ def _session_bind(db, p):
     if found:
         if found['workdir'] != str(workdir):
             raise WorkspaceError('VERSION_CONFLICT', 'This native session is bound to another working directory')
+        workdir_identity.verify(db, project, workdir, found['workdir_identity'])
         key = found['session_id']
         if 'state' in p:
             db.execute('UPDATE sessions SET state=?, observed_at=? WHERE session_id=?', (state, now(), key))
     else:
         key = uid()
-        db.execute('INSERT INTO sessions(session_id,installation_id,native_id,workdir,state,observed_at) VALUES(?,?,?,?,?,?)',
-                   (key, runtime['installation_id'], native, str(workdir), state, now()))
+        db.execute('INSERT INTO sessions(session_id,installation_id,native_id,workdir,state,observed_at,workdir_identity,identity_rev) VALUES(?,?,?,?,?,?,?,1)',
+                   (key, runtime['installation_id'], native, str(workdir), state, now(), json.dumps(identity)))
     if task:
         db.execute('INSERT OR IGNORE INTO session_links(project_id,task_id,role_id,session_id) VALUES(?,?,?,?)',
                    (project, task, role, key))
     binding = _binding(db, {'project_id': project, 'role_id': role, 'session_id': key,
-                            'source': p.get('source') or f'session:{key}'})
+                            'source': p.get('source') or f'session:{key}'}, authorized=authorized)
     return dict(_one(db, 'SELECT * FROM sessions WHERE session_id=?', (key,), 'Session'),
                 project_id=project, task_id=task, role_id=role, binding_id=binding['binding_id'])
 
 
-def _binding(db, p):
+def _rebind_target(db,p):
+    project = _text(p,'project_id')
+    cwd = workdir_identity.selected_path(_text(p,'workdir'))
+    root = _one(db,'SELECT root FROM projects WHERE project_id=?',(project,),'Project')['root']
+    identity = workdir_identity.collect(project,root,cwd)
+    workdir_identity.verify_owner(db,project,cwd,identity)
+    return str(cwd),identity,workdir_identity.witness(identity)
+
+
+def _rebind(db, p, *, target=None):
+    from .task_engine import require_human_acceptance
+    require_human_acceptance(p)
+    project, key = _text(p, 'project_id'), _text(p, 'session_id')
+    session = _one(db, 'SELECT * FROM sessions WHERE session_id=?', (key,), 'Session')
+    owners = {r[0] for r in db.execute('SELECT project_id FROM bindings WHERE session_id=? UNION '
+                                       'SELECT project_id FROM session_links WHERE session_id=?', (key,key))}
+    if owners != {project} or session['installation_id'] != _text(p, 'installation_id') or session['native_id'] != _text(p,'native_id'):
+        raise WorkspaceError('NOT_FOUND', 'Exact project, installation and native session required')
+    _text(p, 'request_id')
+    reason = _text(p, 'reason').strip()
+    rev = p.get('expected_identity_rev')
+    if type(rev) is not int or rev < 0:
+        raise WorkspaceError('INVALID_INPUT', 'Provide a nonnegative identity revision')
+    if rev != session['identity_rev']:
+        raise WorkspaceError('VERSION_CONFLICT', 'Session identity has changed')
+    tickets.guard_idle(db, project, key)
+    if db.execute("SELECT 1 FROM attempts WHERE session_id=? AND run_state IN ('dispatch_pending','running','cancelling','unknown')",
+                  (key,)).fetchone():
+        raise WorkspaceError('WORKSPACE_RUNTIME_BUSY', 'Session has an active assignment', dict(session_id=key))
+    cwd, objects, markers = target or _rebind_target(db,p)
+    if workdir_identity.witness(objects) != markers:
+        raise workdir_identity.changed('git_boundary_changed')
+    workdir_identity.verify_owner(db,project,cwd,objects)
+    identity = json.dumps(objects)
+    db.execute("INSERT INTO session_rebindings VALUES(?,?,?,?,?,?,?,?,'user',?)",
+               (key,rev+1,project,session['workdir'],session['workdir_identity'],cwd,identity,reason,now()))
+    db.execute('UPDATE sessions SET workdir=?,workdir_identity=?,identity_rev=? WHERE session_id=?',
+               (cwd,identity,rev+1,key))
+    return dict(session_id=key,identity_rev=rev+1,old_workdir=session['workdir'],new_workdir=cwd,
+                old_identity=json.loads(session['workdir_identity'] or 'null'),new_identity=json.loads(identity))
+
+
+def _binding(db, p, *, authorized=False):
     project, role = _text(p, 'project_id'), _text(p, 'role_id', 'role')
-    _member(db, project, role)
+    member = _member(db, project, role)
     source = _text(p, 'source', 'endpoint')
     session = p.get('session_id') or p.get('session')
     if session:
         native = _one(db, 'SELECT * FROM sessions WHERE session_id=?', (session,), 'Session')
-        from . import catalog
-        if catalog.handle(db, 'project.resolve', {'path': native['workdir']})['project_id'] != project:
-            raise WorkspaceError('INVALID_INPUT', 'Session belongs to another project')
+        if member['runtime_id'] and member['runtime_id'] != native['installation_id'] and not authorized:
+            raise WorkspaceError('ROUTE_CONFLICT','Role uses another runtime installation')
+        if not authorized:
+            runtime_auth.active(db, project)
+            runtime_auth.enabled(db, project, _runtime(db, native['installation_id'])['adapter'])
+        workdir_identity.verify(db, project, native['workdir'], native['workdir_identity'])
         conflict = db.execute('SELECT 1 FROM bindings WHERE project_id=? AND session_id=? AND role_id<>?',
                               (project, session, role)).fetchone()
         if conflict:
@@ -367,7 +432,7 @@ def _sessions(db, p):
                           FROM runtime_starts WHERE project_id=? AND (? IS NULL OR task_id=?)
                           AND (? IS NULL OR role_id=?) ORDER BY created_at DESC LIMIT 100''',
                        (project, task, task, role, role))
-    result['starts'] = list(map(dict, starts))
+    result['starts'] = [_start_view(db, row['start_id']) for row in starts]
     return result
 
 
@@ -400,6 +465,13 @@ def _opening(db, p):
         raise WorkspaceError('AMBIGUOUS_TARGET', 'Choose a session or assignment: ' + ', '.join(s['session_id'] for s in matches))
     session = matches[0]
     runtime = _view(_runtime(db, session['installation_id']))
+    try:
+        runtime_auth.active(db, project)
+        runtime_auth.enabled(db, project, runtime['adapter'])
+        workdir_identity.verify(db, project, session['workdir'], session['workdir_identity'])
+    except WorkspaceError as exc:
+        return dict(session, action='locate', executed=False, reason=exc.message, error_code=exc.code,
+                    task_id=task, role_id=role, project_id=project, argv=[])
     argv = _resume_argv(runtime, session['native_id'])
     occupied = db.execute("SELECT 1 FROM attempts WHERE session_id=? AND run_state IN ('dispatch_pending','running','cancelling','unknown')",
                           (session['session_id'],)).fetchone()
@@ -424,6 +496,13 @@ def _opening(db, p):
 
 
 def handle(db, command, p):
+    if command == 'session.open' and p.get('execute') is True:
+        return open_tickets.reserve(db, p, p.get('terminal', 'current'))
+    if command == 'session.rebind':
+        return _rebind(db, p)
+    if command.startswith('session.ticket-'):
+        from . import tickets
+        return tickets.handle(db, command, p)
     if command == 'session.start':
         return _prepare_start(db, p)
     if needs_probe(command, p):
@@ -473,30 +552,8 @@ def _desktop_launcher(command):
     return None
 
 
-def _terminal_command(path, ticket):
-    return [sys.executable, str(Path(__file__).resolve()), 'open', path, ticket]
-
-
-def _release_terminal_reservation(db, ticket):
-    db.execute("DELETE FROM runtime_openings WHERE ticket=? AND state='reserved'", (ticket,))
-    db.commit()
-
-
-def _launch_desktop(db, ticket):
-    """Observe the launcher in a detached worker that survives the request process."""
-    if not db.execute("SELECT 1 FROM runtime_openings WHERE ticket=? AND state='reserved'", (ticket,)).fetchone():
-        return 0
-    launcher = _desktop_launcher(_terminal_command(_database_file(db), ticket))
-    try:
-        # A clean exit is only a launch acknowledgement. A signal leaves delivery uncertain.
-        if launcher and subprocess.call(launcher) <= 0:
-            return 0
-    except OSError:
-        pass
-    # If the terminal already claimed this ticket, it now owns the opening.
-    # If it arrives after release, it cannot use this ticket to start a native CLI.
-    _release_terminal_reservation(db, ticket)
-    return 1
+def _terminal_command(path, ticket, generation):
+    return [sys.executable, str(Path(__file__).resolve()), 'open', path, ticket, str(generation)]
 
 
 def _process_start(pid, tty):
@@ -558,74 +615,15 @@ def _remember_terminal(db, session, pid):
         db.commit()
 
 
-def _interactive(db, ticket):
-    # The internal 'open' entry point accepts either a terminal ticket or its launcher worker.
-    if ticket.startswith('desktop:'):
-        return _launch_desktop(db, ticket.removeprefix('desktop:'))
-    db.execute('BEGIN IMMEDIATE')
-    try:
-        row = _one(db, '''SELECT s.*,o.state AS opening_state FROM runtime_openings o JOIN sessions s
-                          USING(session_id) WHERE o.ticket=?''', (ticket,), 'Session opening')
-        if row['opening_state'] != 'reserved':
-            raise WorkspaceError('RECONCILE_REQUIRED', 'This opening was already claimed')
-        runtime = _view(_runtime(db, row['installation_id']))
-        occupied = db.execute("SELECT 1 FROM attempts WHERE session_id=? AND run_state IN ('dispatch_pending','running','cancelling','unknown')",
-                              (row['session_id'],)).fetchone()
-        if occupied or row['state'] not in ('idle', 'stopped') or not runtime['fresh']:
-            _release_terminal_reservation(db, ticket)
-            raise WorkspaceError('RECONCILE_REQUIRED', 'Session or installation changed before opening')
-        db.execute("UPDATE runtime_openings SET state='opened' WHERE ticket=?", (ticket,))
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
-    try:
-        with subprocess.Popen(_resume_argv(runtime, row['native_id']), cwd=row['workdir'], env=_environment(runtime)) as proc:
-            _remember_terminal(db, row['session_id'], proc.pid)
-            return proc.wait()
-    except OSError as exc:
-        raise WorkspaceError('CAPABILITY_UNAVAILABLE', f'Cannot open the session: {exc}') from exc
-    finally:
-        db.execute('DELETE FROM runtime_openings WHERE ticket=?', (ticket,))
-        db.commit()
+def _interactive(db, ticket, generation):
+    return open_tickets.interactive(db, ticket, generation)
 
 
 def open_session(db, params, *, terminal=None):
-    """Open one explicitly selected session after the request transaction commits."""
-    db.execute('BEGIN IMMEDIATE')
-    ticket = uid()
-    try:
-        target = _opening(db, params)
-        if target['action'] == 'focus':
-            db.commit()
-            return _focus_terminal(db, target)
-        if target['action'] == 'locate':
-            db.commit()
-            return target
-        current = terminal in (True, 'current') or terminal is None and sys.stdin.isatty()
-        if current and not (sys.stdin.isatty() and sys.stdout.isatty()):
-            db.commit()
-            return dict(target, action='locate', reason='An attached interactive terminal is required')
-        if not current:
-            path = _database_file(db)
-            if not _desktop_launcher(_terminal_command(path, ticket)):
-                db.commit()
-                return dict(target, action='locate', reason='No graphical terminal available; run the exact command in a terminal')
-        db.execute("INSERT INTO runtime_openings(session_id,ticket,state,created_at) VALUES(?,?,'reserved',?)", (target['session_id'], ticket, now()))
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
-    if current:
-        code = _interactive(db, ticket)
-        return dict(target, executed=True, exit_code=code)
-    try:
-        _background(_terminal_command(path, 'desktop:' + ticket))
-    except OSError as exc:
-        _release_terminal_reservation(db, ticket)
-        raise WorkspaceError('CAPABILITY_UNAVAILABLE', f'Cannot start a graphical terminal; retry or use an attached terminal ({exc})') from exc
-    return dict(target, action='open_requested', executed=False, argv=[],
-                reason='Terminal launch requested; native session entry is pending')
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        result = open_tickets.reserve(db, params, terminal)
+    return open_tickets.execute(db, result['open_id'])
 
 
 def _validate_options(runtime, model, effort):
@@ -669,46 +667,21 @@ def _dispatch_argv(runtime, native, model, effort, packet):
 def _record_launch(db, attempt_id, state, detail=None):
     stamp = now()
     finished = stamp if state in ('not_started', 'stopped', 'failed') else None
-    db.execute('UPDATE runtime_launches SET state=?,detail=?,observed_at=?,finished_at=coalesce(finished_at,?) '
+    db.execute('UPDATE runtime_launches SET revision=revision+1,state=?,detail=?,observed_at=?,finished_at=coalesce(finished_at,?) '
                'WHERE attempt_id=?', (state, detail, stamp, finished, attempt_id))
 
 
 def _launch_view(db, attempt_id):
-    return _one(db, '''SELECT attempt_id, session_id, state, detail, created_at, observed_at FROM runtime_launches
-                       WHERE attempt_id=?''', (attempt_id,), 'Launch')
+    row = _one(db, 'SELECT l.*,t.project_id FROM runtime_launches l JOIN attempts a USING(attempt_id) '
+               'JOIN tasks t USING(task_id) WHERE l.attempt_id=?', (attempt_id,), 'Launch')
+    return dict(tickets.project_view(dict(row,kind='launch',ticket_id=attempt_id),probe=False),
+                attempt_id=attempt_id, created_at=row['created_at'], observed_at=row['observed_at'])
 
 
 def launch_status(db, attempt_id):
     if db.execute('SELECT 1 FROM runtime_launches WHERE attempt_id=?', (attempt_id,)).fetchone():
         return _launch_view(db, attempt_id)
     return None
-
-
-def _dispatch_processes(launch):
-    # Once claimed, the packet has been consumed. The same private column now
-    # holds the process IDs needed to check ownership after a worker crash.
-    evidence = json.loads(launch['packet'] or '{}') if launch['state'] != 'reserved' else {}
-    if isinstance(evidence, dict):
-        return evidence
-    return {}
-
-
-def _process_alive(pid, *, group=False):
-    if type(pid) is not int or pid <= 0:
-        return False
-    try:
-        (os.killpg if group else os.kill)(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-
-
-def dispatch_process_alive(launch):
-    evidence = _dispatch_processes(launch)
-    return (_process_alive(evidence.get('worker_pid')) or
-            _process_alive(evidence.get('process_group'), group=True))
 
 
 def lost_dispatches(db, project_id, task_id=None):
@@ -723,12 +696,19 @@ def lost_dispatches(db, project_id, task_id=None):
            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id=a.task_id AND e.attempt_id=a.attempt_id
              AND e.source='native_cli' AND e.source_event_key='launch/' || a.attempt_id || '/worker_lost')""",
         (project_id, task_id, task_id, *LIVE),
-    ) if not _process_alive(_dispatch_processes(row).get('worker_pid'))]
+    ) if processes.observations(row['process_evidence']).get('worker') == processes.GONE]
 
 
 def observe_lost_dispatch(db, launch, *, detail='Dispatch worker disappeared; verify the native session before retrying'):
     # The worker may be gone while the native host keeps running. Until verified
     # exit, keep the session and role occupied and never consume the packet again.
+    if 'revision' in launch.keys() and not db.execute("""
+        SELECT 1 FROM runtime_launches l JOIN attempts a USING(attempt_id) JOIN tasks t USING(task_id)
+        WHERE l.attempt_id=? AND l.revision=? AND l.state=? AND l.finished_at IS NULL
+        AND a.attempt_id=t.active_attempt_id AND NOT EXISTS (SELECT 1 FROM workspace_cutovers c
+        WHERE c.project_id=t.project_id AND c.mode='legacy' AND c.rollback_path IS NOT NULL)
+        """, (launch['attempt_id'], launch['revision'], launch['state'])).fetchone():
+        return
     _task_observation(db, launch, 'unknown', key='worker_lost', detail=detail)
 
 
@@ -758,7 +738,7 @@ def _task_observation(db, attempt, event_type, *, key=None, detail=None, process
 
 def _record_dispatch_outcome(db, attempt, state, event_type, detail):
     launch = _launch_view(db, attempt['attempt_id'])
-    if launch['state'] in ('not_started', 'stopped', 'failed'):
+    if launch['finished_at'] or launch['state'] in tickets.TERMINAL:
         return
     _task_observation(db, attempt, event_type, detail=detail, process_exited=state != 'running',
                       never_started=state == 'not_started')
@@ -824,6 +804,9 @@ def _monitor(db, attempt, process, runtime, session):
             events.put(None)
     threading.Thread(target=read_ids, daemon=True).start()
     verified = mismatched = False
+    identities = json.loads(_one(db, 'SELECT process_evidence FROM runtime_launches WHERE attempt_id=?',
+                                 (attempt['attempt_id'],), 'Launch')['process_evidence'])
+    leader = identities['launcher']
     deadline = None
     eof = False
     while not eof or process.poll() is None:
@@ -841,6 +824,11 @@ def _monitor(db, attempt, process, runtime, session):
                 verified = True
         current = db.execute('SELECT status FROM attempts WHERE attempt_id=?', (attempt['attempt_id'],)).fetchone()
         if (mismatched or current and current[0] in ('cancelled','cancelling')) and process.poll() is None:
+            if os.name == 'nt':
+                processes.stop_windows_host(identities.get('host'))
+                continue
+            if processes.group_state(leader) != processes.MATCH:
+                continue
             if deadline is None:
                 try:
                     os.killpg(process.pid, signal.SIGTERM)
@@ -874,109 +862,85 @@ def _dispatch_target(db, attempt):
     return session, runtime
 
 
-# The child cannot exec the host until its process group has been committed. If
-# the worker dies before authorizing it, EOF closes this path without a launch.
-_DISPATCH_GATE = (
-    'import os,sys\n'
-    'fd = int(sys.argv[1])\n'
-    "if os.read(fd, 1) == b'1':\n"
-    '    os.set_inheritable(fd, False)\n'
-    '    try:\n'
-    '        os.execv(sys.argv[2], sys.argv[2:])\n'
-    '    except OSError:\n'
-    "        os.write(fd, b'0')\n"
-    '        os._exit(125)\n'
-)
-
-
-def _authorize_dispatch_process(db, attempt_id, process_group):
-    with db:
-        db.execute('BEGIN IMMEDIATE')
-        launch = _one(db, 'SELECT * FROM runtime_launches WHERE attempt_id=?', (attempt_id,), 'Launch')
-        if launch['state'] != 'awaiting_receipt':
-            return False
-        attempt = _one(db, 'SELECT * FROM attempts WHERE attempt_id=?', (attempt_id,), 'Attempt')
-        task = _one(db, 'SELECT * FROM tasks WHERE task_id=?', (attempt['task_id'],), 'Task')
-        if not _dispatch_ready(attempt, task):
-            return False
-        try:
-            _dispatch_target(db, attempt)
-        except WorkspaceError:
-            return False
-        evidence = dict(_dispatch_processes(launch), process_group=process_group)
-        db.execute('UPDATE runtime_launches SET packet=?,observed_at=? WHERE attempt_id=?',
-                   (json.dumps(evidence), now(), attempt_id))
-    return True
-
-
-def _run_attempt(db, attempt_id):
-    db.execute('BEGIN IMMEDIATE')
+def _inspect_claim(db, kind, ticket, generation, state):
+    table, key = tickets.TABLES[kind]
+    row = _one(db,f'SELECT * FROM {table} WHERE {key}=?',(ticket,), 'Runtime ticket')
+    if (type(generation) is not int or generation <= 0 or row['wake_gen'] != generation
+            or row['finished_at'] or row['state'] != state or not row['auth_snapshot']):
+        return None
+    failure = None
     try:
-        launch = _one(db, 'SELECT * FROM runtime_launches WHERE attempt_id=?', (attempt_id,), 'Launch')
-        attempt = _one(db, 'SELECT * FROM attempts WHERE attempt_id=?', (attempt_id,), 'Attempt')
-        if launch['state'] != 'reserved':
-            db.commit()
+        verify_ticket(db,dict(row,kind=kind,ticket_id=ticket))
+    except WorkspaceError as exc:
+        failure = exc
+    return row, failure
+
+
+def _run_attempt(db, attempt_id, generation):
+    worker = processes.capture(os.getpid())
+
+    def observe():
+        return _inspect_claim(db, 'launch', attempt_id, generation, 'reserved')
+
+    with runtime_auth.observed_write(db, observe) as inspected:
+        if inspected is None:
             return
+        launch, failure = inspected
+        attempt = _one(db, 'SELECT * FROM attempts WHERE attempt_id=?', (attempt_id,), 'Attempt')
         state = _one(db, 'SELECT * FROM tasks WHERE task_id=?', (attempt['task_id'],), 'Task')
         try:
             if not _dispatch_ready(attempt, state):
                 raise WorkspaceError('STALE_ASSIGNMENT', 'The assignment or policy changed before dispatch')
+            if failure:
+                raise failure
             session, runtime = _dispatch_target(db, attempt)
             argv, stdin = _dispatch_argv(runtime, session['native_id'], launch['model'], launch['effort'], launch['packet'])
         except WorkspaceError as exc:
+            if exc.code in runtime_auth.TRANSIENT_ERRORS:
+                raise
+            db.execute('UPDATE runtime_launches SET error_code=? WHERE attempt_id=?', (exc.code,attempt_id))
             _record_dispatch_outcome(db, attempt, 'not_started', 'failed', exc.message)
-            db.commit()
             return
         # Claim once, before starting any native process.
-        db.execute("UPDATE runtime_launches SET state='awaiting_receipt',packet=?,observed_at=? WHERE attempt_id=?",
-                   (json.dumps({'worker_pid': os.getpid()}), now(), attempt_id))
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
+        db.execute("UPDATE runtime_launches SET state='awaiting_receipt',packet=?,process_evidence=?,consumed_at=?,revision=revision+1,observed_at=? WHERE attempt_id=?",
+                   (json.dumps({'worker_pid': os.getpid()}), json.dumps(dict(v=1, worker=worker)), now(), now(), attempt_id))
     try:
         with tempfile.TemporaryFile() as prompt:
             if stdin:
                 prompt.write(stdin.encode('utf-8'))
                 prompt.seek(0)
-            child_gate, worker_gate = socket.socketpair()
-            try:
-                process = subprocess.Popen(
-                    [sys.executable, '-c', _DISPATCH_GATE, str(child_gate.fileno()), *argv],
-                    stdin=prompt, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(child_gate.fileno(),),
-                    cwd=session['workdir'], env=dict(_environment(runtime), CREW_ATTEMPT_ID=attempt_id),
-                    start_new_session=True,
-                )
-            except BaseException:
-                worker_gate.close()
-                raise
-            finally:
-                child_gate.close()
-    except OSError:
-        _set_launch_state(db, attempt, 'not_started', event_type='failed', detail='Native process could not be created')
+            with runtime_auth.gated_process(db, 'launch', attempt_id, generation, worker, session['workdir'], argv,
+                    stdin=prompt, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    env=dict(_environment(runtime), CREW_ATTEMPT_ID=attempt_id), start_new_session=True) as process:
+                verified = _monitor(db, attempt, process, runtime, session)
+    except (OSError, WorkspaceError) as exc:
+        if getattr(exc, 'code', None) in runtime_auth.TRANSIENT_ERRORS:
+            raise
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            current = _one(db, 'SELECT * FROM runtime_launches WHERE attempt_id=?', (attempt_id,), 'Launch')
+            if current['wake_gen'] == generation and not current['finished_at']:
+                state = 'unknown' if current['authorized_at'] else 'not_started'
+                db.execute('UPDATE runtime_launches SET error_code=? WHERE attempt_id=?',
+                           (getattr(exc, 'code', 'CAPABILITY_UNAVAILABLE'), attempt_id))
+                _record_dispatch_outcome(db, attempt, state, 'unknown' if state == 'unknown' else 'failed', str(exc))
         return
-    exec_failed = False
-    with process, process.stdout:
-        with worker_gate:
-            authorized = _authorize_dispatch_process(db, attempt_id, process.pid)
-            if authorized:
-                try:
-                    worker_gate.sendall(b'1')
-                    exec_failed = worker_gate.recv(1) == b'0'
-                except BrokenPipeError:
-                    authorized = False
-        if authorized and not exec_failed:
-            verified = _monitor(db, attempt, process, runtime, session)
-    if not authorized:
-        _set_launch_state(db, attempt, 'not_started', event_type='failed', detail='Assignment changed before native launch')
+    if process.cwd_changed:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute("UPDATE runtime_launches SET error_code='WORKDIR_CHANGED' WHERE attempt_id=? AND wake_gen=? AND finished_at IS NULL",
+                       (attempt_id,generation))
+            _record_dispatch_outcome(db,attempt,'not_started','failed','Launcher directory changed before exec')
         return
-    if exec_failed:
+    if process.exec_failed:
         _set_launch_state(db, attempt, 'not_started', event_type='failed', detail='Native executable could not be started')
         return
     cancelled = db.execute('SELECT status FROM attempts WHERE attempt_id=?', (attempt_id,)).fetchone()[0] == 'cancelling'
-    if _process_alive(process.pid, group=True):
+    leader = json.loads(_one(db, 'SELECT process_evidence FROM runtime_launches WHERE attempt_id=?',
+                             (attempt_id,), 'Launch')['process_evidence'])['launcher']
+    if os.name != 'nt' and processes.group_state(leader) != processes.GONE:
         _set_launch_state(db, attempt, 'unknown', event_type='unknown', detail='Native process group may still be active')
-    elif not verified:
+    elif not verified or not process.exit_confirmed:
         _set_launch_state(db, attempt, 'unknown', event_type='unknown', detail='No matching native session receipt; reconcile before retry')
     elif process.returncode == 0 or cancelled:
         _set_launch_state(db, attempt, 'stopped', event_type='stopped', detail='Native process exited; delivery requires separate evidence')
@@ -1001,11 +965,42 @@ def reserve_attempt(db, attempt_id, *, packet, model=None, effort=None):
     if len(payload.encode()) >= 128 * 1024:
         raise WorkspaceError('INVALID_INPUT', 'Dispatch packet must be smaller than 128 KiB')
     _dispatch_argv(runtime, session['native_id'], model, effort, payload)
+    project = _one(db, 'SELECT project_id FROM tasks WHERE task_id=?', (assignment['task_id'],), 'Task')['project_id']
+    runtime_auth.active(db, project)
+    runtime_auth.enabled(db, project, runtime['adapter'])
+    workdir_identity.verify(db, project, session['workdir'], session['workdir_identity'])
+    auth = runtime_auth.snapshot(db, project, assignment['task_id'], assignment['role_id'], runtime, 'dispatch',
+                                 session, dict(route,model=model,effort=effort))
     _database_file(db)
     stamp = now()
-    db.execute("""INSERT INTO runtime_launches(attempt_id,session_id,state,created_at,observed_at,model,effort,packet)
-                  VALUES(?,?,'reserved',?,?,?,?,?)""",
-               (attempt_id, session['session_id'], stamp, stamp, model, effort, payload))
+    db.execute("""INSERT INTO runtime_launches(attempt_id,session_id,state,created_at,observed_at,model,effort,packet,workdir_identity,auth_snapshot,wake_gen)
+                  VALUES(?,?,'reserved',?,?,?,?,?,?,?,1)""",
+               (attempt_id, session['session_id'], stamp, stamp, model, effort, payload, session['workdir_identity'], json.dumps(auth)))
+
+
+def _ready_to_wake(db, kind, key):
+    table, column = tickets.TABLES[kind]
+    row = _one(db,f'SELECT * FROM {table} WHERE {column}=?',(key,), 'Ticket')
+    if row['state'] != 'reserved' or row['finished_at'] or not row['auth_snapshot']:
+        return False
+    try:
+        verify_ticket(db,dict(row,kind=kind,ticket_id=key))
+    except WorkspaceError as exc:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            current = db.execute(f"SELECT 1 FROM {table} WHERE {column}=? AND revision=? AND wake_gen=? "
+                                 "AND state='reserved' AND consumed_at IS NULL AND finished_at IS NULL",
+                                 (key,row['revision'],row['wake_gen'])).fetchone()
+            if current:
+                if kind == 'launch':
+                    attempt = _one(db,'SELECT * FROM attempts WHERE attempt_id=?',(key,),'Assignment')
+                    db.execute('UPDATE runtime_launches SET error_code=? WHERE attempt_id=?',(exc.code,key))
+                    _record_dispatch_outcome(db,attempt,'not_started','failed',exc.message)
+                else:
+                    db.execute("""UPDATE runtime_starts SET state='not_started',prompt=NULL,error_code=?,
+                               detail=?,revision=revision+1,finished_at=? WHERE start_id=?""",(exc.code,exc.message,now(),key))
+        return False
+    return True
 
 
 def launch_attempt(db, attempt_id):
@@ -1013,18 +1008,12 @@ def launch_attempt(db, attempt_id):
     if db.in_transaction:
         raise WorkspaceError('INVALID_INPUT', 'Commit the dispatch before launching its process')
     launch = launch_status(db, attempt_id)
-    if launch and launch['state'] == 'reserved':
-        try:
-            _background([sys.executable, str(Path(__file__).resolve()), 'dispatch', _database_file(db), attempt_id])
-        except OSError:
-            db.execute("""UPDATE runtime_launches SET detail=?,observed_at=?
-                          WHERE attempt_id=? AND state='reserved'""",
-                       ('Local worker could not be started; retry the same dispatch', now(), attempt_id))
-        launch = _launch_view(db, attempt_id)
-    return launch
+    if launch and launch['state'] == 'reserved' and launch['wake_gen'] > 0 and _ready_to_wake(db,'launch',attempt_id):
+        wake_worker(db,launch)
+    return _launch_view(db,attempt_id) if launch else None
 
 
-def _prepare_start(db, p):
+def _prepare_start(db, p, *, prepare_only=False):
     project, task, role = _text(p, 'project_id'), _text(p, 'task_id', 'task'), _text(p, 'role_id', 'role')
     _member(db, project, role)
     from . import catalog
@@ -1033,6 +1022,16 @@ def _prepare_start(db, p):
     assigned = _one(db, 'SELECT runtime_id FROM roles WHERE role_id=?', (role,), 'Role')
     if assigned['runtime_id'] and assigned['runtime_id'] != rt['installation_id']:
         raise WorkspaceError('ROUTE_CONFLICT', 'Role uses a different runtime installation')
+    runtime_auth.active(db, project)
+    try:
+        runtime_auth.enabled(db, project, rt['adapter'])
+    except WorkspaceError as exc:
+        if p.get('execute') is True:
+            raise
+        return dict(action='create_new', executed=False, can_execute=False, error_code=exc.code,
+                    reason=exc.message, project_id=project, role_id=role, task_id=task,
+                    installation_id=rt['installation_id'], adapter=rt['adapter'])
+    runtime_auth.capacity(db,role)
     task_type = 'review' if task_row['phase'] == 'waiting_review' else task_row['type']
     route = catalog.handle(db, 'route.explain', {'project_id':project, 'type':task_type, 'role_id':role})
     if route['adapter'] != rt['adapter']:
@@ -1044,9 +1043,17 @@ def _prepare_start(db, p):
         raise WorkspaceError('ROUTE_CONFLICT', 'Choose the configured project route for the first turn')
     _validate_options(rt, model, effort)
     root = _one(db, 'SELECT root FROM projects WHERE project_id=?', (project,), 'Project')['root']
-    workdir = Path(p.get('workdir') or root).expanduser().resolve()
-    if not workdir.is_dir() or catalog.handle(db, 'project.resolve', {'path': str(workdir)})['project_id'] != project:
-        raise WorkspaceError('INVALID_INPUT', 'Choose a registered project working directory')
+    try:
+        workdir = workdir_identity.selected_path(p.get('workdir') or root)
+        identity = workdir_identity.collect(project, root, workdir)
+        workdir_identity.verify_owner(db,project,workdir,identity)
+    except WorkspaceError as exc:
+        if p.get('execute') is True:
+            raise
+        return dict(action='create_new',executed=False,can_execute=False,error_code=exc.code,
+                    reason=exc.message,project_id=project,task_id=task,role_id=role,installation_id=rt['installation_id'])
+
+    auth = runtime_auth.snapshot(db, project, task, role, rt, 'start', route=route)
     role_prompt = catalog.handle(db, 'role.prompt', {'project_id':project,'role_id':role})
     scope = json.loads(task_row['scope_json'])
     initial = {'purpose':'Initialize this Crew role and session. Wait for an assigned dispatch before executing project work.',
@@ -1055,67 +1062,87 @@ def _prepare_start(db, p):
                'policy_revision':task_row['policy_revision'], 'route_digest':route['digest'],
                'role_prompt':role_prompt, 'initial_message':p.get('prompt')}
     if p.get('execute') is not True:
-        return dict(action='create_new', executed=False, installation_id=rt['installation_id'],
+        return dict(action='create_new', executed=False, can_execute=True, error_code=None, installation_id=rt['installation_id'],
                     adapter=rt['adapter'], workdir=str(workdir), project_id=project, role_id=role, task_id=task,
                     model=model, effort=effort, initial=initial)
     prompt = p.get('prompt')
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode('utf-8')) > 96 * 1024 or '\0' in prompt:
         raise WorkspaceError('INVALID_INPUT', 'New session requires an explicit initial prompt under 96 KiB')
     request_id = _text(p, 'request_id')
+    values = (project, task, role, rt['installation_id'], str(workdir), request_id, model, effort,
+              json.dumps(initial, ensure_ascii=False), task_row['policy_revision'], now(), json.dumps(auth), json.dumps(identity))
+    if prepare_only:
+        return values
+    return reserve_start(db,values)
+
+
+def reserve_start(db, values):
     start_id = uid()
     db.execute("""INSERT INTO runtime_starts(start_id,project_id,task_id,role_id,installation_id,workdir,
-                  request_id,state,model,effort,prompt,policy_revision,created_at) VALUES(?,?,?,?,?,?,?,'reserved',?,?,?,?,?)""",
-               (start_id, project, task, role, rt['installation_id'], str(workdir), request_id, model, effort, json.dumps(initial, ensure_ascii=False), task_row['policy_revision'], now()))
+               request_id,state,model,effort,prompt,policy_revision,created_at,auth_snapshot,workdir_identity)
+               VALUES(?,?,?,?,?,?,?,'reserved',?,?,?,?,?,?,?)""", (start_id,*values))
     return _start_view(db, start_id)
 
 
 def _start_view(db, key):
-    return _one(db, """SELECT start_id,session_id,project_id,task_id,role_id,installation_id,workdir,state,detail
-                        FROM runtime_starts WHERE start_id=?""", (key,), 'Session creation')
+    row = _one(db, 'SELECT * FROM runtime_starts WHERE start_id=?', (key,), 'Creation ticket')
+    view = tickets.project_view(dict(row, kind='start', ticket_id=key), probe=False)
+    return dict(view, **{k: row[k] for k in ('start_id','task_id','role_id','installation_id','workdir','created_at')})
+
+
+def wake_worker(db, view):
+    mode = 'dispatch' if view['kind'] == 'launch' else 'start'
+    try:
+        _background([sys.executable, str(Path(__file__).resolve()), mode, _database_file(db),
+                     view['ticket_id'], str(view['wake_gen'])])
+    except OSError:
+        table, key = tickets.TABLES[view['kind']]
+        db.execute(f"UPDATE {table} SET state='reserved',detail=?,revision=revision+1 WHERE {key}=? AND wake_gen=? "
+                   "AND consumed_at IS NULL AND finished_at IS NULL",
+                   ('Local worker could not be started', view['ticket_id'], view['wake_gen']))
 
 
 def start_session(db, start_id):
     """A repeated request only reads the original creation ticket."""
     if db.in_transaction:
         raise WorkspaceError('INVALID_INPUT', 'Commit the new-session request first')
-    path = _database_file(db)
+    _database_file(db)
+    if not _ready_to_wake(db,'start',start_id):
+        return _start_view(db,start_id)
     db.execute('BEGIN IMMEDIATE')
     try:
-        changed = db.execute("UPDATE runtime_starts SET state='worker_requested' WHERE start_id=? AND state='reserved'",
-                             (start_id,)).rowcount
+        changed = db.execute("UPDATE runtime_starts SET state='worker_requested',wake_gen=wake_gen+1,revision=revision+1,woken_at=? WHERE start_id=? AND state='reserved' AND auth_snapshot IS NOT NULL",
+                             (now(),start_id)).rowcount
         result = _start_view(db, start_id)
         db.commit()
     except BaseException:
         db.rollback()
         raise
     if changed:
-        try:
-            _background([sys.executable, str(Path(__file__).resolve()), 'start', path, start_id])
-        except OSError:
-            db.execute("UPDATE runtime_starts SET state='not_started', detail='Local worker failed',finished_at=? WHERE start_id=?", (now(), start_id))
-            result = _start_view(db, start_id)
+        wake_worker(db, result)
+        result = _start_view(db, start_id)
     return result
 
 
-def _run_start(db, start_id):
-    db.execute('BEGIN IMMEDIATE')
-    try:
-        row = _one(db, 'SELECT * FROM runtime_starts WHERE start_id=?', (start_id,), 'Creation ticket')
-        if row['state'] != 'worker_requested':
-            db.commit()
+def _run_start(db, start_id, generation):
+    worker = processes.capture(os.getpid())
+
+    def observe():
+        return _inspect_claim(db, 'start', start_id, generation, 'worker_requested')
+
+    with runtime_auth.observed_write(db, observe) as inspected:
+        if inspected is None:
             return
+        row, failure = inspected
         rt = _view(_runtime(db, row['installation_id']))
-        revision = _one(db, 'SELECT policy_revision FROM tasks WHERE task_id=?', (row['task_id'],), 'Task')['policy_revision']
-        if not rt['fresh'] or revision != row['policy_revision']:
-            db.execute("UPDATE runtime_starts SET state='not_started',prompt=NULL,detail='Installation or task policy changed',finished_at=? WHERE start_id=?", (now(), start_id))
-            db.commit()
+        if failure:
+            if failure.code in runtime_auth.TRANSIENT_ERRORS:
+                raise failure
+            db.execute("UPDATE runtime_starts SET state='not_started',prompt=NULL,error_code=?,detail=?,finished_at=?,revision=revision+1 WHERE start_id=?",
+                       (failure.code, failure.message, now(), start_id))
             return
         argv, stdin = _dispatch_argv(rt, None, row['model'], row['effort'], row['prompt'])
-        db.execute("UPDATE runtime_starts SET state='awaiting_receipt',prompt=NULL WHERE start_id=?", (start_id,))
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
+        db.execute("UPDATE runtime_starts SET state='awaiting_receipt',prompt=NULL,consumed_at=?,revision=revision+1,process_evidence=? WHERE start_id=?", (now(), json.dumps(dict(v=1,worker=worker)),start_id))
     seen = None
     invalid = False
     with tempfile.TemporaryFile() as source:
@@ -1123,47 +1150,69 @@ def _run_start(db, start_id):
             source.write(stdin.encode('utf-8'))
             source.seek(0)
         try:
-            process = subprocess.Popen(argv, cwd=row['workdir'], env=_environment(rt), stdin=source,
-                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError:
-            db.execute("UPDATE runtime_starts SET state='not_started',detail='Native process failed to start',finished_at=? WHERE start_id=?", (now(), start_id))
-            return
-        with process, process.stdout:
-            for native in _native_ids(process.stdout, rt['adapter']):
-                if seen == native:
-                    continue
-                if seen or not SAFE_NATIVE.fullmatch(native):
-                    invalid = True
-                    process.terminate()
-                    break
-                seen = native
-                db.execute('BEGIN IMMEDIATE')
-                try:
-                    if db.execute('SELECT 1 FROM sessions WHERE installation_id=? AND native_id=?',
-                                  (row['installation_id'], native)).fetchone():
+            with runtime_auth.gated_process(db, 'start', start_id, generation, worker, row['workdir'], argv,
+                    env=_environment(rt), stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+                for native in _native_ids(process.stdout, rt['adapter']):
+                    if seen == native:
+                        continue
+                    if seen or not SAFE_NATIVE.fullmatch(native):
                         invalid = True
-                    else:
-                        session = _session_bind(db, dict(row, native_id=native, state='running'))
-                        db.execute("UPDATE runtime_starts SET state='bound',session_id=? WHERE start_id=?",
-                                   (session['session_id'], start_id))
-                    db.commit()
-                except BaseException:
-                    db.rollback()
-                    raise
-                if invalid:
-                    process.terminate()
-                    break
+                        process.terminate()
+                        break
+                    seen = native
+                    db.execute('BEGIN IMMEDIATE')
+                    try:
+                        current = _start_view(db, start_id)
+                        if current['wake_gen'] != generation or current['finished_at'] or not current['authorized_at']:
+                            db.rollback()
+                            return
+                        if db.execute('SELECT 1 FROM sessions WHERE installation_id=? AND native_id=?',
+                                      (row['installation_id'], native)).fetchone():
+                            invalid = True
+                        else:
+                            try:
+                                workdir_identity.verify(db,row['project_id'],row['workdir'],row['workdir_identity'])
+                            except WorkspaceError:
+                                invalid = True
+                                db.rollback()
+                                process.terminate()
+                                break
+                            session = _session_bind(db, dict(row, native_id=native, state='running'), authorized=True)
+                            db.execute("UPDATE runtime_starts SET state='bound',revision=revision+1,session_id=? WHERE start_id=?",
+                                       (session['session_id'], start_id))
+                        db.commit()
+                    except BaseException:
+                        db.rollback()
+                        raise
+                    if invalid:
+                        process.terminate()
+                        break
+        except (OSError, WorkspaceError) as exc:
+            if getattr(exc, 'code', None) in runtime_auth.TRANSIENT_ERRORS:
+                raise
+            db.execute("""UPDATE runtime_starts SET state=CASE WHEN authorized_at IS NULL THEN 'not_started' ELSE 'unknown' END,
+                       finished_at=CASE WHEN authorized_at IS NULL THEN ? END,error_code=?,detail=?,revision=revision+1
+                       WHERE start_id=? AND wake_gen=? AND finished_at IS NULL""",
+                       (now(), getattr(exc, 'code', 'CAPABILITY_UNAVAILABLE'), str(exc), start_id, generation))
+            return
     db.execute('BEGIN IMMEDIATE')
     try:
         current = _start_view(db, start_id)
+        if current['wake_gen'] != generation or current['finished_at']:
+            db.rollback()
+            return
         if current['session_id']:
             db.execute('UPDATE sessions SET state=?,observed_at=? WHERE session_id=?',
-                       ('unknown' if invalid or process.returncode else 'idle', now(), current['session_id']))
-        if not current['session_id'] or invalid or process.returncode:
-            db.execute("UPDATE runtime_starts SET state='unknown',detail='New session identity or final status needs reconciliation' WHERE start_id=?",
+                       ('unknown' if invalid or process.returncode or not process.exit_confirmed else 'idle', now(), current['session_id']))
+        if process.cwd_changed:
+            db.execute("UPDATE runtime_starts SET state='not_started',error_code='WORKDIR_CHANGED',finished_at=?,revision=revision+1 WHERE start_id=?", (now(),start_id))
+        elif process.exec_failed:
+            db.execute("UPDATE runtime_starts SET state='not_started',detail='Native executable could not start',error_code='CAPABILITY_UNAVAILABLE',revision=revision+1,finished_at=? WHERE start_id=?", (now(), start_id))
+        elif not current['session_id'] or invalid or process.returncode or not process.exit_confirmed:
+            db.execute("UPDATE runtime_starts SET state='unknown',revision=revision+1,detail='New session identity or final status needs reconciliation' WHERE start_id=?",
                        (start_id,))
         else:
-            db.execute("UPDATE runtime_starts SET finished_at=? WHERE start_id=?", (now(), start_id))
+            db.execute("UPDATE runtime_starts SET revision=revision+1,finished_at=? WHERE start_id=?", (now(), start_id))
         db.commit()
     except BaseException:
         db.rollback()
@@ -1172,13 +1221,14 @@ def _run_start(db, start_id):
 
 if __name__ == '__main__':
     from contextlib import closing
-    from crew.workspace import _connect
-    if len(sys.argv) != 4 or sys.argv[1] not in ('open', 'dispatch', 'start'):
+    from crew.workspace import _connect, _require_current, _version
+    if len(sys.argv) != 5 or not sys.argv[4].isdecimal() or sys.argv[1] not in ('open', 'dispatch', 'start'):
         sys.exit('Expected an internal opening or dispatch ticket')
-    with closing(_connect(Path(sys.argv[2]))) as connection:
+    with closing(_connect(Path(sys.argv[2]),create=False)) as connection:
+        _require_current(_version(connection))
         if sys.argv[1] == 'open':
-            sys.exit(_interactive(connection, sys.argv[3]))
+            sys.exit(_interactive(connection, sys.argv[3], int(sys.argv[4])))
         if sys.argv[1] == 'start':
-            _run_start(connection, sys.argv[3])
+            _run_start(connection, sys.argv[3], int(sys.argv[4]))
         else:
-            _run_attempt(connection, sys.argv[3])
+            _run_attempt(connection, sys.argv[3], int(sys.argv[4]))

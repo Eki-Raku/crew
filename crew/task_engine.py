@@ -3,9 +3,11 @@
 import hashlib
 import json
 import os
+import re
 import stat
 import time
 from pathlib import Path
+from contextvars import ContextVar
 
 from . import core
 from .workflow import fingerprint
@@ -302,40 +304,130 @@ def _rule_digest(file, deadline):
     fail("HOOK_TIMEOUT", "Rule verification timed out")
 
 
-def rules(workdir, *, deadline=None):
+rule_versions = ContextVar('rule_versions',default=None)
+
+
+def _file_version(st):
+    return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
+
+
+def rules(workdir, *, global_root=None, deadline=None):
     directory = Path(workdir).resolve()
-    home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+    roots = ([Path(global_root).resolve()] if global_root else []) + [*reversed(directory.parents), directory]
     sources = {}
-    for folder in dict.fromkeys([home, *reversed(directory.parents), directory]):
+    for folder in dict.fromkeys(roots):
         for name in ("AGENTS.override.md", "AGENTS.md"):
             path = folder / name
             try:
-                if not stat.S_ISREG(path.stat().st_mode):
-                    continue
-                with path.open("rb") as file:
-                    sources[str(path)] = _rule_digest(file, deadline)
+                before = path.stat()
+                if (versions := rule_versions.get()) is not None:
+                    versions[path] = _file_version(before)
             except FileNotFoundError:
+                if (versions := rule_versions.get()) is not None:
+                    versions[path] = None
                 continue
+            except OSError as exc:
+                raise WorkspaceError('INVALID_EVIDENCE', 'Cannot inspect project rules', dict(path=str(path))) from exc
+            if not stat.S_ISREG(before.st_mode):
+                continue
+            try:
+                with path.open("rb") as file:
+                    opened = os.fstat(file.fileno())
+                    digest = _rule_digest(file, deadline)
+                    after = os.fstat(file.fileno())
+                if any(_file_version(st) != _file_version(before) for st in (opened, after, path.stat())):
+                    raise OSError('rule changed while being read')
+            except OSError as exc:
+                raise WorkspaceError('INVALID_EVIDENCE', 'Cannot verify project rules', dict(path=str(path))) from exc
+            sources[str(path)] = digest
             break
     return sources
 
 
+prepared_rules = ContextVar('prepared_rules', default=None)
+
+
+def prepare_rule_read(db, project, session_id, stack, *, deadline=None, projection=False):
+    from . import workdir_identity
+    versions = {}
+    stack.callback(rule_versions.reset, rule_versions.set(versions))
+    try:
+        snapshot = rule_snapshot(db, project, session_id, deadline=deadline)
+    except WorkspaceError as exc:
+        if not projection:
+            raise
+        # A task's operational history can still be shown with a diagnostic.
+        snapshot = exc
+    else:
+        frozen = db.execute('SELECT workdir_identity FROM sessions WHERE session_id=?',(session_id,)).fetchone()[0]
+        objects = json.loads(frozen)
+        token = workdir_identity.prepared_identity.set((objects,workdir_identity.witness(objects)))
+        stack.callback(workdir_identity.prepared_identity.reset,token)
+    stack.callback(prepared_rules.reset,prepared_rules.set(snapshot))
+
+
+def rule_snapshot(db, project, session_id, *, deadline=None):
+    from . import workdir_identity
+    cached = prepared_rules.get()
+    if isinstance(cached,WorkspaceError):
+        raise cached
+    row = db.execute("""SELECT s.*,r.adapter,r.profile_dir FROM sessions s JOIN runtimes r USING(installation_id)
+                        WHERE session_id=?""",(session_id,)).fetchone()
+    if not row:
+        fail('STALE_ASSIGNMENT', 'Session is unavailable')
+    home = row['profile_dir'] if row['adapter'] == 'codex' else None
+    if row['adapter'] == 'codex' and not home:
+        fail('ROUTE_CONFLICT', 'Register this Codex installation with an explicit profile directory')
+    context = dict(adapter=row['adapter'],installation_id=row['installation_id'],global_root=home,
+                   cwd=row['workdir'],identity_rev=row['identity_rev'])
+    workdir_identity.verify(db, project, row['workdir'], row['workdir_identity'], deadline=deadline)
+    if cached is not None:
+        if cached['context'] != context:
+            fail('VERSION_CONFLICT','Rule context changed before commit')
+        for path,observed in (rule_versions.get() or {}).items():
+            try:
+                current = _file_version(path.stat())
+            except FileNotFoundError:
+                current = None
+            except OSError as exc:
+                raise WorkspaceError('INVALID_EVIDENCE','Cannot verify project rules',dict(path=str(path))) from exc
+            if observed != current:
+                fail('VERSION_CONFLICT','Rule sources changed during confirmation')
+        return cached
+    return dict(schema=1,context=context,sources=rules(row['workdir'],global_root=home,deadline=deadline))
+
+
+def rule_digest(snapshot):
+    return hashlib.sha256(dump(snapshot).encode('utf-8')).hexdigest()
+
+
 def rules_changed(db, a, current=None):
-    saved = db.execute(
-        "SELECT snapshot,workdir FROM task_rule_sources JOIN sessions ON sessions.session_id=? WHERE attempt_id=?",
-        (a["session_id"], a["attempt_id"]),
-    ).fetchone()
-    return bool(
-        saved
-        and json.loads(saved["snapshot"]) != (current if current is not None else rules(saved["workdir"]))
-    )
+    saved = db.execute("SELECT snapshot,project_id FROM task_rule_sources JOIN attempts USING(attempt_id) "
+                       "JOIN tasks USING(task_id) WHERE attempt_id=?", (a['attempt_id'],)).fetchone()
+    if not saved:
+        return False
+    try:
+        snapshot = json.loads(saved['snapshot'])
+    except (TypeError,ValueError) as exc:
+        raise WorkspaceError('INVALID_EVIDENCE','Invalid rule snapshot') from exc
+    if current is None:
+        current = rule_snapshot(db,saved['project_id'],a['session_id'])
+    def digests(value):
+        return isinstance(value,dict) and all(isinstance(v,str) and re.fullmatch(r'[0-9a-f]{64}',v) for v in value.values())
+    if digests(snapshot):
+        return snapshot != current['sources']
+    if (not isinstance(snapshot,dict) or type(snapshot.get('schema')) is not int or snapshot['schema'] != 1
+            or not digests(snapshot.get('sources'))
+            or not isinstance(snapshot.get('context'),dict)):
+        fail('INVALID_EVIDENCE','Unrecognized rule snapshot')
+    return snapshot != current
 
 
 def mark(db, attempt_id, status):
     db.execute("UPDATE attempts SET status=?,updated_at=? WHERE attempt_id=?", (status, now(), attempt_id))
 
 
-def task_view(db, row, detail=True):
+def task_view(db, row, detail=True, *, include_rules=False):
     value = unpack(row)
     next_role = value.pop("next_role_id")
     value["next_actor"] = (
@@ -382,16 +474,9 @@ def task_view(db, row, detail=True):
             value["attempts"]
             and db.execute("SELECT 1 FROM sqlite_master WHERE name='runtime_launches'").fetchone()
         ):
-            launches = {
-                r["attempt_id"]: dict(r)
-                for r in db.execute(
-                    """SELECT l.attempt_id,l.state,l.detail,l.observed_at
-                FROM runtime_launches l JOIN attempts a USING(attempt_id) WHERE a.task_id=?""",
-                    (value["task_id"],),
-                )
-            }
+            from . import runtime
             for attempt in value["attempts"]:
-                attempt["launch"] = launches.get(attempt["attempt_id"])
+                attempt["launch"] = runtime.launch_status(db, attempt["attempt_id"])
         value["active_attempt"] = next(
             (a for a in value["attempts"] if a["attempt_id"] == value["active_attempt_id"]), None
         )
@@ -400,7 +485,7 @@ def task_view(db, row, detail=True):
         ).fetchone()
         value["latest_delivery"] = unpack(delivery) if delivery else None
         value["compactions"] = [
-            compact_info(db, sid[0], value["project_id"], value["task_id"])
+            compact_info(db, sid[0], value["project_id"], value["task_id"], include_rules=include_rules)
             for sid in db.execute(
                 "SELECT DISTINCT session_id FROM attempts WHERE task_id=?", (value["task_id"],)
             )
@@ -499,6 +584,27 @@ def list_tasks(db, p):
     }
 
 
+def overview(db, p):
+    scope = (p['project_id'],)
+    visible = "project_id=? AND phase NOT IN ('archived','trashed','deleted')"
+    active = "phase NOT IN ('completed','cancelled')"
+    handoff = "phase IN ('todo','waiting_review','changes_requested') AND next_role_id IS NOT NULL"
+    working = "phase IN ('working','reviewing')"
+    waiting = "phase IN ('dispatch_pending','paused','cancelling')"
+    counts = dict(db.execute(f"""SELECT count(*) FILTER (WHERE {active}) AS active_count,
+        count(*) FILTER (WHERE NOT ({active})) AS closed_count,
+        count(*) FILTER (WHERE {active} AND next_role_id IS NULL) AS mine,
+        count(*) FILTER (WHERE phase='needs_reconcile') AS verify,
+        count(*) FILTER (WHERE {handoff}) AS handoff, count(*) FILTER (WHERE {working}) AS working,
+        count(*) FILTER (WHERE {waiting}) AS waiting FROM tasks WHERE {visible}""", scope).fetchone())
+    db.create_function('has_blockers', 1, lambda value: bool(json.loads(value).get('blockers')), deterministic=True)
+    rows = db.execute(f"""SELECT * FROM tasks WHERE {visible} AND {active} ORDER BY CASE
+        WHEN phase='needs_reconcile' THEN 0 WHEN phase='waiting_acceptance' OR next_role_id IS NULL THEN 1
+        WHEN {handoff} THEN 2 WHEN {working} AND has_blockers(context_json) THEN 3 WHEN {working} THEN 4
+        WHEN {waiting} THEN 5 ELSE 6 END, updated_at DESC, task_id ASC LIMIT 5""", scope)
+    return dict(counts,items=[task_view(db,row,False) for row in rows])
+
+
 def events(db, task, p):
     after = integer(p.get("after", 0), "after")
     limit = min(integer(p.get("limit", 100), "limit", 1), 500)
@@ -536,14 +642,8 @@ def dispatch(db, task, p):
         fail("HOST_DISABLED", "The selected host is disabled for this project")
     if role["runtime_id"] and role["runtime_id"] != session["installation_id"]:
         fail("ROUTE_CONFLICT", "Session belongs to a different installation than the selected role")
-    active = db.execute(
-        "SELECT role_id,session_id FROM attempts WHERE run_state IN (?,?,?,?) AND (session_id=? OR role_id=?)",
-        (*LIVE, session["session_id"], role["role_id"]),
-    ).fetchall()
-    if any(a["session_id"] == session["session_id"] for a in active):
-        fail("RECONCILE_REQUIRED", "The session already has an active or unconfirmed attempt")
-    if len(active) >= role["max_instances"]:
-        fail("CAPACITY_EXCEEDED", "The role has reached its concurrent assignment limit")
+    runtime.runtime_auth.capacity(db,role["role_id"],session["session_id"])
+    snapshot = rule_snapshot(db, task["project_id"], session["session_id"])
     review = task["phase"] == "waiting_review"
     if review:
         wrote = db.execute(
@@ -591,7 +691,7 @@ def dispatch(db, task, p):
             stamp,
         ),
     )
-    db.execute("INSERT INTO task_rule_sources VALUES(?,?)", (attempt, dump(rules(session["workdir"]))))
+    db.execute("INSERT INTO task_rule_sources VALUES(?,?)", (attempt, dump(snapshot)))
     db.execute("INSERT INTO recovery_status(attempt_id) VALUES(?)", (attempt,))
     change(
         db, task["task_id"], phase="dispatch_pending", active_attempt_id=attempt, next_role_id=role["role_id"]
@@ -620,7 +720,7 @@ def dispatch(db, task, p):
 
 
 def observe(db, task, p, *, process_exited=False, never_started=False):
-    from . import runtime
+    from . import runtime, tickets
 
     a = current_attempt(db, task, p)
     kind = p.get("type") or p.get("event_type")
@@ -657,7 +757,8 @@ def observe(db, task, p, *, process_exited=False, never_started=False):
         and run_state in ("stopped", "failed")
         and launch
         and not process_exited
-        and runtime.dispatch_process_alive(launch)
+        and (not launch['authorized_at'] or 'host' not in tickets.observed(launch)
+             or any(state != runtime.processes.GONE for state in tickets.observed(launch).values()))
     ):
         fail("RECONCILE_REQUIRED", "The dispatch worker or native process is still active")
     status = a["status"]
@@ -712,7 +813,7 @@ def observe(db, task, p, *, process_exited=False, never_started=False):
             detail = data.get("message")
             terminal = run_state in ("stopped", "failed")
             db.execute(
-                """UPDATE runtime_launches SET state=?,detail=?,observed_at=?,
+                """UPDATE runtime_launches SET state=?,revision=revision+1,detail=?,observed_at=?,
                    finished_at=coalesce(finished_at,?), packet=CASE WHEN ? THEN NULL ELSE packet END WHERE attempt_id=?""",
                 (run_state, detail if isinstance(detail, str) else None, now(),
                  now() if terminal else None, terminal or launch["state"] == "reserved", a["attempt_id"]),
@@ -974,21 +1075,23 @@ def policy(db, task, p):
         fields["goal"] = string(p["goal"], "goal")
     if "context" in p:
         fields["context_json"] = dump(object_field(p["context"], "context"))
-    if not fields:
+    if not fields and not p.get('acknowledge_rules'):
         fail("INVALID_INPUT", "Supply scope, acceptance, context or goal")
+    pure_ack = not fields
     fields["policy_revision"] = task["policy_revision"] + 1
     # A delivered artifact or reviewer cannot certify work under a later policy. Keep its history.
     actual = task["previous_phase"] if task["phase"] == "paused" else task["phase"]
     active = db.execute("SELECT * FROM attempts WHERE attempt_id=?", (task["active_attempt_id"],)).fetchone()
     if active:
-        directory = db.execute(
-            "SELECT workdir FROM sessions WHERE session_id=?", (active["session_id"],)
-        ).fetchone()[0]
-        db.execute(
-            "UPDATE task_rule_sources SET snapshot=? WHERE attempt_id=?",
-            (dump(rules(directory)), active["attempt_id"]),
-        )
+        snapshot = rule_snapshot(db,task['project_id'],active['session_id'])
+        if p.get('expected_rules_digest') and p['expected_rules_digest'] != rule_digest(snapshot):
+            fail('VERSION_CONFLICT','Rules changed since the confirmation preview')
+        if pure_ack and not rules_changed(db,active,snapshot):
+            return
+        db.execute("UPDATE task_rule_sources SET snapshot=? WHERE attempt_id=?", (dump(snapshot),active['attempt_id']))
         require_recovery(db, active["attempt_id"])
+    if pure_ack and not active:
+        fail('INVALID_INPUT', 'No active assignment to confirm')
     reviewing = active and active["stage"] == "review"
     if actual in ("waiting_acceptance", "waiting_review", "reviewing") or reviewing:
         if reviewing and active["status"] in LIVE:
@@ -1100,7 +1203,7 @@ def control(db, task, p, op):
     )
 
 
-def reconcile(db, task, p, reason):
+def reconcile(db, task, p, reason, *, ticket_decision=False):
     from . import runtime
 
     disposition = p.get("disposition")
@@ -1138,13 +1241,14 @@ def reconcile(db, task, p, reason):
         fail("STALE_ASSIGNMENT", "Select the exact attempt whose host state was verified")
     active = attempt_id == task["active_attempt_id"]
     phase = task["phase"]
-    if active:
+    if active and not ticket_decision:
         check_phase(task, "needs_reconcile", "dispatch_pending", "cancelling")
     elif a["run_state"] not in LIVE:
         fail("INVALID_STATE", "This attempt has already released its session")
     launch = db.execute("SELECT * FROM runtime_launches WHERE attempt_id=?", (attempt_id,)).fetchone()
-    if launch and runtime.dispatch_process_alive(launch):
-        fail("RECONCILE_REQUIRED", "The dispatch worker or native process is still active")
+    if launch and not ticket_decision:
+        from . import tickets
+        return tickets.task_reconcile(db, task, a, p, reason)
     if disposition == "not_started" and (
         a["run_state"] == "running" or a["status"] in ("delivered", "reviewed")
         or db.execute("SELECT 1 FROM events WHERE attempt_id=? AND type='attempt.started'", (attempt_id,)).fetchone()
@@ -1195,7 +1299,7 @@ def settings(db, p):
     return {"threshold": threshold(db, scope), "scope": scope}
 
 
-def compact_info(db, sid, project, task_id):
+def compact_info(db, sid, project, task_id, *, include_rules=False):
     from .workspace_migration import legacy_compactions
 
     row = db.execute("SELECT * FROM compact_observation WHERE session_id=?", (sid,)).fetchone()
@@ -1213,9 +1317,17 @@ def compact_info(db, sid, project, task_id):
         (sid,),
     ).fetchone()
     observed = bool(session_count or (row and not row["unkeyed_callbacks"]))
-    state = recovery_state(db, task, active, recovery(db, task, dict(active))) if active else {
-        "offered_revision": None, "fetched_revision": None, "needs_recovery": None,
-    }
+    state = {"offered_revision": None, "fetched_revision": None, "needs_recovery": None}
+    if active:
+        try:
+            packet = recovery(db, task, dict(active))
+            state = recovery_state(db, task, active, packet)
+            if include_rules:
+                state.update({key: packet[key] for key in ('rule_sources', 'rules_digest', 'rule_sources_changed')})
+        except WorkspaceError as exc:
+            if exc.code not in ('WORKDIR_CHANGED','INVALID_EVIDENCE','ROUTE_CONFLICT'):
+                raise
+            state.update(needs_recovery=True,error_code=exc.code,reason=exc.message)
     return {
         "session_id": sid,
         "attempt_id": active["attempt_id"] if active else None,
@@ -1424,8 +1536,11 @@ def recovery(db, task, p, *, sources=None):
     result["policy_digest"] = hashlib.sha256(
         dump([result[k] for k in ("goal", "scope", "acceptance")]).encode()
     ).hexdigest()
-    result["rule_sources"] = rules(s[0]) if sources is None else sources
-    result["rule_sources_changed"] = rules_changed(db, a, result["rule_sources"])
+    snapshot = rule_snapshot(db, task['project_id'], a['session_id']) if sources is None else sources
+    result['rules_digest'] = rule_digest(snapshot)
+    result['rule_context'] = snapshot['context']
+    result["rule_sources"] = snapshot['sources']
+    result["rule_sources_changed"] = rules_changed(db, a, snapshot)
     return result
 
 
@@ -1444,13 +1559,15 @@ def handle(db, command, p):
     op = command.removeprefix("task.")
     if op == "create":
         return create(db, p)
+    if op == "overview":
+        return overview(db,p)
     if op == "list":
         return list_tasks(db, p)
     if op == "settings":
         return settings(db, p)
     task = get_task(db, p)
     if op == "get":
-        return task_view(db, task)
+        return task_view(db, task, include_rules=p.get("read_only") is True)
     if op == "preview-file":
         return preview_delivery_file(db, task, p)
     if op == "events":

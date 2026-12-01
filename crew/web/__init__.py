@@ -19,7 +19,9 @@ _STATIC = {
 _COMMANDS = frozenset("""
 project.list project.register role.list role.get role.create role.update role.names
 role.avatars role.prompt role.join runtime.list runtime.register runtime.probe route.list route.explain route.bind route.update route.init
-session.list session.bind session.open session.start binding.bind binding.list task.create task.get
+session.list session.bind session.open session.start session.rebind
+session.ticket-status session.ticket-list session.ticket-cancel session.ticket-wake session.ticket-reconcile
+binding.bind binding.list task.create task.get
 task.list task.events task.preview-file task.dispatch task.progress task.deliver task.review task.finish task.request-changes task.pause
 task.resume task.cancel task.reconcile task.recover task.policy task.settings
 workspace.status workspace.activate
@@ -53,8 +55,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _fault(self, status, code, message):
-        self._send(status, {"ok": False, "error": {"code": code, "message": message}})
+    def _fault(self, status, code, message, details=None):
+        error = {"code": code, "message": message}
+        if details is not None:
+            error["details"] = details
+        self._send(status, {"ok": False, "error": error})
 
     def _local(self):
         return self.headers.get_all("Host") == [self.server.authority]
@@ -101,9 +106,15 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             result = self.server.workspace.call(command, params)
         except self.server.domain_error as exc:
-            status = {"VERSION_CONFLICT": 409, "STALE_ASSIGNMENT": 409,
-                      "NOT_FOUND": 404, "AMBIGUOUS_TARGET": 409}.get(exc.code, 400)
-            return self._fault(status, exc.code, str(exc))
+            status = {
+                "VERSION_CONFLICT": 409,
+                "STALE_ASSIGNMENT": 409,
+                "NOT_FOUND": 404,
+                "AMBIGUOUS_TARGET": 409,
+                "WORKSPACE_RUNTIME_BUSY": 409,
+                "REQUEST_CONFLICT": 409,
+            }.get(exc.code, 400)
+            return self._fault(status, exc.code, str(exc), getattr(exc, "details", None))
         except Exception:
             return self._fault(500, "INTERNAL_ERROR", "本机服务未完成本次请求")
         self._send(200, {"ok": True, "result": result})

@@ -650,6 +650,9 @@ def _run(db, command, p, project_id, root, registered_scope):
                           sources=excluded.sources, backup_path=excluded.backup_path''',
                        (project_id, digest, _json(roots), str(folder)))
             return {**result, 'applied': True, 'unchanged': False, 'backup_path': str(folder)}
+    if command == 'workspace.rollback' or command == 'workspace.activate' and current and current['rollback_path']:
+        from .tickets import guard_idle
+        guard_idle(db, project_id)
     if command == 'workspace.activate':
         if current and current['mode'] == 'workspace':
             return _status(db, project_id)

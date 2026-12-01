@@ -16,6 +16,7 @@ const state = {
   tasks: [],
   runtimes: [],
   bindings: [],
+  tickets: [],
   routes: null,
   taskDetails: new Map(),
   active: "",
@@ -122,6 +123,37 @@ const sessionStateLabels = {
   unknown: "状态未知",
 };
 
+const ticketKindLabels = {
+  start: "新建会话",
+  launch: "派发启动",
+  open: "打开终端",
+};
+
+const ticketStateLabels = {
+  reserved: "已预留",
+  worker_requested: "已请求后台启动",
+  open_requested: "已请求开窗",
+  claimed: "已认领",
+  awaiting_receipt: "等待宿主回执",
+  bound: "已绑定会话",
+  running: "运行中",
+  unknown: "状态未知（待核对）",
+  finished: "已完成",
+  not_started: "未启动",
+  stopped: "已停止",
+  failed: "启动失败",
+};
+
+const processObsLabels = {
+  matching: "仍在运行（matching）",
+  gone_or_reused: "已退出或 PID 已复用（gone_or_reused）",
+  unverifiable: "无法核实（unverifiable）",
+};
+
+const ticketKindLabel = (kind) => ticketKindLabels[kind] || kind || "票据";
+const ticketStateLabel = (value) => ticketStateLabels[value] || value || "未知";
+const processObsLabel = (value) => processObsLabels[value] || value || "未知";
+
 const sourceLabels = {
   user: "用户",
   worker: "执行角色",
@@ -213,6 +245,7 @@ const listParams = () => ({
   ...(state.filter ? { attention: state.filter } : {}),
   ...(state.search.trim() ? { search: state.search.trim() } : {}),
   order: "attention",
+  read_only: true,
 });
 let searchTimer;
 
@@ -242,14 +275,135 @@ function button(label, fn, cls = "") {
   return node;
 }
 
-function status(text = "", error = false) {
-  $("status").hidden = !text;
-  $("status").classList.toggle("error", error);
-  $("status").textContent = text;
+function status(text = "", error = false, detailsNode = null) {
+  const box = $("status");
+  box.hidden = !text && !detailsNode;
+  box.classList.toggle("error", error);
+  box.replaceChildren();
+  if (text) box.append(el("div", text));
+  if (detailsNode) box.append(detailsNode);
+}
+
+function projectDisplayName(projectId) {
+  if (!projectId) return "—";
+  const found = state.projects.find((p) => p.project_id === projectId);
+  return found ? `${found.name}（${projectId}）` : projectId;
+}
+
+function buildErrorDetailsNode(error) {
+  const details = error?.details;
+  if (!details || typeof details !== "object") return null;
+  const wrap = el("div", null, "error-details");
+  if (Array.isArray(details.tickets) && details.tickets.length) {
+    wrap.append(
+      el(
+        "div",
+        `阻塞中的运行票据（共 ${details.tickets.length} 张）：`,
+        "small",
+      ),
+    );
+    const list = el("div", null, "ticket-list");
+    for (const t of details.tickets) {
+      const card = el("div", null, "ticket-card");
+      const head = el("div", null, "ticket-card-head");
+      head.append(
+        el(
+          "strong",
+          `${ticketKindLabel(t.kind)}（${t.kind}） · ${t.ticket_id}`,
+        ),
+        ticketStateBadge(t.state),
+      );
+      card.append(
+        head,
+        facts([
+          ["项目", projectDisplayName(t.project_id || details.project_id)],
+          ["精确票号", t.ticket_id],
+          ["已知会话", t.session_id || "无（尚未绑定）"],
+          ["revision", t.revision != null ? String(t.revision) : "—"],
+          ["说明", t.reason || t.detail],
+        ]),
+      );
+      const acts = el("div", null, "actions");
+      acts.append(
+        button("查看 / 处理票据", () =>
+          openTicketDialog({
+            ...t,
+            project_id: t.project_id || details.project_id || state.project,
+          }),
+        ),
+      );
+      card.append(acts);
+      list.append(card);
+    }
+    wrap.append(list);
+    return wrap;
+  }
+  if (details.ticket_id && details.kind) {
+    const card = el("div", null, "ticket-card");
+    const head = el("div", null, "ticket-card-head");
+    head.append(
+      el(
+        "strong",
+        `${ticketKindLabel(details.kind)}（${details.kind}） · ${details.ticket_id}`,
+      ),
+      ticketStateBadge(details.state),
+    );
+    card.append(
+      head,
+      facts([
+        ["项目", projectDisplayName(details.project_id || state.project)],
+        ["精确票号", details.ticket_id],
+        ["已知会话", details.session_id || "无（尚未绑定）"],
+        ["revision", details.revision != null ? String(details.revision) : "—"],
+      ]),
+    );
+    const acts = el("div", null, "actions");
+    acts.append(
+      button("查看最新票据状态", () =>
+        openTicketDialog({
+          ...details,
+          project_id: details.project_id || state.project,
+        }),
+      ),
+    );
+    card.append(acts);
+    wrap.append(card);
+    return wrap;
+  }
+  return null;
+}
+
+function setDialogError(errorOrText = "") {
+  const errEl = $("dialogError");
+  const detailsEl = $("dialogErrorDetails");
+  if (!errorOrText) {
+    errEl.textContent = "";
+    if (detailsEl) {
+      detailsEl.replaceChildren();
+      detailsEl.hidden = true;
+    }
+    return;
+  }
+  const message =
+    typeof errorOrText === "string"
+      ? errorOrText
+      : errorOrText?.message || String(errorOrText);
+  errEl.textContent = message;
+  if (detailsEl) {
+    const detailsNode =
+      typeof errorOrText === "object" ? buildErrorDetailsNode(errorOrText) : null;
+    detailsEl.replaceChildren();
+    if (detailsNode) {
+      detailsEl.append(detailsNode);
+      detailsEl.hidden = false;
+    } else {
+      detailsEl.hidden = true;
+    }
+  }
 }
 
 function showError(error) {
-  status(error?.message || String(error), true);
+  status(error?.message || String(error), true, buildErrorDetailsNode(error));
 }
 
 async function api(command, params = {}) {
@@ -270,12 +424,20 @@ async function api(command, params = {}) {
       STALE_POLICY: "任务约束已更新。请让当前工程师先取回最新要求再交付。",
       INDEPENDENT_REVIEW_REQUIRED: "请选择另一位工程师和另一段会话进行独立评审。",
       CAPACITY_EXCEEDED: "这位工程师的任务已满。可以选择其他工程师，或等待当前任务结束。",
-      HOST_DISABLED: "项目已停用该宿主。请核对项目的执行端设置。",
+      HOST_DISABLED: "此项目已禁用所选宿主",
+      WORKSPACE_RUNTIME_BUSY: "存在尚未完结的运行票据，请先核对、唤醒或撤销下列阻塞票据后再试。",
+      WORKSPACE_INACTIVE: "此项目已回退到旧模式，写入前请先在项目设置中重新激活工作区。",
+      WORKDIR_CHANGED: "会话工作目录或 Git 边界已变更，请核实后重绑工作目录。",
+      REQUEST_CONFLICT: "该请求 ID 已用于其他输入，请重新发起操作。",
       UNAUTHENTICATED: "请从启动 Crew 的终端重新打开工作台。",
     };
     const message = hints[envelope.error?.code] || envelope.error?.message || "操作未完成";
     const error = new Error(message);
     error.code = envelope.error?.code;
+    error.rawMessage = envelope.error?.message;
+    if (envelope.error && "details" in envelope.error) {
+      error.details = envelope.error.details;
+    }
     throw error;
   }
   return envelope.result;
@@ -363,12 +525,33 @@ function field(form, spec) {
   return input;
 }
 
+let dialogPollTimer = null;
+
+function stopDialogPoll() {
+  if (dialogPollTimer) {
+    clearInterval(dialogPollTimer);
+    dialogPollTimer = null;
+  }
+}
+
+function startDialogPoll(fn, ms = 3000) {
+  stopDialogPoll();
+  dialogPollTimer = setInterval(() => {
+    if (!$("dialog").open) {
+      stopDialogPoll();
+      return;
+    }
+    Promise.resolve().then(fn).catch(() => {});
+  }, ms);
+}
+
 function dialog(title, fields = [], save, options = {}) {
+  stopDialogPoll();
   const form = $("dialogForm"),
     dlg = $("dialog"),
     fieldBox = $("fields");
   $("dialogTitle").textContent = title;
-  $("dialogError").textContent = "";
+  setDialogError("");
   fieldBox.replaceChildren();
   if (options.intro) fieldBox.append(options.intro);
   for (const spec of fields) field(fieldBox, spec);
@@ -377,15 +560,35 @@ function dialog(title, fields = [], save, options = {}) {
   const actions = $("dialogActions");
   actions.replaceChildren(close);
   if (save) {
-    const submit = el("button", options.submit || "保存", "primary");
+    const submit = el(
+      "button",
+      options.submit || "保存",
+      ["primary", options.submitClass || ""].filter(Boolean).join(" "),
+    );
     submit.type = "submit";
+    let submitting = false;
+    const syncSubmit = () => {
+      submit.disabled =
+        submitting ||
+        (typeof options.canSubmit === "function" ? !options.canSubmit() : false);
+    };
+    syncSubmit();
+    fieldBox._submitButton = submit;
+    fieldBox._syncSubmit = syncSubmit;
     actions.append(submit);
     let previousInput, requestId;
     form.onsubmit = async (event) => {
       event.preventDefault();
-      if (!form.reportValidity() || submit.disabled) return;
-      submit.disabled = true;
-      $("dialogError").textContent = "";
+      if (
+        submitting ||
+        submit.disabled ||
+        (typeof options.canSubmit === "function" && !options.canSubmit()) ||
+        !form.reportValidity()
+      )
+        return;
+      submitting = true;
+      syncSubmit();
+      setDialogError("");
       try {
         const values = Object.fromEntries(new FormData(form));
         const input = JSON.stringify(values, (_, value) =>
@@ -400,12 +603,18 @@ function dialog(title, fields = [], save, options = {}) {
         await save(values, requestId);
         dlg.close();
         await refresh();
-        if (options.afterSave) options.afterSave();
+        if (options.afterSave) await options.afterSave();
       } catch (error) {
-        if (dlg.open) $("dialogError").textContent = error.message;
+        if (error?.code === "REQUEST_CONFLICT") {
+          previousInput = undefined;
+          requestId = undefined;
+        }
+        if (options.onError) options.onError(error);
+        if (dlg.open) setDialogError(error);
         else showError(error);
       } finally {
-        submit.disabled = false;
+        submitting = false;
+        syncSubmit();
       }
     };
   } else form.onsubmit = (event) => event.preventDefault();
@@ -424,6 +633,7 @@ function resetProjectState(projectId) {
   state.roles = [];
   state.tasks = [];
   state.bindings = [];
+  state.tickets = [];
   state.routes = null;
   state.taskDetails.clear();
   pendingReconcileRequests.clear();
@@ -481,12 +691,15 @@ async function projectSettings() {
           await api("workspace.activate", args);
           await projectSettings();
         } catch (error) {
-          $("dialogError").textContent =
-            error.code === "MIGRATION_REQUIRED"
-              ? "检测到旧数据。请先用 crew workspace migrate --project-id " +
+          if (error.code === "MIGRATION_REQUIRED") {
+            setDialogError(
+              "检测到旧数据。请先用 crew workspace migrate --project-id " +
                 args.project_id +
-                " 预览，核对后按 CLI 指引导入，再激活。"
-              : error.message;
+                " 预览，核对后按 CLI 指引导入，再激活。",
+            );
+          } else {
+            setDialogError(error);
+          }
         }
       }),
     );
@@ -637,17 +850,19 @@ async function refresh(quiet = false) {
   }
   if (state.view === "overview") return overview(serial);
   const p = projectParams();
-  const [roles, runtime, bindings, workspaceMode] = await Promise.all([
+  const [roles, runtime, bindings, workspaceMode, ticketList] = await Promise.all([
     api("role.list", p),
     api("runtime.list"),
     api("binding.list", p),
     api("workspace.status", p),
+    api("session.ticket-list", p).catch(() => ({ tickets: [] })),
   ]);
   if (serial !== state.serial) return;
   state.workspaceMode = workspaceMode.mode;
   state.roles = roles.items;
   state.runtimes = runtime.items;
   state.bindings = bindings.items || [];
+  state.tickets = ticketList.tickets || [];
   if (state.view === "roles") return renderRoles();
   if (state.view === "routes") {
     const routes = await api("route.list", p);
@@ -676,8 +891,13 @@ async function overview(serial) {
   const projects = await Promise.all(
     state.projects.map(async (proj) => ({
       project: proj,
-      tasks: (await api("task.list", { project_id: proj.project_id, limit: 5 }))
-        .items,
+      tasks: (
+        await api("task.list", {
+          project_id: proj.project_id,
+          limit: 5,
+          read_only: true,
+        })
+      ).items,
     })),
   );
   if (serial !== state.serial) return;
@@ -1133,6 +1353,14 @@ function renderEmptyProjectTasks() {
       button("项目设置", projectSettings));
     body.append(setup);
   }
+  if (state.tickets.length) {
+    const ticketHint = el("div", null, "inline-hint");
+    ticketHint.append(
+      el("span", `当前项目有 ${state.tickets.length} 张待处理运行票据。`),
+      button("查看运行票据", () => openTicketListDialog()),
+    );
+    body.append(ticketHint);
+  }
   onboarding.body.append(body);
   $("content").replaceChildren(onboarding.node);
 }
@@ -1141,11 +1369,15 @@ function updateTaskHeading() {
   const loaded = state.tasks.length;
   const countLabel =
     loaded + (state.nextCursor != null ? "⁺（已加载，还有更多）" : "");
+  const ticketBtn = button(
+    state.tickets.length ? `运行票据（${state.tickets.length}）` : "运行票据",
+    () => openTicketListDialog(),
+  );
   heading(
     "任务",
     "项目任务",
     (state.filter || state.search ? "匹配 " : "") + countLabel + " 项任务 · " + state.roles.length + " 位角色",
-    [button("刷新", refresh), button("＋ 新建任务", createTask, "primary")],
+    [ticketBtn, button("刷新", refresh), button("＋ 新建任务", createTask, "primary")],
   );
 }
 
@@ -1332,11 +1564,821 @@ function lines(text) {
     .filter(Boolean);
 }
 
+function ticketStateBadge(value) {
+  const raw = value || "unknown";
+  const node = el("span", `${ticketStateLabel(raw)}（${raw}）`, "badge");
+  node.dataset.ticketState = raw;
+  if (["running", "bound", "finished"].includes(raw)) node.classList.add("running");
+  else if (["unknown", "failed"].includes(raw)) node.classList.add("danger");
+  else if (["reserved", "worker_requested", "open_requested", "claimed", "awaiting_receipt"].includes(raw))
+    node.classList.add("waiting");
+  return node;
+}
+
+function describeOpenEntry(ticket) {
+  const windowRequested = Boolean(ticket?.window_requested_at);
+  const openRequested =
+    ticket?.state === "open_requested" || ticket?.action === "open_requested";
+  const entered =
+    Boolean(ticket?.authorized_at) ||
+    (ticket?.action === "resume" && ticket?.executed === true);
+  const focused = ticket?.action === "focus" && ticket?.executed === true;
+
+  let windowStatus;
+  if (windowRequested) {
+    windowStatus = `已请求开窗（${timeLabel(ticket.window_requested_at)}）`;
+  } else if (openRequested) {
+    windowStatus = "已提交桌面开窗请求（等待终端启动器）";
+  } else if (ticket?.channel === "current") {
+    windowStatus = "当前终端通道（无需另开桌面窗口）";
+  } else {
+    windowStatus = "未请求桌面开窗";
+  }
+
+  let enteredStatus;
+  if (focused) {
+    enteredStatus = "已聚焦既有终端窗口";
+  } else if (ticket?.authorized_at) {
+    enteredStatus = `已实际授权并进入原生会话（${timeLabel(ticket.authorized_at)}）`;
+  } else if (entered) {
+    enteredStatus = "已实际进入原生会话";
+  } else if (ticket?.state === "claimed") {
+    enteredStatus = "终端已认领票据，尚未完成最终授权进入";
+  } else if (ticket?.state === "not_started") {
+    enteredStatus = "未实际进入（未启动 / 已撤销）";
+  } else if (ticket?.state === "unknown") {
+    enteredStatus = "进入或退出结果未确认（需人工核对）";
+  } else {
+    enteredStatus = "尚未确认实际进入原生会话";
+  }
+
+  let summaryNote = "";
+  if (focused) {
+    summaryNote = "已聚焦到原生会话所在的终端窗口。";
+  } else if (entered) {
+    summaryNote =
+      "已实际进入原生会话（区别于仅请求开窗：终端已认领票据并获得最终执行授权）。";
+  } else if (windowRequested || openRequested) {
+    summaryNote =
+      "当前仅处于「已请求开窗」阶段，尚未确认实际进入原生会话（consumed_at / authorized_at 尚未记录）。请通过只读票据状态查询确认是否已实际进入。";
+  } else if (ticket?.state === "reserved") {
+    summaryNote = "当前已预留开窗票据，尚未发起开窗请求，也未实际进入原生会话。";
+  } else if (ticket?.state === "claimed") {
+    summaryNote = "交互终端已认领票据，尚未完成进入原生会话的最终授权。";
+  } else if (ticket?.state === "not_started") {
+    summaryNote = "开窗票据未实际进入原生会话即已结束（未启动或已撤销）。";
+  } else if (ticket?.state === "unknown") {
+    summaryNote = "开窗票据状态未确认，请先核实原终端再做人工核对。";
+  }
+  return { windowStatus, enteredStatus, summaryNote };
+}
+
+function renderTicketFacts(ticket, knownNativeId = "") {
+  const wrap = el("div");
+  const sessionText = ticket.session_id
+    ? knownNativeId
+      ? `${ticket.session_id}（原生 ID：${knownNativeId}）`
+      : ticket.session_id
+    : "无（尚未绑定会话）";
+  const pairs = [
+    ["项目", projectDisplayName(ticket.project_id || state.project)],
+    ["票种", `${ticketKindLabel(ticket.kind)}（${ticket.kind}）`],
+    ["精确票号", ticket.ticket_id],
+    ["已知会话", sessionText],
+    ["当前状态", `${ticketStateLabel(ticket.state)}（${ticket.state}）`],
+    ["修订号（revision）", ticket.revision != null ? String(ticket.revision) : "—"],
+    ["唤醒代数（wake_gen）", ticket.wake_gen != null ? String(ticket.wake_gen) : null],
+    ["旧版记录", ticket.legacy ? "是（legacy opening）" : null],
+  ];
+  let openNote = "";
+  if (ticket.kind === "open") {
+    const entry = describeOpenEntry(ticket);
+    pairs.push(
+      [
+        "打开通道",
+        ticket.channel === "desktop"
+          ? "桌面终端（desktop）"
+          : ticket.channel === "current"
+            ? "当前终端（current）"
+            : ticket.channel,
+      ],
+      ["开窗请求状态", entry.windowStatus],
+      ["实际进入状态", entry.enteredStatus],
+    );
+    openNote = entry.summaryNote;
+  }
+  pairs.push(
+    ["消费时间（consumed_at）", timeLabel(ticket.consumed_at)],
+    ["授权时间（authorized_at）", timeLabel(ticket.authorized_at)],
+    ["完成时间（finished_at）", timeLabel(ticket.finished_at)],
+    ["错误码", ticket.error_code],
+    ["说明", ticket.detail || ticket.reason],
+  );
+  wrap.append(facts(pairs));
+  if (openNote) {
+    wrap.append(el("p", openNote, "ticket-meta-note"));
+  }
+  const obsEntries = Object.entries(ticket.observations || {});
+  if (obsEntries.length) {
+    wrap.append(
+      block(
+        "进程观测（只读）",
+        facts(obsEntries.map(([k, v]) => [k, processObsLabel(v)])),
+      ),
+    );
+  }
+  return wrap;
+}
+
+async function lookupKnownSession(projectId, sessionId) {
+  if (!sessionId) return null;
+  try {
+    const res = await api("session.list", { project_id: projectId });
+    return (res.items || []).find((s) => s.session_id === sessionId) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function openTicketListDialog(projectId = state.project) {
+  const pid = projectId || state.project;
+  if (!pid) return;
+  let pollingBusy = false;
+  const wrap = el("div");
+  const headBar = el("div", null, "actions");
+  const listBox = el("div", null, "ticket-list");
+  const infoLine = el(
+    "p",
+    "此视图仅通过 session.ticket-list 只读查询待处理票据，不触发任何写操作或启动动作。",
+    "small",
+  );
+  wrap.append(infoLine, headBar, listBox);
+
+  const renderRows = (tickets) => {
+    listBox.replaceChildren();
+    if (pid === state.project) state.tickets = tickets;
+    if (!tickets.length) {
+      listBox.append(el("p", "当前项目没有待处理的运行票据。", "muted"));
+      return;
+    }
+    for (const t of tickets) {
+      const card = el("div", null, "ticket-card");
+      const head = el("div", null, "ticket-card-head");
+      head.append(
+        el("strong", `${ticketKindLabel(t.kind)}（${t.kind}） · ${t.ticket_id}`),
+        ticketStateBadge(t.state),
+      );
+      const cardPairs = [
+        ["项目", projectDisplayName(t.project_id || pid)],
+        ["精确票号", t.ticket_id],
+        ["已知会话", t.session_id || "无（尚未绑定会话）"],
+        ["revision", String(t.revision ?? 0)],
+      ];
+      if (t.kind === "open") {
+        const entry = describeOpenEntry(t);
+        cardPairs.push(
+          ["开窗请求", entry.windowStatus],
+          ["实际进入", entry.enteredStatus],
+        );
+      }
+      if (t.detail || t.reason) cardPairs.push(["说明", t.detail || t.reason]);
+      card.append(head, facts(cardPairs));
+      const acts = el("div", null, "actions");
+      acts.append(
+        button("查看状态", () =>
+          openTicketDialog({ ...t, project_id: t.project_id || pid }),
+        ),
+      );
+      const allowed = t.actions || [];
+      if (allowed.includes("wake")) {
+        acts.append(
+          button("唤醒", () =>
+            openTicketWakeDialog({ ...t, project_id: t.project_id || pid }),
+          ),
+        );
+      }
+      if (allowed.includes("cancel")) {
+        acts.append(
+          button("撤销", () =>
+            openTicketCancelDialog({ ...t, project_id: t.project_id || pid }),
+          ),
+        );
+      }
+      if (allowed.includes("reconcile")) {
+        acts.append(
+          button(
+            "人工核对",
+            () =>
+              openTicketReconcileDialog({
+                ...t,
+                project_id: t.project_id || pid,
+              }),
+            "primary",
+          ),
+        );
+      }
+      card.append(acts);
+      listBox.append(card);
+    }
+  };
+
+  const fetchList = async () => {
+    if (pollingBusy || !listBox.isConnected) return;
+    pollingBusy = true;
+    try {
+      const res = await api("session.ticket-list", { project_id: pid });
+      if (!listBox.isConnected) return;
+      renderRows(res.tickets || []);
+    } finally {
+      pollingBusy = false;
+    }
+  };
+
+  headBar.append(
+    button("刷新列表（只读）", async () => {
+      await fetchList();
+    }),
+  );
+
+  const initial = await api("session.ticket-list", { project_id: pid });
+  renderRows(initial.tickets || []);
+  dialog("项目运行票据", [], null, { extra: wrap });
+  startDialogPoll(fetchList, 4000);
+}
+
+async function openTicketDialog(ticketRef) {
+  const pid = ticketRef.project_id || state.project;
+  const kind = ticketRef.kind;
+  const ticketId = ticketRef.ticket_id || ticketRef.open_id || ticketRef.start_id;
+  if (!pid || !kind || !ticketId) {
+    throw new Error("缺少项目、票种或精确票号，无法查询票据状态。");
+  }
+  const wrap = el("div");
+  const bodyBox = el("div");
+  const actionBar = el("div", null, "actions");
+  wrap.append(
+    el(
+      "p",
+      "轮询与状态刷新仅调用只读 session.ticket-status，缓存查询始终只读。",
+      "small",
+    ),
+    bodyBox,
+    actionBar,
+  );
+
+  let current = null;
+  let knownSession = null;
+  let busy = false;
+
+  const renderCurrent = () => {
+    bodyBox.replaceChildren(
+      renderTicketFacts(current, knownSession?.native_id || ""),
+    );
+    actionBar.replaceChildren();
+    actionBar.append(
+      button("刷新状态（只读）", async () => {
+        await pollStatus();
+      }),
+      button("全部运行票据", () => openTicketListDialog(pid)),
+    );
+    const allowed = current.actions || [];
+    if (allowed.includes("wake")) {
+      actionBar.append(
+        button("唤醒（wake）", () => openTicketWakeDialog(current)),
+      );
+    }
+    if (allowed.includes("cancel")) {
+      actionBar.append(
+        button("撤销（cancel）", () => openTicketCancelDialog(current)),
+      );
+    }
+    if (allowed.includes("reconcile")) {
+      actionBar.append(
+        button(
+          "人工核对（reconcile）",
+          () => openTicketReconcileDialog(current),
+          "primary",
+        ),
+      );
+    }
+    if (current.session_id) {
+      actionBar.append(
+        button("重绑工作目录", async () => {
+          const sess =
+            knownSession && knownSession.session_id === current.session_id
+              ? knownSession
+              : await lookupKnownSession(pid, current.session_id);
+          if (!sess) throw new Error("未找到该会话记录，请刷新后重试。");
+          knownSession = sess;
+          await rebindSessionDialog(sess, pid);
+        }),
+      );
+    }
+  };
+
+  const pollStatus = async () => {
+    if (busy || !bodyBox.isConnected) return;
+    busy = true;
+    try {
+      const latest = await api("session.ticket-status", {
+        project_id: pid,
+        kind,
+        ticket_id: ticketId,
+      });
+      if (!bodyBox.isConnected) return;
+      current = latest;
+      renderCurrent();
+      if (current.finished_at) stopDialogPoll();
+    } finally {
+      busy = false;
+    }
+  };
+
+  current = await api("session.ticket-status", {
+    project_id: pid,
+    kind,
+    ticket_id: ticketId,
+  });
+  if (current.session_id) {
+    knownSession = await lookupKnownSession(pid, current.session_id);
+  }
+  renderCurrent();
+  dialog("运行票据状态", [], null, { extra: wrap });
+  if (!current.finished_at) {
+    startDialogPoll(pollStatus, 3000);
+  }
+}
+
+async function openTicketWakeDialog(ticketRef) {
+  const pid = ticketRef.project_id || state.project;
+  const fresh = await api("session.ticket-status", {
+    project_id: pid,
+    kind: ticketRef.kind,
+    ticket_id: ticketRef.ticket_id,
+  });
+  const knownSession = fresh.session_id
+    ? await lookupKnownSession(pid, fresh.session_id)
+    : null;
+  const intro = el("div");
+  intro.append(
+    block("待唤醒票据信息", renderTicketFacts(fresh, knownSession?.native_id || "")),
+    el(
+      "p",
+      "唤醒仅对尚未消费的非 open 票据生效，将提交 expected_revision 与独立 request_id。",
+      "small",
+    ),
+  );
+  let updated = null;
+  dialog(
+    "唤醒运行票据",
+    [],
+    async (_data, requestId) => {
+      const payload = {
+        project_id: fresh.project_id || pid,
+        kind: fresh.kind,
+        ticket_id: fresh.ticket_id,
+        expected_revision: Number(fresh.revision),
+        request_id: requestId,
+      };
+      if (fresh.session_id) payload.session_id = fresh.session_id;
+      updated = await api("session.ticket-wake", payload);
+    },
+    {
+      intro,
+      submit: "确认唤醒",
+      afterSave: async () => {
+        status(`已唤醒票据 ${fresh.ticket_id}（新 revision：${updated?.revision ?? ""}）`);
+        if (updated) await openTicketDialog(updated);
+      },
+    },
+  );
+}
+
+async function openTicketCancelDialog(ticketRef) {
+  const pid = ticketRef.project_id || state.project;
+  const fresh = await api("session.ticket-status", {
+    project_id: pid,
+    kind: ticketRef.kind,
+    ticket_id: ticketRef.ticket_id,
+  });
+  const knownSession = fresh.session_id
+    ? await lookupKnownSession(pid, fresh.session_id)
+    : null;
+  const intro = el("div");
+  intro.append(
+    block("待撤销票据信息", renderTicketFacts(fresh, knownSession?.native_id || "")),
+  );
+  let updated = null;
+  dialog(
+    "撤销运行票据",
+    [
+      {
+        key: "reason",
+        label: "撤销理由（必填）",
+        multiline: true,
+        required: true,
+        placeholder: "写明撤销原因，例如：已取消本次启动或窗口未打开",
+      },
+    ],
+    async (data, requestId) => {
+      const reason = (data.reason || "").trim();
+      if (!reason) throw new Error("请填写撤销理由。");
+      const payload = {
+        project_id: fresh.project_id || pid,
+        kind: fresh.kind,
+        ticket_id: fresh.ticket_id,
+        expected_revision: Number(fresh.revision),
+        reason,
+        request_id: requestId,
+      };
+      if (fresh.session_id) payload.session_id = fresh.session_id;
+      updated = await api("session.ticket-cancel", payload);
+    },
+    {
+      intro,
+      submit: "确认撤销",
+      afterSave: async () => {
+        status(`已撤销票据 ${fresh.ticket_id}（状态：${updated?.state || "not_started"}）`);
+        if (updated) await openTicketDialog(updated);
+      },
+    },
+  );
+}
+
+async function openTicketReconcileDialog(ticketRef) {
+  const pid = ticketRef.project_id || state.project;
+  const fresh = await api("session.ticket-status", {
+    project_id: pid,
+    kind: ticketRef.kind,
+    ticket_id: ticketRef.ticket_id,
+  });
+  const knownSession = fresh.session_id
+    ? await lookupKnownSession(pid, fresh.session_id)
+    : null;
+  const knownNativeId = knownSession?.native_id || "";
+  const canNeverStarted = Boolean(fresh.actions?.includes("cancel"));
+  const hasMatching = Object.values(fresh.observations || {}).includes("matching");
+
+  const intro = el("div");
+  intro.append(
+    block("待核对票据信息", renderTicketFacts(fresh, knownNativeId)),
+  );
+  if (hasMatching) {
+    intro.append(
+      el(
+        "div",
+        "进程观测显示仍有匹配进程在运行（matching），请先确认 worker 已隔离且宿主进程已退出后再提交核对。",
+        "callout-warn",
+      ),
+    );
+  }
+  if (fresh.session_id) {
+    intro.append(
+      el(
+        "p",
+        `已绑定目标：native_target 必须填写原生会话 ID${knownNativeId ? `（${knownNativeId}）` : ""} 或 session_id（${fresh.session_id}）。`,
+        "small",
+      ),
+    );
+  }
+
+  const workerDispOptions = [
+    ["exited", "已退出（exited）"],
+    ["isolated", "已隔离（isolated）"],
+  ];
+  if (canNeverStarted) {
+    workerDispOptions.push([
+      "never_started",
+      "已证实未消费（never_started）",
+    ]);
+  }
+
+  let updated = null;
+  const fields = dialog(
+    "人工核对运行票据",
+    [
+      {
+        key: "disposition",
+        label: "核对结论（disposition）",
+        options: [
+          ["stopped", "已确认停止（stopped）"],
+          ["not_started", "已确认未启动（not_started）"],
+        ],
+        value: "stopped",
+        required: true,
+      },
+      {
+        key: "native_target",
+        label: "已核实原生目标（native_target）",
+        value: knownNativeId || fresh.session_id || "",
+        required: true,
+        placeholder: fresh.session_id
+          ? "填写原生会话 ID 或 session_id"
+          : "例如：核实过的首轮会话记录或宿主目标标识",
+      },
+      {
+        key: "method",
+        label: "核实方式（method）",
+        required: true,
+        placeholder: "例如：检查宿主会话历史 / 检查终端与进程列表",
+      },
+      {
+        key: "worker_disposition",
+        label: "持权 worker 处置（worker_disposition）",
+        options: workerDispOptions,
+        value: "exited",
+        required: true,
+      },
+      {
+        key: "observation",
+        label: "已核实宿主结论（observation，须与 disposition 一致）",
+        options: [
+          ["stopped", "已核实停止（stopped）"],
+          ["not_started", "已核实未启动（not_started）"],
+        ],
+        value: "stopped",
+        required: true,
+      },
+      {
+        key: "reason",
+        label: "核对理由（reason，必填）",
+        multiline: true,
+        required: true,
+        placeholder: "说明核对依据与结论",
+      },
+    ],
+    async (data, requestId) => {
+      const reason = (data.reason || "").trim();
+      const nativeTarget = (data.native_target || "").trim();
+      const method = (data.method || "").trim();
+      const disposition = data.disposition;
+      const observation = data.observation;
+      const workerDisposition = data.worker_disposition;
+      if (!reason) throw new Error("请填写核对理由。");
+      if (!nativeTarget || !method) {
+        throw new Error("请完整填写 native_target 与 method。");
+      }
+      if (observation !== disposition) {
+        throw new Error(
+          "observation 必须与 disposition 一致（同为 stopped 或同为 not_started）。",
+        );
+      }
+      if (
+        fresh.session_id &&
+        knownNativeId &&
+        nativeTarget !== fresh.session_id &&
+        nativeTarget !== knownNativeId
+      ) {
+        throw new Error(
+          `已绑定目标的 native_target 必须填写原生 ID（${knownNativeId}）或 session_id（${fresh.session_id}）。`,
+        );
+      }
+      const payload = {
+        project_id: fresh.project_id || pid,
+        kind: fresh.kind,
+        ticket_id: fresh.ticket_id,
+        expected_revision: Number(fresh.revision),
+        disposition,
+        reason,
+        evidence: {
+          native_target: nativeTarget,
+          method,
+          worker_disposition: workerDisposition,
+          observation,
+        },
+        request_id: requestId,
+      };
+      if (fresh.session_id) payload.session_id = fresh.session_id;
+      updated = await api("session.ticket-reconcile", payload);
+    },
+    {
+      intro,
+      submit: "提交人工核对",
+      afterSave: async () => {
+        status(`已完成人工核对（状态：${updated?.state || ""}）`);
+        if (updated) await openTicketDialog(updated);
+      },
+    },
+  );
+
+  const dispSelect = fields.querySelector("[name=disposition]");
+  const obsSelect = fields.querySelector("[name=observation]");
+  dispSelect?.addEventListener("change", () => {
+    if (obsSelect) obsSelect.value = dispSelect.value;
+  });
+  if (fresh.session_id) {
+    const targetInput = fields.querySelector("[name=native_target]");
+    const listId = "crew-ticket-native-targets";
+    const datalist = el("datalist");
+    datalist.id = listId;
+    if (knownNativeId) datalist.append(new Option(knownNativeId));
+    datalist.append(new Option(fresh.session_id));
+    targetInput?.setAttribute("list", listId);
+    fields.append(datalist);
+  }
+}
+
+function parseWorkdirIdentity(raw) {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function formatDirObj(obj) {
+  if (!obj || typeof obj !== "object") return null;
+  const idText = Array.isArray(obj.id) ? `[${obj.id.join(", ")}]` : obj.id != null ? String(obj.id) : "";
+  return [obj.path, idText ? `对象 ID ${idText}` : ""].filter(Boolean).join(" · ");
+}
+
+function renderWorkdirIdentity(identity) {
+  const parsed = parseWorkdirIdentity(identity);
+  if (!parsed) {
+    return el("p", "无已冻结目录身份对象（null / legacy）", "muted");
+  }
+  const wrap = el("div");
+  wrap.append(
+    facts([
+      ["类型（kind）", parsed.kind === "git" ? "Git 仓库（git）" : parsed.kind === "directory" ? "普通目录（directory）" : parsed.kind],
+      ["平台（platform）", parsed.platform],
+      ["项目根（root）", formatDirObj(parsed.root)],
+      ["工作目录（cwd）", formatDirObj(parsed.cwd)],
+      ["Git 顶层（toplevel）", formatDirObj(parsed.toplevel)],
+      ["Git 目录（git_dir）", formatDirObj(parsed.git_dir)],
+      ["Git 公共目录（common_dir）", formatDirObj(parsed.common_dir)],
+    ]),
+  );
+  const rawDetails = el("details");
+  rawDetails.append(
+    el("summary", "查看身份对象原始 JSON", "small"),
+    el("pre", JSON.stringify(parsed, null, 2), "code"),
+  );
+  wrap.append(rawDetails);
+  return wrap;
+}
+
+function showRebindResultDialog(result, previousRev) {
+  const box = el("div", null, "rebind-grid");
+  box.append(
+    facts([
+      ["会话 ID", result.session_id],
+      [
+        "身份版本（identity_rev）",
+        previousRev != null
+          ? `v${previousRev} → v${result.identity_rev}`
+          : `v${result.identity_rev}`,
+      ],
+      ["旧工作目录", result.old_workdir],
+      ["新工作目录", result.new_workdir],
+    ]),
+    block("旧目录身份对象（old_identity）", renderWorkdirIdentity(result.old_identity)),
+    block("新目录身份对象（new_identity）", renderWorkdirIdentity(result.new_identity)),
+  );
+  dialog("已完成工作目录重绑", [], null, { extra: box });
+}
+
+async function rebindSessionDialog(sessionRef, projectId = state.project) {
+  const pid = projectId || state.project;
+  const session =
+    (await lookupKnownSession(pid, sessionRef?.session_id)) || sessionRef;
+  const oldRev = Number(session.identity_rev ?? 0);
+  const rt = state.runtimes.find(
+    (r) => r.installation_id === session.installation_id,
+  );
+  const intro = el("div");
+  intro.append(
+    block(
+      "当前会话与旧目录信息",
+      facts([
+        ["项目", projectDisplayName(pid)],
+        ["会话 ID（session_id）", session.session_id],
+        [
+          "执行端（installation_id）",
+          [rt?.adapter || session.adapter, session.installation_id]
+            .filter(Boolean)
+            .join(" · "),
+        ],
+        ["原生会话 ID（native_id）", session.native_id],
+        ["当前身份版本（expected_identity_rev）", String(oldRev)],
+        ["旧工作目录（workdir）", session.workdir],
+      ]),
+    ),
+    block("旧目录身份对象", renderWorkdirIdentity(session.workdir_identity)),
+  );
+
+  let rebindResult = null;
+  dialog(
+    "重绑会话工作目录",
+    [
+      {
+        key: "workdir",
+        label: "新工作目录（workdir）",
+        value: session.workdir || "",
+        required: true,
+        placeholder: "输入新的绝对目录路径",
+      },
+      {
+        key: "reason",
+        label: "重绑理由（reason）",
+        multiline: true,
+        required: true,
+        placeholder: "例如：已核实项目目录迁移或重新检出",
+      },
+    ],
+    async (data, requestId) => {
+      const workdir = (data.workdir || "").trim();
+      const reason = (data.reason || "").trim();
+      if (!workdir) throw new Error("请填写新的工作目录。");
+      if (!reason) throw new Error("请填写重绑理由。");
+      rebindResult = await api("session.rebind", {
+        project_id: pid,
+        session_id: session.session_id,
+        installation_id: session.installation_id,
+        native_id: session.native_id,
+        workdir,
+        expected_identity_rev: oldRev,
+        reason,
+        request_id: requestId,
+      });
+    },
+    {
+      intro,
+      submit: "确认重绑",
+      afterSave: () => {
+        status(`已重绑会话 ${session.session_id}，新身份版本 v${rebindResult.identity_rev}`);
+        if (rebindResult) showRebindResultDialog(rebindResult, oldRev);
+      },
+    },
+  );
+}
+
+function renderRuleSources(ruleSources) {
+  const entries = Object.entries(ruleSources || {});
+  if (!entries.length) {
+    return el("p", "当前目录及配置路径下未检测到规则文件（AGENTS.md / AGENTS.override.md）。", "muted");
+  }
+  const list = el("div", null, "rule-sources-list");
+  for (const [path, digest] of entries) {
+    const row = el("div", null, "rule-source-row");
+    row.append(el("div", path, "code"), el("div", `摘要：${digest}`, "small code"));
+    list.append(row);
+  }
+  return list;
+}
+
+function acknowledgeRulesDialog(task, recovery) {
+  const projectId = task.project_id || state.project;
+  const intro = el("div");
+  intro.append(
+    facts([
+      ["任务", `${task.title || task.task_id}（修订号 ${task.revision}）`],
+      ["当前授权版本", `v${task.policy_revision}`],
+      ["规则摘要（rules_digest）", recovery?.rules_digest || null],
+    ]),
+    block("当前规则来源（路径 → 摘要）", renderRuleSources(recovery?.rule_sources)),
+  );
+  dialog(
+    "确认规则变动",
+    [
+      {
+        key: "reason",
+        label: "确认说明（可选）",
+        multiline: true,
+        placeholder: "例如：已核对最新 AGENTS.md 规则改动",
+      },
+    ],
+    async (data, requestId) => {
+      const payload = {
+        project_id: projectId,
+        task_id: task.task_id,
+        expected_version: task.revision,
+        acknowledge_rules: true,
+        request_id: requestId,
+      };
+      if (recovery?.rules_digest) {
+        payload.expected_rules_digest = recovery.rules_digest;
+      }
+      if (data.reason?.trim()) payload.reason = data.reason.trim();
+      await api("task.policy", payload);
+    },
+    {
+      intro,
+      submit: "确认规则变动",
+      afterSave: () => {
+        status("已确认规则变动，任务规则基线与授权版本已更新。");
+      },
+    },
+  );
+}
+
 function humanOpenReason(result) {
   if (result.action === "focus" && result.executed)
     return "已聚焦到该会话所在的本机终端窗口。";
-  if (result.action === "open_requested")
-    return "已向本机终端发起打开请求；若窗口未弹出，可复制下方续接命令手动执行。";
+  if (result.action === "open_requested" || result.state === "open_requested")
+    return "已向本机终端发起开窗请求（尚未确认实际进入原生会话）；请通过只读票据状态查询确认进入进度。";
   const raw = result.reason || "";
   if (/busy|idle state is unconfirmed/i.test(raw))
     return "该会话当前可能仍在运行或尚未确认空闲，为避免并发写入未自动续接；请确认原窗口状态或改用定位信息。";
@@ -1356,6 +2398,7 @@ async function openSession(task, role, attempt, session) {
     role_id: role,
     execute: true,
     terminal: "desktop",
+    request_id: crypto.randomUUID(),
   };
   if (attempt) args.attempt_id = attempt;
   if (session) args.session_id = session;
@@ -1363,6 +2406,33 @@ async function openSession(task, role, attempt, session) {
   try {
     result = await api("session.open", args);
   } catch (error) {
+    if (error.code === "WORKDIR_CHANGED") {
+      const sessionsRes = await api("session.list", {
+        ...projectParams(),
+        task_id: task,
+        role_id: role,
+      }).catch(() => ({ items: [] }));
+      const matched =
+        sessionsRes.items?.find((s) => !session || s.session_id === session) ||
+        sessionsRes.items?.[0] ||
+        null;
+      const box = el("div");
+      box.append(
+        el(
+          "div",
+          "该会话绑定的工作目录或 Git 边界已变更，无法直接打开原生终端。请先核实目录并重绑工作目录。",
+          "callout-warn",
+        ),
+      );
+      if (matched) {
+        const acts = el("div", null, "actions");
+        acts.append(
+          button("重绑工作目录", () => rebindSessionDialog(matched), "primary"),
+        );
+        box.append(acts);
+      }
+      return dialog("工作目录已变更", [], null, { extra: box });
+    }
     if (error.code === "AMBIGUOUS_TARGET") {
       const [sessionsRes, taskObj] = await Promise.all([
         api("session.list", {
@@ -1372,9 +2442,11 @@ async function openSession(task, role, attempt, session) {
         }),
         state.taskDetails.has(task)
           ? Promise.resolve(state.taskDetails.get(task))
-          : api("task.get", { ...projectParams(), task_id: task }).catch(
-              () => null,
-            ),
+          : api("task.get", {
+              ...projectParams(),
+              task_id: task,
+              read_only: true,
+            }).catch(() => null),
       ]);
       const list = el("div", null, "member-list");
       for (const item of sessionsRes.items) {
@@ -1419,9 +2491,11 @@ async function openSession(task, role, attempt, session) {
     if (error.code === "NOT_FOUND") {
       const taskObj =
         state.taskDetails.get(task) ||
-        (await api("task.get", { ...projectParams(), task_id: task }).catch(
-          () => null,
-        ));
+        (await api("task.get", {
+          ...projectParams(),
+          task_id: task,
+          read_only: true,
+        }).catch(() => null));
       const roleObj = roleLookup(role, taskObj);
       const box = el("div");
       const isCoord = roleObj?.group_name === "coordination";
@@ -1475,16 +2549,105 @@ async function openSession(task, role, attempt, session) {
     throw error;
   }
 
-  const info = facts([
-    ["角色", roleName(role)],
-    ["宿主", [result.adapter, result.profile].filter(Boolean).join(" · ")],
-    ["会话标识", result.native_id || result.session_id],
-    ["状态", sessionStateLabel(result.state)],
-    ["工作目录", result.workdir],
-    ["定位说明", humanOpenReason(result)],
-  ]);
+  const openTicketId = result.ticket_id || result.open_id || "";
+  const pid = result.project_id || state.project;
+  let currentResult = result;
+  let pollBusy = false;
+
   const box = el("div");
-  box.append(info);
+  const infoHost = el("div");
+  const actionRow = el("div", null, "actions");
+  box.append(infoHost);
+
+  const openTitleFor = (item) => {
+    if (item.action === "focus" && item.executed) return "已聚焦会话窗口";
+    if (item.authorized_at || (item.action === "resume" && item.executed))
+      return "已实际进入原生会话";
+    if (item.state === "not_started" || item.state === "failed")
+      return "开窗未进入会话";
+    if (item.state === "unknown") return "开窗状态待核对";
+    if (
+      item.action === "open_requested" ||
+      item.state === "open_requested" ||
+      item.state === "reserved" ||
+      item.state === "claimed"
+    )
+      return "已请求开窗（待确认进入）";
+    return item.executed ? "已打开会话" : "会话位置";
+  };
+
+  const renderOpenBody = () => {
+    infoHost.replaceChildren();
+    const entry = describeOpenEntry({ ...currentResult, kind: "open" });
+    infoHost.append(
+      facts([
+        ["角色", roleName(role)],
+        ["宿主", [currentResult.adapter, currentResult.profile].filter(Boolean).join(" · ")],
+        ["会话标识", currentResult.native_id || currentResult.session_id],
+        [
+          openTicketId ? "票据状态" : "会话状态",
+          openTicketId
+            ? `${ticketStateLabel(currentResult.state)}（${currentResult.state || "unknown"}）`
+            : sessionStateLabel(currentResult.state),
+        ],
+        ["开窗请求状态", entry.windowStatus],
+        ["实际进入状态", entry.enteredStatus],
+        ["精确票号", openTicketId || null],
+        ["修订号（revision）", currentResult.revision != null ? String(currentResult.revision) : null],
+        ["工作目录", currentResult.workdir],
+        ["定位说明", humanOpenReason(currentResult)],
+      ]),
+    );
+    if (entry.summaryNote) {
+      infoHost.append(el("p", entry.summaryNote, "ticket-meta-note"));
+    }
+    actionRow.replaceChildren();
+    if (openTicketId) {
+      actionRow.append(
+        button("刷新票据状态（只读）", async () => {
+          await refreshOpenTicket();
+        }),
+        button("查看 / 处理此票据", () =>
+          openTicketDialog({
+            ...currentResult,
+            project_id: pid,
+            kind: "open",
+            ticket_id: openTicketId,
+          }),
+        ),
+      );
+    }
+    if (currentResult.session_id && currentResult.installation_id && currentResult.native_id) {
+      actionRow.append(
+        button("重绑工作目录", () => rebindSessionDialog(currentResult, pid)),
+      );
+    }
+    if (actionRow.childNodes.length) {
+      infoHost.append(actionRow);
+    }
+  };
+
+  const refreshOpenTicket = async () => {
+    if (!openTicketId || pollBusy || !infoHost.isConnected) return;
+    pollBusy = true;
+    try {
+      const latest = await api("session.ticket-status", {
+        project_id: pid,
+        kind: "open",
+        ticket_id: openTicketId,
+      });
+      if (!infoHost.isConnected) return;
+      currentResult = { ...currentResult, ...latest };
+      $("dialogTitle").textContent = openTitleFor(currentResult);
+      renderOpenBody();
+      if (latest.finished_at) stopDialogPoll();
+    } finally {
+      pollBusy = false;
+    }
+  };
+
+  renderOpenBody();
+
   if (Array.isArray(result.argv) && result.argv.length) {
     const shell = (s) => "'" + String(s).replaceAll("'", "'\"'\"'") + "'";
     const cmdText = result.argv.map(shell).join(" ");
@@ -1501,7 +2664,11 @@ async function openSession(task, role, attempt, session) {
     cmdWrap.append(copyBtn);
     box.append(block("续接命令", cmdWrap));
   }
-  dialog(result.executed ? "已打开会话" : "会话位置", [], null, { extra: box });
+  const titleText = openTitleFor(currentResult);
+  dialog(titleText, [], null, { extra: box });
+  if (openTicketId && !result.finished_at) {
+    startDialogPoll(refreshOpenTicket, 3000);
+  }
 }
 
 async function bindSession(task, roleId = "") {
@@ -1684,9 +2851,11 @@ async function discoverDispatchCandidates(task, route) {
 async function dispatch(task) {
   const fullTask =
     state.taskDetails.get(task.task_id) ||
-    (await api("task.get", { ...projectParams(), task_id: task.task_id }).catch(
-      () => task,
-    ));
+    (await api("task.get", {
+      ...projectParams(),
+      task_id: task.task_id,
+      read_only: true,
+    }).catch(() => task));
 
   if (!state.roles.length) {
     const box = el("div");
@@ -1970,6 +3139,8 @@ function renderTaskSessions(sessions, sessionsError, task) {
         ["role_id", roleText],
         ["adapter", adapter],
         ["state", `${sessionStateLabel(s.state)}（${s.state || "unknown"}）`],
+        ["workdir", s.workdir || null],
+        ["identity_rev", s.identity_rev != null ? String(s.identity_rev) : null],
       ]),
     );
     if (s.state === "unknown") {
@@ -1980,6 +3151,15 @@ function renderTaskSessions(sessions, sessionsError, task) {
           "session-note",
         ),
       );
+    }
+    if (s.session_id && s.installation_id && s.native_id) {
+      const acts = el("div", null, "actions");
+      acts.append(
+        button("重绑工作目录", () =>
+          rebindSessionDialog(s, task?.project_id || state.project),
+        ),
+      );
+      item.append(acts);
     }
     list.append(item);
   }
@@ -2090,6 +3270,14 @@ function taskAction(task, action, caption, reconcileAttempt = null) {
       ? (task.attempts || []).find((a) => a.attempt_id === reconcileAttempt) ||
         null
       : attempt;
+    if (targetAttempt?.launch && !targetAttempt.launch.finished_at) {
+      return openTicketReconcileDialog({
+        ...targetAttempt.launch,
+        project_id: task.project_id || state.project,
+        kind: "launch",
+        ticket_id: targetAttempt.attempt_id,
+      });
+    }
     if (targetAttempt) {
       base.attempt_id = targetAttempt.attempt_id;
       if (targetAttempt.session_id) base.session_id = targetAttempt.session_id;
@@ -2552,6 +3740,7 @@ function eventList(task, page, body) {
           task_id: task.task_id,
           after: Number(more.dataset.after),
           limit: 40,
+          read_only: true,
         }),
       );
     } finally {
@@ -2690,13 +3879,15 @@ async function loadDetail(panel, id) {
   panel.body.replaceChildren(el("p", "正在读取…", "muted"));
   const params = { project_id: project, task_id: id };
   let taskSessions = [];
+  let taskStarts = [];
   let taskSessionsError = null;
   const [t, events] = await Promise.all([
-    api("task.get", params),
-    api("task.events", { ...params, limit: 40 }),
+    api("task.get", { ...params, read_only: true }),
+    api("task.events", { ...params, limit: 40, read_only: true }),
     api("session.list", params).then(
       (res) => {
         taskSessions = res.items || [];
+        taskStarts = res.starts || [];
       },
       (err) => {
         taskSessionsError = err;
@@ -2713,11 +3904,47 @@ async function loadDetail(panel, id) {
   state.taskDetails.set(id, t);
   const sessionMap = new Map(taskSessions.map((s) => [s.session_id, s]));
   const isLegacyReconcile = t.reconcile_target === "legacy_import";
+  const activeRuleProjection = t.active_attempt_id
+    ? (t.compactions || []).find(
+        (c) => c.attempt_id && c.attempt_id === t.active_attempt_id,
+      ) || null
+    : null;
+  const hasRuleProjection = Boolean(
+    activeRuleProjection &&
+      (activeRuleProjection.error_code ||
+        "rule_sources" in activeRuleProjection ||
+        "rules_digest" in activeRuleProjection ||
+        "rule_sources_changed" in activeRuleProjection),
+  );
 
   panel.head.replaceChildren(el("h2", t.title || t.goal), badge(t.phase));
   const body = panel.body;
   body.replaceChildren();
 
+  if (
+    activeRuleProjection?.rule_sources_changed === true &&
+    !activeRuleProjection.error_code
+  ) {
+    const ruleBanner = el("div", null, "callout-warn");
+    ruleBanner.append(
+      el(
+        "div",
+        "规则文件已变动：请核对下方规则路径与摘要并确认采用新规则，当前执行会话才能继续交付或提交评审。",
+      ),
+      (() => {
+        const acts = el("div", null, "actions");
+        acts.append(
+          button(
+            "确认规则变动",
+            () => acknowledgeRulesDialog(t, activeRuleProjection),
+            "primary",
+          ),
+        );
+        return acts;
+      })(),
+    );
+    body.append(ruleBanner);
+  }
   for (const c of t.compactions || []) {
     if (c.warned) {
       const sess = sessionMap.get(c.session_id);
@@ -2910,6 +4137,130 @@ async function loadDetail(panel, id) {
     body.append(block("允许范围与授权", scope));
   }
 
+  const attemptIds = new Set((t.attempts || []).map((a) => a.attempt_id));
+  const taskStartIds = new Set(taskStarts.map((s) => s.start_id || s.ticket_id));
+  const taskTickets = (state.tickets || []).filter(
+    (tk) =>
+      attemptIds.has(tk.ticket_id) ||
+      taskStartIds.has(tk.ticket_id) ||
+      (tk.session_id && sessionMap.has(tk.session_id)),
+  );
+  if (taskTickets.length) {
+    const tkList = el("div", null, "ticket-list");
+    for (const tk of taskTickets) {
+      const card = el("div", null, "ticket-card");
+      const head = el("div", null, "ticket-card-head");
+      head.append(
+        el("strong", `${ticketKindLabel(tk.kind)}（${tk.kind}） · ${tk.ticket_id}`),
+        ticketStateBadge(tk.state),
+      );
+      const pairs = [
+        ["项目", projectDisplayName(tk.project_id || project)],
+        ["精确票号", tk.ticket_id],
+        ["已知会话", tk.session_id || "无（尚未绑定会话）"],
+        ["revision", String(tk.revision ?? 0)],
+      ];
+      if (tk.kind === "open") {
+        const entry = describeOpenEntry(tk);
+        pairs.push(["开窗请求", entry.windowStatus], ["实际进入", entry.enteredStatus]);
+      }
+      if (tk.detail || tk.reason) pairs.push(["说明", tk.detail || tk.reason]);
+      card.append(head, facts(pairs));
+      const acts = el("div", null, "actions");
+      acts.append(
+        button("查看状态", () =>
+          openTicketDialog({ ...tk, project_id: tk.project_id || project }),
+        ),
+      );
+      const tkAllowed = tk.actions || [];
+      if (tkAllowed.includes("wake")) {
+        acts.append(
+          button("唤醒", () =>
+            openTicketWakeDialog({ ...tk, project_id: tk.project_id || project }),
+          ),
+        );
+      }
+      if (tkAllowed.includes("cancel")) {
+        acts.append(
+          button("撤销", () =>
+            openTicketCancelDialog({ ...tk, project_id: tk.project_id || project }),
+          ),
+        );
+      }
+      if (tkAllowed.includes("reconcile")) {
+        acts.append(
+          button(
+            "人工核对",
+            () =>
+              openTicketReconcileDialog({
+                ...tk,
+                project_id: tk.project_id || project,
+              }),
+            "primary",
+          ),
+        );
+      }
+      card.append(acts);
+      tkList.append(card);
+    }
+    body.append(block("待处理运行票据", tkList));
+  }
+
+  if (hasRuleProjection) {
+    const ruleWrap = el("div");
+    if (activeRuleProjection.error_code) {
+      const diagText = activeRuleProjection.reason
+        ? `规则来源诊断（${activeRuleProjection.error_code}）：${activeRuleProjection.reason}`
+        : `规则来源诊断：${activeRuleProjection.error_code}`;
+      const errBox = el("div", diagText, "callout-error");
+      errBox.setAttribute("role", "alert");
+      ruleWrap.append(errBox);
+      const activeSess = active ? sessionMap.get(active.session_id) : null;
+      if (activeRuleProjection.error_code === "WORKDIR_CHANGED" && activeSess) {
+        const acts = el("div", null, "actions");
+        acts.append(
+          button(
+            "重绑工作目录",
+            () => rebindSessionDialog(activeSess, project),
+            "primary",
+          ),
+        );
+        ruleWrap.append(acts);
+      }
+    } else {
+      const head = el("div", null, "ticket-card-head");
+      const changed = activeRuleProjection.rule_sources_changed === true;
+      const statusBadge = el(
+        "span",
+        changed ? "规则已变动 · 待确认" : "规则未变动",
+        "badge " + (changed ? "danger" : "running"),
+      );
+      head.append(
+        el("span", "当前规则来源（路径 → 摘要）", "small"),
+        statusBadge,
+      );
+      ruleWrap.append(head);
+      if (activeRuleProjection.rules_digest) {
+        ruleWrap.append(
+          facts([["规则总摘要（rules_digest）", activeRuleProjection.rules_digest]]),
+        );
+      }
+      ruleWrap.append(renderRuleSources(activeRuleProjection.rule_sources));
+      if (changed) {
+        const acts = el("div", null, "actions");
+        acts.append(
+          button(
+            "确认规则变动",
+            () => acknowledgeRulesDialog(t, activeRuleProjection),
+            "primary",
+          ),
+        );
+        ruleWrap.append(acts);
+      }
+    }
+    body.append(block("规则来源与变动确认", ruleWrap));
+  }
+
   if (t.compactions?.length) {
     const group = el("div");
     for (const c of t.compactions) {
@@ -2960,6 +4311,7 @@ async function loadDetail(panel, id) {
           ["已送达宿主", c.offered_revision ? "v" + c.offered_revision : null],
           ["工程师已取回", c.fetched_revision ? "v" + c.fetched_revision : null],
           ["已确认版本", c.confirmed_policy_revision ? "v" + c.confirmed_policy_revision : null],
+          ["规则诊断", c.error_code ? `${c.error_code}${c.reason ? `：${c.reason}` : ""}` : null],
           ["观测开始", timeLabel(c.started_at)],
           ["旧版汇总", legacyText],
         ]),
@@ -3032,21 +4384,48 @@ function startSession(task, defaultRoleId = "") {
     box.append(acts);
     return dialog("先准备角色与执行端", [], null, { extra: box });
   }
-  const extra = el(
-    "p",
-    "此操作会直接调用所选本机 CLI 创建新会话并发送首条消息，属于显式启动操作。",
-    "small",
+  const initialRole =
+    state.roles.find((r) => r.role_id === defaultRoleId) || state.roles[0];
+  const initialInstallId =
+    initialRole?.runtime_id &&
+    state.runtimes.some((r) => r.installation_id === initialRole.runtime_id)
+      ? initialRole.runtime_id
+      : state.runtimes[0]?.installation_id;
+
+  const extra = el("div");
+  const previewBox = el("div", "正在预览新会话条件…", "route-summary");
+  previewBox.setAttribute("role", "status");
+  previewBox.setAttribute("aria-live", "polite");
+  extra.append(
+    previewBox,
+    el(
+      "p",
+      "此操作会直接调用所选本机 CLI 创建新会话并发送首条消息，仅在最新预览通过（can_execute=true）时允许启动。",
+      "small",
+    ),
   );
-  dialog(
+
+  let previewSeq = 0;
+  let previewPending = true;
+  let latestCanExecute = false;
+  let createdTicket = null;
+  const dlg = $("dialog");
+
+  const fields = dialog(
     "新建宿主会话",
     [
       {
         key: "role_id",
         label: "角色",
         options: state.roles.map((r) => [r.role_id, roleChoiceLabel(r)]),
-        value: defaultRoleId || undefined,
+        value: initialRole?.role_id || undefined,
       },
-      { key: "installation_id", label: "执行端", options: runtimeOptions() },
+      {
+        key: "installation_id",
+        label: "执行端",
+        options: runtimeOptions(),
+        value: initialInstallId || undefined,
+      },
       {
         key: "prompt",
         label: "首条消息",
@@ -3055,16 +4434,105 @@ function startSession(task, defaultRoleId = "") {
         value: task?.goal || task?.title || "",
       },
     ],
-    (data, requestId) =>
-      api("session.start", {
+    async (data, requestId) => {
+      if (previewPending || !latestCanExecute) {
+        throw new Error("请等待最新预览完成且允许启动后再提交。");
+      }
+      createdTicket = await api("session.start", {
         ...projectParams(),
         ...data,
         task_id: task.task_id,
         execute: true,
         request_id: requestId,
-      }),
-    { extra, submit: "创建并启动会话" },
+      });
+    },
+    {
+      extra,
+      submit: "创建并启动会话",
+      submitClass: "submit-blocked",
+      canSubmit: () => !previewPending && latestCanExecute,
+      onError: (error) => {
+        if (error?.code === "HOST_DISABLED") {
+          latestCanExecute = false;
+          previewBox.className = "callout-error";
+          previewBox.textContent = "此项目已禁用所选宿主";
+          error.message = "此项目已禁用所选宿主";
+        }
+      },
+      afterSave: async () => {
+        status("已提交新建宿主会话请求");
+        if (createdTicket?.start_id || createdTicket?.ticket_id) {
+          await openTicketDialog({
+            ...createdTicket,
+            project_id: createdTicket.project_id || state.project,
+            kind: "start",
+            ticket_id: createdTicket.ticket_id || createdTicket.start_id,
+          });
+        }
+      },
+    },
   );
+
+  const roleSelect = fields.querySelector("[name=role_id]");
+  const installSelect = fields.querySelector("[name=installation_id]");
+
+  const runPreview = async () => {
+    const seq = ++previewSeq;
+    previewPending = true;
+    latestCanExecute = false;
+    fields._syncSubmit?.();
+    setDialogError("");
+    previewBox.className = "route-summary";
+    previewBox.textContent = "正在预览新会话条件…";
+    const roleId = roleSelect.value;
+    const installationId = installSelect.value;
+    try {
+      const preview = await api("session.start", {
+        ...projectParams(),
+        task_id: task.task_id,
+        role_id: roleId,
+        installation_id: installationId,
+      });
+      if (seq !== previewSeq || !dlg.open || !fields.isConnected) return;
+      previewPending = false;
+      latestCanExecute = preview?.can_execute === true;
+      if (latestCanExecute) {
+        previewBox.className = "route-summary";
+        const bits = [
+          preview.adapter,
+          preview.model || "默认模型",
+          preview.effort,
+          preview.workdir,
+        ].filter(Boolean);
+        previewBox.textContent = "预览通过：" + bits.join(" · ");
+      } else {
+        previewBox.className = "callout-error";
+        previewBox.textContent =
+          preview?.error_code === "HOST_DISABLED"
+            ? "此项目已禁用所选宿主"
+            : preview?.reason || preview?.error_code || "当前所选组合不可启动新会话";
+      }
+      fields._syncSubmit?.();
+    } catch (error) {
+      if (seq !== previewSeq || !dlg.open || !fields.isConnected) return;
+      previewPending = false;
+      latestCanExecute = false;
+      previewBox.className = "callout-error";
+      previewBox.textContent =
+        error?.code === "HOST_DISABLED"
+          ? "此项目已禁用所选宿主"
+          : error?.message || "新会话预览失败";
+      fields._syncSubmit?.();
+    }
+  };
+
+  roleSelect.addEventListener("change", () => {
+    runPreview();
+  });
+  installSelect.addEventListener("change", () => {
+    runPreview();
+  });
+  runPreview();
 }
 
 async function prepareAvatar(file) {
@@ -3272,16 +4740,18 @@ async function editRole(roleRef = null) {
         .join("\n\n");
     });
     extra.append(promptView);
-    const box = el("div");
+    const box = el("div", null, "member-list");
     for (const s of sessions.items) {
       const rt = state.runtimes.find(
         (r) => r.installation_id === s.installation_id,
       );
-      box.append(
+      const row = el("div", null, "member-row");
+      const info = el("div", null, "grow");
+      info.append(
         el(
-          "p",
+          "div",
           [
-            rt?.adapter,
+            rt?.adapter || s.adapter,
             s.native_id,
             sessionStateLabel(s.state),
             timeLabel(s.observed_at),
@@ -3290,7 +4760,22 @@ async function editRole(roleRef = null) {
             .join(" · "),
           "code",
         ),
+        el(
+          "div",
+          [s.workdir, s.identity_rev != null ? `rev ${s.identity_rev}` : ""]
+            .filter(Boolean)
+            .join(" · "),
+          "small",
+        ),
       );
+      const acts = el("div", null, "actions");
+      if (s.session_id && s.installation_id && s.native_id) {
+        acts.append(
+          button("重绑目录", () => rebindSessionDialog(s, p.project_id)),
+        );
+      }
+      row.append(info, acts);
+      box.append(row);
     }
     if (!sessions.items.length) box.append(el("p", "尚未绑定会话", "muted"));
     extra.append(block("项目内会话", box));
@@ -3550,6 +5035,7 @@ function renderRoutes(result) {
 }
 
 $("closeDialog").onclick = () => $("dialog").close();
+$("dialog").addEventListener("close", stopDialogPoll);
 $("addProject").onclick = register;
 $("projectSettings").onclick = () => projectSettings().catch(showError);
 $("projects").onchange = async (event) => {
@@ -3596,7 +5082,14 @@ setInterval(async () => {
   const serial = state.serial,
     project = state.project;
   try {
-    const rows = (await api("task.list", listParams())).items;
+    const [taskRes, ticketRes] = await Promise.all([
+      api("task.list", listParams()),
+      api("session.ticket-list", { project_id: project }).catch(() => ({
+        tickets: state.tickets,
+      })),
+    ]);
+    const rows = taskRes.items;
+    const tickets = ticketRes.tickets || [];
     if (
       serial !== state.serial ||
       state.project !== project ||
@@ -3605,7 +5098,13 @@ setInterval(async () => {
       return;
     const signature = (tasks) =>
       tasks.map((t) => [t.task_id, t.revision]).join(";");
-    if (signature(rows) !== signature(state.tasks)) await refresh(true);
+    const ticketSig = (list) =>
+      list.map((t) => [t.kind, t.ticket_id, t.state, t.revision]).join(";");
+    if (
+      signature(rows) !== signature(state.tasks) ||
+      ticketSig(tickets) !== ticketSig(state.tickets)
+    )
+      await refresh(true);
   } catch (e) {
     showError(e);
   } finally {

@@ -38,6 +38,11 @@ ACTIONS = {
     },
     'session': {
         'list': 'task_id role_id', 'bind': 'task_id role_id installation_id native_id workdir state source',
+        'ticket-list': 'kind session_id', 'ticket-status': 'kind ticket_id session_id',
+        'ticket-cancel': 'kind ticket_id session_id expected_revision reason',
+        'ticket-wake': 'kind ticket_id session_id expected_revision',
+        'ticket-reconcile': 'kind ticket_id session_id expected_revision reason disposition evidence',
+        'rebind': 'session_id installation_id native_id workdir expected_identity_rev reason',
         'start': 'task_id role_id installation_id prompt model effort workdir execute',
         'open': 'task_id role_id session_id attempt_id execute terminal',
     },
@@ -45,6 +50,7 @@ ACTIONS = {
         'bind': 'role_id session_id source', 'list': 'role_id',
     },
     'task': {
+        'overview': '',
         'list': 'phase role_id attention search order limit after include_archived', 'get': 'task_id',
         'preview-file': 'task_id deliverable_id path',
         'events': 'task_id after limit',
@@ -61,7 +67,7 @@ ACTIONS = {
         'observe': 'task_id attempt_id session_id type source_event_key source',
         'recover': 'task_id attempt_id role_id session_id',
         'compact': 'task_id attempt_id session_id source_event_key trigger',
-        'policy': 'task_id expected_version reason',
+        'policy': 'task_id expected_version reason acknowledge_rules expected_rules_digest',
         'settings': 'threshold scope', 'reconcile': 'task_id attempt_id session_id target expected_version reason disposition',
     },
     'workspace': {
@@ -76,8 +82,8 @@ ALIASES = {
     'display_name': ('--name', '--display-name'), 'avatar_id': ('--avatar', '--avatar-id'),
     'phase': ('--state', '--phase'), 'overlay': ('--overlay', '--instructions'),
 }
-FLAGS = {'apply', 'probe', 'effective', 'include_archived', 'launch', 'execute'}
-INTS = {'limit', 'after', 'expected_version', 'policy_revision', 'threshold', 'max_instances'}
+FLAGS = {'acknowledge_rules', 'apply', 'probe', 'effective', 'include_archived', 'launch', 'execute'}
+INTS = {'expected_revision', 'expected_identity_rev', 'limit', 'after', 'expected_version', 'policy_revision', 'threshold', 'max_instances'}
 COMMON_VALUES = {'--project', '--project-id', '--lang', '--host'}
 NEW_ROLE_FLAGS = {
     '--project-id', '--role', '--role-id', '--id', '--group', '--type', '--name', '--display-name',
@@ -153,6 +159,8 @@ def add_option(parser, group, field):
         parser.add_argument('--archived', action=argparse.BooleanOptionalAction)
     elif field in INTS:
         parser.add_argument(*names, dest=field, type=int)
+    elif field == 'evidence' and group == 'session':
+        parser.add_argument(*names, type=json.loads)
     elif field in {'acceptance', 'evidence', 'files'}:
         parser.add_argument(*names, dest=field, action='append')
     else:
@@ -256,7 +264,7 @@ def main(argv):
             write_result({'api_version': 1, 'ok': True, **result})
         return 0
     except WorkspaceError as error:
-        write_result({'api_version': 1, 'ok': False, 'error': {'code': error.code, 'message': str(error)}})
+        write_result({'api_version': 1, 'ok': False, 'error': {'code': error.code, 'message': str(error), **({'details': error.details} if getattr(error, 'details', None) is not None else {})}})
         return 2 if error.code in {'INVALID_INPUT', 'INVALID_ARGUMENT'} else 1
     except core.Error as error:
         code = 'DATABASE_BUSY' if 'lock' in str(error).lower() else 'STORAGE_ERROR'

@@ -7,10 +7,10 @@ import sqlite3
 import stat
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, ExitStack
 
 from . import core
-from .workspace_base import WorkspaceError, database_path
+from .workspace_base import WorkspaceError, database_path, remaining_budget as _remaining
 
 SCHEMA_VERSION = 2
 REQUESTS = """
@@ -21,9 +21,9 @@ CREATE TABLE IF NOT EXISTS workspace_requests (
 """
 
 READ_ACTIONS = frozenset(('list', 'get', 'events', 'preview-file', 'names', 'avatars', 'prompt', 'explain', 'status',
-                          'resolve', 'read', 'history', 'open'))
+                          'resolve', 'read', 'history', 'open', 'ticket-status', 'ticket-list', 'overview'))
 BOOLEAN_OPTIONS = frozenset(('apply', 'probe', 'launch', 'execute', 'include_archived', 'archived',
-                             'enabled', 'disabled', 'effective'))
+                             'enabled', 'disabled', 'effective', 'read_only', 'acknowledge_rules'))
 
 
 def _modules():
@@ -94,15 +94,6 @@ def _require_current(version):
         raise WorkspaceError('SCHEMA_UPGRADE_REQUIRED', 'Run crew workspace upgrade locally, then retry.')
     if version != SCHEMA_VERSION:
         raise WorkspaceError('UNSUPPORTED_SCHEMA', 'Workspace initialization is incomplete')
-
-
-def _remaining(deadline, cap):
-    if deadline is None:
-        return cap
-    left = deadline - time.monotonic()
-    if left <= 0:
-        raise WorkspaceError('HOOK_TIMEOUT', 'Hook time budget exhausted')
-    return min(cap, left)
 
 
 def _hook_budget(db, deadline):
@@ -268,15 +259,10 @@ class Workspace:
             if not db.execute('SELECT 1 FROM tasks WHERE task_id=? AND project_id=?', (p['task_id'], project)).fetchone():
                 raise WorkspaceError('NOT_FOUND', 'Task does not belong to this project')
 
-    def _apply(self, db, command, p, request_id, prepared=None):
+    def _apply(self, db, command, p, request_id, prepared=None, local=None):
         self._project(db, command, p)
         action = command.partition('.')[2]
-        if (p.get('project_id') and not command.startswith(('project.', 'workspace.', 'runtime.'))
-                and (action not in READ_ACTIONS or p.get('execute'))):
-            row = db.execute('SELECT mode, rollback_path FROM workspace_cutovers WHERE project_id=?',
-                             (p['project_id'],)).fetchone()
-            if row and row['mode'] == 'legacy' and row['rollback_path']:
-                raise WorkspaceError('WORKSPACE_INACTIVE', 'This project was rolled back. Activate it before writing workspace data.')
+        cached_result = None
         if request_id is not None:
             scope = p.get('project_id') or ''
             encoded = json.dumps([command, p], sort_keys=True, ensure_ascii=False, allow_nan=False)
@@ -286,18 +272,104 @@ class Workspace:
             if row:
                 if row['fingerprint'] != fingerprint:
                     raise WorkspaceError('REQUEST_CONFLICT', 'This request ID was already used with different input')
-                result = json.loads(row['result'])
-                if command == 'task.dispatch' and (p.get('launch') is True or p.get('execute') is True):
-                    from . import runtime
-                    runtime.reconcile_legacy_dispatch(db, result['attempt_id'])
-                return result, True
+                cached_result = json.loads(row['result'])
+        if (p.get('project_id') and not command.startswith(('project.', 'workspace.', 'runtime.'))
+                and action not in ('ticket-status','ticket-list','ticket-cancel', 'ticket-reconcile') and (action not in READ_ACTIONS or p.get('execute'))):
+            row = db.execute('SELECT mode, rollback_path FROM workspace_cutovers WHERE project_id=?',
+                             (p['project_id'],)).fetchone()
+            if row and row['mode'] == 'legacy' and row['rollback_path']:
+                raise WorkspaceError('WORKSPACE_INACTIVE', 'This project was rolled back. Activate it before writing workspace data.')
+        if cached_result is not None:
+            result = cached_result
+            if command == 'task.dispatch' and (p.get('launch') is True or p.get('execute') is True):
+                from . import runtime
+                runtime.reconcile_legacy_dispatch(db, result['attempt_id'])
+            return result, True
         module = _handler(command)
-        result = (module.apply_probes(db, command, p, prepared) if prepared is not None
-                  else module.handle(db, command, p))
+        if local is not None:
+            version, target = local
+            if db.execute('PRAGMA data_version').fetchone()[0] != version:
+                raise WorkspaceError('VERSION_CONFLICT','Workspace changed during ticket verification')
+            if command == 'session.rebind':
+                result = module._rebind(db,p,target=target)
+            elif command == 'session.open':
+                result = module.open_tickets.reserve(db,p,p.get('terminal','current'),target=target)
+            elif command == 'session.start':
+                result = module.reserve_start(db,target)
+            else:
+                result = module.tickets.handle(db,command,p,verified_wake=True)
+        elif prepared is not None:
+            result = module.apply_probes(db, command, p, prepared)
+        else:
+            result = module.handle(db, command, p)
         if request_id is not None:
             db.execute('INSERT INTO workspace_requests VALUES(?,?,?,?)',
                        (scope, request_id, fingerprint, json.dumps(result, ensure_ascii=False)))
         return result, False
+
+    def _prepare_call(self, db, module, command, p, request_id, stack):
+        from . import task_engine, tickets, workdir_identity
+        local = None
+        if command.startswith('task.') or command.startswith('session.ticket-') or command in ('session.rebind','session.bind','binding.bind','session.start','session.open'):
+            self._project(db, command, p)
+            cached = request_id and db.execute(
+                'SELECT 1 FROM workspace_requests WHERE scope=? AND request_id=?',
+                (p['project_id'],request_id)).fetchone()
+            if not cached and command in ('session.bind','binding.bind'):
+                root = db.execute('SELECT root FROM projects WHERE project_id=?',(p['project_id'],)).fetchone()[0]
+                cwd = p.get('workdir') or root
+                if command == 'binding.bind':
+                    session = db.execute('SELECT workdir FROM sessions WHERE session_id=?',
+                                         (p.get('session_id') or p.get('session'),)).fetchone()
+                    cwd = session[0] if session else None
+                if cwd:
+                    cwd = workdir_identity.selected_path(cwd)
+                    objects = workdir_identity.collect(p['project_id'],root,cwd)
+                    prepared_cwd = objects, workdir_identity.witness(objects)
+                    stack.callback(workdir_identity.prepared_identity.reset,
+                                   workdir_identity.prepared_identity.set(prepared_cwd))
+            if not cached and p.get('execute') and command in ('session.open','session.start'):
+                version = db.execute('PRAGMA data_version').fetchone()[0]
+                target = (module._opening(db,p) if command == 'session.open'
+                          else module._prepare_start(db,p,prepare_only=True))
+                local = version, target
+            if not cached and command == 'session.rebind':
+                version = db.execute('PRAGMA data_version').fetchone()[0]
+                local = version, module._rebind_target(db,p)
+            if not cached and command == 'session.ticket-wake' and p.get('kind') in ('start','launch'):
+                version = db.execute('PRAGMA data_version').fetchone()[0]
+                rows = list(tickets.inventory(db,p['project_id'],[p['kind']],p.get('session_id'),p.get('ticket_id')))
+                if (len(rows) == 1 and rows[0]['revision'] == p.get('expected_revision')
+                        and tickets.pending(rows[0]) and tickets.unconsumed(rows[0])):
+                    module.verify_ticket(db,rows[0])
+                    local = version, True
+            rule_actions = ('task.dispatch','task.recover','task.policy','task.review','task.progress','task.deliver')
+            if not cached and command.startswith('task.') and p.get('task_id') and command not in ('task.events','task.preview-file'):
+                sid = p.get('session_id') if command in rule_actions else None
+                if not sid and p.get('task_id'):
+                    assignment = db.execute('SELECT session_id FROM attempts a JOIN tasks t ON '
+                                            't.active_attempt_id=a.attempt_id WHERE t.task_id=?',
+                                            (p['task_id'],)).fetchone()
+                    sid = assignment[0] if assignment else None
+                if command == 'task.dispatch':
+                    from . import runtime_auth
+                    runtime_auth.active(db,p['project_id'])
+                    adapter = db.execute('SELECT adapter FROM sessions JOIN runtimes USING(installation_id) '
+                                         'WHERE session_id=?',(sid,)).fetchone()
+                    if adapter:
+                        runtime_auth.enabled(db,p['project_id'],adapter[0])
+                if sid and db.execute('SELECT 1 FROM session_links WHERE session_id=? AND project_id=?',
+                                      (sid,p['project_id'])).fetchone():
+                    task_engine.prepare_rule_read(db,p['project_id'],sid,stack,projection=command not in rule_actions)
+            if not cached and (command in ('task.reconcile','task.observe') or command.startswith('session.ticket-')):
+                kinds = [p['kind']] if isinstance(p.get('kind'),str) and p['kind'] in tickets.TABLES else tickets.TABLES
+                if command.startswith('task.'):
+                    kinds = ['launch']
+                evidence = {row['process_evidence'] for row in tickets.inventory(
+                    db,p['project_id'],kinds,p.get('session_id'),p.get('ticket_id') or p.get('attempt_id'))}
+                states = {raw: tickets.processes.observations(raw) for raw in evidence}
+                stack.callback(tickets.prepared_processes.reset,tickets.prepared_processes.set(states))
+        return local
 
     def call(self, command, params=None):
         if not isinstance(command, str) or not command or params is not None and not isinstance(params, dict):
@@ -308,17 +380,22 @@ class Workspace:
         for key in BOOLEAN_OPTIONS.intersection(p):
             if type(p[key]) is not bool:
                 raise WorkspaceError('INVALID_INPUT', f'{key} must be a JSON boolean')
-        for key in ('project_id', 'task_id', 'role_id', 'session_id', 'attempt_id', 'binding_id', 'installation_id'):
+        for key in ('project_id', 'task_id', 'role_id', 'session_id', 'attempt_id', 'binding_id', 'installation_id', 'ticket_id', 'open_id', 'start_id', 'ticket'):
             if key in p and p[key] is not None and not isinstance(p[key], str):
                 raise WorkspaceError('INVALID_INPUT', f'{key} must be a string')
+        if command.startswith('session.ticket-') or command == 'session.rebind':
+            for field in ('ticket_id','project_id','session_id','installation_id','native_id'):
+                if field in p and p[field] is not None and (not isinstance(p[field],str) or not p[field].strip()):
+                    raise WorkspaceError('INVALID_INPUT',f'{field} must be a nonempty string')
         request_id = p.get('request_id')
         if request_id is not None and (not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 256):
             raise WorkspaceError('INVALID_INPUT', 'request_id must be a nonempty string of at most 256 characters')
         module = _handler(command)
         operation = command.partition('.')[2]
+        readonly_query = command in ('task.get', 'task.list', 'task.events', 'task.overview') and p.get('read_only') is True
         dispatch_launch = command == 'task.dispatch' and (p.get('launch') is True or p.get('execute') is True)
         try:
-            with closing(_connect(self.path)) as db:
+            with closing(_connect(self.path, read_only=readonly_query)) as db:
                 probe = command.startswith('runtime.') and module.needs_probe(command, p)
                 prepared = None
                 if probe:
@@ -327,29 +404,46 @@ class Workspace:
                         (p.get('project_id') or '', request_id)).fetchone()
                     if not cached:
                         prepared = module.prepare_probes(db, command, p)
-                if command in ('task.get', 'task.list', 'task.events') or dispatch_launch:
+                if not readonly_query and command in ('task.get', 'task.list', 'task.events', 'task.overview','task.dispatch'):
                     from . import runtime
                     self._project(db, command, p)
                     scope = (p['project_id'], p.get('task_id'))
-                    if runtime.lost_dispatches(db, *scope):
+                    observed = runtime.lost_dispatches(db, *scope)
+                    if observed:
                         db.execute('BEGIN IMMEDIATE')
-                        for launch in runtime.lost_dispatches(db, *scope):
+                        for launch in observed:
                             runtime.observe_lost_dispatch(db, launch)
                         db.commit()
                 preview = command == 'workspace.migrate' and not p.get('apply')
-                if preview:
+                pure_read = readonly_query or operation in ('ticket-status', 'ticket-list', 'overview')
+                if command == 'session.start' and not p.get('execute'):
+                    pure_read = True
+                if preview or pure_read:
                     request_id = None
-                read = preview or (operation in READ_ACTIONS and request_id is None and not probe)
-                db.execute('BEGIN' if read else 'BEGIN IMMEDIATE')
-                result, replay = self._apply(db, command, p, request_id, prepared)
-                db.commit()
+                read = preview or pure_read or (operation in READ_ACTIONS and request_id is None and not probe and not p.get('execute'))
+                with ExitStack() as stack:
+                    try:
+                        local = self._prepare_call(db,module,command,p,request_id,stack)
+                    except WorkspaceError:
+                        # A concurrent caller may have committed this key during external observation.
+                        if not request_id or not db.execute('SELECT 1 FROM workspace_requests WHERE scope=? AND request_id=?',
+                                                            (p.get('project_id') or '',request_id)).fetchone():
+                            raise
+                        local = None
+                    db.execute('BEGIN' if read else 'BEGIN IMMEDIATE')
+                    result, replay = self._apply(db, command, p, request_id, prepared, local)
+                    db.commit()
                 if command == 'session.open' and p.get('execute') is True:
+                    if result.get('open_id'):
+                        return module.open_tickets.view(db,result['open_id']) if replay else module.open_tickets.execute(db,result['open_id'])
                     if replay:
                         return dict(result, action='locate', state='unknown', executed=False, argv=[],
                                     reason='Check the existing terminal. The cached target has no execution receipt.')
                     return module.open_session(db, p, terminal=p.get('terminal', 'current') == 'current')
                 if command == 'session.start' and p.get('execute') is True:
                     return module.start_session(db, result['start_id'])
+                if command == 'session.ticket-wake' and not replay:
+                    module.wake_worker(db, result)
                 if dispatch_launch:
                     return dict(result, launch=runtime.launch_attempt(db, result['attempt_id']))
                 return result
