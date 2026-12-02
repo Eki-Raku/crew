@@ -1,0 +1,155 @@
+package domain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+)
+
+func records(ctx context.Context, tx *sql.Tx, query string, read func(*sql.Rows) (object, error)) ([]object, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []object{}
+	for rows.Next() {
+		item, err := read(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+type scanner interface{ Scan(...any) error }
+
+const projectFields = "id,kind,name,work_mode,roots,material_root"
+
+func projectRecord(row scanner) (object, error) {
+	var id, kind, name, mode, material string
+	var roots []byte
+	err := row.Scan(&id, &kind, &name, &mode, &roots, &material)
+	return object{"id": id, "kind": kind, "name": name, "work_mode": mode, "roots": json.RawMessage(roots), "material_root": material}, err
+}
+
+func inventory(ctx context.Context, tx *sql.Tx) (object, error) {
+	var prefs settings
+	if err := tx.QueryRowContext(ctx, "SELECT quota_policy,allow_upload FROM settings WHERE singleton=1").Scan(&prefs.Quota, &prefs.Upload); err != nil {
+		return nil, err
+	}
+	projects, err := records(ctx, tx, "SELECT "+projectFields+" FROM projects ORDER BY rowid", func(row *sql.Rows) (object, error) { return projectRecord(row) })
+	if err != nil {
+		return nil, err
+	}
+	positions, err := records(ctx, tx, "SELECT id,project_id,parent_id,level,name FROM positions ORDER BY rowid", func(row *sql.Rows) (object, error) {
+		var id, level, name string
+		var project, parent *string
+		err := row.Scan(&id, &project, &parent, &level, &name)
+		return object{"id": id, "project_id": project, "parent_id": parent, "level": level, "name": name}, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	employees, err := records(ctx, tx, `SELECT e.id,e.name,p.project_id,p.id,e.config,e.hiring_source,e.archived
+        FROM employees e JOIN positions p ON e.position_id=p.id ORDER BY e.rowid`, func(row *sql.Rows) (object, error) {
+		var id, name, pos string
+		var project *string
+		var cfg, source []byte
+		var archived bool
+		err := row.Scan(&id, &name, &project, &pos, &cfg, &source, &archived)
+		return object{"id": id, "name": name, "project_id": project, "position_id": pos, "config": json.RawMessage(cfg), "hiring_source": json.RawMessage(source), "archived": archived,
+			"held_tasks": 0, "queued_tasks": 0, "active_execution_id": nil, "work_summary": nil, "last_confirmed_at": nil}, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	channels, err := records(ctx, tx, "SELECT id,app_id,kind,enabled,auth_method,models FROM channels ORDER BY rowid", func(row *sql.Rows) (object, error) {
+		var id, app, kind string
+		var enabled bool
+		var auth *string
+		var models []byte
+		err := row.Scan(&id, &app, &kind, &enabled, &auth, &models)
+		return object{"id": id, "app_id": app, "kind": kind, "enabled": enabled, "connection": "verified", "auth_method": auth, "models": json.RawMessage(models),
+			"billing_source": nil, "quota_group_id": nil}, err
+	})
+	return object{"projects": projects, "positions": positions, "employees": employees, "channels": channels, "settings": prefs}, err
+}
+
+func (s *Store) read(ctx context.Context, tx *sql.Tx, r request) (object, error) {
+	if r.Op == "workspace.read" {
+		if err := decode(r.Data, &struct{}{}); err != nil {
+			return nil, err
+		}
+		return inventory(ctx, tx)
+	}
+	var id string
+	var after int64
+	var limit int
+	if r.Op == "project.read" {
+		var a struct {
+			ID string `json:"project_id"`
+		}
+		if err := decode(r.Data, &a); err != nil {
+			return nil, err
+		}
+		id = a.ID
+	} else {
+		var a struct {
+			ID    string `json:"project_id"`
+			After int64  `json:"after_seq"`
+			Limit int    `json:"limit"`
+		}
+		if err := decode(r.Data, &a); err != nil {
+			return nil, err
+		}
+		if a.After < 0 || a.After > 9007199254740991 || a.Limit < 1 || a.Limit > 500 {
+			return nil, invalid("Invalid event cursor or page size.")
+		}
+		id, after, limit = a.ID, a.After, a.Limit
+	}
+	project, err := projectRecord(tx.QueryRowContext(ctx, "SELECT "+projectFields+" FROM projects WHERE id=?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, reject("not_found", "Unknown project.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	var high int64
+	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM events WHERE project_id=?", id).Scan(&high); err != nil {
+		return nil, err
+	}
+	if r.Op == "project.read" {
+		view := object{"project": project, "through_seq": high}
+		// These collections gain their owning projections with the task/runner commands.
+		for _, k := range []string{"objectives", "tasks", "executions", "sessions", "observations", "loops", "handoffs", "execution_updates"} {
+			view[k] = []any{}
+		}
+		return view, nil
+	}
+	if after > high {
+		return nil, reject("cursor_invalid", "Cursor is ahead of the project watermark.")
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT seq,body FROM events WHERE project_id=? AND seq>? ORDER BY seq LIMIT ?", id, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	page := []json.RawMessage{}
+	next := after
+	for rows.Next() {
+		var seq int64
+		var body []byte
+		if err := rows.Scan(&seq, &body); err != nil {
+			return nil, err
+		}
+		if seq != next+1 {
+			return nil, reject("cursor_invalid", "Project event history contains a gap.")
+		}
+		next = seq
+		page = append(page, body)
+	}
+	return object{"project_id": id, "events": page, "next_seq": next, "has_more": next < high}, rows.Err()
+}

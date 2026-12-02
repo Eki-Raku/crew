@@ -1,0 +1,1230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Crew local contract v1",
+  "description": "The native discovery array, local requests and responses, and durable project events.",
+  "oneOf": [
+    {"$ref":"#/$defs/ApplicationList"},
+    {"$ref":"#/$defs/Request"},
+    {"$ref":"#/$defs/Success"},
+    {"$ref":"#/$defs/Failure"},
+    {"$ref":"#/$defs/Event"}
+  ],
+  "$defs": {
+    "Application": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/ApplicationId"},
+        "name": {"$ref":"#/$defs/Id"},
+        "kind": {"enum":["local_cli","hosted"]},
+        "path": {"type":"string"},
+        "version": {"type":"string"},
+        "status": {"enum":["detected","not_found","unavailable","not_applicable","unknown"]},
+        "detail": {"type":"string"}
+      },
+      "required": ["id","name","kind","path","version","status","detail"],
+      "allOf": [
+        {
+          "if": {"properties":{"id":{"const":"grokbot"}}},
+          "then": {"properties":{"kind":{"const":"hosted"},"path":{"const":""},"version":{"const":""},"status":{"const":"not_applicable"}}},
+          "else": {"properties":{"kind":{"const":"local_cli"},"status":{"not":{"const":"not_applicable"}}}}
+        },
+        {"if":{"properties":{"status":{"const":"detected"}}},"then":{"properties":{"path":{"$ref":"#/$defs/Id"}}}}
+      ]
+    },
+    "ApplicationList": {
+      "type": "array",
+      "items": {"$ref":"#/$defs/Application"},
+      "minItems": 4,
+      "maxItems": 4,
+      "allOf": [
+        {"contains":{"properties":{"id":{"const":"codex"}}},"minContains":1,"maxContains":1},
+        {"contains":{"properties":{"id":{"const":"antigravity"}}},"minContains":1,"maxContains":1},
+        {"contains":{"properties":{"id":{"const":"claude"}}},"minContains":1,"maxContains":1},
+        {"contains":{"properties":{"id":{"const":"grokbot"}}},"minContains":1,"maxContains":1}
+      ]
+    },
+    "Source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"kind":{"enum":["user","coordinator","runner","native","artifact","aggregator"]},"ref":{"$ref":"#/$defs/Id"}},
+      "required": ["kind","ref"]
+    },
+    "VersionRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id":{"$ref":"#/$defs/Id"},"revision":{"$ref":"#/$defs/Revision"}},
+      "required": ["id","revision"]
+    },
+    "Artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"locator":{"$ref":"#/$defs/Id"},"version":{"$ref":"#/$defs/Id"}},
+      "required": ["locator","version"]
+    },
+    "Evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "source": {"$ref":"#/$defs/Source"},
+        "artifact": {"$ref":"#/$defs/Artifact"},
+        "outcome": {"enum":["observed","passed","failed","not_run","unknown"]},
+        "summary": {"$ref":"#/$defs/Id"},
+        "checked_at": {"$ref":"#/$defs/Instant"}
+      },
+      "required": ["id","source","artifact","outcome","summary","checked_at"]
+    },
+    "Objective": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "revision": {"$ref":"#/$defs/Revision"},
+        "mode": {"enum":["fixed","loop"]},
+        "original": {"$ref":"#/$defs/Id"},
+        "constraints": {"type":"array","items":{"$ref":"#/$defs/Id"}},
+        "acceptance": {"type":"array","items":{"$ref":"#/$defs/Id"}},
+        "source": {"$ref":"#/$defs/Source"},
+        "recorded_at": {"$ref":"#/$defs/Instant"}
+      },
+      "required": ["id","revision","mode","original","constraints","acceptance","source","recorded_at"]
+    },
+    "Workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "root": {"$ref":"#/$defs/Id"},
+        "branch": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "target_branch": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]}
+      },
+      "required": ["id","root","branch","target_branch"]
+    },
+    "Project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "name": {"$ref":"#/$defs/Id"},
+        "kind": {"enum":["project","daily","topic"]},
+        "material_root": {"$ref":"#/$defs/Id"},
+        "roots": {"type":"array","items":{"$ref":"#/$defs/Id"},"minItems":1},
+        "work_mode": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["id","name","kind","material_root","roots","work_mode"]
+    },
+    "Position": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "project_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "parent_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "level": {"enum":["controller","coordinator","executor"]},
+        "name": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["id","project_id","parent_id","level","name"]
+    },
+    "Configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {"$ref":"#/$defs/Revision"},
+        "model": {"type":"string","minLength":1,"description":"Requested model identifier, including a version when exposed by the channel."},
+        "harness": {"$ref":"#/$defs/ApplicationId"},
+        "channel_id": {"$ref":"#/$defs/Id"},
+        "duty_prompt": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["revision","model","harness","channel_id","duty_prompt"]
+    },
+    "Employee": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "name": {"$ref":"#/$defs/Id"},
+        "project_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "position_id": {"$ref":"#/$defs/Id"},
+        "archived": {"type":"boolean"},
+        "config": {"$ref":"#/$defs/Configuration"},
+        "held_tasks": {"$ref":"#/$defs/Sequence"},
+        "queued_tasks": {"$ref":"#/$defs/Sequence"},
+        "active_execution_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "work_summary": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "last_confirmed_at": {"anyOf":[{"$ref":"#/$defs/Instant"},{"type":"null"}]},
+        "hiring_source": {"$ref":"#/$defs/UserDecision"}
+      },
+      "required": [
+        "id",
+        "name",
+        "project_id",
+        "position_id",
+        "archived",
+        "config",
+        "held_tasks",
+        "queued_tasks",
+        "active_execution_id",
+        "work_summary",
+        "last_confirmed_at",
+        "hiring_source"
+      ]
+    },
+    "Channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "kind": {"enum":["subscription","relay","api"]},
+        "enabled": {"type":"boolean"},
+        "connection": {"enum":["verified","unavailable","unknown"]},
+        "auth_method": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "billing_source": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "quota_group_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "app_id": {"$ref":"#/$defs/ApplicationId"},
+        "models": {"anyOf":[{"type":"array","items":{"$ref":"#/$defs/Id"},"uniqueItems":true},{"type":"null"}]}
+      },
+      "required": ["id","kind","enabled","connection","auth_method","billing_source","quota_group_id","app_id","models"]
+    },
+    "Settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"quota_policy":{"enum":["wait","find_employee"]},"allow_project_git_upload":{"type":"boolean"}},
+      "required": ["quota_policy","allow_project_git_upload"]
+    },
+    "Inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projects": {"type":"array","items":{"$ref":"#/$defs/Project"}},
+        "positions": {"type":"array","items":{"$ref":"#/$defs/Position"}},
+        "employees": {"type":"array","items":{"$ref":"#/$defs/Employee"}},
+        "channels": {"type":"array","items":{"$ref":"#/$defs/Channel"}},
+        "settings": {"$ref":"#/$defs/Settings"}
+      },
+      "required": ["projects","positions","employees","channels","settings"]
+    },
+    "Step": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "revision": {"$ref":"#/$defs/Revision"},
+        "kind": {"enum":["work","acceptance","review","merge","verify_target"]},
+        "depends_on": {"type":"array","items":{"$ref":"#/$defs/Id"},"uniqueItems":true},
+        "state": {"enum":["pending","claimed","succeeded","failed","uncertain","superseded"]},
+        "actor_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "input": {"anyOf":[{"$ref":"#/$defs/Artifact"},{"type":"null"}]},
+        "output": {"anyOf":[{"$ref":"#/$defs/Artifact"},{"type":"null"}]},
+        "evidence": {"type":"array","items":{"$ref":"#/$defs/Evidence"}},
+        "execution_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "target_before": {"anyOf":[{"$ref":"#/$defs/Artifact"},{"type":"null"}]}
+      },
+      "required": ["id","revision","kind","depends_on","state","actor_id","input","output","evidence","execution_id","target_before"],
+      "allOf": [
+        {
+          "if": {"properties":{"state":{"const":"succeeded"}}},
+          "then": {"properties":{"actor_id":{"$ref":"#/$defs/Id"},"evidence":{"minItems":1},"execution_id":{"$ref":"#/$defs/Id"}}}
+        },
+        {
+          "if": {"properties":{"state":{"const":"succeeded"},"kind":{"enum":["acceptance","review","merge","verify_target"]}}},
+          "then": {"properties":{"input":{"$ref":"#/$defs/Artifact"}}}
+        },
+        {
+          "if": {"properties":{"state":{"const":"succeeded"},"kind":{"enum":["work","merge"]}}},
+          "then": {"properties":{"output":{"$ref":"#/$defs/Artifact"}}}
+        },
+        {
+          "if": {"properties":{"state":{"const":"succeeded"},"kind":{"enum":["acceptance","review","verify_target"]}}},
+          "then": {"properties":{"evidence":{"contains":{"properties":{"outcome":{"enum":["passed"]}}}}}}
+        },
+        {
+          "if": {"properties":{"kind":{"const":"merge"},"state":{"enum":["claimed","uncertain","succeeded"]}}},
+          "then": {"properties":{"target_before":{"$ref":"#/$defs/Artifact"},"input":{"$ref":"#/$defs/Artifact"}}}
+        }
+      ]
+    },
+    "Task": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "project_id": {"$ref":"#/$defs/Id"},
+        "objective": {"$ref":"#/$defs/VersionRef"},
+        "cycle_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "stage": {"anyOf":[{"$ref":"#/$defs/VersionRef"},{"type":"null"}]},
+        "employee_id": {"$ref":"#/$defs/Id"},
+        "state": {"enum":["queued","running","waiting","blocked","awaiting_acceptance","completed","stopped"]},
+        "workspace": {"$ref":"#/$defs/Workspace"},
+        "steps": {"type":"array","items":{"$ref":"#/$defs/Step"},"minItems":1},
+        "instructions": {"$ref":"#/$defs/Id"},
+        "acceptance": {"type":"array","items":{"$ref":"#/$defs/Id"},"minItems":1},
+        "inputs": {"type":"array","items":{"$ref":"#/$defs/Artifact"}}
+      },
+      "required": [
+        "id",
+        "project_id",
+        "objective",
+        "cycle_id",
+        "stage",
+        "employee_id",
+        "state",
+        "workspace",
+        "steps",
+        "instructions",
+        "acceptance",
+        "inputs"
+      ]
+    },
+    "Cycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "revision": {"$ref":"#/$defs/Revision"},
+        "mission": {"$ref":"#/$defs/VersionRef"},
+        "stage": {"$ref":"#/$defs/VersionRef"},
+        "stage_goal": {"$ref":"#/$defs/Id"},
+        "state": {"enum":["planned","running","waiting","completed","stopped"]},
+        "observations": {"type":"array","items":{"$ref":"#/$defs/Evidence"}},
+        "feedback": {"type":"array","items":{"$ref":"#/$defs/Evidence"}},
+        "next_trigger": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]}
+      },
+      "required": ["id","revision","mission","stage","stage_goal","state","observations","feedback","next_trigger"],
+      "allOf": [{"if":{"properties":{"state":{"const":"completed"}}},"then":{"properties":{"feedback":{"minItems":1}}}}]
+    },
+    "Loop": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mission": {"$ref":"#/$defs/VersionRef"},
+        "state": {"enum":["running","waiting","blocked","paused","stopped"]},
+        "cycles": {"type":"array","items":{"$ref":"#/$defs/Cycle"}},
+        "revision": {"$ref":"#/$defs/Revision"}
+      },
+      "required": ["mission","state","cycles","revision"]
+    },
+    "RunState": {
+      "enum": ["reserved","starting","running","waiting_input","waiting_quota","stop_requested","exited","failed","stopped","unknown"]
+    },
+    "Execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "project_id": {"$ref":"#/$defs/Id"},
+        "task_id": {"$ref":"#/$defs/Id"},
+        "step": {"$ref":"#/$defs/VersionRef"},
+        "attempt": {"$ref":"#/$defs/Revision"},
+        "employee_id": {"$ref":"#/$defs/Id"},
+        "initial_config": {"$ref":"#/$defs/Configuration"},
+        "objective": {"$ref":"#/$defs/VersionRef"},
+        "cycle_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "stage": {"anyOf":[{"$ref":"#/$defs/VersionRef"},{"type":"null"}]},
+        "workspace_id": {"$ref":"#/$defs/Id"},
+        "runner_id": {"$ref":"#/$defs/Id"},
+        "session_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "state": {"$ref":"#/$defs/RunState"},
+        "last_confirmed_at": {"anyOf":[{"$ref":"#/$defs/Instant"},{"type":"null"}]},
+        "previous_execution_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "upstream_ref": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]}
+      },
+      "required": [
+        "id",
+        "project_id",
+        "task_id",
+        "step",
+        "attempt",
+        "employee_id",
+        "initial_config",
+        "objective",
+        "cycle_id",
+        "stage",
+        "workspace_id",
+        "runner_id",
+        "session_id",
+        "state",
+        "last_confirmed_at",
+        "previous_execution_id",
+        "upstream_ref"
+      ]
+    },
+    "Session": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref":"#/$defs/Id"},
+        "runner_id": {"$ref":"#/$defs/Id"},
+        "harness": {"$ref":"#/$defs/ApplicationId"},
+        "provider_scope": {"$ref":"#/$defs/Id"},
+        "native_id": {"$ref":"#/$defs/Id"},
+        "owner": {"enum":["automation","human","reconciling"]},
+        "owner_epoch": {"$ref":"#/$defs/Revision"}
+      },
+      "required": ["id","runner_id","harness","provider_scope","native_id","owner","owner_epoch"]
+    },
+    "Gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {"$ref":"#/$defs/Instant"},
+        "to": {"anyOf":[{"$ref":"#/$defs/Instant"},{"type":"null"}]},
+        "coverage": {"enum":["partial","unknown"]},
+        "reason": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["from","to","coverage","reason"]
+    },
+    "Observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "execution_id": {"$ref":"#/$defs/Id"},
+        "connection": {"enum":["connected","disconnected","reconciling","unknown"]},
+        "last_sync_at": {"anyOf":[{"$ref":"#/$defs/Instant"},{"type":"null"}]},
+        "gaps": {"type":"array","items":{"$ref":"#/$defs/Gap"}}
+      },
+      "required": ["execution_id","connection","last_sync_at","gaps"]
+    },
+    "Handoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from_execution_id": {"$ref":"#/$defs/Id"},
+        "to_employee_id": {"$ref":"#/$defs/Id"},
+        "objective": {"$ref":"#/$defs/VersionRef"},
+        "workspace_id": {"$ref":"#/$defs/Id"},
+        "progress": {"$ref":"#/$defs/Id"},
+        "artifacts": {"type":"array","items":{"$ref":"#/$defs/Artifact"}},
+        "evidence": {"type":"array","items":{"$ref":"#/$defs/Evidence"}},
+        "remaining": {"type":"array","items":{"$ref":"#/$defs/Id"}},
+        "old_session_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]}
+      },
+      "required": [
+        "from_execution_id",
+        "to_employee_id",
+        "objective",
+        "workspace_id",
+        "progress",
+        "artifacts",
+        "evidence",
+        "remaining",
+        "old_session_id"
+      ]
+    },
+    "ProjectView": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {"$ref":"#/$defs/Project"},
+        "through_seq": {"$ref":"#/$defs/Sequence"},
+        "objectives": {"type":"array","items":{"$ref":"#/$defs/Objective"}},
+        "tasks": {"type":"array","items":{"$ref":"#/$defs/Task"}},
+        "executions": {"type":"array","items":{"$ref":"#/$defs/Execution"}},
+        "sessions": {"type":"array","items":{"$ref":"#/$defs/Session"}},
+        "observations": {"type":"array","items":{"$ref":"#/$defs/Observation"}},
+        "loops": {"type":"array","items":{"$ref":"#/$defs/Loop"}},
+        "handoffs": {"type":"array","items":{"$ref":"#/$defs/Handoff"}},
+        "execution_updates": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {"seq":{"$ref":"#/$defs/Revision"},"event":{"const":"goal.sync"},"data":{"$ref":"#/$defs/GoalSync"}},
+                "required": ["seq","event","data"]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {"seq":{"$ref":"#/$defs/Revision"},"event":{"const":"config.sync"},"data":{"$ref":"#/$defs/ConfigSync"}},
+                "required": ["seq","event","data"]
+              }
+            ]
+          }
+        }
+      },
+      "required": ["project","through_seq","objectives","tasks","executions","sessions","observations","loops","handoffs","execution_updates"]
+    },
+    "Capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "enum": [
+            "discovery",
+            "connection",
+            "fixed_configuration",
+            "start",
+            "stream",
+            "bind_session",
+            "input",
+            "takeover",
+            "stop",
+            "resume_native",
+            "handoff",
+            "inject_config",
+            "independent_run",
+            "history",
+            "reconcile",
+            "artifacts",
+            "usage",
+            "compression_notice"
+          ]
+        },
+        "status": {"enum":["supported","experimental","unknown","unsupported"]},
+        "evidence": {"anyOf":[{"$ref":"#/$defs/Evidence"},{"type":"null"}]}
+      },
+      "required": ["name","status","evidence"],
+      "allOf": [
+        {
+          "if": {"properties":{"status":{"const":"supported"}}},
+          "then": {
+            "properties": {"evidence":{"allOf":[{"$ref":"#/$defs/Evidence"},{"properties":{"outcome":{"enum":["observed","passed"]}}}]}}
+          }
+        }
+      ]
+    },
+    "Profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app_id": {"$ref":"#/$defs/ApplicationId"},
+        "os": {"$ref":"#/$defs/Id"},
+        "arch": {"$ref":"#/$defs/Id"},
+        "harness_version": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "auth_method": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "execution_location": {"enum":["local","hosted"]},
+        "capabilities": {"type":"array","items":{"$ref":"#/$defs/Capability"}},
+        "channel_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]}
+      },
+      "required": ["app_id","os","arch","harness_version","auth_method","execution_location","capabilities","channel_id"]
+    },
+    "Receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"target_id":{"$ref":"#/$defs/Id"},"recorded_at":{"$ref":"#/$defs/Instant"}},
+      "required": ["target_id","recorded_at"]
+    },
+    "Error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_request",
+            "unsupported_version",
+            "not_found",
+            "idempotency_conflict",
+            "revision_conflict",
+            "employee_busy",
+            "ineligible",
+            "human_owned",
+            "unsupported",
+            "reconcile_required",
+            "cursor_invalid",
+            "unavailable"
+          ]
+        },
+        "detail": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["code","detail"]
+    },
+    "Recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "execution_id": {"$ref":"#/$defs/Id"},
+        "session_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "messages": {"enum":["verified","unknown","not_applicable"]},
+        "workspace": {"enum":["verified","unknown","not_applicable"]},
+        "artifacts": {"enum":["verified","unknown","not_applicable"]},
+        "task": {"enum":["verified","unknown"]},
+        "decision": {"enum":["continue_original","already_done","handoff_required","unresolved"]},
+        "evidence": {"type":"array","items":{"$ref":"#/$defs/Evidence"}},
+        "summary": {"$ref":"#/$defs/Id"},
+        "request_id": {"$ref":"#/$defs/Id"},
+        "owner_epoch": {"anyOf":[{"$ref":"#/$defs/Revision"},{"type":"null"}]}
+      },
+      "required": [
+        "execution_id",
+        "session_id",
+        "messages",
+        "workspace",
+        "artifacts",
+        "task",
+        "decision",
+        "evidence",
+        "summary",
+        "request_id",
+        "owner_epoch"
+      ],
+      "allOf": [
+        {
+          "if": {"properties":{"decision":{"enum":["continue_original","already_done"]}}},
+          "then": {
+            "properties": {
+              "task": {"const":"verified"},
+              "messages": {"not":{"const":"unknown"}},
+              "workspace": {"not":{"const":"unknown"}},
+              "artifacts": {"not":{"const":"unknown"}},
+              "evidence": {"minItems":1}
+            }
+          }
+        },
+        {
+          "if": {"properties":{"session_id":{"type":"null"}}},
+          "then": {"properties":{"owner_epoch":{"type":"null"}}},
+          "else": {"properties":{"owner_epoch":{"$ref":"#/$defs/Revision"}}}
+        }
+      ]
+    },
+    "Id": {"type":"string","minLength":1},
+    "Instant": {"type":"string","format":"date-time","pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"},
+    "Request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const":"crew.v1"},
+        "kind": {"const":"request"},
+        "request_id": {"$ref":"#/$defs/Id"},
+        "op": {"$ref":"#/$defs/Operation"},
+        "data": {}
+      },
+      "required": ["version","kind","request_id","op","data"],
+      "oneOf": [
+        {
+          "properties": {"op":{"const":"workspace.read"},"data":{"type":"object","additionalProperties":false,"properties":{},"required":[]}}
+        },
+        {
+          "properties": {
+            "op": {"const":"project.read"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"project_id":{"$ref":"#/$defs/Id"}},
+              "required": ["project_id"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"capabilities.read"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"app_id":{"$ref":"#/$defs/ApplicationId"},"channel_id":{"$ref":"#/$defs/Id"}},
+              "required": ["app_id"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"events.read"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "project_id": {"$ref":"#/$defs/Id"},
+                "after_seq": {"$ref":"#/$defs/Sequence"},
+                "limit": {"type":"integer","minimum":1,"maximum":500}
+              },
+              "required": ["project_id","after_seq","limit"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"goal.record"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "project_id": {"$ref":"#/$defs/Id"},
+                "expected_revision": {"$ref":"#/$defs/Sequence"},
+                "objective": {"$ref":"#/$defs/Objective"}
+              },
+              "required": ["project_id","expected_revision","objective"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"task.plan"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "project_id": {"$ref":"#/$defs/Id"},
+                "task": {
+                  "allOf": [
+                    {"$ref":"#/$defs/Task"},
+                    {
+                      "properties": {
+                        "state": {"const":"queued"},
+                        "steps": {
+                          "items": {
+                            "properties": {
+                              "state": {"const":"pending"},
+                              "actor_id": {"type":"null"},
+                              "input": {"type":"null"},
+                              "output": {"type":"null"},
+                              "evidence": {"maxItems":0}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "required": ["project_id","task"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"loop.record"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"project_id":{"$ref":"#/$defs/Id"},"expected_revision":{"$ref":"#/$defs/Sequence"},"loop":{"$ref":"#/$defs/Loop"}},
+              "required": ["project_id","expected_revision","loop"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"execution.dispatch"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "project_id": {"$ref":"#/$defs/Id"},
+                "execution_id": {"$ref":"#/$defs/Id"},
+                "task_id": {"$ref":"#/$defs/Id"},
+                "step": {"$ref":"#/$defs/VersionRef"},
+                "employee_id": {"$ref":"#/$defs/Id"},
+                "config_revision": {"$ref":"#/$defs/Revision"},
+                "objective": {"$ref":"#/$defs/VersionRef"},
+                "previous_execution_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]}
+              },
+              "required": ["project_id","execution_id","task_id","step","employee_id","config_revision","objective","previous_execution_id"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"execution.reconcile"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"project_id":{"$ref":"#/$defs/Id"},"execution_id":{"$ref":"#/$defs/Id"}},
+              "required": ["project_id","execution_id"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"execution.stop"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"project_id":{"$ref":"#/$defs/Id"},"execution_id":{"$ref":"#/$defs/Id"}},
+              "required": ["project_id","execution_id"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"session.takeover"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"project_id":{"$ref":"#/$defs/Id"},"session_id":{"$ref":"#/$defs/Id"},"expected_epoch":{"$ref":"#/$defs/Revision"}},
+              "required": ["project_id","session_id","expected_epoch"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"session.handback"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"project_id":{"$ref":"#/$defs/Id"},"session_id":{"$ref":"#/$defs/Id"},"expected_epoch":{"$ref":"#/$defs/Revision"}},
+              "required": ["project_id","session_id","expected_epoch"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"session.input"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "project_id": {"$ref":"#/$defs/Id"},
+                "session_id": {"$ref":"#/$defs/Id"},
+                "expected_epoch": {"$ref":"#/$defs/Revision"},
+                "execution_id": {"$ref":"#/$defs/Id"},
+                "text": {"$ref":"#/$defs/Id"}
+              },
+              "required": ["project_id","session_id","expected_epoch","execution_id","text"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"employee.configure"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "employee_id": {"$ref":"#/$defs/Id"},
+                "expected_revision": {"$ref":"#/$defs/Revision"},
+                "config": {"$ref":"#/$defs/Configuration"}
+              },
+              "required": ["employee_id","expected_revision","config"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"employee.archive"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"employee_id":{"$ref":"#/$defs/Id"},"archived":{"type":"boolean"}},
+              "required": ["employee_id","archived"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"channel.enable"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"channel_id":{"$ref":"#/$defs/Id"},"enabled":{"type":"boolean"}},
+              "required": ["channel_id","enabled"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"settings.update"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"settings":{"$ref":"#/$defs/Settings"},"expected_settings":{"$ref":"#/$defs/Settings"}},
+              "required": ["settings","expected_settings"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"execution.handoff"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"project_id":{"$ref":"#/$defs/Id"},"handoff":{"$ref":"#/$defs/Handoff"}},
+              "required": ["project_id","handoff"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"channel.connect"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "channel_id": {"$ref":"#/$defs/Id"},
+                "app_id": {"$ref":"#/$defs/ApplicationId"},
+                "kind": {"enum":["subscription","relay","api"]},
+                "credential_ref": {"$ref":"#/$defs/Id"},
+                "enabled": {"type":"boolean"}
+              },
+              "required": ["channel_id","app_id","kind","credential_ref","enabled"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"controller.create"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "position_id": {"$ref":"#/$defs/Id"},
+                "employee_id": {"$ref":"#/$defs/Id"},
+                "name": {"$ref":"#/$defs/Id"},
+                "config": {"allOf":[{"$ref":"#/$defs/Configuration"},{"properties":{"revision":{"const":1}}}]},
+                "confirmation": {"$ref":"#/$defs/UserDecision"}
+              },
+              "required": ["position_id","employee_id","name","config","confirmation"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"project.create"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "project_id": {"$ref":"#/$defs/Id"},
+                "kind": {"enum":["project","daily","topic"]},
+                "name": {"$ref":"#/$defs/Id"},
+                "work_mode": {"$ref":"#/$defs/Id"},
+                "roots": {"type":"array","items":{"$ref":"#/$defs/Id"},"uniqueItems":true},
+                "positions": {
+                  "type": "array",
+                  "items": {
+                    "allOf": [
+                      {"$ref":"#/$defs/Position"},
+                      {
+                        "properties": {
+                          "project_id": {"$ref":"#/$defs/Id"},
+                          "level": {"enum":["coordinator","executor"]},
+                          "parent_id": {"$ref":"#/$defs/Id"}
+                        }
+                      }
+                    ]
+                  },
+                  "minItems": 1
+                },
+                "confirmation": {"$ref":"#/$defs/UserDecision"}
+              },
+              "required": ["project_id","kind","name","work_mode","roots","positions","confirmation"],
+              "allOf": [
+                {
+                  "if": {"properties":{"kind":{"const":"project"}}},
+                  "then": {"properties":{"roots":{"minItems":1}}},
+                  "else": {"properties":{"roots":{"maxItems":0}}}
+                }
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "op": {"const":"employee.hire"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "project_id": {"$ref":"#/$defs/Id"},
+                "employee_id": {"$ref":"#/$defs/Id"},
+                "name": {"$ref":"#/$defs/Id"},
+                "position_id": {"$ref":"#/$defs/Id"},
+                "config": {"allOf":[{"$ref":"#/$defs/Configuration"},{"properties":{"revision":{"const":1}}}]},
+                "confirmation": {"$ref":"#/$defs/UserDecision"}
+              },
+              "required": ["project_id","employee_id","name","position_id","config","confirmation"]
+            }
+          }
+        }
+      ]
+    },
+    "Success": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const":"crew.v1"},
+        "kind": {"const":"response"},
+        "request_id": {"$ref":"#/$defs/Id"},
+        "op": {"$ref":"#/$defs/Operation"},
+        "ok": {"const":true},
+        "data": {}
+      },
+      "required": ["version","kind","request_id","op","ok","data"],
+      "oneOf": [
+        {"properties":{"op":{"const":"workspace.read"},"data":{"$ref":"#/$defs/Inventory"}}},
+        {"properties":{"op":{"const":"project.read"},"data":{"$ref":"#/$defs/ProjectView"}}},
+        {"properties":{"op":{"const":"capabilities.read"},"data":{"$ref":"#/$defs/Profile"}}},
+        {
+          "properties": {
+            "op": {"const":"events.read"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "project_id": {"$ref":"#/$defs/Id"},
+                "events": {"type":"array","items":{"$ref":"#/$defs/Event"}},
+                "next_seq": {"$ref":"#/$defs/Sequence"},
+                "has_more": {"type":"boolean"}
+              },
+              "required": ["project_id","events","next_seq","has_more"]
+            }
+          }
+        },
+        {"properties":{"op":{"const":"goal.record"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"task.plan"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"loop.record"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"execution.dispatch"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"execution.reconcile"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"execution.stop"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"session.takeover"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"session.handback"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"session.input"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"employee.configure"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"employee.archive"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"channel.enable"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"settings.update"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"execution.handoff"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"channel.connect"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"controller.create"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"project.create"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"employee.hire"},"data":{"$ref":"#/$defs/Receipt"}}}
+      ]
+    },
+    "Failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const":"crew.v1"},
+        "kind": {"const":"response"},
+        "request_id": {"$ref":"#/$defs/Id"},
+        "op": {"$ref":"#/$defs/Id"},
+        "ok": {"const":false},
+        "error": {"$ref":"#/$defs/Error"}
+      },
+      "required": ["version","kind","request_id","op","ok","error"]
+    },
+    "Event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const":"crew.v1"},
+        "kind": {"const":"event"},
+        "project_id": {"$ref":"#/$defs/Id"},
+        "seq": {"$ref":"#/$defs/Revision"},
+        "occurred_at": {"anyOf":[{"$ref":"#/$defs/Instant"},{"type":"null"}]},
+        "recorded_at": {"$ref":"#/$defs/Instant"},
+        "source": {"$ref":"#/$defs/Source"},
+        "event": {"$ref":"#/$defs/Id"},
+        "data": {},
+        "event_id": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["version","kind","project_id","seq","occurred_at","recorded_at","source","event","data","event_id"],
+      "oneOf": [
+        {"properties":{"event":{"const":"goal.recorded"},"data":{"$ref":"#/$defs/Objective"}}},
+        {"properties":{"event":{"const":"goal.sync"},"data":{"$ref":"#/$defs/GoalSync"}}},
+        {"properties":{"event":{"const":"loop.recorded"},"data":{"$ref":"#/$defs/Loop"}}},
+        {"properties":{"event":{"const":"task.planned"},"data":{"$ref":"#/$defs/Task"}}},
+        {
+          "properties": {
+            "event": {"const":"task.state"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "task_id": {"$ref":"#/$defs/Id"},
+                "objective": {"$ref":"#/$defs/VersionRef"},
+                "state": {"enum":["queued","running","waiting","blocked","awaiting_acceptance","completed","stopped"]},
+                "evidence": {"type":"array","items":{"$ref":"#/$defs/Evidence"}}
+              },
+              "required": ["task_id","objective","state","evidence"],
+              "allOf": [
+                {
+                  "if": {"properties":{"state":{"const":"completed"}}},
+                  "then": {"properties":{"evidence":{"contains":{"properties":{"outcome":{"enum":["passed"]}}}}}}
+                }
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "event": {"const":"execution.reserved"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"execution":{"$ref":"#/$defs/Execution"}},
+              "required": ["execution"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "event": {"const":"execution.started"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "execution_id": {"$ref":"#/$defs/Id"},
+                "session": {"anyOf":[{"$ref":"#/$defs/Session"},{"type":"null"}]},
+                "runner_id": {"$ref":"#/$defs/Id"},
+                "upstream_ref": {"$ref":"#/$defs/Id"}
+              },
+              "required": ["execution_id","session","runner_id","upstream_ref"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "event": {"const":"execution.state"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "execution_id": {"$ref":"#/$defs/Id"},
+                "state": {"$ref":"#/$defs/RunState"},
+                "detail": {"$ref":"#/$defs/Id"},
+                "evidence": {"type":"array","items":{"$ref":"#/$defs/Evidence"}}
+              },
+              "required": ["execution_id","state","detail","evidence"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "event": {"const":"session.owner"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "session_id": {"$ref":"#/$defs/Id"},
+                "owner": {"enum":["automation","human","reconciling"]},
+                "owner_epoch": {"$ref":"#/$defs/Revision"},
+                "request_id": {"$ref":"#/$defs/Id"}
+              },
+              "required": ["session_id","owner","owner_epoch","request_id"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "event": {"const":"session.input_receipt"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "session_id": {"$ref":"#/$defs/Id"},
+                "request_id": {"$ref":"#/$defs/Id"},
+                "owner_epoch": {"$ref":"#/$defs/Revision"},
+                "status": {"enum":["submitted","confirmed","failed","unknown"]}
+              },
+              "required": ["session_id","request_id","owner_epoch","status"]
+            }
+          }
+        },
+        {"properties":{"event":{"const":"execution.reconciled"},"data":{"$ref":"#/$defs/Recovery"}}},
+        {"properties":{"event":{"const":"observation.changed"},"data":{"$ref":"#/$defs/Observation"}}},
+        {
+          "properties": {
+            "event": {"const":"step.recorded"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"task_id":{"$ref":"#/$defs/Id"},"objective":{"$ref":"#/$defs/VersionRef"},"step":{"$ref":"#/$defs/Step"}},
+              "required": ["task_id","objective","step"]
+            }
+          }
+        },
+        {"properties":{"event":{"const":"handoff.recorded"},"data":{"$ref":"#/$defs/Handoff"}}},
+        {"properties":{"event":{"const":"config.sync"},"data":{"$ref":"#/$defs/ConfigSync"}}},
+        {
+          "properties": {
+            "event": {"const":"resource.observed"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "channel_id": {"$ref":"#/$defs/Id"},
+                "quota_group_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+                "measure": {"enum":["quota","tokens","credits","cost"]},
+                "value": {"anyOf":[{"type":"number","minimum":0},{"type":"null"}]},
+                "unit": {"$ref":"#/$defs/Id"},
+                "scope": {"enum":["delta","cumulative","remaining"]},
+                "estimated": {"type":"boolean"},
+                "sampled_at": {"$ref":"#/$defs/Instant"},
+                "status": {"enum":["available","exhausted","unknown"]}
+              },
+              "required": ["channel_id","quota_group_id","measure","value","unit","scope","estimated","sampled_at","status"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "event": {"const":"native.unknown"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"execution_id":{"$ref":"#/$defs/Id"},"raw_ref":{"$ref":"#/$defs/Id"}},
+              "required": ["execution_id","raw_ref"]
+            }
+          }
+        }
+      ]
+    },
+    "UserDecision": {"allOf":[{"$ref":"#/$defs/Source"},{"properties":{"kind":{"const":"user"}}}]},
+    "Operation": {
+      "enum": [
+        "workspace.read",
+        "project.read",
+        "capabilities.read",
+        "events.read",
+        "goal.record",
+        "task.plan",
+        "loop.record",
+        "execution.dispatch",
+        "execution.reconcile",
+        "execution.stop",
+        "session.takeover",
+        "session.handback",
+        "session.input",
+        "employee.configure",
+        "employee.archive",
+        "channel.enable",
+        "settings.update",
+        "execution.handoff",
+        "channel.connect",
+        "controller.create",
+        "project.create",
+        "employee.hire"
+      ]
+    },
+    "Revision": {"type":"integer","minimum":1,"maximum":9007199254740991},
+    "Sequence": {"type":"integer","minimum":0,"maximum":9007199254740991},
+    "ApplicationId": {"enum":["codex","antigravity","claude","grokbot"]},
+    "GoalSync": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "execution_id": {"$ref":"#/$defs/Id"},
+        "objective": {"$ref":"#/$defs/VersionRef"},
+        "status": {"enum":["notified","effective","pending","failed"]},
+        "evidence": {"type":"array","items":{"$ref":"#/$defs/Evidence"}}
+      },
+      "required": ["execution_id","objective","status","evidence"],
+      "allOf": [
+        {
+          "if": {"properties":{"status":{"const":"effective"}}},
+          "then": {"properties":{"evidence":{"contains":{"properties":{"outcome":{"enum":["observed","passed"]}}}}}}
+        }
+      ]
+    },
+    "ConfigSync": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "execution_id": {"$ref":"#/$defs/Id"},
+        "revision": {"$ref":"#/$defs/Revision"},
+        "field": {"enum":["duty_prompt","model","harness","channel_id"]},
+        "value": {"$ref":"#/$defs/Id"},
+        "status": {"enum":["saved","pending","submitted","effective","failed","next_execution"]},
+        "evidence": {"type":"array","items":{"$ref":"#/$defs/Evidence"}}
+      },
+      "required": ["execution_id","revision","field","value","status","evidence"],
+      "allOf": [
+        {
+          "if": {"properties":{"status":{"const":"effective"}}},
+          "then": {"properties":{"evidence":{"contains":{"properties":{"outcome":{"enum":["observed","passed"]}}}}}}
+        }
+      ]
+    }
+  }
+}
