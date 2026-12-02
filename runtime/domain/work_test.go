@@ -339,7 +339,7 @@ func TestLiveGoalAndEmployeeConfigurationReceipts(t *testing.T) {
 	s.Close()
 	s = openStore(t, dir, nil)
 	var sent []PendingUpdate
-	if err := s.DeliverPendingUpdates(ctx, proj, "r", "session", 4, func(u PendingUpdate) error { sent = append(sent, u); return nil }); err != nil {
+	if err := s.DeliverPendingUpdatesForTurn(ctx, proj, "r", "session", 4, "turn-2", func(u PendingUpdate) error { sent = append(sent, u); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(sent) != 2 {
@@ -350,19 +350,19 @@ func TestLiveGoalAndEmployeeConfigurationReceipts(t *testing.T) {
 	}
 	for _, u := range sent {
 		proof := []evidence{makeProof("ack-"+u.Kind, artifact{"native:n", "turn-2"}, "observed")}
-		var body any
+		var receipt Fact
 		if u.Kind == "goal.sync" {
 			if !bytes.Contains(u.Data, []byte("User clarified")) {
 				t.Fatal(string(u.Data))
 			}
-			body = goalUpdate{"r", versionRef{"g", 2}, "effective", proof}
+			receipt = fact(t, "ack-"+u.Kind, "host", goalUpdate{"r", versionRef{"g", 2}, "effective", proof})
 		} else {
 			if u.Field != "duty_prompt" || u.Value != "New duties" {
 				t.Fatal(u)
 			}
-			body = update{"r", 2, "duty_prompt", u.Value, "effective", proof}
+			receipt = nativeDutyFact(t, u, "item-2", "ack-"+u.Kind)
 		}
-		if err := s.RecordUpdateReceipt(ctx, u.Kind, fact(t, "ack-"+u.Kind, "host", body)); err != nil {
+		if err := s.RecordUpdateReceipt(ctx, u.Kind, receipt); err != nil {
 			t.Fatal(err)
 		}
 	}

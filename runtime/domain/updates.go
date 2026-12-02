@@ -12,6 +12,18 @@ type PendingUpdate struct {
 	DeliveryID, ProjectID, ExecutionID, Kind, Field, Value string
 	Revision                                               int
 	Data                                                   json.RawMessage
+	NativeDelivery                                         NativeDutyDelivery
+}
+
+// NativeDutyDelivery identifies an addressed message. The sender supplies the
+// actual active turn, then the receiver supplies the observed native item ID.
+type NativeDutyDelivery struct {
+	SessionID       string `json:"session_id"`
+	NativeSessionID string `json:"native_session_id"`
+	TurnID          string `json:"turn_id"`
+	DeliveryID      string `json:"delivery_id"`
+	ValueSHA256     string `json:"value_sha256"`
+	ItemID          string `json:"item_id,omitempty"`
 }
 
 func updateID(exec, kind, field string, rev int) string {
@@ -97,7 +109,7 @@ func (s *Store) configure(ctx context.Context, tx *sql.Tx, r request) (string, e
 		if f.old == f.new {
 			continue
 		}
-		u := update{run, c.Revision, f.key, f.new, f.status, []evidence{}}
+		u := update{Execution: run, Revision: c.Revision, Field: f.key, Value: f.new, Status: f.status, Evidence: []evidence{}}
 		if err = putUpdate(ctx, tx, p, run, "config.sync", f.key, c.Revision, u); err != nil {
 			return "", err
 		}
@@ -166,6 +178,19 @@ func checkDelivery(ctx context.Context, tx *sql.Tx, u PendingUpdate, session str
 // DeliverPendingUpdates is called by the independent native host on configuration
 // notification or polling. send receives a stable delivery ID. It must not reenter Store.
 func (s *Store) DeliverPendingUpdates(ctx context.Context, p, run, session string, epoch int64, send func(PendingUpdate) error) error {
+	return s.deliverPendingUpdates(ctx, p, run, session, epoch, "", send)
+}
+
+// DeliverPendingUpdatesForTurn addresses a writable native turn. The adapter
+// must guard that turn at send time and use DeliveryID as its client message ID.
+func (s *Store) DeliverPendingUpdatesForTurn(ctx context.Context, p, run, session string, epoch int64, turnID string, send func(PendingUpdate) error) error {
+	if turnID == "" {
+		return invalid("Missing native turn ID.")
+	}
+	return s.deliverPendingUpdates(ctx, p, run, session, epoch, turnID, send)
+}
+
+func (s *Store) deliverPendingUpdates(ctx context.Context, p, run, session string, epoch int64, turnID string, send func(PendingUpdate) error) error {
 	if send == nil {
 		return invalid("Missing native update sender.")
 	}
@@ -214,6 +239,14 @@ func (s *Store) DeliverPendingUpdates(ctx context.Context, p, run, session strin
 					return err
 				}
 			}
+			if u.Kind == "config.sync" && u.Field == "duty_prompt" && turnID != "" {
+				var native string
+				if err := tx.QueryRowContext(ctx, "SELECT native_id FROM session_owners WHERE project_id=? AND execution_id=? AND session_id=?", p, run, session).Scan(&native); err != nil {
+					return err
+				}
+				u.NativeDelivery = NativeDutyDelivery{SessionID: session, NativeSessionID: native, TurnID: turnID, DeliveryID: u.DeliveryID, ValueSHA256: hash([]byte(u.Value))}
+				data["native_delivery"] = u.NativeDelivery
+			}
 			deliveryErr = send(u)
 			status := "submitted"
 			if u.Kind == "goal.sync" {
@@ -238,13 +271,13 @@ func (s *Store) RecordUpdateReceipt(ctx context.Context, kind string, f Fact) er
 	var run, field, status, value string
 	var rev int
 	var refs []evidence
+	var duty update
 	switch kind {
 	case "config.sync":
-		var a update
-		if err := decode(f.Data, &a); err != nil {
+		if err := decode(f.Data, &duty); err != nil {
 			return err
 		}
-		run, field, status, rev, refs, value = a.Execution, a.Field, a.Status, a.Revision, a.Evidence, a.Value
+		run, field, status, rev, refs, value = duty.Execution, duty.Field, duty.Status, duty.Revision, duty.Evidence, duty.Value
 		if field != "duty_prompt" {
 			return invalid("Runtime-bound fields apply on the next execution.")
 		}
@@ -294,6 +327,11 @@ func (s *Store) RecordUpdateReceipt(ctx context.Context, kind string, f Fact) er
 		if status == "effective" && !slices.ContainsFunc(refs, func(v evidence) bool { return v.Outcome == "passed" || v.Outcome == "observed" }) {
 			return invalid("Effective status needs native evidence.")
 		}
+		if kind == "config.sync" && status == "effective" {
+			if err := verifyNativeDutyReceipt(ctx, tx, f, duty); err != nil {
+				return err
+			}
+		}
 		if err = registerEvidence(ctx, tx, f.ProjectID, refs); err != nil {
 			return err
 		}
@@ -304,4 +342,47 @@ func (s *Store) RecordUpdateReceipt(ctx context.Context, kind string, f Fact) er
 		}
 		return indexUpdate(ctx, tx, f.ProjectID, run, kind, field, rev, f.EventID, f.Data)
 	})
+}
+
+func verifyNativeDutyReceipt(ctx context.Context, tx *sql.Tx, f Fact, d update) error {
+	ack := d.NativeDelivery
+	if ack == nil || ack.ItemID == "" || f.SourceKind != "native" || f.SourceRef != ack.NativeSessionID {
+		return invalid("Expected a message item from the addressed native session.")
+	}
+	id := updateID(d.Execution, "config.sync", d.Field, d.Revision)
+	var target sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT json_extract(body,'$.data.native_delivery') FROM events
+		WHERE project_id=? AND event_id=? AND json_extract(body,'$.event')='config.sync'
+		AND json_extract(body,'$.source.kind')='coordinator' AND json_extract(body,'$.source.ref')=?
+		AND json_extract(body,'$.data.status')='submitted'`, f.ProjectID, eventKey(id, "submitted"), d.Execution).Scan(&target)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !target.Valid {
+		return conflict("No confirmed submission to an identified native turn.")
+	}
+	if err != nil {
+		return err
+	}
+	var sent NativeDutyDelivery
+	if err := json.Unmarshal([]byte(target.String), &sent); err != nil {
+		return err
+	}
+	sent.ItemID = ack.ItemID
+	if sent != *ack || sent.DeliveryID != id || sent.ValueSHA256 != hash([]byte(d.Value)) {
+		return conflict("Native message does not match the addressed submission.")
+	}
+	if !slices.ContainsFunc(d.Evidence, func(v evidence) bool {
+		return v.Source.Kind == "native" && v.Source.Ref == ack.NativeSessionID &&
+			v.Artifact.Locator == ack.ItemID && v.Artifact.Version == ack.TurnID &&
+			(v.Outcome == "observed" || v.Outcome == "passed")
+	}) {
+		return invalid("Missing evidence for the native message item in the addressed turn.")
+	}
+	var used bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE project_id=? AND event_id<>?
+		AND json_extract(body,'$.event')='config.sync' AND json_extract(body,'$.data.status')='effective'
+		AND json_extract(body,'$.data.native_delivery.session_id')=? AND json_extract(body,'$.data.native_delivery.turn_id')=?
+		AND json_extract(body,'$.data.native_delivery.item_id')=?)`, f.ProjectID, f.EventID, ack.SessionID, ack.TurnID, ack.ItemID).Scan(&used)
+	if err == nil && used {
+		return conflict("Native message item already confirmed another update.")
+	}
+	return err
 }

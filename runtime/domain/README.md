@@ -48,6 +48,10 @@ Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`�
 
 独立执行端有可用的输入通道时，调用 `DeliverPendingUpdates(ctx, projectID, executionID, sessionID, epoch, send)` 投递待处理的职责和目标变更。回调收到稳定的投递 ID 和实际内容。人工接管期间暂停自动投递。职责送出成功记为 `submitted`，收到与该版本相符的原生证据后通过 `RecordUpdateReceipt(ctx, kind, fact)` 确认为 `effective`。模型、渠道和 CLI 变更用于下一次执行。
 
+支持运行中改职责的宿主在获知活动回合后，使用 `DeliverPendingUpdatesForTurn(ctx, projectID, executionID, sessionID, epoch, turnID, send)`。发送时要求上游核对目标回合，并将 `PendingUpdate.DeliveryID` 作为客户端消息 ID 传入。领域在 `config.sync` 的 `submitted` 事件保存 `native_delivery`，包括原生会话、回合、客户端消息 ID、Crew 会话和职责原文的 SHA-256。
+
+宿主收到上游消息项后，用其实际返回的会话、回合、客户端消息 ID、消息项 ID 和观察到的职责原文摘要构造 `native_delivery`。调用 `RecordUpdateReceipt` 时使用原执行、字段和配置修订，`Fact.SourceKind` 为 `native`，`SourceRef` 为原生会话 ID。证据的来源同样指向该原生会话，`artifact.locator` 为消息项 ID，`artifact.version` 为所在回合 ID。领域核对已提交的投递记录和证据后登记 `effective`。没有可核对回合的投递保持待确认，历史回执可按原样读取及重放。
+
 ## 执行交接、额度和停止
 
 同一任务的下一次执行遇到模型、CLI、渠道或渠道验证版本变化时，`execution.dispatch` 保留原员工和工作区，以 `previous_execution_id` 关联原执行。接手人从 `DispatchIntent.Handoff` 和启动指令取得目标、约束、旧会话、进度、版本化产物、证据和待办。通过 `execution.handoff` 保存的交接包可从 `project.read.handoffs` 回读。更换工作负责人时，原执行须已收尾，交接包须匹配该步骤最近一次执行。

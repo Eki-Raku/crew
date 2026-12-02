@@ -1275,6 +1275,15 @@
         "field": {"enum":["duty_prompt","model","harness","channel_id"]},
         "value": {"$ref":"#/$defs/Id"},
         "status": {"enum":["saved","pending","submitted","effective","failed","next_execution"]},
+        "native_delivery": {
+          "type":"object","additionalProperties":false,
+          "properties":{
+            "session_id":{"$ref":"#/$defs/Id"},"native_session_id":{"$ref":"#/$defs/Id"},
+            "turn_id":{"$ref":"#/$defs/Id"},"delivery_id":{"$ref":"#/$defs/Id"},
+            "value_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},"item_id":{"$ref":"#/$defs/Id"}
+          },
+          "required":["session_id","native_session_id","turn_id","delivery_id","value_sha256"]
+        },
         "evidence": {"type":"array","items":{"$ref":"#/$defs/Evidence"}}
       },
       "required": ["execution_id","revision","field","value","status","evidence"],
