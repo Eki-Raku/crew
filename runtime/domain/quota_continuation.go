@@ -57,8 +57,8 @@ func (s *Store) ReserveQuotaContinuation(ctx context.Context, exit QuotaExitRece
 				return reject("idempotency_conflict", "The process exit differs from its original receipt.")
 			}
 			if successor.Valid {
-				next = successor.String
-				return nil
+				next, err = s.reconcileQuotaSuccessor(ctx, tx, e, successor.String)
+				return err
 			}
 		}
 		if e.State != "waiting_quota" {
@@ -97,16 +97,8 @@ func (s *Store) ReserveQuotaContinuation(ctx context.Context, exit QuotaExitRece
 		if to == "" {
 			return nil
 		}
-		c, b, err := eligibility(ctx, tx, e.Project, to)
-		if err != nil {
-			var f *failure
-			if errors.As(err, &f) && (f.Code == "ineligible" || f.Code == "unavailable") {
-				return nil
-			}
-			return err
-		}
-		_, capacity, err := quotaAt(ctx, tx, b)
-		if err != nil || capacity != "available" {
+		c, ready, err := readyQuotaEmployee(ctx, tx, e.Project, to)
+		if err != nil || !ready {
 			return err
 		}
 		t, err := taskByID(ctx, tx, e.Project, e.Task)
@@ -117,17 +109,6 @@ func (s *Store) ReserveQuotaContinuation(ctx context.Context, exit QuotaExitRece
 		if t.Objective.ID != e.Objective.ID || t.State != "waiting" || st == nil || st.Revision != e.Step.Revision || st.Execution == nil || *st.Execution != e.ID {
 			return nil
 		}
-		if _, key, err := savedHandoff(ctx, tx, t, e.ID, to); err != nil {
-			return err
-		} else if key == "" {
-			h, err := makeHandoff(ctx, tx, t, e, to)
-			if err != nil {
-				return err
-			}
-			if err = persistHandoff(ctx, tx, e.Project, eventKey("quota-recovery", e.ID), h); err != nil {
-				return err
-			}
-		}
 		e.State = "exited"
 		e.Confirmed = &stamp
 		if err = saveRun(ctx, tx, e); err != nil {
@@ -136,25 +117,8 @@ func (s *Store) ReserveQuotaContinuation(ctx context.Context, exit QuotaExitRece
 		if err = appendLocal(ctx, tx, e.Project, eventKey("quota-exit", e.ID), "execution.state", "runner", exit.RunnerID, object{"execution_id": e.ID, "state": "exited", "detail": "Native quota-denied process exit confirmed by " + exit.ReceiptID + " at " + stamp + ".", "evidence": []evidence{}}); err != nil {
 			return err
 		}
-		st.State = "failed"
-		t.State = "blocked"
-		if err = saveTask(ctx, tx, t); err != nil {
-			return err
-		}
-		nextID := "quota-" + hash([]byte(e.ID))
-		args := dispatchArgs{Project: e.Project, Run: nextID, Task: t.ID, Step: e.Step, Employee: to, ConfigRevision: c.Revision, Objective: t.Objective, Previous: &e.ID}
-		data, err := json.Marshal(args)
-		if err != nil {
-			return err
-		}
-		if _, err = s.reserve(ctx, tx, request{ID: eventKey("quota-reserve", e.ID), Op: "execution.dispatch", Data: data}, e.ID); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, "UPDATE quota_exits SET successor=? WHERE execution_id=?", nextID, e.ID); err != nil {
-			return err
-		}
-		next = nextID
-		return nil
+		next, err = s.reserveAfterQuotaExit(ctx, tx, t, e, e, to, c.Revision)
+		return err
 	})
 	if err != nil {
 		return "", err
@@ -201,4 +165,128 @@ func checkContinuationStart(ctx context.Context, tx *sql.Tx, e execution, b Chan
 		return reject("ineligible", "Continuation requires confirmed channel capacity.")
 	}
 	return err
+}
+
+// A policy edit cannot change the employee pinned to an earlier reservation.
+// Once the original capacity returns, supersede only a provably unstarted
+// replacement. The historical replacement and its execution ID remain intact.
+func (s *Store) reconcileQuotaSuccessor(ctx context.Context, tx *sql.Tx, old execution, successor string) (string, error) {
+	pending, err := runByID(ctx, tx, old.Project, successor)
+	if err != nil {
+		return "", err
+	}
+	if pending.State == "stop_requested" || pending.State == "stopped" {
+		return "", nil
+	}
+	if pending.Employee == old.Employee || (pending.State != "reserved" && pending.State != "failed") {
+		return successor, nil
+	}
+	var attempted, requestedStop bool
+	var policy string
+	err = tx.QueryRowContext(ctx, `SELECT launch_attempted,(SELECT quota_policy FROM settings WHERE singleton=1),
+        EXISTS(SELECT 1 FROM events WHERE project_id=? AND json_extract(body,'$.event')='execution.state'
+        AND json_extract(body,'$.data.execution_id')=? AND json_extract(body,'$.data.state')='stop_requested')
+        FROM executions WHERE id=?`, old.Project, pending.ID, pending.ID).Scan(&attempted, &policy, &requestedStop)
+	if err != nil {
+		return "", err
+	}
+	if requestedStop {
+		return "", nil
+	}
+	if attempted {
+		return successor, nil
+	}
+	if err = automaticSession(ctx, tx, old); err != nil {
+		var f *failure
+		if errors.As(err, &f) && f.Code == "human_owned" {
+			return "", nil
+		}
+		return "", err
+	}
+	in, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", old.ID)
+	if err != nil {
+		return "", err
+	}
+	_, origin, err := quotaAt(ctx, tx, in.Binding)
+	if err != nil {
+		return "", err
+	}
+	if origin != "available" {
+		if policy == "find_employee" && origin == "exhausted" {
+			return successor, nil
+		}
+		return "", nil
+	}
+	c, ready, err := readyQuotaEmployee(ctx, tx, old.Project, old.Employee)
+	if err != nil || !ready {
+		return "", err
+	}
+	var busy bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped'))", old.Employee).Scan(&busy); err != nil || busy {
+		return "", err
+	}
+	t, err := taskByID(ctx, tx, old.Project, old.Task)
+	if err != nil {
+		return "", err
+	}
+	st := findStep(&t, pending.Step.ID)
+	if t.State == "stopped" || t.State == "completed" || st == nil || st.Revision != pending.Step.Revision || st.Execution == nil || *st.Execution != pending.ID || (st.State != "pending" && st.State != "claimed" && st.State != "failed") {
+		return "", nil
+	}
+	if !terminal(pending.State) {
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		pending.State = "stopped"
+		pending.Confirmed = &at
+		if err = saveRun(ctx, tx, pending); err != nil {
+			return "", err
+		}
+		if err = appendLocal(ctx, tx, old.Project, eventKey("quota-superseded", pending.ID), "execution.state", "coordinator", pending.ID, object{"execution_id": pending.ID, "state": "stopped", "detail": "Unstarted replacement released after the user selected wait and the original channel recovered.", "evidence": []evidence{}}); err != nil {
+			return "", err
+		}
+	}
+	return s.reserveAfterQuotaExit(ctx, tx, t, old, pending, old.Employee, c.Revision)
+}
+
+func (s *Store) reserveAfterQuotaExit(ctx context.Context, tx *sql.Tx, t task, origin, previous execution, to string, revision int) (string, error) {
+	if _, key, err := savedHandoff(ctx, tx, t, origin.ID, to); err != nil {
+		return "", err
+	} else if key == "" {
+		h, err := makeHandoff(ctx, tx, t, origin, to)
+		if err != nil {
+			return "", err
+		}
+		if err = persistHandoff(ctx, tx, t.Project, eventKey("quota-recovery", origin.ID, previous.ID, to), h); err != nil {
+			return "", err
+		}
+	}
+	st := findStep(&t, previous.Step.ID)
+	st.State = "failed"
+	t.State = "blocked"
+	if err := saveTask(ctx, tx, t); err != nil {
+		return "", err
+	}
+	nextID := "quota-" + hash([]byte(previous.ID))
+	args := dispatchArgs{Project: t.Project, Run: nextID, Task: t.ID, Step: previous.Step, Employee: to, ConfigRevision: revision, Objective: t.Objective, Previous: &previous.ID}
+	data, err := json.Marshal(args)
+	if err != nil {
+		return "", err
+	}
+	if _, err = s.reserve(ctx, tx, request{ID: eventKey("quota-reserve", previous.ID), Op: "execution.dispatch", Data: data}, origin.ID); err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE quota_exits SET successor=? WHERE execution_id=?", nextID, origin.ID)
+	return nextID, err
+}
+
+func readyQuotaEmployee(ctx context.Context, tx *sql.Tx, project, employee string) (config, bool, error) {
+	c, b, err := eligibility(ctx, tx, project, employee)
+	if err != nil {
+		var f *failure
+		if errors.As(err, &f) && (f.Code == "ineligible" || f.Code == "unavailable") {
+			return c, false, nil
+		}
+		return c, false, err
+	}
+	_, status, err := quotaAt(ctx, tx, b)
+	return c, status == "available", err
 }
