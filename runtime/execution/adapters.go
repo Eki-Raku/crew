@@ -33,7 +33,11 @@ func localCommand(r Request, program, output string) *exec.Cmd {
 	var args []string
 	switch r.upstream() {
 	case "codex":
-		args = []string{"exec", "-s", "read-only"}
+		mode := "read-only"
+		if r.WorktreeWrite && r.Managed != nil && r.Managed.Intent {
+			mode = "workspace-write"
+		}
+		args = []string{"exec", "-s", mode}
 		if r.ResumeSession != "" {
 			args = append(args, "resume")
 		}

@@ -11,6 +11,7 @@ import (
 	"crew.local/runtime/control"
 	"crew.local/runtime/delivery"
 	"crew.local/runtime/execution"
+	"crew.local/runtime/projectrun"
 )
 
 func readInput(v any) error {
@@ -55,7 +56,7 @@ func deliveryCommand(a []string) error {
 			if err := control.Save(filepath.Join(root, id, "host", "pid.json"), os.Getpid()); err != nil {
 				return err
 			}
-			return delivery.Run(context.Background(), root, id)
+			return projectrun.RunDelivery(context.Background(), root, id)
 		})
 	case "delivery-status":
 		s, err := delivery.Inspect(root, id)

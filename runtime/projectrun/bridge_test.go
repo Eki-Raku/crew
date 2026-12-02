@@ -1,0 +1,228 @@
+//go:build linux || darwin
+
+package projectrun
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"crew.local/runtime/domain"
+	"crew.local/runtime/execution"
+)
+
+func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	live := os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
+	if live {
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, err = os.MkdirTemp(filepath.Join(filepath.Dir(cwd), ".local"), "live-project-")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	machine := filepath.Join(dir, "machine")
+	worker := filepath.Join(dir, "crew-runtime")
+	build := exec.Command("go", "build", "-o", worker, "../cmd/crew-runtime")
+	if b, err := build.CombinedOutput(); err != nil {
+		t.Fatal(string(b), err)
+	}
+	native := filepath.Join(dir, "fixture-cli")
+	model := "fixture-model"
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo fixture-1; exit; fi\nwhile [ \"$1\" != -o ]; do shift; done\nprintf PROJECT_RUN_OK > \"$2\"\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"native-fixture\"}' '{\"type\":\"turn.completed\"}'\n"
+	if err := os.WriteFile(native, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	route := domain.VerifiedRoute{ProviderScope: "os-profile:native-default", ExecutablePath: native, ExecutableVersion: "fixture-1", Fingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(script)))}
+	if live {
+		var err error
+		native, err = exec.LookPath("codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		model = "gpt-6.2-astra"
+	}
+	verify := func(ctx context.Context, q domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
+		if !live {
+			return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{model}, Route: &route}, nil
+		}
+		out, err := execution.ProbeChannel(ctx, execution.Channel{ID: q.ChannelID, AppID: q.AppID, Kind: q.Kind, CredentialRef: q.CredentialRef, Executable: native})
+		if err != nil {
+			return domain.ChannelProbeResult{}, err
+		}
+		p := out.Installation
+		if p == nil {
+			return domain.ChannelProbeResult{}, fmt.Errorf("missing verified installation")
+		}
+		return domain.ChannelProbeResult{Connection: out.Connection, AuthMethod: out.AuthMethod, Models: out.Models, Route: &domain.VerifiedRoute{ProviderScope: p.ProviderScope, ExecutablePath: p.Path, ExecutableVersion: p.Version, Fingerprint: p.Fingerprint}}, nil
+	}
+	s, err := domain.OpenWithVerifier(machine, verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	type obj = map[string]any
+	fixture := func(file, id string) obj {
+		b, err := os.ReadFile("../../contracts/examples/" + file + ".jsonl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		scan := bufio.NewScanner(bytes.NewReader(b))
+		for scan.Scan() {
+			var m obj
+			if json.Unmarshal(scan.Bytes(), &m) == nil && m["kind"] == "request" && m["request_id"] == id {
+				return m
+			}
+		}
+		t.Fatalf("no request %s", id)
+		return nil
+	}
+	call := func(m obj) {
+		t.Helper()
+		raw, _ := json.Marshal(m)
+		out, err := s.Call(ctx, raw)
+		if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), err)
+		}
+	}
+	for _, id := range []string{"connect-main", "make-controller", "create-daily", "hire-coordinator"} {
+		m := fixture("onboarding", id)
+		data := m["data"].(obj)
+		if id == "connect-main" {
+			data["credential_ref"] = "os-profile:native-default"
+		}
+		if c, ok := data["config"].(obj); ok {
+			c["model"] = model
+			c["duty_prompt"] = "Return only the requested marker."
+		}
+		call(m)
+	}
+	v, err := view(ctx, s, "project-daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(filepath.Dir(v.Project.Material), "中文 工作区")
+	if err := os.Mkdir(ws, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var dispatch json.RawMessage
+	b, err := os.ReadFile("../../contracts/examples/fixed.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		var m obj
+		if json.Unmarshal(line, &m) != nil || m["kind"] != "request" {
+			continue
+		}
+		data := m["data"].(obj)
+		data["project_id"] = "project-daily"
+		switch m["op"] {
+		case "goal.record":
+			call(m)
+		case "task.plan":
+			task := data["task"].(obj)
+			task["project_id"] = "project-daily"
+			task["employee_id"] = "employee-coordinator"
+			task["instructions"] = "Reply exactly PROJECT_RUN_OK. Do not use tools."
+			w := task["workspace"].(obj)
+			w["root"] = ws
+			w["branch"] = nil
+			w["target_branch"] = nil
+			call(m)
+		case "execution.dispatch":
+			if data["step"].(obj)["id"] == "step-work" {
+				data["employee_id"] = "employee-coordinator"
+				dispatch, _ = json.Marshal(m)
+			}
+		}
+		if len(dispatch) > 0 {
+			break
+		}
+	}
+	out, err := Dispatch(ctx, s, machine, worker, dispatch)
+	if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+		t.Fatal(string(out), err)
+	}
+	_ = s.Close()
+	time.Sleep(200 * time.Millisecond)
+	s, err = domain.Open(machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := "run-work"
+	deadline := time.Now().Add(90 * time.Second)
+	var answer []byte
+	for time.Now().Before(deadline) {
+		answer, err = ReadArtifact(ctx, s, "project-daily", run, "reply")
+		if err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if strings.TrimSpace(string(answer)) != "PROJECT_RUN_OK" {
+		snap, _ := execution.Observe(rootFor(machine, "project-daily"), run, nil)
+		t.Fatalf("read %q err=%v state=%+v", answer, err, snap)
+	}
+	// Read the committed work fact before any GUI recovery or duplicate dispatch.
+	var vAfter struct {
+		Tasks      []struct{ Steps []struct{ ID, State string } }
+		Executions []struct{ ID, State string }
+	}
+	for {
+		if err = read(ctx, s, "project.read", map[string]string{"project_id": "project-daily"}, &vAfter); err != nil {
+			t.Fatal(err)
+		}
+		if len(vAfter.Tasks) == 1 && vAfter.Tasks[0].Steps[0].State == "succeeded" && len(vAfter.Executions) == 1 && vAfter.Executions[0].State == "exited" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("detached facts missing: %+v", vAfter)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err = Dispatch(ctx, s, machine, worker, dispatch); err != nil {
+		t.Fatal(err)
+	}
+	if err = Recover(ctx, s, machine, worker, "project-daily"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ReadArtifact(ctx, s, "project-daily", run, "../../outside"); err == nil {
+		t.Fatal("unregistered artifact read")
+	}
+	snap, err := execution.Observe(rootFor(machine, "project-daily"), run, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	for _, e := range snap.Events {
+		if e.Type == "upstream_started" && e.Source == "host" {
+			starts++
+		}
+	}
+	if starts != 1 {
+		t.Fatal("native starts", starts)
+	}
+	if live {
+		receipt, _ := json.MarshalIndent(snap, "", "  ")
+		path := filepath.Join(dir, "receipt.json")
+		if err := os.WriteFile(path, receipt, 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(path)
+	}
+}

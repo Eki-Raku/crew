@@ -20,21 +20,25 @@ import (
 )
 
 type Request struct {
-	Managed       *ManagedRun `json:"managed,omitempty"`
-	Task          string      `json:"task,omitempty"`
-	ChatID        string      `json:"chat_id,omitempty"`
-	ResumeSession string      `json:"resume_session,omitempty"`
-	Run           string      `json:"run"`
-	Workspace     string      `json:"workspace"`
-	Prompt        string      `json:"prompt"`
-	Harness       string      `json:"harness,omitempty"`
-	Model         string      `json:"model,omitempty"`
-	RoutineID     string      `json:"routine_id,omitempty"`
-	DutyPrompt    string      `json:"duty_prompt,omitempty"`
-	ChannelID     string      `json:"channel_id,omitempty"`
-	RunnerID      string      `json:"runner_id,omitempty"`
-	ProviderScope string      `json:"provider_scope,omitempty"`
-	Executable    string      `json:"executable,omitempty"`
+	WorktreeWrite     bool        `json:"worktree_write,omitempty"`
+	ChannelRevision   int         `json:"channel_revision,omitempty"`
+	ExecutableVersion string      `json:"executable_version,omitempty"`
+	Fingerprint       string      `json:"executable_fingerprint,omitempty"`
+	Managed           *ManagedRun `json:"managed,omitempty"`
+	Task              string      `json:"task,omitempty"`
+	ChatID            string      `json:"chat_id,omitempty"`
+	ResumeSession     string      `json:"resume_session,omitempty"`
+	Run               string      `json:"run"`
+	Workspace         string      `json:"workspace"`
+	Prompt            string      `json:"prompt"`
+	Harness           string      `json:"harness,omitempty"`
+	Model             string      `json:"model,omitempty"`
+	RoutineID         string      `json:"routine_id,omitempty"`
+	DutyPrompt        string      `json:"duty_prompt,omitempty"`
+	ChannelID         string      `json:"channel_id,omitempty"`
+	RunnerID          string      `json:"runner_id,omitempty"`
+	ProviderScope     string      `json:"provider_scope,omitempty"`
+	Executable        string      `json:"executable,omitempty"`
 }
 type Event struct {
 	Time   time.Time `json:"time"`
@@ -89,6 +93,25 @@ func Start(root, worker string, r Request) error {
 	dir, err := directory(root, r.Run)
 	if err != nil {
 		return err
+	}
+	if old, err := readRequest(dir); err == nil {
+		if sameRequest(r, old) {
+			return nil
+		}
+		return failure("idempotency_conflict")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if r.Managed != nil {
+		store, err := authority(root, r)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		r, err = pinnedRequest(context.Background(), root, store, r)
+		if err != nil {
+			return err
+		}
 	}
 	if r.ChannelID != "" && r.Harness == "" {
 		return failure("channel_mismatch")
@@ -213,6 +236,18 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			return failure("managed_hosted_admission_unsupported")
 		}
 		return trigger(r, emit)
+	}
+	if store != nil {
+		frozen, err := pinnedRequest(ctx, root, store, r)
+		if err != nil {
+			return err
+		}
+		if !sameRequest(r, frozen) || r.ChannelRevision != frozen.ChannelRevision {
+			return failure("channel_reverification_required")
+		}
+		if err := verifyInstallation(ctx, r); err != nil {
+			return err
+		}
 	}
 	program := r.Executable
 	if program == "" {

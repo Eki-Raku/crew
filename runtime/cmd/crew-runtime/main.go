@@ -4,6 +4,7 @@ import (
 	"context"
 	"crew.local/runtime/discovery"
 	"crew.local/runtime/execution"
+	"crew.local/runtime/projectrun"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,7 +61,8 @@ func run(a []string) error {
 		return json.NewEncoder(os.Stdout).Encode(discovery.Scan(context.Background()))
 	}
 	if len(a) == 3 && a[0] == "host" {
-		return execution.Host(a[1], a[2])
+		hostErr := execution.Host(a[1], a[2])
+		return errors.Join(hostErr, projectrun.Finish(context.Background(), a[1], a[2]))
 	}
 	if len(a) == 2 && a[0] == "start" {
 		var r execution.Request

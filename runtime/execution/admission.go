@@ -13,6 +13,7 @@ import (
 // ManagedRun identifies authority records. Session identifies the logical domain
 // session; ResumeSession carries the separately checked upstream's native ID.
 type ManagedRun struct {
+	Intent   bool   `json:"execution_intent,omitempty"`
 	Project  string `json:"project_id"`
 	Employee string `json:"employee_id"`
 	Session  string `json:"session_id"`
@@ -58,7 +59,7 @@ func authority(root string, r Request) (*domain.Store, error) {
 		return nil, failure("authority_unavailable")
 	}
 	m := r.Managed
-	if m == nil || m.Employee == "" || m.Session == "" || r.ChannelID == "" || r.RunnerID == "" || r.ProviderScope == "" {
+	if m == nil || m.Employee == "" || m.Session == "" || r.ChannelID == "" || r.RunnerID == "" {
 		return nil, failure("employee_binding_required")
 	}
 	if r.ResumeSession != "" && (m.Previous == "" || m.Epoch < 1) {
@@ -88,6 +89,16 @@ func admitted(ctx context.Context, store *domain.Store, r Request, start func() 
 	}
 	m := r.Managed
 	var err error
+	if m.Intent {
+		claim, claimErr := store.ClaimExecution(ctx, m.Project, r.Run, r.RunnerID)
+		if claimErr != nil {
+			return failure("claim_denied")
+		}
+		if !claim.Fresh {
+			return failure("claim_not_fresh")
+		}
+		return store.WithExecutionAdmission(ctx, m.Project, r.Run, r.RunnerID, start)
+	}
 	if r.ResumeSession != "" {
 		gate, ok := any(store).(continuationGate)
 		if !ok {

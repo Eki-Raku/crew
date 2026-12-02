@@ -218,3 +218,47 @@ func guardedUpdate(dir string, s *State, tx string) string {
 	}
 	return ""
 }
+
+// Worktree verifies the scheduled linked working tree and development branch.
+func Worktree(root, id string) (Plan, error) {
+	dir, err := location(root, id)
+	if err != nil {
+		return Plan{}, err
+	}
+	s, err := Inspect(root, id)
+	if err != nil {
+		return Plan{}, err
+	}
+	p := s.Plan
+	b, err := verifyRepo(dir, p)
+	if err != nil {
+		return p, err
+	}
+	if b.Admin == b.Common {
+		return p, errors.New("separate development worktree required")
+	}
+	head, err := git(p.Workspace, "", "symbolic-ref", "HEAD")
+	if err != nil || head != "refs/heads/"+p.Branch {
+		return p, errors.New("candidate branch changed")
+	}
+	return p, nil
+}
+
+// Candidate verifies the committed artifact in the scheduled worktree.
+func Candidate(root, id string) (Plan, string, error) {
+	p, err := Worktree(root, id)
+	if err != nil {
+		return p, "", err
+	}
+	c, err := git(p.Workspace, "", "rev-parse", "HEAD")
+	if err != nil || !oid.MatchString(c) || c == p.Before {
+		return p, "", errors.New("candidate commit not observed")
+	}
+	if d, err := git(p.Workspace, "", "status", "--porcelain"); err != nil || d != "" {
+		return p, "", errors.New("uncommitted candidate changes")
+	}
+	if typ, err := git(p.Workspace, "", "cat-file", "-t", c+":"+p.Artifact); err != nil || typ != "blob" {
+		return p, "", errors.New("candidate artifact missing")
+	}
+	return p, c, nil
+}

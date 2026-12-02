@@ -15,8 +15,16 @@ import (
 func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 	ctx := context.Background()
 	machine := t.TempDir()
+	binary := filepath.Join(t.TempDir(), "fixture-codex")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo fixture-v1; exit; fi\nwhile [ \"$1\" != -o ]; do shift; done\necho finished > \"$2\"\necho '{\"type\":\"thread.started\",\"thread_id\":\"native\"}'\necho '{\"type\":\"turn.completed\"}'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	proof, err := installation(ctx, "codex", binary, "profile")
+	if err != nil {
+		t.Fatal(err)
+	}
 	store, err := domain.OpenWithVerifier(machine, func(context.Context, domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
-		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-model", "fixture-model-alt"}}, nil
+		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-model", "fixture-model-alt"}, Route: &domain.VerifiedRoute{ProviderScope: "profile", ExecutablePath: binary, ExecutableVersion: proof.Version, Fingerprint: proof.Fingerprint}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -54,11 +62,7 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := t.TempDir()
-	binary := filepath.Join(t.TempDir(), "fixture-codex")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\necho finished > \"$2\"\necho '{\"type\":\"thread.started\",\"thread_id\":\"native\"}'\necho '{\"type\":\"turn.completed\"}'\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	r := Request{Managed: &ManagedRun{Project: "project-daily", Employee: "employee-coordinator", Session: "logical"}, Run: "first", ChatID: "chat", Workspace: workspace, RunnerID: "runner", ChannelID: "channel-local", ProviderScope: "profile", Executable: binary, Prompt: "fixture"}
+	r := Request{Harness: "codex", Model: "fixture-model", DutyPrompt: "Verify the documented task.", ChannelRevision: 1, Fingerprint: proof.Fingerprint, ExecutableVersion: proof.Version, Managed: &ManagedRun{Project: "project-daily", Employee: "employee-coordinator", Session: "logical"}, Run: "first", ChatID: "chat", Workspace: workspace, RunnerID: "runner", ChannelID: "channel-local", ProviderScope: "profile", Executable: binary, Prompt: "fixture"}
 	launch := func(r Request) error {
 		dir := filepath.Join(root, r.Run)
 		if err := os.Mkdir(dir, 0700); err != nil {
