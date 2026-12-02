@@ -1,0 +1,316 @@
+{
+  "case": "D-025",
+  "candidate": "6d2627b07b6cd6324dbac7ceca7fbdea34792354",
+  "date": "2026-12-02",
+  "machine": "macOS 27.0.1 arm64",
+  "app_sha256": "84e2be6f96dcdd8a06eab9d486b35c1fa1aae85866f692414ac72aca56ed5caa",
+  "result": "passed",
+  "setup": "New isolated Crew workspace. Both live CLI channels were connected using the normal Verify and connect buttons. Controller, project, members and tasks were saved in the workbench. A local draft provided the role suggestions; no project runtime or channel receipts were seeded.",
+  "channels": [
+    {
+      "id": "channel-antigravity",
+      "app": "antigravity",
+      "verified_at": "2026-12-02T11:38:42.365344Z",
+      "version": "1.5.22",
+      "program": "~/.local/bin/agy",
+      "resolved_program": "~/.local/bin/agy",
+      "fingerprint": "3c7890dbe3ecd9311ff89a0b68d82acc3438d4cdd1990e5c178b412e5ed0f90d",
+      "catalog": [
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-low",
+        "gemini-4-carbon-medium",
+        "gemini-4-carbon-high",
+        "gemini-4-carbon-low",
+        "gemini-4-hydrogen-high",
+        "gemini-4-hydrogen-xhigh",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-low",
+        "gemini-pro-orchestrator-neon",
+        "gemini-pro-orchestrator",
+        "gemini-pro-orchestrator-argon",
+        "claude-opus-5-5-low",
+        "claude-opus-5-5-medium",
+        "claude-opus-5-5-high",
+        "claude-sonnet-5-5-low",
+        "claude-sonnet-5-5-medium",
+        "claude-sonnet-5-5-high"
+      ]
+    },
+    {
+      "id": "channel-codex",
+      "app": "codex",
+      "verified_at": "2026-12-02T11:38:35.138983Z",
+      "version": "codex-cli 0.172.0",
+      "program": "/usr/local/bin/codex",
+      "resolved_program": "~/.npm-global/lib/node_modules/@openai/codex/bin/codex.js",
+      "fingerprint": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+      "catalog": [
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
+      ]
+    }
+  ],
+  "controller": {
+    "id": "employee-de4597f7-74c9-4ec2-97bf-4f1fec12fe0a",
+    "config": {
+      "revision": 1,
+      "model": "gpt-6.2-astra",
+      "harness": "codex",
+      "channel_id": "channel-codex",
+      "duty_prompt": "通过对话明确工作模式，给出岗位与员工配置建议；在用户确认后协调工作。"
+    }
+  },
+  "employee": {
+    "id": "employee-e60cc4a1-cca0-487f-9c11-164b462f68d0",
+    "name": "D025 Worker",
+    "configuration_history": [
+      [
+        1,
+        {
+          "revision": 1,
+          "model": "gpt-6.2-sol",
+          "harness": "codex",
+          "channel_id": "channel-codex",
+          "duty_prompt": "Reply only with the requested text. Do not use any tools, files or commands."
+        }
+      ],
+      [
+        2,
+        {
+          "revision": 2,
+          "model": "gemini-4-neon-low",
+          "harness": "antigravity",
+          "channel_id": "channel-antigravity",
+          "duty_prompt": "Reply only with the requested text. Do not use any tools, files or commands."
+        }
+      ]
+    ]
+  },
+  "catalog_ui": {
+    "available_channels": [
+      "选择渠道",
+      "codex · channel-codex",
+      "antigravity · channel-antigravity"
+    ],
+    "target_model_in_selector": true
+  },
+  "runs": [
+    {
+      "run": "run-1b25fdf0-c1ea-4608-8cc1-409250474e7c",
+      "task": "task-ea5757bc-8586-4436-aa31-7c8dc00cea7f",
+      "employee": "employee-e60cc4a1-cca0-487f-9c11-164b462f68d0",
+      "state": "exited",
+      "configuration": {
+        "revision": 1,
+        "model": "gpt-6.2-sol",
+        "harness": "codex",
+        "channel_id": "channel-codex",
+        "duty_prompt": "Reply only with the requested text. Do not use any tools, files or commands."
+      },
+      "program": "/usr/local/bin/codex",
+      "program_version": "codex-cli 0.172.0",
+      "program_sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+      "process": {
+        "pid": 80447,
+        "bound_executable_in_argv": false,
+        "model_argument": "gpt-6.2-sol",
+        "cli_subcommand": "exec"
+      },
+      "events": [
+        {
+          "time": "2026-12-02T11:39:45.309629Z",
+          "source": "host",
+          "type": "started",
+          "pid": 80445
+        },
+        {
+          "time": "2026-12-02T11:39:45.370552Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 80447
+        },
+        {
+          "time": "2026-12-02T11:39:45.510794Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id_sha256": "032c3694befa8775752ba83b7d193fd38343f74cccafee6da8b68d6928913a36"
+        },
+        {
+          "time": "2026-12-02T11:39:47.006262Z",
+          "source": "codex.exec.json",
+          "type": "item.completed"
+        },
+        {
+          "time": "2026-12-02T11:39:47.006283Z",
+          "source": "codex.exec.json",
+          "type": "item.completed"
+        },
+        {
+          "time": "2026-12-02T11:39:47.12539Z",
+          "source": "codex.exec.json",
+          "type": "turn.started"
+        },
+        {
+          "time": "2026-12-02T11:39:50.834899Z",
+          "source": "codex.exec.json",
+          "type": "item.completed"
+        },
+        {
+          "time": "2026-12-02T11:39:50.901503Z",
+          "source": "codex.exec.json",
+          "type": "turn.completed"
+        },
+        {
+          "time": "2026-12-02T11:39:54.769543Z",
+          "source": "host",
+          "type": "delivered"
+        }
+      ],
+      "reply": "D025-CODEX",
+      "output_sha256": "1d759b206b93f909a72c752e8ecc4efdc6830a5cae7cee4e5e017b6a0e3c02c3",
+      "registered_artifacts": [
+        [
+          "reply",
+          "crew:reply:3487abdd3c24f58abacc448d3a60f62247438bcaee92d167fcdbc02872135e38",
+          "1d759b206b93f909a72c752e8ecc4efdc6830a5cae7cee4e5e017b6a0e3c02c3"
+        ]
+      ]
+    },
+    {
+      "run": "run-e60650ca-cef1-4fb4-bb2f-79f66c686d84",
+      "task": "task-565affd0-0c55-4861-93be-54928c62f5f0",
+      "employee": "employee-e60cc4a1-cca0-487f-9c11-164b462f68d0",
+      "state": "exited",
+      "configuration": {
+        "revision": 2,
+        "model": "gemini-4-neon-low",
+        "harness": "antigravity",
+        "channel_id": "channel-antigravity",
+        "duty_prompt": "Reply only with the requested text. Do not use any tools, files or commands."
+      },
+      "program": "~/.local/bin/agy",
+      "program_version": "1.5.22",
+      "program_sha256": "3c7890dbe3ecd9311ff89a0b68d82acc3438d4cdd1990e5c178b412e5ed0f90d",
+      "process": {
+        "pid": 81141,
+        "process_image": "~/.local/bin/agy",
+        "argv_program": "~/.local/bin/agy",
+        "bound_executable_in_argv": true,
+        "model_argument": "gemini-4-neon-low",
+        "cli_subcommand": "plan"
+      },
+      "events": [
+        {
+          "time": "2026-12-02T11:40:35.119044Z",
+          "source": "host",
+          "type": "started",
+          "pid": 81134
+        },
+        {
+          "time": "2026-12-02T11:40:35.615245Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 81141
+        },
+        {
+          "time": "2026-12-02T11:40:38.43769Z",
+          "source": "antigravity.binding",
+          "type": "session.bound",
+          "id_sha256": "1415d3aa6f4224339eced3f64452e49f0e0b00c0c826b3f9f59c6020dcc8daa1"
+        },
+        {
+          "time": "2026-12-02T11:40:38.4377Z",
+          "source": "antigravity.stream_json",
+          "type": "init",
+          "id_sha256": "1415d3aa6f4224339eced3f64452e49f0e0b00c0c826b3f9f59c6020dcc8daa1"
+        },
+        {
+          "time": "2026-12-02T11:40:38.925594Z",
+          "source": "antigravity.stream_json",
+          "type": "step_update"
+        },
+        {
+          "time": "2026-12-02T11:40:43.069939Z",
+          "source": "antigravity.stream_json",
+          "type": "step_update"
+        },
+        {
+          "time": "2026-12-02T11:40:43.454411Z",
+          "source": "antigravity.stream_json",
+          "type": "step_update"
+        },
+        {
+          "time": "2026-12-02T11:40:43.454503Z",
+          "source": "antigravity.stream_json",
+          "type": "result"
+        },
+        {
+          "time": "2026-12-02T11:40:44.203102Z",
+          "source": "host",
+          "type": "delivered"
+        }
+      ],
+      "reply": "D025-AGY",
+      "output_sha256": "30ba5ce4cd65f04f2b065366631bbb367292413fb2dbb650cd2ae0a935aaad8a",
+      "registered_artifacts": [
+        [
+          "reply",
+          "crew:reply:c7c13c9a68f18a980f25e28c98a0222794778b36f4c494d22c9288d888483d6e",
+          "30ba5ce4cd65f04f2b065366631bbb367292413fb2dbb650cd2ae0a935aaad8a"
+        ]
+      ]
+    }
+  ],
+  "codex_native_turn": {
+    "source": "Native session metadata and turn_context from this newly created test only",
+    "cli_version": "0.172.0",
+    "originator": "codex_exec",
+    "models": [
+      "gpt-6.2-sol"
+    ],
+    "matched_test_workspace": true,
+    "matched_native_session": true
+  },
+  "reopen": {
+    "desktop_before": 78846,
+    "desktop_after": 81939,
+    "current": {
+      "执行渠道": "antigravity · channel-antigravity",
+      "执行模型": "gemini-4-neon-low"
+    },
+    "artifacts_before": {
+      "D025-CODEX": {
+        "text": "D025-CODEX",
+        "sha256": "1d759b206b93f909a72c752e8ecc4efdc6830a5cae7cee4e5e017b6a0e3c02c3"
+      },
+      "D025-AGY": {
+        "text": "D025-AGY\n",
+        "sha256": "30ba5ce4cd65f04f2b065366631bbb367292413fb2dbb650cd2ae0a935aaad8a"
+      }
+    },
+    "artifacts_after": {
+      "D025-CODEX": {
+        "text": "D025-CODEX",
+        "sha256": "1d759b206b93f909a72c752e8ecc4efdc6830a5cae7cee4e5e017b6a0e3c02c3"
+      },
+      "D025-AGY": {
+        "text": "D025-AGY\n",
+        "sha256": "30ba5ce4cd65f04f2b065366631bbb367292413fb2dbb650cd2ae0a935aaad8a"
+      }
+    },
+    "employee_configurations_executions_artifacts_events_receipts_unchanged": true,
+    "project_event_high_water": 17,
+    "receipt_count": 12
+  },
+  "unrelated_services": "Claude executable and Grok Bot application excluded by OS access rules during this test. No personal conversations were opened."
+}
