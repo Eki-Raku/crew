@@ -7,7 +7,7 @@ ref=HEAD
 mode=m0
 scenario=m0
 case "${1:-}" in
-  --project-stop|--project-handoff)
+  --project-stop|--project-handoff|--channel-disable)
     scenario=${1#--}
     mode=project-stop
     ref=${2:?specify a candidate and a new evidence directory}
@@ -37,6 +37,10 @@ if [ "$scenario" = project-handoff ] && [ "${HANDOFF_WORKSPACE:-daily}" = git ];
     target=handoff-git
     tag=$tag-git
 fi
+if [ "$scenario" = channel-disable ]; then
+    target=channel-disable
+    tag=$tag-channels
+fi
 docker build --target "$target" --build-arg "CHECK_MODE=$mode" -f "$here/Dockerfile" -t "$tag" "$ctx"
 docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$tag" >> "$out/engine.txt"
 mkdir "$ctx/checks"
@@ -46,6 +50,9 @@ if [ "$mode" = project-stop ]; then
 fi
 if [ "$scenario" = project-handoff ]; then
     cp "$here/project-handoff-window.py" "$ctx/checks/"
+fi
+if [ "$scenario" = channel-disable ]; then
+    cp "$here/channel_providers.py" "$here/channel-disable-window.py" "$ctx/checks/"
 fi
 cid=$(docker create --env "CREW_VERIFIED_REV=$rev" --env "HANDOFF_AT=${HANDOFF_AT:-running}" \
     --env "HANDOFF_HISTORY=${HANDOFF_HISTORY:-absent}" --env "HANDOFF_WORKSPACE=${HANDOFF_WORKSPACE:-daily}" \

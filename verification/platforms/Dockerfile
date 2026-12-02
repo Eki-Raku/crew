@@ -24,4 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends scrot /out/crew
 FROM installed AS handoff-git
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
+FROM installed AS channel-disable
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+
 FROM installed AS standard
