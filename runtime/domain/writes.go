@@ -137,6 +137,9 @@ func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelP
 		if err == nil && count == 0 {
 			err = reject("revision_conflict", "Settings changed since they were read.")
 		}
+		if err == nil && a.Expected.Upload != a.Settings.Upload {
+			_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO material_git_pending SELECT DISTINCT project_id FROM project_materials WHERE area='shared'")
+		}
 		return "settings", err
 	case "controller.create", "employee.hire":
 		return createEmployee(ctx, tx, r)
