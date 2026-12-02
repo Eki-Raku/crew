@@ -83,14 +83,14 @@ type continuationGate interface {
 	WithContinuationAdmission(context.Context, string, string, string, string, string, int64, func() error) error
 }
 
-func admitted(ctx context.Context, store *domain.Store, r Request, start func() error) error {
+func admitted(ctx context.Context, store *domain.Store, r Request, mode domain.DutyPromptMode, start func() error) error {
 	if store == nil {
 		return start()
 	}
 	m := r.Managed
 	var err error
 	if m.Intent {
-		claim, claimErr := store.ClaimExecution(ctx, m.Project, r.Run, r.RunnerID)
+		claim, claimErr := store.ClaimExecutionWithDutyMode(ctx, m.Project, r.Run, r.RunnerID, mode)
 		if errors.Is(claimErr, domain.ErrStoppedBeforeLaunch) {
 			return claimErr
 		}

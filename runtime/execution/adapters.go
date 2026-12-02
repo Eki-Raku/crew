@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"crew.local/runtime/domain"
 	"crew.local/runtime/internal/nativeenv"
 	"encoding/json"
 	"os"
@@ -29,25 +30,29 @@ func (r Request) taskPrompt() string {
 	return "Role instructions:\n" + r.DutyPrompt + "\n\nTask:\n" + r.Prompt
 }
 
-func localCommand(r Request, program, output string) *exec.Cmd {
+func localCommand(r Request, program, output string) (*exec.Cmd, domain.DutyPromptMode) {
+	mode := domain.DutyPromptUnknown
 	var args []string
 	switch r.upstream() {
 	case "codex":
-		mode := "read-only"
+		mode = domain.DutyPromptAtLaunch
+		sandbox := "read-only"
 		if r.WorktreeWrite && r.Managed != nil && r.Managed.Intent {
-			mode = "workspace-write"
+			sandbox = "workspace-write"
 		}
-		args = []string{"exec", "-s", mode}
+		args = []string{"exec", "-s", sandbox}
 		if r.ResumeSession != "" {
 			args = append(args, "resume")
 		}
 		args = append(args, "--skip-git-repo-check", "--json", "-o", output)
 	case "antigravity":
+		mode = domain.DutyPromptAtLaunch
 		args = []string{"--mode", "plan", "--sandbox", "--output-format", "stream-json"}
 		if r.ResumeSession != "" {
 			args = append(args, "--conversation", r.ResumeSession)
 		}
 	case "claude":
+		mode = domain.DutyPromptAtLaunch
 		args = []string{"--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--verbose", "--output-format", "stream-json"}
 		if r.DutyPrompt != "" {
 			args = append(args, "--append-system-prompt", r.DutyPrompt)
@@ -75,7 +80,7 @@ func localCommand(r Request, program, output string) *exec.Cmd {
 	if r.upstream() != "antigravity" {
 		cmd.Stdin = strings.NewReader(prompt)
 	}
-	return cmd
+	return cmd, mode
 }
 
 type nativeStream struct {

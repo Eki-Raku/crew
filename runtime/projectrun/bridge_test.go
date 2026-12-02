@@ -92,6 +92,12 @@ esac
 printf '{"type":"thread.started","thread_id":"native-%s"}\n' "$run"
 printf '%s\n' '{"type":"turn.completed"}'
 `
+	if outcome == "duty_change" {
+		script = strings.Replace(script, `printf '%s\n' '{"type":"turn.completed"}'`, `if [ "$run" = run-work ]; then
+ while [ ! -f finish-current ]; do sleep 0.03; done
+fi
+printf '%s\n' '{"type":"turn.completed"}'`, 1)
+	}
 	if strings.HasPrefix(outcome, "quota_") {
 		script = strings.Replace(script, "then echo fixture-1", `then
   if [ "$(basename "$0")" = fixture-alt ] && [ -e "$(dirname "$0")/hold-alternate" ]; then
@@ -463,6 +469,10 @@ case "$run" in`, 1)
 	out, err := Dispatch(ctx, s, machine, worker, dispatch)
 	if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
 		t.Fatal(string(out), err)
+	}
+	if outcome == "duty_change" {
+		exerciseDutyChange(t, ctx, s, machine, worker, ws, dispatch)
+		return
 	}
 	if dailyGit {
 		verifyDailyGit(t, ctx, s, machine, filepath.Dir(v.Project.Material), outcome)
