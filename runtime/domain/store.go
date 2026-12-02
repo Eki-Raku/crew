@@ -43,6 +43,7 @@ type ChannelProbeResult struct {
 	Connection string
 	AuthMethod string
 	Models     []string
+	Route      *VerifiedRoute
 }
 
 // ChannelVerifier inspects the effective native identity. The request carries a reference, never a credential.
@@ -119,7 +120,7 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 3 {
+	if id == applicationID && version == 4 {
 		return tx.Commit()
 	}
 	if id == 0 && version == 0 {
@@ -136,7 +137,7 @@ func (s *Store) initialize() error {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return err
 		}
-	} else if id != applicationID || (version != 1 && version != 2) {
+	} else if id != applicationID || (version < 1 || version > 3) {
 		return errors.New("unrecognized Crew database identity or format")
 	}
 	if version < 2 {
@@ -144,10 +145,15 @@ func (s *Store) initialize() error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(workSQL); err != nil {
+	if version < 3 {
+		if _, err := tx.Exec(workSQL); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("CREATE TABLE channel_bindings (channel_id TEXT NOT NULL REFERENCES channels(id), revision INTEGER NOT NULL CHECK(revision>0), body TEXT NOT NULL, PRIMARY KEY(channel_id,revision))"); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 3"); err != nil {
+	if _, err := tx.Exec("PRAGMA user_version = 4"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -236,7 +242,7 @@ func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage,
 	// An already committed connect must also replay when its adapter is now offline.
 	var probe ChannelProbeResult
 	var probeErr error
-	if r.Op == "channel.connect" {
+	if r.Op == "channel.connect" || r.Op == "channel.reverify" {
 		seen, err := lookupReceipt(ctx, s.db, r.ID, digest[:])
 		if err != nil {
 			return finish(r, err)
@@ -244,7 +250,15 @@ func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage,
 		if seen != nil {
 			return seen, nil
 		}
-		probe, probeErr = s.probe(ctx, r.Data)
+		var a channelArgs
+		if r.Op == "channel.reverify" {
+			a, _, probeErr = reverifyInput(ctx, s.db, r.Data)
+		} else {
+			a, probeErr = channelInput(r.Data)
+		}
+		if probeErr == nil {
+			probe, probeErr = s.probe(ctx, a)
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
 	if err != nil {

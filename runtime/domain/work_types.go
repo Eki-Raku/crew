@@ -77,23 +77,24 @@ type loop struct {
 }
 
 type execution struct {
-	ID        string      `json:"id"`
-	Project   string      `json:"project_id"`
-	Task      string      `json:"task_id"`
-	Step      versionRef  `json:"step"`
-	Attempt   int         `json:"attempt"`
-	Employee  string      `json:"employee_id"`
-	Config    config      `json:"initial_config"`
-	Objective versionRef  `json:"objective"`
-	Cycle     *string     `json:"cycle_id"`
-	Stage     *versionRef `json:"stage"`
-	Workspace string      `json:"workspace_id"`
-	Runner    *string     `json:"runner_id"`
-	Session   *string     `json:"session_id"`
-	State     string      `json:"state"`
-	Confirmed *string     `json:"last_confirmed_at"`
-	Previous  *string     `json:"previous_execution_id"`
-	Upstream  *string     `json:"upstream_ref"`
+	ChannelRevision int         `json:"channel_revision,omitempty"`
+	ID              string      `json:"id"`
+	Project         string      `json:"project_id"`
+	Task            string      `json:"task_id"`
+	Step            versionRef  `json:"step"`
+	Attempt         int         `json:"attempt"`
+	Employee        string      `json:"employee_id"`
+	Config          config      `json:"initial_config"`
+	Objective       versionRef  `json:"objective"`
+	Cycle           *string     `json:"cycle_id"`
+	Stage           *versionRef `json:"stage"`
+	Workspace       string      `json:"workspace_id"`
+	Runner          *string     `json:"runner_id"`
+	Session         *string     `json:"session_id"`
+	State           string      `json:"state"`
+	Confirmed       *string     `json:"last_confirmed_at"`
+	Previous        *string     `json:"previous_execution_id"`
+	Upstream        *string     `json:"upstream_ref"`
 }
 
 type signoff struct {

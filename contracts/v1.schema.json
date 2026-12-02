@@ -180,6 +180,8 @@
         "kind": {"enum":["subscription","relay","api"]},
         "enabled": {"type":"boolean"},
         "connection": {"enum":["verified","unavailable","unknown"]},
+        "binding_revision": {"$ref":"#/$defs/Sequence"},
+        "binding_status": {"enum":["verified","needs_verification"]},
         "auth_method": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "billing_source": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "quota_group_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
@@ -320,6 +322,7 @@
         "attempt": {"$ref":"#/$defs/Revision"},
         "employee_id": {"$ref":"#/$defs/Id"},
         "initial_config": {"$ref":"#/$defs/Configuration"},
+        "channel_revision": {"$ref":"#/$defs/Revision"},
         "objective": {"$ref":"#/$defs/VersionRef"},
         "cycle_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "stage": {"anyOf":[{"$ref":"#/$defs/VersionRef"},{"type":"null"}]},
@@ -838,6 +841,7 @@
             }
           }
         },
+        {"properties":{"op":{"const":"channel.reverify"},"data":{"type":"object","additionalProperties":false,"properties":{"channel_id":{"$ref":"#/$defs/Id"},"expected_revision":{"$ref":"#/$defs/Sequence"}},"required":["channel_id","expected_revision"]}}},
         {
           "properties": {
             "op": {"const":"channel.connect"},
@@ -980,6 +984,7 @@
         {"properties":{"op":{"const":"channel.enable"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"settings.update"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"execution.handoff"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"channel.reverify"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"channel.connect"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"controller.create"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"project.create"},"data":{"$ref":"#/$defs/Receipt"}}},
@@ -1191,6 +1196,7 @@
         "settings.update",
         "execution.handoff",
         "channel.connect",
+        "channel.reverify",
         "controller.create",
         "project.create",
         "employee.hire"

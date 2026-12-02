@@ -231,7 +231,7 @@ func TestUpgradeKeepsFirstStoreDataAndReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Reproduce the first shipped M0 database schema with real committed records.
-	if _, err = s.db.Exec("DROP TABLE update_attempts; DROP TABLE work_conflicts; DROP TABLE config_history; DROP TABLE run_updates; DROP TABLE artifacts; DROP TABLE executions; DROP TABLE tasks; DROP TABLE work_heads; DROP TABLE project_materials; DROP TABLE observations; DROP TABLE owner_commands; DROP TABLE session_owners; PRAGMA user_version=1"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE channel_bindings; DROP TABLE update_attempts; DROP TABLE work_conflicts; DROP TABLE config_history; DROP TABLE run_updates; DROP TABLE artifacts; DROP TABLE executions; DROP TABLE tasks; DROP TABLE work_heads; DROP TABLE project_materials; DROP TABLE observations; DROP TABLE owner_commands; DROP TABLE session_owners; PRAGMA user_version=1"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
