@@ -109,14 +109,16 @@ func inventory(ctx context.Context, tx *sql.Tx) (object, error) {
 		employee["held_tasks"] = held
 		employee["queued_tasks"] = queued
 		var run, summary string
-		var last *string
-		err = tx.QueryRowContext(ctx, `SELECT e.id,coalesce((SELECT json_extract(v.body,'$.data.detail') FROM events v WHERE v.project_id=e.project_id
-            AND json_extract(v.body,'$.event')='execution.state' AND json_extract(v.body,'$.data.execution_id')=e.id ORDER BY seq DESC LIMIT 1),
-            json_extract(t.body,'$.instructions')),json_extract(e.body,'$.last_confirmed_at')
+		var last, detail *string
+		err = tx.QueryRowContext(ctx, `SELECT e.id,json_extract(t.body,'$.instructions'),(SELECT json_extract(v.body,'$.data.detail') FROM events v WHERE v.project_id=e.project_id
+            AND json_extract(v.body,'$.event')='execution.state' AND json_extract(v.body,'$.data.execution_id')=e.id ORDER BY seq DESC LIMIT 1),json_extract(e.body,'$.last_confirmed_at')
           FROM executions e JOIN tasks t ON t.project_id=e.project_id AND t.id=e.task_id
-          WHERE e.employee_id=? AND e.state NOT IN ('exited','failed','stopped')`, id).Scan(&run, &summary, &last)
+          WHERE e.employee_id=? AND e.state NOT IN ('exited','failed','stopped')`, id).Scan(&run, &summary, &detail, &last)
 		if err == nil {
 			employee["active_execution_id"] = run
+			if detail != nil && *detail != "" && *detail != summary {
+				summary += "\n" + *detail
+			}
 			employee["work_summary"] = summary
 			employee["last_confirmed_at"] = last
 		} else if !errors.Is(err, sql.ErrNoRows) {

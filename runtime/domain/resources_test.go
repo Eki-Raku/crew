@@ -113,11 +113,19 @@ func TestQuotaWaitRecoveryIsAtomicAndSurvivesReopen(t *testing.T) {
 	if _, err := s.ReserveQuotaContinuation(ctx, bad); err == nil {
 		t.Fatal("wrong native exit was accepted")
 	}
+	bad = exit
+	bad.ReceiptID = "unconfirmed_exit"
+	if _, err := s.ReserveQuotaContinuation(ctx, bad); err == nil {
+		t.Fatal("uncertain process exit accepted")
+	}
 	if next, err := s.ReserveQuotaContinuation(ctx, exit); err != nil || next != "" {
 		t.Fatal(next, err)
 	}
 	s.Close()
 	s = openStore(t, team.dir, nil)
+	team.goal.Revision++
+	team.goal.Constraints = append(team.goal.Constraints, "New user constraint while waiting.")
+	putGoal(t, s, "revised-while-offline", team.goal, 1, "")
 	quotaFact(t, s, "old", "channel-local", "available", "quota", false)
 	assertCode(t, quotaState(t, s, "old", "running"), "revision_conflict")
 	offline := openStore(t, team.dir, nil)
@@ -148,7 +156,7 @@ func TestQuotaWaitRecoveryIsAtomicAndSurvivesReopen(t *testing.T) {
 		t.Fatal(v)
 	}
 	in, err := s.ExecutionIntent(ctx, proj, next)
-	if err != nil || in.EmployeeID != worker || in.TaskID != job.ID || in.WorkspaceID != job.Workspace.ID || !strings.Contains(in.Instructions, team.goal.Original) || !strings.Contains(in.Instructions, exit.SessionID) {
+	if err != nil || in.EmployeeID != worker || in.TaskID != job.ID || in.WorkspaceID != job.Workspace.ID || !strings.Contains(in.Instructions, team.goal.Original) || !strings.Contains(in.Instructions, team.goal.Constraints[1]) || !strings.Contains(in.Instructions, exit.SessionID) {
 		t.Fatal(in, err)
 	}
 	bad = exit
@@ -318,4 +326,32 @@ func TestQuotaReservationFailureRollsBackOriginal(t *testing.T) {
 	if next, err := s.ReserveQuotaContinuation(ctx, old); err != nil || next == "" {
 		t.Fatal(next, err)
 	}
+}
+
+func TestAutomaticQuotaPacketCannotRestartAnExplicitlyStoppedExecution(t *testing.T) {
+	team := newQuotaTeam(t)
+	s := team.store
+	_, alt := team.start(t, "meter", "alternate")
+	quotaFact(t, s, alt.ExecutionID, "alternate", "available", "quota", false)
+	if err := quotaState(t, s, "meter", "exited"); err != nil {
+		t.Fatal(err)
+	}
+	job, old := team.start(t, "orig", worker)
+	quotaPolicy(t, s, "wait", "find_employee")
+	quotaFact(t, s, "orig", "channel-local", "exhausted", "quota", false)
+	if err := quotaState(t, s, "orig", "waiting_quota"); err != nil {
+		t.Fatal(err)
+	}
+	req(t, s, "user-stop", "execution.stop", object{"project_id": proj, "execution_id": "orig"}, "")
+	if err := quotaState(t, s, "orig", "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.ReserveQuotaContinuation(context.Background(), old)
+	if err != nil || next != "" {
+		t.Fatal(next, err)
+	}
+	args := dispatchRequest(job, 0, "other")
+	args.Employee = "alternate"
+	args.Previous = ptr("orig")
+	req(t, s, "try-auto-packet", "execution.dispatch", args, "reconcile_required")
 }

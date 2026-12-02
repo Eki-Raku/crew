@@ -60,6 +60,11 @@ func eligibility(ctx context.Context, tx *sql.Tx, project, employee string) (con
 	return c, b, err
 }
 func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, error) {
+	return s.reserve(ctx, tx, r, "")
+}
+
+// quotaFrom is set only by the transaction that closes a confirmed waiting run.
+func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom string) (string, error) {
 	var a dispatchArgs
 	if err := decode(r.Data, &a); err != nil {
 		return "", err
@@ -93,6 +98,9 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 			return "", reject("ineligible", "Prerequisite is unfinished.")
 		}
 	}
+	if err = checkDevelopmentRole(ctx, tx, t, a.Employee, st.Kind); err != nil {
+		return "", err
+	}
 	c, binding, err := eligibility(ctx, tx, p, a.Employee)
 	if err != nil {
 		return "", err
@@ -115,6 +123,9 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	packet, auto, err := dispatchHandoff(ctx, tx, t, &a, c, binding)
 	if err != nil {
 		return "", err
+	}
+	if auto && (a.Previous == nil || quotaFrom != *a.Previous) {
+		return "", reject("reconcile_required", "Use the original native exit receipt to reserve a quota continuation.")
 	}
 	if st.Kind != "review" && st.Kind != "acceptance" && a.Employee != t.Employee {
 		if packet == nil || a.Previous == nil || st.Execution == nil || *st.Execution != *a.Previous {
@@ -185,18 +196,12 @@ func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
 	if st == nil || st.Revision != e.Step.Revision || st.Execution == nil || *st.Execution != e.ID {
 		return conflict("Step is no longer owned by this execution.")
 	}
+	if err = checkDevelopmentRole(ctx, tx, t, e.Employee, st.Kind); err != nil {
+		return err
+	}
 	if e.Previous != nil {
 		if err = checkContinuationStart(ctx, tx, e, binding); err != nil {
 			return err
-		}
-		d, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
-		if err != nil {
-			return err
-		}
-		if d.AutomaticQuotaHandoff {
-			if err = allowQuotaHandoff(ctx, tx, *e.Previous, binding); err != nil {
-				return err
-			}
 		}
 	}
 	if g.Mode == "loop" {

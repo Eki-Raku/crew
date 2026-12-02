@@ -114,7 +114,7 @@ func (s *Store) ReserveQuotaContinuation(ctx context.Context, exit QuotaExitRece
 			return err
 		}
 		st := findStep(&t, e.Step.ID)
-		if t.Objective != e.Objective || t.State != "waiting" || st == nil || st.Revision != e.Step.Revision || st.Execution == nil || *st.Execution != e.ID {
+		if t.Objective.ID != e.Objective.ID || t.State != "waiting" || st == nil || st.Revision != e.Step.Revision || st.Execution == nil || *st.Execution != e.ID {
 			return nil
 		}
 		if _, key, err := savedHandoff(ctx, tx, t, e.ID, to); err != nil {
@@ -147,7 +147,7 @@ func (s *Store) ReserveQuotaContinuation(ctx context.Context, exit QuotaExitRece
 		if err != nil {
 			return err
 		}
-		if _, err = s.dispatch(ctx, tx, request{ID: eventKey("quota-reserve", e.ID), Op: "execution.dispatch", Data: data}); err != nil {
+		if _, err = s.reserve(ctx, tx, request{ID: eventKey("quota-reserve", e.ID), Op: "execution.dispatch", Data: data}, e.ID); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "UPDATE quota_exits SET successor=? WHERE execution_id=?", nextID, e.ID); err != nil {
