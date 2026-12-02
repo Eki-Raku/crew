@@ -1,0 +1,8 @@
+/frontend/dist/*
+!/frontend/dist/.keep
+/frontend/wailsjs/
+/build/bin/
+/build/darwin/
+/build/windows/
+/build/appicon.png
+/.local/

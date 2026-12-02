@@ -1,0 +1,8 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Crew",
+  "outputfilename": "Crew",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run watch",
+  "author": {"name": "Crew"}
+}
