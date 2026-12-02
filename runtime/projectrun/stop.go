@@ -67,6 +67,8 @@ func forwardStop(ctx context.Context, s *domain.Store, machine, project, run str
 		return errors.New("stop target differs from its registered dispatch")
 	}
 	switch snap.State {
+	case "waiting_quota":
+		return settleQuotaStop(ctx, s, snap)
 	case "delivered", "stopped", "stopped_before_launch", "failed":
 		return Sync(ctx, s, root, run)
 	}

@@ -89,6 +89,9 @@ func NativePrompt(ctx context.Context, s *domain.Store, in domain.DispatchIntent
 	if err := json.Unmarshal(in.Task, &t); err != nil {
 		return "", err
 	}
+	if len(in.Handoff) > 0 && string(in.Handoff) != "null" {
+		in.Instructions += "\n\nContinue in the assigned workspace from this recorded handoff. Check existing progress before repeating an action.\n" + string(in.Handoff)
+	}
 	var input taskInput
 	switch in.StepKind {
 	case "acceptance":
