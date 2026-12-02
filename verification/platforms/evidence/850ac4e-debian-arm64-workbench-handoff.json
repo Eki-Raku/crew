@@ -1,0 +1,1760 @@
+{
+  "candidate": "850ac4e1a38c54d2fc0d3fd2bc98c8397825e855",
+  "platform": "Debian 13.8 arm64, GTK 3.24.49, WebKitGTK 2.54.3, offline Xvfb/Openbox as uid 1000",
+  "upstream": "Ordinary controlled Codex-protocol process. No personal login, native terminal or manually submitted domain receipt. The supplemental history is emitted by the isolated upstream from its own running session.",
+  "trials": {
+    "running": {
+      "at_submit": "running",
+      "upstream_history": "absent",
+      "elapsed_seconds": 15.002,
+      "desktop_pids": [
+        55,
+        235,
+        357
+      ],
+      "fixture_runs": {
+        "A": {
+          "action": "start",
+          "role": "A",
+          "run": "run-0c3c6107-163d-4e76-a325-5830e59b9ece",
+          "session": "fixture-run-0c3c6107-163d-4e76-a325-5830e59b9ece",
+          "host": 202,
+          "upstream": 211,
+          "child": 212,
+          "prompt": "Role instructions:\nD036 isolated check\n\nTask:\nD036-task-A"
+        },
+        "B": {
+          "action": "start",
+          "role": "B",
+          "run": "run-13cd7f4c-2d92-4c7f-87a4-ca1fde3e3db7",
+          "session": "fixture-run-13cd7f4c-2d92-4c7f-87a4-ca1fde3e3db7",
+          "host": 213,
+          "upstream": 222,
+          "child": 223,
+          "prompt": "Role instructions:\nD036 isolated check\n\nTask:\nD036-task-B"
+        }
+      },
+      "owner_commands": [
+        {
+          "run": "run-0c3c6107-163d-4e76-a325-5830e59b9ece",
+          "session": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6",
+          "epoch": 1,
+          "op": "session.takeover",
+          "request": "c3f1328a-4fe4-4dfd-ae14-d443d90f3a61",
+          "response": {
+            "data": {
+              "recorded_at": "2026-12-02T12:05:26.500886042Z",
+              "target_id": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6"
+            },
+            "kind": "response",
+            "ok": true,
+            "op": "session.takeover",
+            "request_id": "c3f1328a-4fe4-4dfd-ae14-d443d90f3a61",
+            "version": "crew.v1"
+          }
+        },
+        {
+          "run": "run-0c3c6107-163d-4e76-a325-5830e59b9ece",
+          "session": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6",
+          "epoch": 2,
+          "op": "session.handback",
+          "request": "2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+          "response": {
+            "data": {
+              "recorded_at": "2026-12-02T12:05:30.643527502Z",
+              "target_id": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6"
+            },
+            "kind": "response",
+            "ok": true,
+            "op": "session.handback",
+            "request_id": "2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+            "version": "crew.v1"
+          }
+        }
+      ],
+      "independent_receipts": [
+        {
+          "data": {
+            "artifacts": "unknown",
+            "decision": "unresolved",
+            "evidence": [],
+            "execution_id": "run-0c3c6107-163d-4e76-a325-5830e59b9ece",
+            "messages": "unknown",
+            "owner_epoch": 3,
+            "request_id": "2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+            "session_id": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6",
+            "summary": "Reconciled persisted execution, native history, workspace and delivered output.",
+            "task": "unknown",
+            "workspace": "unknown"
+          },
+          "event": "execution.reconciled",
+          "event_id": "handback-94e59affa36e3714df6a14edec501ace8657d5f6105c84dc8d4286d7d95edbca",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:05:30.65392971Z",
+          "project_id": "project-2697bc2f-286b-4959-8f7a-93e25d3bdf8a",
+          "recorded_at": "2026-12-02T12:05:30.654551335Z",
+          "seq": 16,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "artifacts": "verified",
+            "decision": "unresolved",
+            "evidence": [
+              {
+                "artifact": {
+                  "locator": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/61b98d692131d00bfa955c8cfcbf3e49dbeb66e3ae7d5385f7335a236c413d64/run-0c3c6107-163d-4e76-a325-5830e59b9ece/delivery.txt",
+                  "version": "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+                },
+                "checked_at": "2026-12-02T12:05:30.884177169Z",
+                "id": "handback-777baf0a78b1a2e8767a6e274ee3f116e638c17f941e046cbb198d4c46a5139a-0",
+                "outcome": "observed",
+                "source": {
+                  "kind": "artifact",
+                  "ref": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/61b98d692131d00bfa955c8cfcbf3e49dbeb66e3ae7d5385f7335a236c413d64/run-0c3c6107-163d-4e76-a325-5830e59b9ece/delivery.txt"
+                },
+                "summary": "Runner checked bound artifact evidence."
+              }
+            ],
+            "execution_id": "run-0c3c6107-163d-4e76-a325-5830e59b9ece",
+            "messages": "unknown",
+            "owner_epoch": 3,
+            "request_id": "2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+            "session_id": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6",
+            "summary": "Reconciled persisted execution, native history, workspace and delivered output.",
+            "task": "unknown",
+            "workspace": "unknown"
+          },
+          "event": "execution.reconciled",
+          "event_id": "handback-777baf0a78b1a2e8767a6e274ee3f116e638c17f941e046cbb198d4c46a5139a",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:05:30.884177169Z",
+          "project_id": "project-2697bc2f-286b-4959-8f7a-93e25d3bdf8a",
+          "recorded_at": "2026-12-02T12:05:30.884504169Z",
+          "seq": 21,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "artifact_A": [
+        "reply",
+        "crew:reply:21d7fc78c3f5a8e56fa7ccebf93e0d5700d2ca731046725e9a98f55339634e1a",
+        "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+      ],
+      "artifact_B": [
+        "reply",
+        "crew:reply:0de694b3f348fca13b49f77524d5a0966cadb8df0e19acf4687fa348de316784",
+        "9d93946b0d4b82288519cd0d855d35c5163b76ddf9ba52b46dcd3f4145ccea8a"
+      ],
+      "input_receipts": [],
+      "task_calls_after_takeover": [],
+      "final_owner": {
+        "session": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6",
+        "employee": "employee-e0578446-0508-4d94-82e9-748593d519e5",
+        "native": "fixture-run-0c3c6107-163d-4e76-a325-5830e59b9ece",
+        "owner": "reconciling",
+        "epoch": 3,
+        "pending": "2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1"
+      },
+      "result": "pending",
+      "project": "project-2697bc2f-286b-4959-8f7a-93e25d3bdf8a",
+      "owner_events": [
+        {
+          "data": {
+            "owner": "human",
+            "owner_epoch": 2,
+            "request_id": "c3f1328a-4fe4-4dfd-ae14-d443d90f3a61",
+            "session_id": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6"
+          },
+          "event": "session.owner",
+          "event_id": "owner:c3f1328a-4fe4-4dfd-ae14-d443d90f3a61:2",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:05:26.500766792Z",
+          "project_id": "project-2697bc2f-286b-4959-8f7a-93e25d3bdf8a",
+          "recorded_at": "2026-12-02T12:05:26.500822083Z",
+          "seq": 10,
+          "source": {
+            "kind": "user",
+            "ref": "c3f1328a-4fe4-4dfd-ae14-d443d90f3a61"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "owner": "reconciling",
+            "owner_epoch": 3,
+            "request_id": "2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+            "session_id": "session-4e84c79ab998313326a98670c19711d7196ee74741eb9de8d6219d837e22f2c6"
+          },
+          "event": "session.owner",
+          "event_id": "owner:2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1:3",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:05:30.643461877Z",
+          "project_id": "project-2697bc2f-286b-4959-8f7a-93e25d3bdf8a",
+          "recorded_at": "2026-12-02T12:05:30.643497585Z",
+          "seq": 15,
+          "source": {
+            "kind": "user",
+            "ref": "2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "phases": [
+        {
+          "phase": "01-two-running",
+          "seq": 9,
+          "owner_A": [
+            "automation",
+            1
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "running",
+          "window": [
+            "paragraph 自动 · 属主代数 1"
+          ]
+        },
+        {
+          "phase": "02-a-human",
+          "seq": 10,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "running",
+          "window": [
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "03-b-delivered",
+          "seq": 14,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-B",
+            "paragraph 自动 · 属主代数 1"
+          ]
+        },
+        {
+          "phase": "04-reopened-human",
+          "seq": 14,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "06-handback",
+          "seq": 16,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+            "paragraph 尚待确认 · 原生消息、工作区、产物、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:05:30 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "07-after-wait",
+          "seq": 21,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+            "paragraph 尚待确认 · 原生消息、工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:05:30 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "08-reopened-after-handback",
+          "seq": 21,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+            "paragraph 尚待确认 · 原生消息、工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:05:30 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "09-employee-progress",
+          "seq": 21,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 2f0ffbdf-e4e8-47dc-aff5-6b6ad15da0d1",
+            "paragraph 尚待确认 · 原生消息、工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:05:30 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "10-project-timeline",
+          "seq": 21,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": []
+        }
+      ],
+      "native_event_types": {
+        "A": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "item.completed",
+          "turn.completed",
+          "delivered"
+        ],
+        "B": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "turn.completed",
+          "delivered"
+        ]
+      },
+      "git_workspace": null,
+      "native_history": [],
+      "raw_directory": ".artifacts/d036-850ac4e-running-r2",
+      "evidence_sha256": {
+        "01-two-running.png": "b8f90e09571cb3ddf4276899a6a2322dc08e65d760b8014e5731971182cac2ef",
+        "01-two-running.txt": "3fe2ee27db8cd9d246e76578a5e0c84d4eca38cb39c83a3f4d962cb99d2388a9",
+        "02-a-human.png": "fe0982e6ac0b5606d5677e40b2d69eb4b0f7f2c5529238f6667e4aba58b182b9",
+        "02-a-human.txt": "773480465994e96d968b927d9765794bdd9a1737dee9a057f9da230c86175b23",
+        "03-b-delivered.png": "96ee29f9142f6c91f2d0903af86067ffd328985a706ec70483f82ccabd8f24a4",
+        "03-b-delivered.txt": "0cec3eb2d59e9a8d2e7358801913758a1c6a316736996f2457654a46649bfdc9",
+        "04-reopened-human.png": "fe0982e6ac0b5606d5677e40b2d69eb4b0f7f2c5529238f6667e4aba58b182b9",
+        "04-reopened-human.txt": "773480465994e96d968b927d9765794bdd9a1737dee9a057f9da230c86175b23",
+        "06-handback.png": "5c35d5a4675a685281d7fbbb6e3ed1c8fc95d65054e4fe42d28e6719124cdeb5",
+        "06-handback.txt": "aae92402f7e52b87083cc0784afd6a754d04081b5f2bf9a53111e46e46298daf",
+        "07-after-wait.png": "00aab3e993cf68543faed21c4a1fb94ec7cc7d2cfdc4858263ff8f22ae1eb64c",
+        "07-after-wait.txt": "5f60b3400bbc61a1175338d0cdb0d4cc744644988dd5af9a4590418e1532fc9e",
+        "08-reopened-after-handback.png": "8722cd898ff5d56b298b442b951940db896da5ceb28c61d20705f80584138481",
+        "08-reopened-after-handback.txt": "5f60b3400bbc61a1175338d0cdb0d4cc744644988dd5af9a4590418e1532fc9e",
+        "09-employee-progress.png": "d1e2613666e27afd1448256d4d6697e58ac89112b70067bfbeeef20f5a959658",
+        "09-employee-progress.txt": "7258d7b2cfa0b5b44de7b35b661926b3df6fb1cf8da6524e68665e44c14d217e",
+        "10-project-timeline.png": "108ec7d847c549390c02714e6c8ca18946da23c2943b68dc7096c9f1183f6f55",
+        "10-project-timeline.txt": "2b60d55c9417b22ee798512d44e0914ebdddc0d6e8435781d15994bb225765ef",
+        "build.txt": "1e025ab35e1422af5764f7e52b8a584141efa11f2b0d305edb1a861992e2bcf1",
+        "engine.txt": "804c753f8f3da068e52f885e768f01582a0a60b5add6dab9105e81ae34fc5e40",
+        "project-handoff-window.json": "95ae89421a4e5d9794d22c8d596358c77e19419fed8c00bd10fe876b755964f9",
+        "revision.txt": "3e4c720a5d1c59f518e114c759cf73b3cffc8bb7c848b189449c4c0eb487ae15",
+        "system.txt": "02c4275425114c7cf36e82e44f458dfa3ee813918c44a2dad8c1a929fcdbb85c",
+        "upstream.jsonl": "ce534ef0689764677d555b5dc43de60aaa33e08928f0600a1c5998136bac7567"
+      }
+    },
+    "delivered": {
+      "at_submit": "delivered",
+      "upstream_history": "absent",
+      "elapsed_seconds": 15.0,
+      "desktop_pids": [
+        55,
+        235,
+        350
+      ],
+      "fixture_runs": {
+        "A": {
+          "action": "start",
+          "role": "A",
+          "run": "run-a5c2a31b-cba8-4e3c-b43a-c3d154de486f",
+          "session": "fixture-run-a5c2a31b-cba8-4e3c-b43a-c3d154de486f",
+          "host": 202,
+          "upstream": 212,
+          "child": 213,
+          "prompt": "Role instructions:\nD036 isolated check\n\nTask:\nD036-task-A"
+        },
+        "B": {
+          "action": "start",
+          "role": "B",
+          "run": "run-1a7e5f12-8793-4fcf-8030-350489b7cef7",
+          "session": "fixture-run-1a7e5f12-8793-4fcf-8030-350489b7cef7",
+          "host": 214,
+          "upstream": 223,
+          "child": 224,
+          "prompt": "Role instructions:\nD036 isolated check\n\nTask:\nD036-task-B"
+        }
+      },
+      "owner_commands": [
+        {
+          "run": "run-a5c2a31b-cba8-4e3c-b43a-c3d154de486f",
+          "session": "session-5697aac891b2724d60209039c55301ff1fc8d2c8500c729941da5d4fa768385d",
+          "epoch": 1,
+          "op": "session.takeover",
+          "request": "d6fa2bf0-8eaf-4b2b-b115-afbfcb7370e9",
+          "response": {
+            "data": {
+              "recorded_at": "2026-12-02T12:05:26.5085235Z",
+              "target_id": "session-5697aac891b2724d60209039c55301ff1fc8d2c8500c729941da5d4fa768385d"
+            },
+            "kind": "response",
+            "ok": true,
+            "op": "session.takeover",
+            "request_id": "d6fa2bf0-8eaf-4b2b-b115-afbfcb7370e9",
+            "version": "crew.v1"
+          }
+        },
+        {
+          "run": "run-a5c2a31b-cba8-4e3c-b43a-c3d154de486f",
+          "session": "session-5697aac891b2724d60209039c55301ff1fc8d2c8500c729941da5d4fa768385d",
+          "epoch": 2,
+          "op": "session.handback",
+          "request": "2beb3ab8-0810-467d-8327-228873166124",
+          "response": {
+            "data": {
+              "recorded_at": "2026-12-02T12:05:33.07901942Z",
+              "target_id": "session-5697aac891b2724d60209039c55301ff1fc8d2c8500c729941da5d4fa768385d"
+            },
+            "kind": "response",
+            "ok": true,
+            "op": "session.handback",
+            "request_id": "2beb3ab8-0810-467d-8327-228873166124",
+            "version": "crew.v1"
+          }
+        }
+      ],
+      "independent_receipts": [
+        {
+          "data": {
+            "artifacts": "verified",
+            "decision": "unresolved",
+            "evidence": [
+              {
+                "artifact": {
+                  "locator": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/0c79148b88a788eb71d19bf623952f8238389330773d796fa13bad6537ea1c78/run-a5c2a31b-cba8-4e3c-b43a-c3d154de486f/delivery.txt",
+                  "version": "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+                },
+                "checked_at": "2026-12-02T12:05:33.082906045Z",
+                "id": "handback-0edb74bb9c490487e2a5f3b4d188703020fb2c6fde240b82ec4cc515ff50061a-0",
+                "outcome": "observed",
+                "source": {
+                  "kind": "artifact",
+                  "ref": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/0c79148b88a788eb71d19bf623952f8238389330773d796fa13bad6537ea1c78/run-a5c2a31b-cba8-4e3c-b43a-c3d154de486f/delivery.txt"
+                },
+                "summary": "Runner checked bound artifact evidence."
+              }
+            ],
+            "execution_id": "run-a5c2a31b-cba8-4e3c-b43a-c3d154de486f",
+            "messages": "unknown",
+            "owner_epoch": 3,
+            "request_id": "2beb3ab8-0810-467d-8327-228873166124",
+            "session_id": "session-5697aac891b2724d60209039c55301ff1fc8d2c8500c729941da5d4fa768385d",
+            "summary": "Reconciled persisted execution, native history, workspace and delivered output.",
+            "task": "unknown",
+            "workspace": "unknown"
+          },
+          "event": "execution.reconciled",
+          "event_id": "handback-0edb74bb9c490487e2a5f3b4d188703020fb2c6fde240b82ec4cc515ff50061a",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:05:33.082906045Z",
+          "project_id": "project-e5287670-bfba-4f91-89fd-de0d3c042f15",
+          "recorded_at": "2026-12-02T12:05:33.083268003Z",
+          "seq": 20,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "artifact_A": [
+        "reply",
+        "crew:reply:7d7b1f2dbd4a164ac3bdf8cb3263db0cedea84f5e70682c91a0a4ff5a08ea47f",
+        "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+      ],
+      "artifact_B": [
+        "reply",
+        "crew:reply:695fd10ccbc0ab14dae291da822673ab56bf76b7dbe85cf78483c3cec98bff00",
+        "9d93946b0d4b82288519cd0d855d35c5163b76ddf9ba52b46dcd3f4145ccea8a"
+      ],
+      "input_receipts": [],
+      "task_calls_after_takeover": [],
+      "final_owner": {
+        "session": "session-5697aac891b2724d60209039c55301ff1fc8d2c8500c729941da5d4fa768385d",
+        "employee": "employee-4fbbb55b-f6cc-4fc3-9b7f-ec45289d1918",
+        "native": "fixture-run-a5c2a31b-cba8-4e3c-b43a-c3d154de486f",
+        "owner": "reconciling",
+        "epoch": 3,
+        "pending": "2beb3ab8-0810-467d-8327-228873166124"
+      },
+      "result": "pending",
+      "project": "project-e5287670-bfba-4f91-89fd-de0d3c042f15",
+      "owner_events": [
+        {
+          "data": {
+            "owner": "human",
+            "owner_epoch": 2,
+            "request_id": "d6fa2bf0-8eaf-4b2b-b115-afbfcb7370e9",
+            "session_id": "session-5697aac891b2724d60209039c55301ff1fc8d2c8500c729941da5d4fa768385d"
+          },
+          "event": "session.owner",
+          "event_id": "owner:d6fa2bf0-8eaf-4b2b-b115-afbfcb7370e9:2",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:05:26.508457125Z",
+          "project_id": "project-e5287670-bfba-4f91-89fd-de0d3c042f15",
+          "recorded_at": "2026-12-02T12:05:26.508478333Z",
+          "seq": 10,
+          "source": {
+            "kind": "user",
+            "ref": "d6fa2bf0-8eaf-4b2b-b115-afbfcb7370e9"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "owner": "reconciling",
+            "owner_epoch": 3,
+            "request_id": "2beb3ab8-0810-467d-8327-228873166124",
+            "session_id": "session-5697aac891b2724d60209039c55301ff1fc8d2c8500c729941da5d4fa768385d"
+          },
+          "event": "session.owner",
+          "event_id": "owner:2beb3ab8-0810-467d-8327-228873166124:3",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:05:33.078835503Z",
+          "project_id": "project-e5287670-bfba-4f91-89fd-de0d3c042f15",
+          "recorded_at": "2026-12-02T12:05:33.078888003Z",
+          "seq": 19,
+          "source": {
+            "kind": "user",
+            "ref": "2beb3ab8-0810-467d-8327-228873166124"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "phases": [
+        {
+          "phase": "01-two-running",
+          "seq": 9,
+          "owner_A": [
+            "automation",
+            1
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "running",
+          "window": [
+            "paragraph 自动 · 属主代数 1"
+          ]
+        },
+        {
+          "phase": "02-a-human",
+          "seq": 10,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "running",
+          "window": [
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "03-b-delivered",
+          "seq": 14,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-B",
+            "paragraph 自动 · 属主代数 1"
+          ]
+        },
+        {
+          "phase": "04-reopened-human",
+          "seq": 14,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "05-a-artifact-while-human",
+          "seq": 18,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "06-handback",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 2beb3ab8-0810-467d-8327-228873166124",
+            "paragraph 尚待确认 · 原生消息、工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:05:33 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "07-after-wait",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 2beb3ab8-0810-467d-8327-228873166124",
+            "paragraph 尚待确认 · 原生消息、工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:05:33 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "08-reopened-after-handback",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 2beb3ab8-0810-467d-8327-228873166124",
+            "paragraph 尚待确认 · 原生消息、工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:05:33 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "09-employee-progress",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 2beb3ab8-0810-467d-8327-228873166124",
+            "paragraph 尚待确认 · 原生消息、工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:05:33 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "10-project-timeline",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": []
+        }
+      ],
+      "native_event_types": {
+        "A": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "item.completed",
+          "turn.completed",
+          "delivered"
+        ],
+        "B": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "turn.completed",
+          "delivered"
+        ]
+      },
+      "git_workspace": null,
+      "native_history": [],
+      "raw_directory": ".artifacts/d036-850ac4e-delivered-r2",
+      "evidence_sha256": {
+        "01-two-running.png": "1ba65bb08aa5d0dd706a95fe115a8467138e330f7890edb375f25defae3ca6e5",
+        "01-two-running.txt": "49b1666540c694bd22cad9798c5f804954da71b2575f6b47c5e229f43bc28c71",
+        "02-a-human.png": "82e8a3ba9f3479286c136ad35ba9689a2e28e4733aabd21d949739b66da4fe0d",
+        "02-a-human.txt": "dafeb0029e2ac4c3345b8accdad317d0ca6b55a777113033656f31f2e5019904",
+        "03-b-delivered.png": "0d6ecd2d9f88c9d0c131f1cc046192fce3ccf4280e10db01e3159588e9a8c9f5",
+        "03-b-delivered.txt": "ac5c0d54426295bf09f19e0c9ff42c1b4ef58e24e0b168f84398e9b0ab1dc9b4",
+        "04-reopened-human.png": "82e8a3ba9f3479286c136ad35ba9689a2e28e4733aabd21d949739b66da4fe0d",
+        "04-reopened-human.txt": "dafeb0029e2ac4c3345b8accdad317d0ca6b55a777113033656f31f2e5019904",
+        "05-a-artifact-while-human.png": "ca6b696df4583502a3da54ce5bbcc70ee9bcc8a600f2f27ad803f3341425d4e0",
+        "05-a-artifact-while-human.txt": "6f67d0239d52dad42ed91f668f6e4984730ee4cb5e79d8d6f9b89192a0cba541",
+        "06-handback.png": "e50eed2abda91c9c8f34a961abe8acfd6172f01886e62c070fdf53703fcfd735",
+        "06-handback.txt": "515a56b12c6494469c8852cf3df939a7a1464f00cccbe78d4c3183bc294af069",
+        "07-after-wait.png": "33b8b9d84fb5f8a17e2379ad5279a97446047dad9f7f5d64b1b3e61c5b4cee99",
+        "07-after-wait.txt": "515a56b12c6494469c8852cf3df939a7a1464f00cccbe78d4c3183bc294af069",
+        "08-reopened-after-handback.png": "f82b4c141a8a52a327c2f350583c927876624e8864adb97205e7f6dab9af0b7f",
+        "08-reopened-after-handback.txt": "a3615781d41ec2ea2a88e7f2d4b4e5d5149337785d2927c3626e0394ab951380",
+        "09-employee-progress.png": "1db859ef694986b1e6613434543e8fee383e75ad38657ef632bad81702a2dd79",
+        "09-employee-progress.txt": "1400204f5a822122633e55ccb39c171463c1b74498558ee3373b3ee71788ef2b",
+        "10-project-timeline.png": "304a7a85c36e1fa67573d437b5b20bbb37818db29bbb78deaac887b3f5b8de04",
+        "10-project-timeline.txt": "e62ffe16c0eb67ac60d7fbb5d52fa9970b7a766b7aa165c8a8bf79ad73108ef4",
+        "build.txt": "1e025ab35e1422af5764f7e52b8a584141efa11f2b0d305edb1a861992e2bcf1",
+        "engine.txt": "804c753f8f3da068e52f885e768f01582a0a60b5add6dab9105e81ae34fc5e40",
+        "project-handoff-window.json": "d73e1aae86f2d3e98d3555c26c2362681e8db98ce5229cd9352bc93544ffa306",
+        "revision.txt": "3e4c720a5d1c59f518e114c759cf73b3cffc8bb7c848b189449c4c0eb487ae15",
+        "system.txt": "a78f757cd86a24a0364fd381e0c3856d0930b53c49d0678467b99d7650657b85",
+        "upstream.jsonl": "3509450e869455527ff8f8f6e3bf87cea57f4a46fdcaf336cbb3316c0d95218d"
+      }
+    },
+    "delivered_with_history": {
+      "at_submit": "delivered",
+      "upstream_history": "present",
+      "elapsed_seconds": 15.001,
+      "desktop_pids": [
+        55,
+        235,
+        347
+      ],
+      "fixture_runs": {
+        "A": {
+          "action": "start",
+          "role": "A",
+          "run": "run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+          "session": "fixture-run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+          "host": 203,
+          "upstream": 212,
+          "child": 213,
+          "prompt": "Role instructions:\nD036 isolated check\n\nTask:\nD036-task-A"
+        },
+        "B": {
+          "action": "start",
+          "role": "B",
+          "run": "run-da6c0325-c698-49dc-8165-3e81d32d1f51",
+          "session": "fixture-run-da6c0325-c698-49dc-8165-3e81d32d1f51",
+          "host": 214,
+          "upstream": 223,
+          "child": 224,
+          "prompt": "Role instructions:\nD036 isolated check\n\nTask:\nD036-task-B"
+        }
+      },
+      "owner_commands": [
+        {
+          "run": "run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+          "session": "session-dd86a5e7648399bfb83f6ec9bd9d182daca12afb1b7ab13929f261e1cdcf2101",
+          "epoch": 1,
+          "op": "session.takeover",
+          "request": "7a7341f4-bdf2-4906-9358-37b67b5cd18d",
+          "response": {
+            "data": {
+              "recorded_at": "2026-12-02T12:04:40.523210715Z",
+              "target_id": "session-dd86a5e7648399bfb83f6ec9bd9d182daca12afb1b7ab13929f261e1cdcf2101"
+            },
+            "kind": "response",
+            "ok": true,
+            "op": "session.takeover",
+            "request_id": "7a7341f4-bdf2-4906-9358-37b67b5cd18d",
+            "version": "crew.v1"
+          }
+        },
+        {
+          "run": "run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+          "session": "session-dd86a5e7648399bfb83f6ec9bd9d182daca12afb1b7ab13929f261e1cdcf2101",
+          "epoch": 2,
+          "op": "session.handback",
+          "request": "85df870c-61fa-492d-af02-017a2e172bc4",
+          "response": {
+            "data": {
+              "recorded_at": "2026-12-02T12:04:47.148691093Z",
+              "target_id": "session-dd86a5e7648399bfb83f6ec9bd9d182daca12afb1b7ab13929f261e1cdcf2101"
+            },
+            "kind": "response",
+            "ok": true,
+            "op": "session.handback",
+            "request_id": "85df870c-61fa-492d-af02-017a2e172bc4",
+            "version": "crew.v1"
+          }
+        }
+      ],
+      "independent_receipts": [
+        {
+          "data": {
+            "artifacts": "verified",
+            "decision": "unresolved",
+            "evidence": [
+              {
+                "artifact": {
+                  "locator": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/202803da77b63a32eec61d350d944478ccc8a62279bcf08ada1cadf74ebe57d2/run-90a59bdb-c400-4cf5-a948-d9d59d2190e7/delivery.txt",
+                  "version": "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+                },
+                "checked_at": "2026-12-02T12:04:47.150693718Z",
+                "id": "handback-fe5489b842581103d07591e924a7acb86e5d6856f4dd8ee4d7dad16b84e9be5d-0",
+                "outcome": "observed",
+                "source": {
+                  "kind": "artifact",
+                  "ref": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/202803da77b63a32eec61d350d944478ccc8a62279bcf08ada1cadf74ebe57d2/run-90a59bdb-c400-4cf5-a948-d9d59d2190e7/delivery.txt"
+                },
+                "summary": "Runner checked bound artifact evidence."
+              },
+              {
+                "artifact": {
+                  "locator": "fixture-run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+                  "version": "49df628f0733d6ce393d3e51e515b982b7c2e72f52c69bfc54e8abf42c6bb753"
+                },
+                "checked_at": "2026-12-02T12:04:47.150693718Z",
+                "id": "handback-fe5489b842581103d07591e924a7acb86e5d6856f4dd8ee4d7dad16b84e9be5d-1",
+                "outcome": "observed",
+                "source": {
+                  "kind": "native",
+                  "ref": "fixture-run-90a59bdb-c400-4cf5-a948-d9d59d2190e7"
+                },
+                "summary": "Runner checked bound native evidence."
+              }
+            ],
+            "execution_id": "run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+            "messages": "verified",
+            "owner_epoch": 3,
+            "request_id": "85df870c-61fa-492d-af02-017a2e172bc4",
+            "session_id": "session-dd86a5e7648399bfb83f6ec9bd9d182daca12afb1b7ab13929f261e1cdcf2101",
+            "summary": "Reconciled persisted execution, native history, workspace and delivered output.",
+            "task": "unknown",
+            "workspace": "unknown"
+          },
+          "event": "execution.reconciled",
+          "event_id": "handback-fe5489b842581103d07591e924a7acb86e5d6856f4dd8ee4d7dad16b84e9be5d",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:04:47.150693718Z",
+          "project_id": "project-cde1b3c6-2d8c-4cf4-ae4d-d5a7fc86f10b",
+          "recorded_at": "2026-12-02T12:04:47.151095968Z",
+          "seq": 20,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "artifact_A": [
+        "reply",
+        "crew:reply:8ebb5c83bcb1e1bcbc51af780092680a59b68b576840f41a94c42cc38da25455",
+        "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+      ],
+      "artifact_B": [
+        "reply",
+        "crew:reply:e405c135a87314ddd2721189dab263b91565cac2611041fe276070f05f30a426",
+        "9d93946b0d4b82288519cd0d855d35c5163b76ddf9ba52b46dcd3f4145ccea8a"
+      ],
+      "input_receipts": [],
+      "task_calls_after_takeover": [],
+      "final_owner": {
+        "session": "session-dd86a5e7648399bfb83f6ec9bd9d182daca12afb1b7ab13929f261e1cdcf2101",
+        "employee": "employee-48624e0d-4a11-401f-9e9c-edb6e85b211e",
+        "native": "fixture-run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+        "owner": "reconciling",
+        "epoch": 3,
+        "pending": "85df870c-61fa-492d-af02-017a2e172bc4"
+      },
+      "result": "pending",
+      "project": "project-cde1b3c6-2d8c-4cf4-ae4d-d5a7fc86f10b",
+      "owner_events": [
+        {
+          "data": {
+            "owner": "human",
+            "owner_epoch": 2,
+            "request_id": "7a7341f4-bdf2-4906-9358-37b67b5cd18d",
+            "session_id": "session-dd86a5e7648399bfb83f6ec9bd9d182daca12afb1b7ab13929f261e1cdcf2101"
+          },
+          "event": "session.owner",
+          "event_id": "owner:7a7341f4-bdf2-4906-9358-37b67b5cd18d:2",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:04:40.523129923Z",
+          "project_id": "project-cde1b3c6-2d8c-4cf4-ae4d-d5a7fc86f10b",
+          "recorded_at": "2026-12-02T12:04:40.523164173Z",
+          "seq": 10,
+          "source": {
+            "kind": "user",
+            "ref": "7a7341f4-bdf2-4906-9358-37b67b5cd18d"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "owner": "reconciling",
+            "owner_epoch": 3,
+            "request_id": "85df870c-61fa-492d-af02-017a2e172bc4",
+            "session_id": "session-dd86a5e7648399bfb83f6ec9bd9d182daca12afb1b7ab13929f261e1cdcf2101"
+          },
+          "event": "session.owner",
+          "event_id": "owner:85df870c-61fa-492d-af02-017a2e172bc4:3",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:04:47.148568093Z",
+          "project_id": "project-cde1b3c6-2d8c-4cf4-ae4d-d5a7fc86f10b",
+          "recorded_at": "2026-12-02T12:04:47.14861501Z",
+          "seq": 19,
+          "source": {
+            "kind": "user",
+            "ref": "85df870c-61fa-492d-af02-017a2e172bc4"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "phases": [
+        {
+          "phase": "01-two-running",
+          "seq": 9,
+          "owner_A": [
+            "automation",
+            1
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "running",
+          "window": [
+            "paragraph 自动 · 属主代数 1"
+          ]
+        },
+        {
+          "phase": "02-a-human",
+          "seq": 10,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "running",
+          "window": [
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "03-b-delivered",
+          "seq": 14,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-B",
+            "paragraph 自动 · 属主代数 1"
+          ]
+        },
+        {
+          "phase": "04-reopened-human",
+          "seq": 14,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "05-a-artifact-while-human",
+          "seq": 18,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "06-handback",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 85df870c-61fa-492d-af02-017a2e172bc4",
+            "paragraph 尚待确认 · 工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:04:47 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "07-after-wait",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 85df870c-61fa-492d-af02-017a2e172bc4",
+            "paragraph 尚待确认 · 工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:04:47 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "08-reopened-after-handback",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 85df870c-61fa-492d-af02-017a2e172bc4",
+            "paragraph 尚待确认 · 工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:04:47 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "09-employee-progress",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 正在对账 · 属主代数 3",
+            "status bar 已收到对账回执，等待核实 · 申请 85df870c-61fa-492d-af02-017a2e172bc4",
+            "paragraph 尚待确认 · 工作区、任务",
+            "paragraph 最近对账确认 · 12/2/2026, 12:04:47 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "10-project-timeline",
+          "seq": 20,
+          "owner_A": [
+            "reconciling",
+            3
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": []
+        }
+      ],
+      "native_event_types": {
+        "A": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "item.completed",
+          "turn.completed",
+          "delivered"
+        ],
+        "B": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "turn.completed",
+          "delivered"
+        ]
+      },
+      "git_workspace": null,
+      "native_history": [
+        {
+          "action": "native_history",
+          "run": "run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+          "session": "fixture-run-90a59bdb-c400-4cf5-a948-d9d59d2190e7",
+          "workspace": "/home/verifier/工作台 数据/organization/crew-v1/projects/202803da77b63a32eec61d350d944478ccc8a62279bcf08ada1cadf74ebe57d2",
+          "sha256": "49df628f0733d6ce393d3e51e515b982b7c2e72f52c69bfc54e8abf42c6bb753"
+        }
+      ],
+      "raw_directory": ".artifacts/d036-850ac4e-history-r2",
+      "evidence_sha256": {
+        "01-two-running.png": "31be74ce6df0d78d6a0d64615901f7212fa998292addbfdc09ed10dbaecfa5c4",
+        "01-two-running.txt": "ca4ad0caf481a37b01c79945f016dc14908aafb44fb40a40ba050f559b1ddcf3",
+        "02-a-human.png": "03547c57e2f7235695bbe6a7021b765c41852d70a87d8c508e52218c96462951",
+        "02-a-human.txt": "648896f10cf879b0a9a05f5afb5f7d7972af8ae0db79580945ca62589dc2cf64",
+        "03-b-delivered.png": "fc6775993524b11ba02bd2e4f06a0e196f204a6ff3983fdbdcb92967dc31d1c7",
+        "03-b-delivered.txt": "ce42af8ea959a0174cbbf559378dacc2e2ab3f8ed6893c0873d0cd474db0a5fc",
+        "04-reopened-human.png": "03547c57e2f7235695bbe6a7021b765c41852d70a87d8c508e52218c96462951",
+        "04-reopened-human.txt": "648896f10cf879b0a9a05f5afb5f7d7972af8ae0db79580945ca62589dc2cf64",
+        "05-a-artifact-while-human.png": "e7c3d6bd31e675572a633b4732522f618900aab4f4dc4529d551b0d30927fa55",
+        "05-a-artifact-while-human.txt": "edba5d112a04b2eb6b28a16454fe4db1e28c1ec63ef37e831bb7ad0bc5423319",
+        "06-handback.png": "4ad7925f2a1650a45de9f33cd76d1aa729117bb1c9a4ccee4c5103390a4064b6",
+        "06-handback.txt": "6449b6ccb492a0252da60079bc551db5df3ddd4388669fee3e60c64d44ce8605",
+        "07-after-wait.png": "e87cbdb89ecd0aaabd7aa11a56da05dd1ee94cb45ad26110e144e165e12fc1ed",
+        "07-after-wait.txt": "6449b6ccb492a0252da60079bc551db5df3ddd4388669fee3e60c64d44ce8605",
+        "08-reopened-after-handback.png": "16ec87ad45c59240ddb2b2e8598ada67bf717f91532a5087438174cf47149b2f",
+        "08-reopened-after-handback.txt": "f5f819e6a9e1afb99b3efe6324fe1facebc51250c2ed1138ae6de716300b1695",
+        "09-employee-progress.png": "03418fc52d6241ec0a9fa59dd496bfde3e6c9a243fdf5b2272fce945326ad388",
+        "09-employee-progress.txt": "1f80bc6d847809bc84befcc90ea9edd28eed87832165ab90c3762b1a28b9b6b4",
+        "10-project-timeline.png": "a876801b699f815518ae38428c741b7628d1d3f68ce77c89230f5a37c908f01a",
+        "10-project-timeline.txt": "63bdfc375c84553838d0bff8c178d011017584614a1a41890f7a7d033f42370e",
+        "build.txt": "1e025ab35e1422af5764f7e52b8a584141efa11f2b0d305edb1a861992e2bcf1",
+        "engine.txt": "f2e05d49080b2f77c2961c37138090b9a53ea8075c8b25b55eccc22c60f98124",
+        "project-handoff-window.json": "52d443a8be2ba8a0090f424aa64f3188c179827dd9710deb2db17228ade2ab38",
+        "revision.txt": "3e4c720a5d1c59f518e114c759cf73b3cffc8bb7c848b189449c4c0eb487ae15",
+        "system.txt": "de3a6c637f602e4acfcd0092e7dd257b1e5d05620f44851ee431b04a3bd1269f",
+        "upstream.jsonl": "32d02a458c2d3b1dbfeccb4f07dc06cf64d0827bb95aa4a304b4e4835c2f0032"
+      }
+    },
+    "delivered_with_history_and_git": {
+      "at_submit": "delivered",
+      "upstream_history": "present",
+      "elapsed_seconds": 15.004,
+      "desktop_pids": [
+        55,
+        240,
+        357
+      ],
+      "fixture_runs": {
+        "A": {
+          "action": "start",
+          "role": "A",
+          "run": "run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+          "session": "fixture-run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+          "host": 206,
+          "upstream": 215,
+          "child": 216,
+          "prompt": "Role instructions:\nD036 isolated check\n\nTask:\nD036-task-A"
+        },
+        "B": {
+          "action": "start",
+          "role": "B",
+          "run": "run-4720c2a0-f4ad-48dc-9b25-416fd3a940ed",
+          "session": "fixture-run-4720c2a0-f4ad-48dc-9b25-416fd3a940ed",
+          "host": 217,
+          "upstream": 226,
+          "child": 227,
+          "prompt": "Role instructions:\nD036 isolated check\n\nTask:\nD036-task-B"
+        }
+      },
+      "owner_commands": [
+        {
+          "run": "run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+          "session": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb",
+          "epoch": 1,
+          "op": "session.takeover",
+          "request": "9660bb4b-b6cc-4c81-8756-8701965a58e6",
+          "response": {
+            "data": {
+              "recorded_at": "2026-12-02T12:06:32.241831294Z",
+              "target_id": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb"
+            },
+            "kind": "response",
+            "ok": true,
+            "op": "session.takeover",
+            "request_id": "9660bb4b-b6cc-4c81-8756-8701965a58e6",
+            "version": "crew.v1"
+          }
+        },
+        {
+          "run": "run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+          "session": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb",
+          "epoch": 2,
+          "op": "session.handback",
+          "request": "ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+          "response": {
+            "data": {
+              "recorded_at": "2026-12-02T12:06:38.459223547Z",
+              "target_id": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb"
+            },
+            "kind": "response",
+            "ok": true,
+            "op": "session.handback",
+            "request_id": "ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+            "version": "crew.v1"
+          }
+        }
+      ],
+      "independent_receipts": [
+        {
+          "data": {
+            "artifacts": "verified",
+            "decision": "already_done",
+            "evidence": [
+              {
+                "artifact": {
+                  "locator": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/84655ed2f98655e588e29b7c14cad8fbdd0a03cc917e18f4c314c46089412eef/run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e/delivery.txt",
+                  "version": "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+                },
+                "checked_at": "2026-12-02T12:06:38.461200797Z",
+                "id": "handback-e5ee2ad1695d771a5c5ce70206b2cf41c8b06e70159a8e47d75085b61f58d144-0",
+                "outcome": "observed",
+                "source": {
+                  "kind": "artifact",
+                  "ref": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/84655ed2f98655e588e29b7c14cad8fbdd0a03cc917e18f4c314c46089412eef/run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e/delivery.txt"
+                },
+                "summary": "Runner checked bound artifact evidence."
+              },
+              {
+                "artifact": {
+                  "locator": "fixture-run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+                  "version": "2f38cf68302ef887f462dcc18ef67d99ef4e7503640052570b2cf4c6dcdd1b0c"
+                },
+                "checked_at": "2026-12-02T12:06:38.461200797Z",
+                "id": "handback-e5ee2ad1695d771a5c5ce70206b2cf41c8b06e70159a8e47d75085b61f58d144-1",
+                "outcome": "observed",
+                "source": {
+                  "kind": "native",
+                  "ref": "fixture-run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e"
+                },
+                "summary": "Runner checked bound native evidence."
+              },
+              {
+                "artifact": {
+                  "locator": "/home/verifier/工作台 数据/organization/crew-v1/projects/84655ed2f98655e588e29b7c14cad8fbdd0a03cc917e18f4c314c46089412eef",
+                  "version": "bf3ec98f522b752e58046a8f749cc7af8d811547"
+                },
+                "checked_at": "2026-12-02T12:06:38.461200797Z",
+                "id": "handback-e5ee2ad1695d771a5c5ce70206b2cf41c8b06e70159a8e47d75085b61f58d144-2",
+                "outcome": "observed",
+                "source": {
+                  "kind": "runner",
+                  "ref": "/home/verifier/工作台 数据/organization/crew-v1/projects/84655ed2f98655e588e29b7c14cad8fbdd0a03cc917e18f4c314c46089412eef"
+                },
+                "summary": "Runner checked bound runner evidence."
+              }
+            ],
+            "execution_id": "run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+            "messages": "verified",
+            "owner_epoch": 3,
+            "request_id": "ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+            "session_id": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb",
+            "summary": "Reconciled persisted execution, native history, workspace and delivered output.",
+            "task": "verified",
+            "workspace": "verified"
+          },
+          "event": "execution.reconciled",
+          "event_id": "handback-e5ee2ad1695d771a5c5ce70206b2cf41c8b06e70159a8e47d75085b61f58d144",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:06:38.461200797Z",
+          "project_id": "project-815bfa98-564b-4968-a876-2383a7b55474",
+          "recorded_at": "2026-12-02T12:06:38.463268756Z",
+          "seq": 20,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "artifact_A": [
+        "reply",
+        "crew:reply:9f4bd53cac9136d28760e721f1ced5edec6c79ec817c7f1aec4fbbdbed00b70d",
+        "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+      ],
+      "artifact_B": [
+        "reply",
+        "crew:reply:7472952e13affec1b49967a52b3f0c16d15b5c675af8147dc8ee6ff0e14c9d44",
+        "9d93946b0d4b82288519cd0d855d35c5163b76ddf9ba52b46dcd3f4145ccea8a"
+      ],
+      "input_receipts": [],
+      "task_calls_after_takeover": [],
+      "final_owner": {
+        "session": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb",
+        "employee": "employee-57e1d259-72d6-44b8-adfd-bc3fb9a84542",
+        "native": "fixture-run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+        "owner": "automation",
+        "epoch": 4,
+        "pending": null
+      },
+      "result": "automated",
+      "project": "project-815bfa98-564b-4968-a876-2383a7b55474",
+      "owner_events": [
+        {
+          "data": {
+            "owner": "human",
+            "owner_epoch": 2,
+            "request_id": "9660bb4b-b6cc-4c81-8756-8701965a58e6",
+            "session_id": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb"
+          },
+          "event": "session.owner",
+          "event_id": "owner:9660bb4b-b6cc-4c81-8756-8701965a58e6:2",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:06:32.241726961Z",
+          "project_id": "project-815bfa98-564b-4968-a876-2383a7b55474",
+          "recorded_at": "2026-12-02T12:06:32.241773878Z",
+          "seq": 10,
+          "source": {
+            "kind": "user",
+            "ref": "9660bb4b-b6cc-4c81-8756-8701965a58e6"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "owner": "reconciling",
+            "owner_epoch": 3,
+            "request_id": "ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+            "session_id": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb"
+          },
+          "event": "session.owner",
+          "event_id": "owner:ea8c6c40-6e7c-44e5-aaf6-f887a346604f:3",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:06:38.459157506Z",
+          "project_id": "project-815bfa98-564b-4968-a876-2383a7b55474",
+          "recorded_at": "2026-12-02T12:06:38.459182964Z",
+          "seq": 19,
+          "source": {
+            "kind": "user",
+            "ref": "ea8c6c40-6e7c-44e5-aaf6-f887a346604f"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "owner": "automation",
+            "owner_epoch": 4,
+            "request_id": "ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+            "session_id": "session-480dd6f6587726904433bf42267df32294ce46783b982b386634744ad5426ecb"
+          },
+          "event": "session.owner",
+          "event_id": "owner:ea8c6c40-6e7c-44e5-aaf6-f887a346604f:4",
+          "kind": "event",
+          "occurred_at": "2026-12-02T12:06:38.463364256Z",
+          "project_id": "project-815bfa98-564b-4968-a876-2383a7b55474",
+          "recorded_at": "2026-12-02T12:06:38.463378214Z",
+          "seq": 21,
+          "source": {
+            "kind": "runner",
+            "ref": "ea8c6c40-6e7c-44e5-aaf6-f887a346604f"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "phases": [
+        {
+          "phase": "01-two-running",
+          "seq": 9,
+          "owner_A": [
+            "automation",
+            1
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "running",
+          "window": [
+            "paragraph 自动 · 属主代数 1"
+          ]
+        },
+        {
+          "phase": "02-a-human",
+          "seq": 10,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "running",
+          "window": [
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "03-b-delivered",
+          "seq": 14,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-B",
+            "paragraph 自动 · 属主代数 1"
+          ]
+        },
+        {
+          "phase": "04-reopened-human",
+          "seq": 14,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "running",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "05-a-artifact-while-human",
+          "seq": 18,
+          "owner_A": [
+            "human",
+            2
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 人工 · 属主代数 2"
+          ]
+        },
+        {
+          "phase": "06-handback",
+          "seq": 21,
+          "owner_A": [
+            "automation",
+            4
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 自动 · 属主代数 4",
+            "status bar 已交回自动执行 · 申请 ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+            "paragraph 最近对账确认 · 12/2/2026, 12:06:38 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "07-after-wait",
+          "seq": 21,
+          "owner_A": [
+            "automation",
+            4
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "section D036-delivery-A",
+            "paragraph 自动 · 属主代数 4",
+            "status bar 已交回自动执行 · 申请 ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+            "paragraph 最近对账确认 · 12/2/2026, 12:06:38 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "08-reopened-after-handback",
+          "seq": 21,
+          "owner_A": [
+            "automation",
+            4
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 自动 · 属主代数 4",
+            "status bar 已交回自动执行 · 申请 ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+            "paragraph 最近对账确认 · 12/2/2026, 12:06:38 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "09-employee-progress",
+          "seq": 21,
+          "owner_A": [
+            "automation",
+            4
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": [
+            "paragraph 自动 · 属主代数 4",
+            "status bar 已交回自动执行 · 申请 ea8c6c40-6e7c-44e5-aaf6-f887a346604f",
+            "paragraph 最近对账确认 · 12/2/2026, 12:06:38 PM",
+            "paragraph Reconciled persisted execution, native history, workspace and delivered output."
+          ]
+        },
+        {
+          "phase": "10-project-timeline",
+          "seq": 21,
+          "owner_A": [
+            "automation",
+            4
+          ],
+          "exec_A": "exited",
+          "owner_B": [
+            "automation",
+            1
+          ],
+          "exec_B": "exited",
+          "window": []
+        }
+      ],
+      "native_event_types": {
+        "A": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "item.completed",
+          "turn.completed",
+          "delivered"
+        ],
+        "B": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "turn.completed",
+          "delivered"
+        ]
+      },
+      "git_workspace": {
+        "root": "/home/verifier/工作台 数据/organization/crew-v1/projects/84655ed2f98655e588e29b7c14cad8fbdd0a03cc917e18f4c314c46089412eef",
+        "head": "bf3ec98f522b752e58046a8f749cc7af8d811547"
+      },
+      "native_history": [
+        {
+          "action": "native_history",
+          "run": "run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+          "session": "fixture-run-0a8e12b0-010b-4d15-9cdd-cfb8af8eb53e",
+          "workspace": "/home/verifier/工作台 数据/organization/crew-v1/projects/84655ed2f98655e588e29b7c14cad8fbdd0a03cc917e18f4c314c46089412eef",
+          "sha256": "2f38cf68302ef887f462dcc18ef67d99ef4e7503640052570b2cf4c6dcdd1b0c"
+        }
+      ],
+      "raw_directory": ".artifacts/d036-850ac4e-complete-r3",
+      "evidence_sha256": {
+        "01-two-running.png": "b2a87129858428dc632cc09abc5d926ec6b1aa45d4528039325a89a69300736c",
+        "01-two-running.txt": "2053a07b2231124ef67dd3395dde8cc6fb084016c427856249017ce087efec52",
+        "02-a-human.png": "fc5c5b0a83fdf4ebbc0136406f5309aa11900a32db88dcf0304df18ea1757eb7",
+        "02-a-human.txt": "1b686a4f0b9b0e9b5fa18b88cdde0258d610a65401190388519e34c22446350c",
+        "03-b-delivered.png": "973e1cb44b025bcb813ac9ce33ee1cf96d07a53bf1a018a3db222f1a9fe13322",
+        "03-b-delivered.txt": "a6de10feb32bf87e8e00998878f114c5fd5a2e60e9e32c92cbcccbfb93704d5a",
+        "04-reopened-human.png": "fc5c5b0a83fdf4ebbc0136406f5309aa11900a32db88dcf0304df18ea1757eb7",
+        "04-reopened-human.txt": "1b686a4f0b9b0e9b5fa18b88cdde0258d610a65401190388519e34c22446350c",
+        "05-a-artifact-while-human.png": "766f11ed395816168bd26cc991b0ceace60809c4e27b687f6b0e9a7cc24b4527",
+        "05-a-artifact-while-human.txt": "768ad81e72fa145ff4b549092ea2d6355d1706ec450898a54ac46a45236f1659",
+        "06-handback.png": "d69b2a3067a08f08320a7638498d49f0e43d098996209d688b70d33a04a69cce",
+        "06-handback.txt": "da4b9b9f3d6c2c598b5e4d50b5ee07c90d2f6adbc6d36d44e1d9c07d117f81b9",
+        "07-after-wait.png": "ac2e14c041f922e3ea2c5118dc8e39da2e5aabb835416eb51acc3152438442ee",
+        "07-after-wait.txt": "da4b9b9f3d6c2c598b5e4d50b5ee07c90d2f6adbc6d36d44e1d9c07d117f81b9",
+        "08-reopened-after-handback.png": "e71b61e2f25d8af0cda1fbb079da3c8872de854e7b52713ed79033db11cd18ab",
+        "08-reopened-after-handback.txt": "b0cd9bb2ddfa4d03907641bab9f1c3140ba8c20603b647b488c5d5170e81a7e0",
+        "09-employee-progress.png": "b3cfe155335a4bdc7ac41c75835c7307b575e8b29e9d389bd7f7d25858551a8b",
+        "09-employee-progress.txt": "2fa8031fe20b9e22c7d5bf428496de07a598efa0360b1538d1a8e545cb59cd6c",
+        "10-project-timeline.png": "9a091dbbc59061101db901738bec8f2d48aef6c4bd99bc77132967043ce0da76",
+        "10-project-timeline.txt": "acc31acdbecf38eba4bf878e57186a9b07b3e774b786bc6738042e5a178cedc7",
+        "build.txt": "1e025ab35e1422af5764f7e52b8a584141efa11f2b0d305edb1a861992e2bcf1",
+        "engine.txt": "60faf5e13714afb373735dd30cfcb47bf3d55ba28dcb261f0d0ac3b8fedb1fbf",
+        "project-handoff-window.json": "0cf6447055c11096242ddadb63d400b347152fbab23c375c665c2717f82bb98a",
+        "revision.txt": "3e4c720a5d1c59f518e114c759cf73b3cffc8bb7c848b189449c4c0eb487ae15",
+        "system.txt": "1e3be8c8937fbbf5ba8d5e8073864bccfc05a56acd9aaddfcc833f2452d2e4cf",
+        "upstream.jsonl": "5e7f435a4f52433491145964e79a00c3c03706ba38579f13681e238968caecd3"
+      }
+    }
+  },
+  "build": {
+    "runtime_tree": "ac2be593e2c22be0c8295c2520d3693a63112287",
+    "desktop_tree": "d4bcda486b61706d5c76c4d347ef3fd5d2a9df2e",
+    "desktop_sha256": "52d035ed0a9771d1d55aa35df0786bfd00ae965adf621c8a835baf5778edf186",
+    "runtime_sha256": "5fa9242ca6be10e9725d5b18d9771f606575f7fc6295cf3c8fac3b7f2d005d6a",
+    "deb_sha256": "06cdaae382098375bf6cc4c4b9def8eca3a30e7f682a9e9833fff1484a0bfc3b"
+  }
+}

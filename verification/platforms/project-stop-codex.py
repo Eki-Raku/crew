@@ -1,5 +1,7 @@
 #!/usr/bin/python3
-"""Offline upstream for the installed project workbench. Only the B gate is released."""
+"""Controlled upstream processes for the installed project workbench."""
+from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,7 +10,8 @@ import sys
 import time
 
 evidence = Path("/evidence")
-model = "offline-d037"
+scenario = "D036" if os.environ.get("CHECK_MODE") == "project-handoff" else "D037"
+model = "offline-" + scenario.lower()
 args = sys.argv[1:]
 
 
@@ -22,7 +25,7 @@ def audit(value):
 
 
 def probe():
-    replies = {"initialize": {"userAgent": "offline-d037"},
+    replies = {"initialize": {"userAgent": model},
                "account/read": {"account": {"type": "chatgpt"}},
                "account/rateLimits/read": {"rateLimits": {"planType": "fixture"}},
                "model/list": {"data": [{"id": model}], "nextCursor": None}}
@@ -36,8 +39,20 @@ def task():
     dest = Path(args[args.index("-o") + 1])
     prompt = sys.stdin.read()
     run = dest.parent.name
-    role = next((k for k in ("A", "B") if "D037-task-" + k in prompt), None)
+    role = next((k for k in ("A", "B") if scenario + "-task-" + k in prompt), None)
     session = "fixture-" + run
+    history = None
+    if role == "A" and scenario == "D036" and os.environ.get("HANDOFF_HISTORY") == "present":
+        # The isolated upstream records its own session before and after the actual task.
+        now = datetime.now(timezone.utc)
+        folder = Path.home() / ".codex/sessions" / now.strftime("%Y/%m/%d")
+        folder.mkdir(parents=True, exist_ok=True)
+        history = folder / (now.strftime("rollout-%Y-%m-%dT%H-%M-%S-") + session + ".jsonl")
+        with history.open("x") as log:
+            for kind, payload in (("session_meta", {"id": session, "cwd": os.getcwd()}),
+                                  ("event_msg", {"type": "user_message", "message": prompt}),
+                                  ("event_msg", {"type": "task_started"})):
+                log.write(json.dumps({"type": kind, "payload": payload}) + "\n")
     emit({"type": "thread.started", "thread_id": session})
     if role:
         child = subprocess.Popen([sys.executable, __file__, "child", role])
@@ -45,23 +60,37 @@ def task():
                    upstream=os.getpid(), child=child.pid, prompt=prompt))
         if child.wait() != 0:
             sys.exit(1)
-        result = "D037-delivery-" + role
+        result = scenario + "-delivery-" + role
     else:
-        roles = [dict(level=level, position=name, name=name, duty="D037 isolated check",
+        roles = [dict(level=level, position=name, name=name, duty=scenario + " isolated check",
                       model=model, channel_id="channel-codex")
                  for level, name in [("coordinator", "Coordinator"), ("executor", "Worker A"), ("executor", "Worker B")]]
-        result = json.dumps(dict(message="D037 team ready", work_mode="D037", roles=roles))
+        result = json.dumps(dict(message=scenario + " team ready", work_mode=scenario, roles=roles))
     dest.write_text(result)
+    if history:
+        with history.open("a") as log:
+            log.write(json.dumps({"type": "event_msg", "payload":
+                                  {"type": "task_complete", "last_agent_message": result}}) + "\n")
+        audit(dict(action="native_history", run=run, session=session, workspace=os.getcwd(),
+                   sha256=hashlib.sha256(history.read_bytes()).hexdigest()))
     audit(dict(action="output", role=role, run=run))
     emit({"type": "turn.completed"})
 
 
+if scenario == "D036":
+    audit(dict(action="invoke", args=args, pid=os.getpid(), time_ns=time.time_ns()))
+
 if args == ["--version"]:
-    print("codex offline-d037")
+    print("codex " + model)
 elif args == ["app-server", "--listen", "stdio://"]:
     probe()
 elif len(args) == 2 and args[0] == "child" and args[1] in ("A", "B"):
+    progress_sent = False
     for _ in range(2400):
+        if args[1] == "A" and not progress_sent and (evidence / "progress-A").exists():
+            emit({"type": "item.completed", "item": {"type": "agent_message", "text": "A observed progress"}})
+            audit(dict(action="progress", role="A", time_ns=time.time_ns()))
+            progress_sent = True
         if (evidence / ("release-" + args[1])).exists():
             break
         time.sleep(.1)

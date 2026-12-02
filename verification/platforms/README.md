@@ -32,6 +32,23 @@ verification/platforms/linux.sh --project-stop ffcf7f801b103f0586ddff7d86680c0c9
 
 项目回执与运行日志均以只读方式核对。每项分别记录宿主、上游、子进程的 PID、父 PID、进程组和状态。退出码 0 表示业务核对和窗口打开期间的回收均通过。退出码 2 表示业务核对通过，但在桌面保持打开的 20 秒观察期结束时仍有 PID 残留。其他失败会保存最后窗口和已完成的操作。结果目录内的 project-stop-window.json、窗口截图及同名控件树、revision.txt 和 system.txt 可相互核对。上游生成的模型、账号响应、会话和文本都来自离线测试夹具。
 
+## Linux 员工会话接管与交回
+
+以下三次使用同一候选，每次创建全新的断网容器、普通用户资料和两名测试执行员工。每次使用新的输出目录。
+
+~~~sh
+mkdir -p verification/platforms/.artifacts
+HANDOFF_AT=running verification/platforms/linux.sh --project-handoff 850ac4e verification/platforms/.artifacts/handoff-running
+HANDOFF_AT=delivered verification/platforms/linux.sh --project-handoff 850ac4e verification/platforms/.artifacts/handoff-delivered
+HANDOFF_AT=delivered HANDOFF_HISTORY=present HANDOFF_WORKSPACE=git verification/platforms/linux.sh --project-handoff 850ac4e verification/platforms/.artifacts/handoff-verified
+~~~
+
+每次均从员工 A 页点击「接管」。A 的既有进程随后输出一条进展，B 自行交付。关闭并重开桌面时 A 仍在运行。第一轮在 A 运行中点击「提交交回」，然后放行 A 的原进程输出。第二轮先从工作台查看人工属主下 A 新交付的产物，再点击「提交交回」。前两轮保留普通受控上游没有会话历史的条件。
+
+第三轮沿用第二轮的按钮和安装包。`HANDOFF_HISTORY=present` 让测试上游在自己的隔离目录记录实际会话、工作目录、收到的指令和最终输出。`HANDOFF_WORKSPACE=git` 为验证环境配备 Git，并在规划任务之前为本轮工作区建立干净的本地提交。验证器核对独立回执中的会话文件哈希、工作区提交和工作台显示。只设置前一个变量可单独验证消息与产物已有证据、工作区仍待确认的情况。
+
+每次交回后观察 15 秒，再重开桌面，检查员工页、员工进度和项目时间线。窗口操作、两项执行、属主命令、项目事件、上游调用和运行日志保存在 `project-handoff-window.json`，同名阶段的 PNG 和 TXT 分别是窗口截图与可访问性树。数据库查询使用只读连接。验证程序退出码 0 表示取证和一致性检查完成；报告的 `result` 为 `pending` 时，普通交回仍在等待，`independent_receipts` 列出实际收到的独立对账记录。
+
 ## 精确运行候选的停止复验
 
 在仓库根目录指定运行端提交与全新的输出目录。该入口使用当前工作树的验证程序，从 Git 导出指定提交的 runtime 源码，在 Linux 内构建。运行时容器使用独立测试用户、进程命名空间及 init，关闭网络。桌面程序不参与此项检查。

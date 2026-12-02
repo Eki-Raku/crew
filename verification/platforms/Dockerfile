@@ -17,6 +17,11 @@ COPY verification/platforms/package.sh /src/package.sh
 ARG CHECK_MODE=m0
 RUN sh /src/package.sh "$CHECK_MODE"
 
-FROM session
+FROM session AS installed
 COPY --from=builder /out /out
 RUN apt-get update && apt-get install -y --no-install-recommends scrot /out/crew-platform-check.deb && rm -rf /var/lib/apt/lists/*
+
+FROM installed AS handoff-git
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+
+FROM installed AS standard

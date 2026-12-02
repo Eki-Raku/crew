@@ -66,7 +66,11 @@ def field(label, value):
 
 
 def choose(label, index):
-    n = lookup(label, ("combo box",))
+    def populated():
+        combo = item(label, ("combo box",))
+        if combo and any(menu.getRoleName() == "menu" and menu.childCount > index for menu in combo if menu):
+            return combo
+    n = wait_for(populated, f"{label} with option {index}")
     scroll(n)
     n.queryComponent().grabFocus()
     subprocess.run(["xdotool", "key", "space", "Home", *(["Down"] * index), "Return"], check=True)
@@ -97,10 +101,10 @@ def open_project():
     lookup("新建固定目标", ("button", "push button"))
 
 
-def plan():
+def plan(goal="D037 concurrent tasks", acceptance="Only A stops and only B delivers."):
     click("新建固定目标")
-    field("目标原文", "D037 concurrent tasks")
-    field("验收条件（每行一项）", "Only A stops and only B delivers.")
+    field("目标原文", goal)
+    field("验收条件（每行一项）", acceptance)
     click("确认保存")
     for i, key in enumerate("AB", start=2):
         click("规划任务")
@@ -235,14 +239,15 @@ def verify():
     quit_window(win, new_pid, False)
 
 
-try:
-    verify()
-except Exception as err:
-    report["error"] = str(err)
-    evidence("last-window")
-    raise
-finally:
-    write_json(out / "project-stop-window.json", report)
+if __name__ == "__main__":
+    try:
+        verify()
+    except Exception as err:
+        report["error"] = str(err)
+        evidence("last-window")
+        raise
+    finally:
+        write_json(out / "project-stop-window.json", report)
 
-if not report["reaped_while_open"]:
-    sys.exit(2)
+    if not report["reaped_while_open"]:
+        sys.exit(2)
