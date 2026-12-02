@@ -14,9 +14,10 @@ import (
 )
 
 type organization struct {
-	mu    sync.Mutex
-	store *domain.Store
-	root  string
+	mu        sync.Mutex
+	store     *domain.Store
+	root      string
+	candidate *verifiedBinding
 }
 
 func machineRoot() (string, error) {
@@ -65,10 +66,22 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if err != nil {
 		return result, err
 	}
+	before, err := identifyNative(req.AppID, channel.Executable)
+	if err != nil {
+		return result, err
+	}
 	probe, err := execution.ProbeChannel(ctx, channel)
 	if err != nil {
 		return result, err
 	}
+	after, err := identifyNative(req.AppID, channel.Executable)
+	if err != nil || before != after {
+		return result, verifyAgain
+	}
+	d.pathsMu.Lock()
+	selected := d.paths[req.AppID] == before.Path
+	d.pathsMu.Unlock()
+	d.org.candidate = &verifiedBinding{App: req.AppID, Channel: req.ChannelID, Identity: before, Models: probe.Models, Selected: selected}
 	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models}, nil
 }
 
@@ -91,7 +104,22 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	d.org.candidate = nil
 	response, err := s.Call(d.ctx, json.RawMessage(request))
+	if header.Op == "channel.connect" && err == nil && d.org.candidate != nil {
+		var ack struct {
+			OK bool `json:"ok"`
+		}
+		if json.Unmarshal(response, &ack) == nil && ack.OK {
+			root, e := machineRoot()
+			if e != nil {
+				return "", e
+			}
+			if e = writeJSON(bindingFile(root, d.org.candidate.Channel), d.org.candidate); e != nil {
+				return "", e
+			}
+		}
+	}
 	return string(response), err
 }
 
@@ -127,4 +155,30 @@ func (d *Desktop) SaveSetupDraft(raw string) error {
 		return errors.New("无法保存配置草稿")
 	}
 	return writeJSON(filepath.Join(root, "setup-draft.json"), json.RawMessage(raw))
+}
+
+// Reverify an existing desktop binding without changing its organization identity.
+func (d *Desktop) ReverifyChannel(id string) error {
+	ws, err := d.workspace()
+	if err != nil {
+		return err
+	}
+	for _, c := range ws.Channels {
+		if c.ID != id || !c.Enabled {
+			continue
+		}
+		d.org.mu.Lock()
+		defer d.org.mu.Unlock()
+		d.org.candidate = nil
+		_, err = d.verifyChannel(d.ctx, domain.ChannelProbeRequest{ChannelID: id, AppID: c.App, Kind: "subscription", CredentialRef: "os-profile:" + c.App + "-default"})
+		if err != nil {
+			return err
+		}
+		root, err := machineRoot()
+		if err != nil {
+			return err
+		}
+		return writeJSON(bindingFile(root, id), d.org.candidate)
+	}
+	return errors.New("没有可重新核实的已启用渠道")
 }

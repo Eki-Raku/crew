@@ -79,7 +79,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
               : a.status === 'detected'
                 ? '已发现 · 尚未验证'
                 : '当前不可用'
-          return `<div class="channel-row"><span>${escape(a.name)}<small>${escape(status)}</small></span>${a.kind === 'local_cli' && !linked ? btn('connect-' + a.id, '验证并接入', a.status !== 'detected') : ''}</div>`
+          return `<div class="channel-row"><span>${escape(a.name)}<small>${escape(status)}</small></span>${a.kind === 'local_cli' ? (linked ? btn('reverify-' + linked.id, '重新验证渠道', a.status !== 'detected') : btn('connect-' + a.id, '验证并接入', a.status !== 'detected')) : ''}</div>`
         })
         .join('')}</section>`
   }
@@ -179,7 +179,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     else if (ws.projects.length)
       body = ws.projects
         .map((p) => team(p) + btn('goal-' + p.id, '与总控讨论工作目标'))
-        .join('')
+        .join('') + connectSection()
     else if (draft.confirmed) body = scene()
     else
       body = `<h2>与${escape(controller().name)}配置团队</h2>${chat(true)}${connectSection()}${recommendation()}`
@@ -271,6 +271,11 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       }
       if (key === 'scan') {
         apps = await api().ScanApplications()
+        return
+      }
+      if (key.startsWith('reverify-')) {
+        await api().ReverifyChannel(key.slice(9))
+        await refresh()
         return
       }
       if (key.startsWith('connect-')) {
