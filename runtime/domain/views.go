@@ -7,8 +7,8 @@ import (
 	"errors"
 )
 
-func records(ctx context.Context, tx *sql.Tx, query string, read func(*sql.Rows) (object, error)) ([]object, error) {
-	rows, err := tx.QueryContext(ctx, query)
+func records(ctx context.Context, tx *sql.Tx, query string, read func(*sql.Rows) (object, error), args ...any) ([]object, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -66,16 +66,51 @@ func inventory(ctx context.Context, tx *sql.Tx) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	channels, err := records(ctx, tx, "SELECT id,app_id,kind,enabled,auth_method,models FROM channels ORDER BY rowid", func(row *sql.Rows) (object, error) {
+	channels, err := records(ctx, tx, "SELECT id,app_id,kind,enabled FROM channels ORDER BY rowid", func(row *sql.Rows) (object, error) {
 		var id, app, kind string
 		var enabled bool
-		var auth *string
-		var models []byte
-		err := row.Scan(&id, &app, &kind, &enabled, &auth, &models)
-		return object{"id": id, "app_id": app, "kind": kind, "enabled": enabled, "connection": "verified", "auth_method": auth, "models": json.RawMessage(models),
-			"billing_source": nil, "quota_group_id": nil}, err
+		err := row.Scan(&id, &app, &kind, &enabled)
+		return object{"id": id, "app_id": app, "kind": kind, "enabled": enabled, "billing_source": nil, "quota_group_id": nil}, err
 	})
-	return object{"projects": projects, "positions": positions, "employees": employees, "channels": channels, "settings": prefs}, err
+	if err != nil {
+		return nil, err
+	}
+	for _, ch := range channels {
+		b, err := checkedBinding(ctx, tx, ch["id"].(string))
+		ch["binding_revision"] = b.Revision
+		if bindingUnavailable(err) {
+			ch["connection"], ch["binding_status"], ch["models"], ch["auth_method"] = "unknown", "needs_verification", nil, nil
+		} else if err != nil {
+			return nil, err
+		} else {
+			ch["connection"], ch["binding_status"], ch["models"], ch["auth_method"] = "verified", "verified", b.Models, b.AuthMethod
+		}
+	}
+	for _, employee := range employees {
+		id := employee["id"]
+		var held, queued int
+		if err = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(CASE WHEN json_extract(body,'$.state')='queued' THEN 1 ELSE 0 END),0)
+          FROM tasks WHERE employee_id=? AND json_extract(body,'$.state') NOT IN ('completed','stopped')`, id).Scan(&held, &queued); err != nil {
+			return nil, err
+		}
+		employee["held_tasks"] = held
+		employee["queued_tasks"] = queued
+		var run, summary string
+		var last *string
+		err = tx.QueryRowContext(ctx, `SELECT e.id,coalesce((SELECT json_extract(v.body,'$.data.detail') FROM events v WHERE v.project_id=e.project_id
+            AND json_extract(v.body,'$.event')='execution.state' AND json_extract(v.body,'$.data.execution_id')=e.id ORDER BY seq DESC LIMIT 1),
+            json_extract(t.body,'$.instructions')),json_extract(e.body,'$.last_confirmed_at')
+          FROM executions e JOIN tasks t ON t.project_id=e.project_id AND t.id=e.task_id
+          WHERE e.employee_id=? AND e.state NOT IN ('exited','failed','stopped')`, id).Scan(&run, &summary, &last)
+		if err == nil {
+			employee["active_execution_id"] = run
+			employee["work_summary"] = summary
+			employee["last_confirmed_at"] = last
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	return object{"projects": projects, "positions": positions, "employees": employees, "channels": channels, "settings": prefs}, nil
 }
 
 func (s *Store) read(ctx context.Context, tx *sql.Tx, r request) (object, error) {
@@ -123,10 +158,56 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, r request) (object, error)
 	}
 	if r.Op == "project.read" {
 		view := object{"project": project, "through_seq": high}
-		// These collections gain their owning projections with the task/runner commands.
-		for _, k := range []string{"objectives", "tasks", "executions", "sessions", "observations", "loops", "handoffs", "execution_updates"} {
-			view[k] = []any{}
+		view["handoffs"] = []any{}
+		artifacts, err := rawRows(ctx, tx, "SELECT json_object('project_id',project_id,'execution_id',execution_id,'artifact_id',artifact_id,'locator',locator,'version',version) FROM artifacts WHERE project_id=? ORDER BY execution_id,artifact_id", id)
+		if err != nil {
+			return nil, err
 		}
+		if len(artifacts) > 0 {
+			view["artifacts"] = artifacts
+		}
+		for _, spec := range []struct {
+			field, kind string
+			current     bool
+		}{{"objectives", "objective", false}, {"loops", "loop", true}, {"goal_acceptances", "signoff", false}} {
+			items, err := materialList(ctx, tx, id, spec.kind, spec.current)
+			if err != nil {
+				return nil, err
+			}
+			if spec.field != "goal_acceptances" || len(items) > 0 {
+				view[spec.field] = items
+			}
+		}
+		for _, q := range []struct{ field, query string }{{"tasks", "SELECT body FROM tasks WHERE project_id=? ORDER BY rowid"}, {"executions", "SELECT body FROM executions WHERE project_id=? ORDER BY rowid"}, {"execution_updates", `SELECT json_object('seq',seq,'event',kind,'data',json(u.body)) FROM run_updates u JOIN executions e ON e.id=u.execution_id WHERE e.project_id=? ORDER BY seq`}} {
+			items, err := rawRows(ctx, tx, q.query, id)
+			if err != nil {
+				return nil, err
+			}
+			view[q.field] = items
+		}
+		sessions, err := records(ctx, tx, "SELECT session_id,runner_id,harness,provider_scope,native_id,owner,epoch FROM session_owners WHERE project_id=? ORDER BY rowid", func(row *sql.Rows) (object, error) {
+			var sid, runner, harness, provider, native, owner string
+			var epoch int64
+			err := row.Scan(&sid, &runner, &harness, &provider, &native, &owner, &epoch)
+			return object{"id": sid, "runner_id": runner, "harness": harness, "provider_scope": provider, "native_id": native, "owner": owner, "owner_epoch": epoch}, err
+		}, id)
+		if err != nil {
+			return nil, err
+		}
+		view["sessions"] = sessions
+		obs, err := records(ctx, tx, "SELECT body FROM observations WHERE project_id=? ORDER BY execution_id", func(row *sql.Rows) (object, error) {
+			var raw []byte
+			if err := row.Scan(&raw); err != nil {
+				return nil, err
+			}
+			var value object
+			err := json.Unmarshal(raw, &value)
+			return value, err
+		}, id)
+		if err != nil {
+			return nil, err
+		}
+		view["observations"] = obs
 		return view, nil
 	}
 	if after > high {

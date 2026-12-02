@@ -22,6 +22,12 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
+//go:embed ownership.sql
+var ownershipSQL string
+
+//go:embed work.sql
+var workSQL string
+
 const applicationID = 0x43525731 // CRW1
 const contractVersion = "crew.v1"
 
@@ -37,6 +43,7 @@ type ChannelProbeResult struct {
 	Connection string
 	AuthMethod string
 	Models     []string
+	Route      *VerifiedRoute
 }
 
 // ChannelVerifier inspects the effective native identity. The request carries a reference, never a credential.
@@ -113,23 +120,40 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 1 {
+	if id == applicationID && version == 4 {
 		return tx.Commit()
 	}
-	var count int
-	if err := tx.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&count); err != nil {
-		return err
-	}
-	if id != 0 || version != 0 || count != 0 {
+	if id == 0 && version == 0 {
+		var count int
+		if err := tx.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			return errors.New("unrecognized database in the Crew namespace")
+		}
+		if _, err := tx.Exec(schemaSQL); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
+			return err
+		}
+	} else if id != applicationID || (version < 1 || version > 3) {
 		return errors.New("unrecognized Crew database identity or format")
 	}
-	if _, err := tx.Exec(schemaSQL); err != nil {
+	if version < 2 {
+		if _, err := tx.Exec(ownershipSQL); err != nil {
+			return err
+		}
+	}
+	if version < 3 {
+		if _, err := tx.Exec(workSQL); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("CREATE TABLE channel_bindings (channel_id TEXT NOT NULL REFERENCES channels(id), revision INTEGER NOT NULL CHECK(revision>0), body TEXT NOT NULL, PRIMARY KEY(channel_id,revision))"); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("PRAGMA user_version = 1"); err != nil {
+	if _, err := tx.Exec("PRAGMA user_version = 4"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -218,7 +242,7 @@ func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage,
 	// An already committed connect must also replay when its adapter is now offline.
 	var probe ChannelProbeResult
 	var probeErr error
-	if r.Op == "channel.connect" {
+	if r.Op == "channel.connect" || r.Op == "channel.reverify" {
 		seen, err := lookupReceipt(ctx, s.db, r.ID, digest[:])
 		if err != nil {
 			return finish(r, err)
@@ -226,7 +250,15 @@ func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage,
 		if seen != nil {
 			return seen, nil
 		}
-		probe, probeErr = s.probe(ctx, r.Data)
+		var a channelArgs
+		if r.Op == "channel.reverify" {
+			a, _, probeErr = reverifyInput(ctx, s.db, r.Data)
+		} else {
+			a, probeErr = channelInput(r.Data)
+		}
+		if probeErr == nil {
+			probe, probeErr = s.probe(ctx, a)
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
 	if err != nil {
@@ -257,6 +289,15 @@ func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage,
 	}
 	target, err := s.write(ctx, tx, r, probe)
 	if err != nil {
+		var rejected *failure
+		if errors.As(err, &rejected) && rejected.Code == "revision_conflict" && (r.Op == "goal.record" || r.Op == "loop.record" || r.Op == "goal.accept" || r.Op == "execution.dispatch" || r.Op == "employee.configure") {
+			if rollback := tx.Rollback(); rollback != nil {
+				return nil, rollback
+			}
+			if _, logErr := s.db.ExecContext(ctx, "INSERT OR IGNORE INTO work_conflicts VALUES(?,?,?,?,?)", r.ID, digest[:], r.Op, rejected.Code, rejected.Detail); logErr != nil {
+				return nil, logErr
+			}
+		}
 		return finish(r, err)
 	}
 	out, err := response(r, object{"target_id": target, "recorded_at": time.Now().UTC().Format(time.RFC3339Nano)}, nil)

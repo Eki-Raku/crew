@@ -30,6 +30,17 @@ def verify_ref(schema, node):
             verify_ref(schema, value)
 
 
+def verify_observation(observation):
+    def instant(stamp):
+        # UTC ISO timestamps sort by whole seconds, then precise fractional digits.
+        seconds, _, fraction = stamp.removesuffix("Z").partition(".")
+        return seconds, fraction.rstrip("0")
+
+    for gap in observation["gaps"]:
+        require(gap["to"] is None or instant(gap["from"]) <= instant(gap["to"]),
+                "Observation gap ends before it starts")
+
+
 def verify_page(request, page, events):
     cursor = request["after_seq"]
     require(page["project_id"] == request["project_id"], "Page is from another project")
@@ -38,6 +49,8 @@ def verify_page(request, page, events):
         cursor += 1
         require(row["project_id"] == page["project_id"] and row["seq"] == cursor,
                 "Cursor skipped or repeated a sequence")
+        if row["event"] == "observation.changed":
+            verify_observation(row["data"])
         if cursor in events:
             require(row == events[cursor], "Page changed an existing event")
     require(page["next_seq"] == cursor, "Page advanced beyond its last event")
@@ -48,6 +61,7 @@ def verify_trace(messages):
     # Each fixture describes one project. A snapshot can seed a mid-flight trace.
     requests, successes, events, event_ids = {}, {}, {}, set()
     active, steps, owners, recoveries = {}, {}, {}, {}
+    bindings, ownership_requests = {}, {}
     seq = 0
     pending = None
     for message in messages:
@@ -62,14 +76,21 @@ def verify_trace(messages):
             require(pending is not None and (key, message["op"]) == (pending["request_id"], pending["op"]),
                     "Response does not match its request")
             args = pending["data"]
-            if key in requests and pending != requests[key]:
-                require(not message["ok"] and message["error"]["code"] == "idempotency_conflict",
-                        "Changed payload reused a command key")
-            elif message["ok"]:
-                if key in successes:
-                    require(message == successes[key], "Replay changed a command receipt")
-                successes[key] = message
-            requests.setdefault(key, pending)
+            write = not message["op"].endswith(".read")
+            replay = write and key in requests
+            if replay:
+                if pending == requests[key]:
+                    require(message == successes[key], "Replay changed a committed result")
+                else:
+                    require(not message["ok"] and message["error"]["code"] == "idempotency_conflict",
+                            "Changed payload reused a command key")
+            elif write and message["ok"]:
+                successes[key], requests[key] = message, pending
+                if message["op"] in {"session.takeover", "session.handback"}:
+                    session_id = args["session_id"]
+                    require(session_id in bindings and session_id in owners, "No execution bound to the session")
+                    require(owners[session_id]["owner_epoch"] == args["expected_epoch"], "Stale owner command")
+                    ownership_requests[key] = (args["project_id"], session_id, bindings[session_id], args["expected_epoch"])
             pending = None
             if not message["ok"]:
                 continue
@@ -78,11 +99,15 @@ def verify_trace(messages):
             if message["op"] == "project.read":
                 require(args["project_id"] == data["project"]["id"], "Snapshot project mismatch")
                 seq = data["through_seq"]
+                for observation in data["observations"]:
+                    verify_observation(observation)
                 for session in data["sessions"]:
                     owners[session["id"]] = session
                 for execution in data["executions"]:
                     if execution["state"] not in {"exited", "failed", "stopped"}:
                         active[execution["employee_id"]] = execution["id"]
+                        if execution["session_id"] is not None:
+                            bindings[execution["session_id"]] = execution["id"]
             continue
         require(pending is None, "Example event interrupted an unmatched request")
         seq += 1
@@ -90,7 +115,9 @@ def verify_trace(messages):
         events[seq] = message
         event_ids.add(message["event_id"])
         name = message["event"]
-        if name == "task.planned":
+        if name == "observation.changed":
+            verify_observation(data)
+        elif name == "task.planned":
             steps[data["id"]] = {step["id"]: step for step in data["steps"]}
         elif name == "execution.reserved":
             run = data["execution"]
@@ -103,13 +130,37 @@ def verify_trace(messages):
             if session["id"] in owners:
                 require(session == owners[session["id"]], "Reusing a session changed its owner or binding")
             owners[session["id"]] = session
+            bindings[session["id"]] = data["execution_id"]
         elif name == "execution.reconciled":
             require(data["request_id"] in successes, "Recovery has no originating command")
-            recoveries[data["request_id"]] = data
+            key = data["request_id"]
+            if key in ownership_requests:
+                project, session, execution, epoch = ownership_requests[key]
+                require(requests[key]["op"] == "session.handback" and
+                        (message["project_id"], data["session_id"], data["execution_id"], data["owner_epoch"])
+                        == (project, session, execution, epoch + 1), "Recovery refers to a different handback")
+            else:
+                args = requests[key]["data"]
+                require(requests[key]["op"] == "execution.reconcile"
+                        and (args["project_id"], args["execution_id"]) == (message["project_id"], data["execution_id"]),
+                        "Recovery refers to a different execution")
+            recoveries[key] = data
         elif name == "session.owner":
             previous = owners[data["session_id"]]
             require(data["owner_epoch"] == previous["owner_epoch"] + 1, "Owner epoch skipped or repeated")
             require(data["request_id"] in successes, "Ownership update has no triggering request")
+            key = data["request_id"]
+            require(key in ownership_requests, "Owner event has no matching owner operation")
+            project, session, execution, epoch = ownership_requests[key]
+            require((project, session, execution) == (message["project_id"], data["session_id"], bindings[data["session_id"]]),
+                    "Owner event uses a changed session binding")
+            transition = (previous["owner"], data["owner"], requests[key]["op"])
+            require(transition in {("automation", "human", "session.takeover"),
+                                   ("human", "reconciling", "session.handback"),
+                                   ("reconciling", "automation", "session.handback")},
+                    "Unexpected owner transition")
+            require(previous["owner_epoch"] == epoch + (data["owner"] == "automation"),
+                    "Owner receipt is from a different epoch")
             if data["owner"] == "automation":
                 report = recoveries[data["request_id"]]
                 require(report["session_id"] == data["session_id"] and report["owner_epoch"] == previous["owner_epoch"]
@@ -219,13 +270,28 @@ def main():
             except (ValueError, ValidationError) as exc:
                 raise ValueError(f"{path.name}:{i}: {exc}") from exc
             rows.append(row)
-        verify_trace(rows)
+        if path.stem != "signoff":
+            verify_trace(rows)
         traces[path.stem] = rows
         print(f"{path.name}: {len(rows)} messages")
-    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery"}, "Missing example trace")
+    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery", "signoff", "channel-reverify"}, "Missing example trace")
 
     verify_onboarding(traces["onboarding"])
+    verify_trace(traces["fixed"] + traces["signoff"])
+    accepted = traces["signoff"][0]["data"]
+    require(accepted == traces["signoff"][-1]["data"], "Signoff mismatch")
+    goal = next(x["data"] for x in traces["fixed"] if x.get("event") == "goal.recorded")
+    step = next(x["data"]["step"] for x in traces["fixed"] if x.get("event") == "step.recorded" and x["data"]["step"]["kind"] == "acceptance")
+    item = accepted["items"][0]
+    require(item["condition"] in goal["acceptance"] and item["artifact"] == step["input"] and
+            item["evidence_id"] in {e["id"] for e in step["evidence"] if e["outcome"] == "passed"}, "Signoff lacks matching evidence")
+    no_signature = deepcopy(traces["signoff"][0])
+    no_signature["data"]["source"]["kind"] = "runner"
+    require(not validator.is_valid(no_signature), "Runner self-signoff accepted")
 
+    supplied_route = deepcopy(traces["channel-reverify"][0])
+    supplied_route["data"]["executable_path"] = "/fixture/unverified"
+    require(not validator.is_valid(supplied_route), "Accepted user-supplied route in reverify")
     wrong_app = deepcopy(discovery)
     wrong_app[-1]["path"] = "/example/grok"
     wrong_date = deepcopy(next(m for m in traces["fixed"] if m["kind"] == "event"))
@@ -245,7 +311,21 @@ def main():
     for row in stale_owner:
         if row.get("event") == "execution.reconciled" and row["data"]["decision"] == "continue_original":
             row["data"]["owner_epoch"] -= 1
-    for invalid in (bad_page, stale_owner):
+    failed_replay = deepcopy(traces["fixed"])
+    replies = [r for r in failed_replay if r.get("request_id") == "start-work" and r["kind"] == "response"]
+    require(len(replies) == 2 and replies[0] == replies[1], "Missing exact replay positive example")
+    del replies[1]["data"]
+    replies[1].update(ok=False, error={"code": "unavailable", "detail": "Offline now."})
+    wrong_execution = deepcopy(traces["recovery"])
+    report = next(r["data"] for r in wrong_execution if r.get("event") == "execution.reconciled"
+                  and r["data"]["decision"] == "continue_original")
+    report["execution_id"] = "unrelated-run"
+    bad_gap = deepcopy(traces["recovery"])
+    gap = next(r["data"]["gaps"][0] for r in bad_gap if r.get("event") == "observation.changed")
+    gap["from"], gap["to"] = "2026-01-02T10:00:01.000000002Z", "2026-01-02T10:00:01.000000001Z"
+    for end in (None, gap["from"]):
+        verify_observation({"gaps": [{**gap, "to": end}]})
+    for invalid in (bad_page, stale_owner, failed_replay, wrong_execution, bad_gap):
         try:
             verify_trace(invalid)
         except ValueError:
@@ -262,7 +342,7 @@ def main():
     if args.discovery_stdin:
         scan_validator.validate(json.load(sys.stdin))
         print("Native discovery array: valid")
-    print("crew.v1: schema, local references, examples and 8 rejection checks passed")
+    print("crew.v1: schema, local references, examples and 13 rejection checks passed")
 
 
 if __name__ == "__main__":

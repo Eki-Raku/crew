@@ -23,6 +23,12 @@ func decode(raw json.RawMessage, dst any) error {
 }
 
 func checkShape(raw json.RawMessage, t reflect.Type) error {
+	if t.Kind() == reflect.Pointer {
+		if string(raw) == "null" {
+			return nil
+		}
+		return checkShape(raw, t.Elem())
+	}
 	if string(raw) == "null" {
 		return fmt.Errorf("unexpected null for %s", t)
 	}
