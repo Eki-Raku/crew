@@ -363,3 +363,12 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 	}
 	return s, nil
 }
+
+// StartDetached launches an independently owned runtime worker.
+func StartDetached(cmd *exec.Cmd) error {
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}

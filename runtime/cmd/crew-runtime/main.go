@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,9 @@ func main() {
 	}
 }
 func run(a []string) error {
+	if len(a) > 0 && strings.HasPrefix(a[0], "delivery-") {
+		return deliveryCommand(a)
+	}
 	if len(a) == 1 && a[0] == "probe" {
 		var c execution.Channel
 		decoder := json.NewDecoder(os.Stdin)
