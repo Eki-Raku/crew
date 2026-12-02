@@ -78,3 +78,36 @@ func TestGapSurvivesPollingAndPartialJournalTail(t *testing.T) {
 		t.Fatalf("restored %+v", after)
 	}
 }
+
+func TestObserveSeparatesNativeAndHostEvidence(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "r")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "request.json"), []byte(`{"run":"r"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	events := `{"source":"host","type":"upstream_started","pid":123}
+{"source":"codex.exec.json","type":"thread.started","id":"native-id"}
+{"source":"other","type":"thread.started","id":"foreign-id"}
+{"source":"codex.exec.json","type":"delivered"}
+{"source":"codex.exec.json","type":"failed"}
+{"source":"codex.exec.json","type":"started"}
+{"source":"host","type":"delivered"}
+`
+	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(events), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Observe(root, "r", nil)
+	if err != nil || s.State != "upstream_started" || s.Session != "native-id" || len(s.Events) != 7 {
+		t.Fatal(s, err)
+	}
+	if err := publish(filepath.Join(dir, "delivery.txt"), []byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Observe(root, "r", nil)
+	if err != nil || s.State != "delivered" || s.Artifact == "" {
+		t.Fatal(s, err)
+	}
+}
