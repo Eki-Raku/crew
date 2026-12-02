@@ -5,6 +5,8 @@ package execution
 type Channel struct {
 	ID            string `json:"id"`
 	AppID         string `json:"app_id"`
+	Kind          string `json:"kind,omitempty"`
+	CredentialRef string `json:"credential_ref,omitempty"`
 	Enabled       bool   `json:"enabled"`
 	ProviderScope string `json:"provider_scope"`
 	Executable    string `json:"executable,omitempty"`

@@ -18,6 +18,19 @@ func main() {
 	}
 }
 func run(a []string) error {
+	if len(a) == 1 && a[0] == "probe" {
+		var c execution.Channel
+		decoder := json.NewDecoder(os.Stdin)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&c); err != nil {
+			return err
+		}
+		p, err := execution.ProbeChannel(context.Background(), c)
+		if writeErr := json.NewEncoder(os.Stdout).Encode(p); writeErr != nil {
+			return writeErr
+		}
+		return err
+	}
 	if len(a) == 1 && a[0] == "scan" {
 		return json.NewEncoder(os.Stdout).Encode(discovery.Scan(context.Background()))
 	}
