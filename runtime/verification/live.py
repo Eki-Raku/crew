@@ -16,7 +16,7 @@ workspace = trial / "workspace"
 workspace.mkdir()
 observer = trial / "local-observer"
 root = trial / ".crew"
-req = dict(task="smoke", run="one", workspace=str(workspace),
+req = dict(task="smoke", run="one", workspace=str(workspace), model="gpt-6.2-sol",
            prompt="Reply with exactly CREW_LIVE_OK and do not use tools.")
 def start():
     subprocess.run([binary, "start", root], input=json.dumps(req), text=True, check=True, timeout=5)

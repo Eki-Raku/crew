@@ -11,13 +11,14 @@ parser.add_argument("upstream", choices=["antigravity", "claude", "codex"])
 parser.add_argument("--model", default="")
 parser.add_argument("--expected-error")
 args = parser.parse_args()
+model = args.model or ("gpt-6.2-sol" if args.upstream == "codex" else "")
 binary = Path(".local/crew-runtime").resolve()
 trial = Path(tempfile.mkdtemp(dir=binary.parent, prefix="adapter-"))
 workspace = trial / "验证 工作区"
 workspace.mkdir()
 root, observer = trial / "runs", trial / "observer"
 request = dict(task="smoke", run="one", workspace=str(workspace),
-               harness=args.upstream, channel_id="native-"+args.upstream, runner_id="local-smoke", provider_scope="native-default", model=args.model,
+               harness=args.upstream, channel_id="native-"+args.upstream, runner_id="local-smoke", provider_scope="native-default", model=model,
                duty_prompt="For this diagnostic return only the requested marker.",
                prompt="Reply with exactly CREW_ADAPTER_OK. Do not use tools.")
 def start():

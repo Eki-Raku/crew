@@ -22,6 +22,8 @@ import (
 	"crew.local/runtime/execution"
 )
 
+const liveCodexTestModel = "gpt-6.2-sol"
+
 func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 	testProjectRun(t, false, "", false)
 }
@@ -170,7 +172,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 		if err != nil {
 			t.Fatal(err)
 		}
-		model = "gpt-6.2-astra"
+		model = liveCodexTestModel
 	}
 	verify := func(ctx context.Context, q domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
 		if !live {
@@ -816,7 +818,7 @@ func verifyControllerTurns(t *testing.T, ctx context.Context, s *domain.Store, d
 			r = execution.Request{ChatID: employee.ID, Model: c.Model, Harness: c.Harness, ChannelID: c.Channel, DutyPrompt: c.Duty, RunnerID: "desktop-local", Workspace: filepath.Join(dir, "controller-workspace")}
 		}
 	}
-	if r.ChatID == "" || r.Model != "gpt-6.2-astra" {
+	if r.ChatID == "" || r.Model != liveCodexTestModel {
 		t.Fatal("controller configuration not resolved")
 	}
 	if err := os.Mkdir(r.Workspace, 0700); err != nil {
