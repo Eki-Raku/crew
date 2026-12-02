@@ -336,3 +336,53 @@ export function gitPlanRequest(project, objective, cycle, values, workspace) {
   task.steps = [work, accept, review, merge, next('verify_target', [merge.id])]
   return req
 }
+
+export function quotaHistory(snapshot, events, taskID) {
+  const runs = snapshot.executions.filter(run => run.task_id === taskID)
+  const exhausted = new Set(events.filter(event => event.event === 'execution.state' &&
+    event.data.state === 'waiting_quota').map(event => event.data.execution_id))
+  const started = new Set(events.filter(event => event.event === 'execution.started')
+    .map(event => event.data.execution_id))
+  const observations = events.filter(event => event.event === 'resource.observed')
+    .map(event => event.data).filter(fact => fact.measure === 'quota' && fact.scope === 'remaining' && !fact.estimated)
+  return runs.filter(run => run.state === 'waiting_quota' || exhausted.has(run.id)).map(original => {
+    const channel = original.initial_config.channel_id
+    const sample = observations.filter(fact => fact.channel_id === channel)
+      .reduce((latest, fact) => !latest || Date.parse(fact.sampled_at) >= Date.parse(latest.sampled_at) ? fact : latest, null)
+    const descendants = new Set([original.id])
+    const next = []
+    for (const run of runs) {
+      if (descendants.has(run.previous_execution_id)) {
+        descendants.add(run.id)
+        next.push({ run, started: started.has(run.id) })
+      }
+    }
+    const planned = snapshot.handoffs?.filter(h => h.from_execution_id === original.id).at(-1)?.to_employee_id
+    return { original, sample, next, planned }
+  })
+}
+
+export function employeeActivity(snapshot, events, employee) {
+  const priorities = [
+    ['running', 'starting', 'stop_requested'],
+    ['waiting_input', 'waiting_quota', 'waiting', 'awaiting_acceptance', 'blocked'],
+    ['reserved', 'queued'],
+  ]
+  const rank = state => {
+    const i = priorities.findIndex(group => group.includes(state))
+    return i < 0 ? priorities.length : i
+  }
+  const latest = new Map()
+  for (const event of events) {
+    for (const key of [event.data.execution_id, event.data.task_id])
+      if (key) latest.set(key, event.seq)
+  }
+  const activities = []
+  for (const task of snapshot.tasks) {
+    const add = (state, id) => activities.push({ state, task, seq: latest.get(id) || 0 })
+    if (task.employee_id === employee) add(task.state, task.id)
+    for (const run of snapshot.executions)
+      if (run.employee_id === employee && run.task_id === task.id) add(run.state, run.id)
+  }
+  return activities.sort((a, b) => rank(a.state) - rank(b.state) || b.seq - a.seq)[0]
+}

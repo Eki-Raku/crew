@@ -159,7 +159,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
           (
             r,
             i,
-          ) => `<fieldset><legend>${i === 0 ? '顶层协调员' : '执行者'}</legend>${field('position' + i, '岗位', r.position)}${field('name' + i, '员工名称', r.name)}${field('duty' + i, '职责', r.duty)}
+          ) => `<fieldset><legend>${i === 0 ? '顶层协调员' : '执行者'}</legend>${i > 1 ? '<label>所属岗位' + select('samePosition' + i, [['new', '新建岗位'], ...draft.roles.slice(1, i).flatMap((other, j) => !other.samePosition || other.samePosition === 'new' ? [[String(j + 1), other.position + '（' + other.name + '）']] : [])], '选择岗位', r.samePosition || 'new') + '</label>' : ''}${!r.samePosition || r.samePosition === 'new' ? field('position' + i, '岗位', r.position) : ''}${field('name' + i, '员工名称', r.name)}${field('duty' + i, '职责', r.duty)}
       <label>渠道${select(
         'channel' + i,
         channels().map((c) => [c.id, c.app_id]),
@@ -442,7 +442,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       } else if (kind === 'roles') {
         const roles = draft.roles.map((r, i) => ({
           ...r,
-          position: data['position' + i],
+          position: data['position' + i] ?? r.position,
           name: data['name' + i],
           duty: data['duty' + i],
           channel_id: data['channel' + i],
@@ -483,6 +483,14 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     } else if (form === 'guide' || form === 'chat') {
       messages.set(employeeID, value)
     } else if (form === 'roles') {
+      if (name.startsWith('samePosition')) {
+        const index = Number(name.slice('samePosition'.length))
+        draft.roles[index].samePosition = value
+        for (const role of draft.roles)
+          if (role.samePosition === String(index)) role.samePosition = value === 'new' ? String(index) : value
+        redraw()
+        return
+      }
       const parts = name.match(/^(position|name|duty|channel|model)([0-9]+)$/)
       if (parts)
         draft.roles[Number(parts[2])][
