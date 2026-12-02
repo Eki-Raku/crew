@@ -35,6 +35,8 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       const failure = Error(
         response.error?.detail || response.error?.code || '组织操作失败',
       )
+      failure.code = response.error?.code
+      failure.reason = response.error?.detail
       failure.rejected = true
       throw failure
     }
@@ -69,11 +71,32 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   const last = () => turns.at(-1)
   const running = () =>
     last() && !['delivered', 'failed'].includes(last().state)
+  function claudeError(code, fallback) {
+    const reasons = {
+      native_login_unverified: '未确认原生 Claude 登录。请检查本机登录后重试。',
+      native_source_unknown: '未确认该模型的服务来源。请检查本机 Claude 配置后重试。',
+      candidate_changed: '原生配置或候选模型已变化。请重新读取候选并选择模型。',
+      rate_limited: '服务已限流，可稍后重验。',
+      rate_limit: '服务已限流，可稍后重验。',
+      model_not_found: '服务未提供所选模型。可重新读取候选或稍后重验。',
+      channel_model_unverified: '服务返回的模型与所选模型不符。',
+      server_auth_unverified: '服务未确认本次登录或模型响应，可稍后重验。',
+      authentication_failed: '服务未接受本次身份验证。请检查登录后重试。',
+      claude_verification_unavailable: '本次没有获得可核实的回复，可稍后重验。',
+      candidate_selection_required: '请重新读取候选并选择要验证的模型。',
+      native_probe_failed: 'Claude CLI 未完成本次检查，可稍后重验。',
+    }
+    return reasons[code] || fallback
+  }
   async function readClaudeCandidates(channelID) {
-    claudeReview = { channelID, models: [], selected: '', message: '' }
+    claudeReview = { channelID, models: [], scope: '', selected: '', message: '' }
     try {
-      claudeReview.models = await api().ClaudeModelCandidates() || []
-      if (!claudeReview.models.length) claudeReview.message = 'CLI 未返回候选模型。'
+      await refresh()
+      const catalog = await api().ClaudeModelCandidates(channelID)
+      claudeReview.models = catalog.candidates || []
+      claudeReview.scope = catalog.candidate_scope || ''
+      claudeReview.message = catalog.reason ? claudeError(catalog.reason, '未能核实原生来源。') : ''
+      if (!claudeReview.message && !claudeReview.models.length) claudeReview.message = 'CLI 未返回候选模型。'
     } catch (err) {
       claudeReview.message = String(err.message || err)
     }
@@ -82,12 +105,12 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     if (!claudeReview) return ''
     const { channelID, models, selected, message } = claudeReview
     const linked = ws?.channels.find(c => c.id === channelID && c.app_id === 'claude')
-    const verified = linked?.binding_status === 'verified' ? linked.models || [] : []
+    const verified = linked?.models || []
     return `<section class="card"><h2>Claude 模型验证</h2><p>渠道 · ${escape(channelID)}</p>
-      <p>已验证模型 · ${escape(verified.join('、') || '暂无')}</p>
-      <form data-flow-form="claude-model"><label>CLI 候选模型（待验证）${select('model', models.map(m => [m, m]), '选择要验证的模型', selected)}</label>
+      <p>${linked?.binding_status === 'needs_verification' ? '历史已验证模型（渠道待复核）' : '已验证模型'} · ${escape(verified.join('、') || '暂无')}</p>
+      <form data-flow-form="claude-model"><label>CLI 候选模型（待验证）${select('model', models.map(m => [m.value, m.resolved_model && m.resolved_model !== m.value ? m.value + ' · ' + m.resolved_model : m.value]), '选择要验证的模型', selected)}</label>
       <p>点击验证会向所选模型发送一次请求，可能消耗配额。</p>
-      <button ${pending || !selected ? 'disabled' : ''}>验证此模型</button>${btn('claude-list-' + channelID, '重新读取候选')}</form>
+      <button ${pending || !selected || !claudeReview.scope ? 'disabled' : ''}>验证此模型</button>${btn('claude-list-' + channelID, '重新读取候选')}</form>
       ${message ? '<p role="status">' + escape(message) + '</p>' : ''}</section>`
   }
   function settings() {
@@ -463,15 +486,23 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   function submit(kind, data) {
     return busy(async () => {
       if (kind === 'claude-model') {
-        if (!claudeReview || !claudeReview.models.includes(data.model) || claudeReview.selected !== data.model) return
+        if (!claudeReview?.scope || !claudeReview.models.some(m => m.value === data.model) || claudeReview.selected !== data.model) return
         const { channelID, selected } = claudeReview
         claudeReview.message = ''
         try {
-          await api().VerifyClaudeModel(channelID, selected)
+          const channel = ws.channels.find(c => c.id === channelID)
+          if (channel && channel.app_id !== 'claude') throw Error('渠道名称已被其他应用使用。')
+          const selection = { channel_id: channelID, candidate_scope: claudeReview.scope, model_value: selected }
+          await call(channel
+            ? command('channel.reverify', { ...selection, expected_revision: channel.binding_revision || 0 })
+            : command('channel.connect', { ...selection, app_id: 'claude', kind: 'subscription', credential_ref: 'os-profile:claude-default', enabled: true }))
+
           await refresh()
-          claudeReview.message = '已验证模型 · ' + selected
+          claudeReview.message = '所选模型验证成功。'
         } catch (err) {
-          claudeReview.message = String(err.message || err)
+          const reason = err.code === 'unavailable' ? err.reason : err.code
+          if (reason === 'candidate_changed') claudeReview.scope = ''
+          claudeReview.message = claudeError(reason, err.code === 'unavailable' ? '本次未完成模型验证，可稍后重验。' : String(err.message || err))
         }
       } else if (kind === 'named-channel') {
         const id = data.name.trim()

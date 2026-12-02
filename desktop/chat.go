@@ -220,7 +220,7 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 	if !valid {
 		return nil, errors.New("员工绑定的渠道当前不可用")
 	}
-	if c.Harness != "codex" && c.Harness != "antigravity" {
+	if c.Harness != "codex" && c.Harness != "antigravity" && c.Harness != "claude" {
 		return nil, errors.New("此上游尚未验证连续管理对话")
 	}
 	turns, err := loadChat(dir)

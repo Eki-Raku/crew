@@ -67,7 +67,12 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 		return result, err
 	}
 	channel.Kind, channel.CredentialRef = req.Kind, req.CredentialRef
-	probe, err := execution.ProbeChannel(ctx, channel)
+	var probe execution.ChannelProbe
+	if req.AppID == "claude" && req.CandidateScope != "" && req.ModelValue != "" {
+		probe, err = execution.VerifyClaudeModel(ctx, channel, req.CandidateScope, req.ModelValue)
+	} else {
+		probe, err = execution.ProbeChannel(ctx, channel)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -75,7 +80,7 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if i == nil {
 		return result, verifyAgain
 	}
-	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models, QuotaGroupID: probe.QuotaGroupID, Route: &domain.VerifiedRoute{ProviderScope: i.ProviderScope, ExecutablePath: i.Path, ExecutableVersion: i.Version, Fingerprint: i.Fingerprint}}, nil
+	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models, QuotaGroupID: probe.QuotaGroupID, ModelEvidenceScope: probe.ModelEvidenceScope, Route: &domain.VerifiedRoute{ProviderScope: i.ProviderScope, ExecutablePath: i.Path, ExecutableVersion: i.Version, Fingerprint: i.Fingerprint}}, nil
 }
 
 // CallOrganization forwards only the organization commands offered by this UI.
