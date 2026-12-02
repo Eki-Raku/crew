@@ -1,0 +1,76 @@
+package main
+
+import (
+	"context"
+	"crew.local/runtime/discovery"
+	"crew.local/runtime/execution"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+func run(a []string) error {
+	if len(a) == 1 && a[0] == "scan" {
+		return json.NewEncoder(os.Stdout).Encode(discovery.Scan(context.Background()))
+	}
+	if len(a) == 3 && a[0] == "host" {
+		return execution.Host(a[1], a[2])
+	}
+	if len(a) == 2 && a[0] == "start" {
+		var r execution.Request
+		if err := json.NewDecoder(os.Stdin).Decode(&r); err != nil {
+			return err
+		}
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return execution.Start(a[1], self, r)
+	}
+	if len(a) == 3 && a[0] == "reconnect" {
+		s, err := execution.Reconnect(a[1], a[2])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(s)
+	}
+	if len(a) == 4 && a[0] == "watch" {
+		for {
+			s, err := execution.Poll(a[1], a[2], a[3])
+			if err != nil {
+				return err
+			}
+			if err = json.NewEncoder(os.Stdout).Encode(s); err != nil {
+				return err
+			}
+			if s.State == "delivered" || s.State == "failed" {
+				return nil
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if (len(a) == 3 || len(a) == 4) && a[0] == "observe" {
+		var since *time.Time
+		if len(a) == 4 {
+			t, err := time.Parse(time.RFC3339Nano, a[3])
+			if err != nil {
+				return err
+			}
+			since = &t
+		}
+		s, err := execution.Observe(a[1], a[2], since)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(s)
+	}
+	return errors.New("usage: crew-runtime scan | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
+}
