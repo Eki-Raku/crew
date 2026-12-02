@@ -63,7 +63,7 @@ func eligibility(ctx context.Context, tx *sql.Tx, project, employee string) (con
 	if err != nil {
 		return c, b, err
 	}
-	_, status, err := quotaAt(ctx, tx, b)
+	_, status, err := quotaAt(ctx, tx, b, c.Model)
 	if err == nil && status == "exhausted" {
 		err = reject("ineligible", "Channel quota is exhausted. Wait for a verified recovery or use a recorded handoff.")
 	}

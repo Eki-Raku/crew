@@ -129,7 +129,7 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 7 {
+	if id == applicationID && version == 8 {
 		return tx.Commit()
 	}
 	if id == 0 && version == 0 {
@@ -146,7 +146,7 @@ func (s *Store) initialize() error {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return err
 		}
-	} else if id != applicationID || (version < 1 || version > 6) {
+	} else if id != applicationID || (version < 1 || version > 7) {
 		return errors.New("unrecognized Crew database identity or format")
 	}
 	if version < 2 {
@@ -176,15 +176,25 @@ func (s *Store) initialize() error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS material_git_pending(project_id TEXT PRIMARY KEY REFERENCES projects(id));
+	if version < 7 {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS material_git_pending(project_id TEXT PRIMARY KEY REFERENCES projects(id));
 		INSERT OR IGNORE INTO material_git_pending SELECT DISTINCT project_id FROM project_materials
 		WHERE area='shared' AND (SELECT allow_upload FROM settings WHERE singleton=1);
 		CREATE TRIGGER IF NOT EXISTS material_git_published AFTER INSERT ON project_materials
 		WHEN NEW.area='shared' AND (SELECT allow_upload FROM settings WHERE singleton=1)
 		BEGIN INSERT OR IGNORE INTO material_git_pending VALUES(NEW.project_id); END;`); err != nil {
-		return err
+			return err
+		}
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 7"); err != nil {
+	// Old named-provider observations lack a model and deadline. Keep their
+	// original events, but do not let their projection grant shared capacity.
+	if _, err := tx.Exec(`DELETE FROM quota_samples WHERE channel_id IN
+		(SELECT id FROM channels WHERE app_id='codex' AND kind IN ('api','relay') AND credential_ref GLOB 'codex-provider:?*');
+		CREATE TABLE IF NOT EXISTS provider_quota_samples(
+		channel_id TEXT NOT NULL, revision INTEGER NOT NULL, model TEXT NOT NULL,
+		sampled TEXT NOT NULL, valid_until TEXT NOT NULL, status TEXT NOT NULL,
+		PRIMARY KEY(channel_id,revision,model,sampled));
+		PRAGMA user_version = 8;`); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -76,11 +76,7 @@ func (s *Store) ReserveQuotaContinuation(ctx context.Context, exit QuotaExitRece
 			}
 			return err
 		}
-		in, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
-		if err != nil {
-			return err
-		}
-		_, status, err := quotaAt(ctx, tx, in.Binding)
+		status, err := executionQuota(ctx, tx, e.ID)
 		if err != nil {
 			return err
 		}
@@ -97,7 +93,7 @@ func (s *Store) ReserveQuotaContinuation(ctx context.Context, exit QuotaExitRece
 		if to == "" {
 			return nil
 		}
-		c, ready, err := readyQuotaEmployee(ctx, tx, e.Project, to)
+		c, _, ready, err := readyQuotaEmployee(ctx, tx, e.Project, to)
 		if err != nil || !ready {
 			return err
 		}
@@ -158,10 +154,14 @@ func checkContinuationStart(ctx context.Context, tx *sql.Tx, e execution, b Chan
 		return err
 	}
 	if old.Employee != e.Employee {
-		return allowQuotaHandoff(ctx, tx, old.ID, b)
+		return allowQuotaHandoff(ctx, tx, old.ID, b, e.Config.Model)
 	}
-	_, capacity, err := quotaAt(ctx, tx, b)
-	if err == nil && capacity != "available" {
+	origin, err := executionQuota(ctx, tx, old.ID)
+	if err != nil {
+		return err
+	}
+	_, capacity, err := quotaAt(ctx, tx, b, e.Config.Model)
+	if err == nil && (capacity != "available" || origin != "available") {
 		return reject("ineligible", "Continuation requires confirmed channel capacity.")
 	}
 	return err
@@ -178,7 +178,7 @@ func (s *Store) reconcileQuotaSuccessor(ctx context.Context, tx *sql.Tx, old exe
 	if pending.State == "stop_requested" || pending.State == "stopped" {
 		return "", nil
 	}
-	if pending.Employee == old.Employee || (pending.State != "reserved" && pending.State != "failed") {
+	if pending.State != "reserved" && pending.State != "failed" {
 		return successor, nil
 	}
 	var attempted, requestedStop bool
@@ -203,21 +203,22 @@ func (s *Store) reconcileQuotaSuccessor(ctx context.Context, tx *sql.Tx, old exe
 		}
 		return "", err
 	}
-	in, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", old.ID)
+	origin, err := executionQuota(ctx, tx, old.ID)
 	if err != nil {
 		return "", err
 	}
-	_, origin, err := quotaAt(ctx, tx, in.Binding)
-	if err != nil {
-		return "", err
-	}
-	if origin != "available" {
-		if policy == "find_employee" && origin == "exhausted" {
-			return successor, nil
+	if pending.Employee == old.Employee || origin != "available" {
+		if pending.Employee == old.Employee && origin == "available" ||
+			pending.Employee != old.Employee && policy == "find_employee" && origin == "exhausted" {
+			c, rev, ready, err := readyQuotaEmployee(ctx, tx, old.Project, pending.Employee)
+			if err != nil || !ready || c != pending.Config || rev != pending.ChannelRevision {
+				return "", err
+			}
+			return pending.ID, nil
 		}
 		return "", nil
 	}
-	c, ready, err := readyQuotaEmployee(ctx, tx, old.Project, old.Employee)
+	c, _, ready, err := readyQuotaEmployee(ctx, tx, old.Project, old.Employee)
 	if err != nil || !ready {
 		return "", err
 	}
@@ -278,15 +279,15 @@ func (s *Store) reserveAfterQuotaExit(ctx context.Context, tx *sql.Tx, t task, o
 	return nextID, err
 }
 
-func readyQuotaEmployee(ctx context.Context, tx *sql.Tx, project, employee string) (config, bool, error) {
+func readyQuotaEmployee(ctx context.Context, tx *sql.Tx, project, employee string) (config, int, bool, error) {
 	c, b, err := eligibility(ctx, tx, project, employee)
 	if err != nil {
 		var f *failure
 		if errors.As(err, &f) && (f.Code == "ineligible" || f.Code == "unavailable") {
-			return c, false, nil
+			return c, 0, false, nil
 		}
-		return c, false, err
+		return c, 0, false, err
 	}
-	_, status, err := quotaAt(ctx, tx, b)
-	return c, status == "available", err
+	_, status, err := quotaAt(ctx, tx, b, c.Model)
+	return c, b.Revision, status == "available", err
 }
