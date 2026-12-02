@@ -1,0 +1,94 @@
+application crew-workbench
+frame Crew 工作台
+filler
+filler
+filler
+filler
+scroll pane
+document web Crew 工作台
+landmark
+section Crew
+landmark 主导航
+button 首次使用
+button 工作台
+button 应用清单
+button 应用设置
+landmark
+landmark
+heading 组织 组织
+button 总控 · 暂无工作摘要
+heading 项目目录 项目目录
+button D035 Debian
+button Coordinator ▸
+toggle button 本机任务
+heading D035 Debian D035 Debian
+paragraph 项目工作台
+landmark 岗位视图
+toggle button 目标
+toggle button 时间线
+button 新建固定目标
+button 新建 Loop 使命
+button 刷新
+landmark 目标
+button 固定目标 · D035 project recovery
+heading 固定目标 · v1 固定目标 · v1
+heading 当前生效原文 当前生效原文
+paragraph D035 project recovery
+heading 验收条件 验收条件
+list
+list item Recover the same work and delivery once. ￼Recover the same work and delivery once.
+text •
+section ￼
+button 修订目标
+paragraph 本版本待签收
+section ￼￼
+button 规划任务
+button 逐项签收
+heading 任务与工作摘要 任务与工作摘要
+heading D035-task-A D035-task-A
+paragraph Worker A · 待验收 · 目标 v1
+section 执行 · 已通过
+section run-0cbf8926-0068-41d9-b612-3695b04964a4 · 已退出
+section 桌面观测空窗
+section 上次确认 · 12/2/2026, 12:33:48 PM
+section 重开读回 · 12/2/2026, 12:33:49 PM
+section 补取来源 · 独立执行日志 · codex.exec.json / item.completed、codex.exec.json / turn.completed、host / delivered
+section 验收 · 已领取
+section run-ed6a1dfd-8324-4423-9ca3-0de072ce27a3 · 已退出
+section 首次读回 · 此前无桌面确认记录
+section 首条独立记录 · 12/2/2026, 12:33:49 PM
+section 重开读回 · 12/2/2026, 12:33:49 PM
+section 补取来源 · 独立执行日志 · host / started、host / upstream_started、codex.exec.json / thread.started、codex.exec.json / item.completed、codex.exec.json / turn.completed、host / delivered
+button 核对候选产物
+heading D035-task-B D035-task-B
+paragraph Worker B · 已排队 · 目标 v1
+button 派发
+heading 证据与产物 证据与产物
+section Read back the bounded native response and verified its SHA-256.
+section observed · artifact · dadcb81c640f0def810c04616394241e1fd136d36a1539c5639ad7a5f2545c9e
+section crew:reply:3eead1ea2f5498ce2433592183291d56a118383fe43a93d0073c7ac9def73a2f
+section 版本 dadcb81c640f0def810c04616394241e1fd136d36a1539c5639ad7a5f2545c9e
+section ￼
+button 查看产物
+section crew:reply:5d05b57b9ca13d492ba958938ccd54db89b2a313363b10d342eabbb39a433269
+section 版本 dadcb81c640f0def810c04616394241e1fd136d36a1539c5639ad7a5f2545c9e
+section ￼
+button 查看产物
+landmark
+heading CLI 实况 CLI 实况
+description list
+description term 绑定渠道
+description value 未绑定
+description term 模型
+description value 未知
+description term 思考强度
+description value 未知
+description term 健康状态
+description value 未知
+description term 上下文占用
+description value 未知
+heading 原生会话 原生会话
+paragraph 尚无已验证的会话入口。
+section ￼
+button 打开原生终端
+scroll bar
