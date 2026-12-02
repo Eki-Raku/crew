@@ -81,14 +81,19 @@ func (s *Store) configure(ctx context.Context, tx *sql.Tx, r request) (string, e
 		return "", err
 	}
 	var run, p string
-	err = tx.QueryRowContext(ctx, "SELECT id,project_id FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped')", a.ID).Scan(&run, &p)
+	var mode DutyPromptMode
+	err = tx.QueryRowContext(ctx, "SELECT id,project_id,duty_prompt_mode FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped')", a.ID).Scan(&run, &p, &mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a.ID, nil
 	}
 	if err != nil {
 		return "", err
 	}
-	for _, f := range []struct{ key, old, new, status string }{{"duty_prompt", old.Duty, c.Duty, "pending"}, {"model", old.Model, c.Model, "next_execution"}, {"harness", old.Harness, c.Harness, "next_execution"}, {"channel_id", old.ChannelID, c.ChannelID, "next_execution"}} {
+	dutyStatus := "pending"
+	if mode == DutyPromptAtLaunch {
+		dutyStatus = "next_execution"
+	}
+	for _, f := range []struct{ key, old, new, status string }{{"duty_prompt", old.Duty, c.Duty, dutyStatus}, {"model", old.Model, c.Model, "next_execution"}, {"harness", old.Harness, c.Harness, "next_execution"}, {"channel_id", old.ChannelID, c.ChannelID, "next_execution"}} {
 		if f.old == f.new {
 			continue
 		}
