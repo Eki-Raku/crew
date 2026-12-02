@@ -85,7 +85,7 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 		return "", err
 	}
 	switch header.Op {
-	case "settings.update", "channel.enable", "workspace.read", "channel.connect", "channel.reverify", "controller.create", "project.create", "employee.hire", "project.read", "events.read", "goal.record", "task.plan", "loop.record", "goal.accept", "session.takeover", "session.handback":
+	case "settings.update", "channel.enable", "workspace.read", "channel.connect", "channel.reverify", "controller.create", "project.create", "employee.hire", "employee.configure", "project.read", "events.read", "goal.record", "task.plan", "loop.record", "goal.accept", "session.takeover", "session.handback":
 	default:
 		return "", errors.New("未知的组织操作")
 	}

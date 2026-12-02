@@ -8,6 +8,7 @@ import {
 } from './onboarding.js'
 
 export function createSetupFlow(api, escape, redraw, navigate) {
+  let configDraft
   let ws,
     apps = [],
     draft = {},
@@ -76,7 +77,24 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         <div class="channel-row"><span>允许通过 Git 上传 .crew 项目资料<small>${prefs.allow_project_git_upload ? '已允许' : '已关闭'}</small></span>${btn(prefs.allow_project_git_upload ? 'upload-off' : 'upload-on', prefs.allow_project_git_upload ? '关闭上传许可' : '允许上传')}</div>
       </section><section class="card"><h2>已接入渠道</h2>${ws.channels.map(c =>
         `<div class="channel-row"><span>${escape(c.app_id)}<small>${escape(c.id)} · ${c.enabled ? '已启用' : '已停用'}</small></span>${btn((c.enabled ? 'disable-' : 'enable-') + c.id, c.enabled ? '停用渠道' : '启用渠道')}</div>`
-      ).join('') || '<p>尚无已接入渠道。</p>'}</section></article>`
+      ).join('') || '<p>尚无已接入渠道。</p>'}</section>${employeeSettings()}</article>`
+  }
+  function employeeSettings() {
+    const employees = ws.employees.filter(e => e.project_id && !e.archived)
+    if (!employees.length) return ''
+    if (!configDraft) return `<section class="card"><h2>员工配置</h2>${employees.map(e => {
+      const project = ws.projects.find(p => p.id === e.project_id)
+      return `<div class="channel-row"><span>${escape(e.name)}<small>${escape(project?.name)} · ${escape(e.config.model)}</small></span>${btn('configure-' + e.id, '修改' + e.name + '的配置')}</div>`
+    }).join('')}</section>`
+    const d = configDraft
+    const current = ws.channels.find(c => c.id === d.channel_id)
+    const available = ws.channels.filter(c => c.id === d.originalChannel || channels().includes(c))
+    const models = [...new Set([...(current?.models || []), ...(d.channel_id === d.originalChannel ? [d.originalModel] : [])])]
+    return `<form class="card" data-flow-form="configure"><h2>${escape(d.name)}的配置</h2>
+      <label>执行渠道${select('channel_id', available.map(c => [c.id, c.app_id + ' · ' + c.id]), '选择渠道', d.channel_id)}</label>
+      <label>执行模型${select('model', models.map(m => [m, m]), '选择模型', d.model)}</label>
+      <label>员工职责<textarea required name="duty_prompt">${escape(d.duty_prompt)}</textarea></label>
+      <p>渠道和模型从下次执行起使用。</p><button ${pending ? 'disabled' : ''}>保存员工配置</button>${btn('cancel-config', '取消')}</form>`
   }
   function connectSection() {
     return `<section class="card"><h2>接入渠道</h2><p>选择已有的本机登录，验证身份和可用模型。</p>
@@ -280,6 +298,16 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   }
   function action(key) {
     return busy(async () => {
+      if (key === 'cancel-config') {
+        configDraft = null
+        return
+      }
+      if (key.startsWith('configure-')) {
+        const emp = ws.employees.find(e => e.id === key.slice('configure-'.length))
+        if (!emp) throw Error('无法找到所选员工。')
+        configDraft = { ...emp.config, id: emp.id, name: emp.name, originalModel: emp.config.model, originalChannel: emp.config.channel_id }
+        return
+      }
       if (key === 'refresh-settings') return refresh()
       if (key.startsWith('quota-') || key.startsWith('upload-')) {
         const expected = ws.settings
@@ -391,7 +419,17 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   }
   function submit(kind, data) {
     return busy(async () => {
-      if (kind === 'controller') {
+      if (kind === 'configure') {
+        const d = configDraft
+        const ch = ws.channels.find(c => c.id === data.channel_id)
+        if (!d || !ch || !data.model || !data.duty_prompt.trim()) throw Error('请选择渠道与模型并填写职责。')
+        await call(command('employee.configure', {
+          employee_id: d.id, expected_revision: d.revision,
+          config: { revision: d.revision + 1, harness: ch.app_id, channel_id: ch.id, model: data.model, duty_prompt: data.duty_prompt.trim() },
+        }))
+        configDraft = null
+        await refresh()
+      } else if (kind === 'controller') {
         await queue([
           controllerCommand(
             channels().find((c) => c.id === data.channel),
@@ -439,7 +477,10 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     })
   }
   function change(form, name, value) {
-    if (form === 'guide' || form === 'chat') {
+    if (form === 'configure' && configDraft) {
+      configDraft[name] = value
+      if (name === 'channel_id') { configDraft.model = ''; redraw() }
+    } else if (form === 'guide' || form === 'chat') {
       messages.set(employeeID, value)
     } else if (form === 'roles') {
       const parts = name.match(/^(position|name|duty|channel|model)([0-9]+)$/)
