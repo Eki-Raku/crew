@@ -31,11 +31,16 @@ type ChannelBinding struct {
 	AuthMethod, VerifiedAt                                       string
 	Models                                                       []string
 	Revision                                                     int
+	// VerifiedModel records the one actual model proven by this Claude turn.
+	VerifiedModel      string `json:",omitempty"`
+	ModelEvidenceScope string `json:",omitempty"`
 }
 
 type reverifyArgs struct {
-	ID       string `json:"channel_id"`
-	Expected int    `json:"expected_revision"`
+	ID             string `json:"channel_id"`
+	Expected       int    `json:"expected_revision"`
+	CandidateScope string `json:"candidate_scope,omitempty"`
+	ModelValue     string `json:"model_value,omitempty"`
 }
 
 func needsVerification() error {
@@ -85,7 +90,7 @@ func (s *Store) ChannelBinding(ctx context.Context, channelID string) (ChannelBi
 	return checkedBinding(ctx, s.db, channelID)
 }
 
-func checkedBinding(ctx context.Context, q queryer, id string) (ChannelBinding, error) {
+func latestBinding(ctx context.Context, q queryer, id string) (ChannelBinding, error) {
 	var b ChannelBinding
 	var raw []byte
 	err := q.QueryRowContext(ctx, `SELECT (SELECT body FROM channel_bindings WHERE channel_id=c.id ORDER BY revision DESC LIMIT 1) FROM channels c WHERE c.id=?`, id).Scan(&raw)
@@ -95,8 +100,17 @@ func checkedBinding(ctx context.Context, q queryer, id string) (ChannelBinding, 
 	if raw == nil {
 		return b, needsVerification()
 	}
-	if err = json.Unmarshal(raw, &b); err != nil {
+	err = json.Unmarshal(raw, &b)
+	return b, err
+}
+
+func checkedBinding(ctx context.Context, q queryer, id string) (ChannelBinding, error) {
+	b, err := latestBinding(ctx, q, id)
+	if err != nil {
 		return b, err
+	}
+	if b.AppID == "claude" && b.Kind == "subscription" && b.VerifiedModel == "" {
+		return b, needsVerification()
 	}
 	actual, err := verifiedProgram(b.ExecutablePath, b.Fingerprint)
 	if err != nil || actual != b.ResolvedPath {
@@ -136,10 +150,21 @@ func reverifyInput(ctx context.Context, q queryer, raw json.RawMessage) (channel
 	if rev != key.Expected {
 		return a, rev, conflict("Channel verification revision changed. Read the current channel and retry.")
 	}
-	return a, rev, nil
+	a.CandidateScope, a.ModelValue = key.CandidateScope, key.ModelValue
+	return a, rev, a.validateSelection()
 }
 
-func saveBinding(ctx context.Context, tx *sql.Tx, a channelArgs, p ChannelProbeResult, revision int) error {
+// The candidate snapshot may change while the account stays the same. Only the
+// last revision's explicit proof from the same account and installation carries forward.
+func (b ChannelBinding) sameModelSource(old ChannelBinding) bool {
+	return b.VerifiedModel != "" && old.VerifiedModel != "" && strings.TrimSpace(b.ModelEvidenceScope) != "" &&
+		b.ModelEvidenceScope == old.ModelEvidenceScope && b.ProviderScope == old.ProviderScope &&
+		b.AppID == old.AppID && b.Kind == old.Kind && b.CredentialRef == old.CredentialRef && b.AuthMethod == old.AuthMethod &&
+		b.ExecutablePath == old.ExecutablePath && b.ResolvedPath == old.ResolvedPath &&
+		b.Fingerprint == old.Fingerprint && b.ExecutableVersion == old.ExecutableVersion
+}
+
+func saveBinding(ctx context.Context, tx *sql.Tx, a channelArgs, p ChannelProbeResult, revision int, create bool) error {
 	if p.Route == nil || strings.TrimSpace(p.Route.ProviderScope) == "" || strings.TrimSpace(p.Route.ExecutableVersion) == "" || strings.TrimSpace(p.AuthMethod) == "" {
 		return needsVerification()
 	}
@@ -148,8 +173,41 @@ func saveBinding(ctx context.Context, tx *sql.Tx, a channelArgs, p ChannelProbeR
 	if err != nil {
 		return err
 	}
-	b := ChannelBinding{BillingSource: p.BillingSource, QuotaGroupID: p.QuotaGroupID, ChannelID: a.ID, AppID: a.App, Kind: a.Kind, CredentialRef: a.Ref, ProviderScope: route.ProviderScope, ExecutablePath: route.ExecutablePath, ResolvedPath: resolved, ExecutableVersion: route.ExecutableVersion, Fingerprint: route.Fingerprint, AuthMethod: p.AuthMethod, Models: p.Models, Revision: revision, VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	b := ChannelBinding{
+		ChannelID: a.ID, AppID: a.App, Kind: a.Kind, CredentialRef: a.Ref, ProviderScope: route.ProviderScope,
+		ExecutablePath: route.ExecutablePath, ResolvedPath: resolved, ExecutableVersion: route.ExecutableVersion, Fingerprint: route.Fingerprint,
+		BillingSource: p.BillingSource, QuotaGroupID: p.QuotaGroupID, AuthMethod: p.AuthMethod,
+		Models: p.Models, Revision: revision, VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if a.ModelValue != "" {
+		b.VerifiedModel, b.ModelEvidenceScope = p.Models[0], p.ModelEvidenceScope
+		if revision > 1 && b.ModelEvidenceScope != "" {
+			previous, err := latestBinding(ctx, tx, a.ID)
+			if err != nil {
+				return err
+			}
+			if b.sameModelSource(previous) {
+				b.Models = previous.Models
+				if !slices.Contains(b.Models, b.VerifiedModel) {
+					b.Models = append(b.Models, b.VerifiedModel)
+				}
+			}
+		}
+	}
 	body, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	catalog, err := json.Marshal(b.Models)
+	if err != nil {
+		return err
+	}
+	if create {
+		_, err = tx.ExecContext(ctx, `INSERT INTO channels(id,app_id,kind,credential_ref,enabled,auth_method,models,verified_at)
+			VALUES (?,?,?,?,?,?,?,?)`, a.ID, a.App, a.Kind, a.Ref, a.Enabled, b.AuthMethod, string(catalog), b.VerifiedAt)
+	} else {
+		_, err = tx.ExecContext(ctx, "UPDATE channels SET auth_method=?,models=?,verified_at=? WHERE id=?", b.AuthMethod, string(catalog), b.VerifiedAt, a.ID)
+	}
 	if err != nil {
 		return err
 	}

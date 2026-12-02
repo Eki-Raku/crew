@@ -871,7 +871,23 @@
             }
           }
         },
-        {"properties":{"op":{"const":"channel.reverify"},"data":{"type":"object","additionalProperties":false,"properties":{"channel_id":{"$ref":"#/$defs/Id"},"expected_revision":{"$ref":"#/$defs/Sequence"}},"required":["channel_id","expected_revision"]}}},
+        {
+          "properties": {
+            "op": {"const":"channel.reverify"},
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "channel_id": {"$ref":"#/$defs/Id"},
+                "expected_revision": {"$ref":"#/$defs/Sequence"},
+                "candidate_scope": {"$ref":"#/$defs/Id","pattern":"\\S"},
+                "model_value": {"$ref":"#/$defs/Id","pattern":"\\S"}
+              },
+              "required": ["channel_id","expected_revision"],
+              "dependentRequired": {"candidate_scope":["model_value"],"model_value":["candidate_scope"]}
+            }
+          }
+        },
         {
           "properties": {
             "op": {"const":"channel.connect"},
@@ -883,9 +899,14 @@
                 "app_id": {"$ref":"#/$defs/ApplicationId"},
                 "kind": {"enum":["subscription","relay","api"]},
                 "credential_ref": {"$ref":"#/$defs/Id"},
+                "candidate_scope": {"$ref":"#/$defs/Id","pattern":"\\S"},
+                "model_value": {"$ref":"#/$defs/Id","pattern":"\\S"},
                 "enabled": {"type":"boolean"}
               },
-              "required": ["channel_id","app_id","kind","credential_ref","enabled"]
+              "required": ["channel_id","app_id","kind","credential_ref","enabled"],
+              "dependentRequired": {"candidate_scope":["model_value"],"model_value":["candidate_scope"]},
+              "if": {"required":["model_value"]},
+              "then": {"properties":{"app_id":{"const":"claude"},"kind":{"const":"subscription"}}}
             }
           }
         },

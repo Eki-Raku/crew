@@ -100,11 +100,13 @@ type source struct {
 }
 
 type channelArgs struct {
-	ID      string `json:"channel_id"`
-	App     string `json:"app_id"`
-	Kind    string `json:"kind"`
-	Ref     string `json:"credential_ref"`
-	Enabled bool   `json:"enabled"`
+	ID             string `json:"channel_id"`
+	App            string `json:"app_id"`
+	Kind           string `json:"kind"`
+	Ref            string `json:"credential_ref"`
+	Enabled        bool   `json:"enabled"`
+	CandidateScope string `json:"candidate_scope,omitempty"`
+	ModelValue     string `json:"model_value,omitempty"`
 }
 
 func channelInput(raw json.RawMessage) (channelArgs, error) {
@@ -116,7 +118,21 @@ func channelInput(raw json.RawMessage) (channelArgs, error) {
 		!slices.Contains([]string{"subscription", "relay", "api"}, a.Kind) {
 		return a, invalid("Unknown application or channel kind.")
 	}
-	return a, nil
+	return a, a.validateSelection()
+}
+
+func (a channelArgs) validateSelection() error {
+	if a.App == "claude" && a.Kind == "subscription" {
+		if a.CandidateScope == "" && a.ModelValue == "" {
+			return reject("unavailable", "candidate_selection_required")
+		}
+		if strings.TrimSpace(a.CandidateScope) == "" || strings.TrimSpace(a.ModelValue) == "" {
+			return invalid("Claude model verification requires both candidate_scope and model_value.")
+		}
+	} else if a.CandidateScope != "" || a.ModelValue != "" {
+		return invalid("Model selection is only supported for a Claude subscription.")
+	}
+	return nil
 }
 
 type employeeArgs struct {

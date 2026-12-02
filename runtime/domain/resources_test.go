@@ -31,7 +31,7 @@ func newQuotaTeam(t *testing.T) quotaTeam {
 	}
 	s := openStore(t, dir, verify)
 	initializeTeam(t, s)
-	for _, ch := range []channelArgs{{"sibling", "codex", "relay", "profile:sibling", true}, {"alternate", "codex", "api", "profile:alternate", true}} {
+	for _, ch := range []channelArgs{{ID: "sibling", App: "codex", Kind: "relay", Ref: "profile:sibling", Enabled: true}, {ID: "alternate", App: "codex", Kind: "api", Ref: "profile:alternate", Enabled: true}} {
 		req(t, s, "add-"+ch.ID, "channel.connect", ch, "")
 		req(t, s, "hire-"+ch.ID, "employee.hire", employeeArgs{proj, ch.ID, "pos-coordinator", ch.ID, config{1, "fixture-model", "codex", ch.ID, "verify results"}, source{"user", "hire-" + ch.ID}}, "")
 	}
