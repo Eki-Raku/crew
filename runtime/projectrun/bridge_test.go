@@ -47,6 +47,9 @@ func testProjectRun(t *testing.T, gitWork bool, outcome string, controllerOnly b
 	ctx := context.Background()
 	dir := t.TempDir()
 	dailyGit := strings.HasPrefix(outcome, "daily_git")
+	if d := os.Getenv("CREW_GIT_EXIT_TEST_DIR"); dailyGit && d != "" {
+		dir = d
+	}
 	live := dailyGit && os.Getenv("CREW_VERIFY_LIVE_GIT") == "1" || controllerOnly || outcome == "" && !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
 	if live {
 		cwd, err := os.Getwd()

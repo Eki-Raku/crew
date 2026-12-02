@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,6 +24,9 @@ while [ "$1" != -o ]; do shift; done
 out=$2
 run=$(basename "$(dirname "$out")")
 cat > "$(dirname "$out")/input"
+if [ -n "$CREW_GIT_EXIT_TEST_DIR" ] && grep -Fq 'Assigned step: merge.' "$(dirname "$out")/input"; then
+  while [ ! -f "$CREW_GIT_EXIT_TEST_DIR/parent-exited" ]; do sleep 0.05; done
+fi
 printf '{"type":"thread.started","thread_id":"native-%s"}\n' "$run"
 if [ "$run" = run-work ]; then
   printf 'Welcome to our local cafe.' > welcome.txt
@@ -94,6 +98,9 @@ func verifyDailyGit(t *testing.T, ctx context.Context, s *domain.Store, machine,
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
+	if os.Getenv("CREW_GIT_EXIT_TEST_DIR") != "" {
+		return
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -159,4 +166,64 @@ func verifyDailyGit(t *testing.T, ctx context.Context, s *domain.Store, machine,
 		t.Fatal("primary checkout changed")
 	}
 	t.Logf("mode=%s target=delivery commit=%s signed work, acceptance, review, merge and verify_target", mode, target)
+}
+
+// The subprocess owns the desktop-side store and launches the delivery host.
+// The observer releases the merge fixture only after the desktop process exits.
+func TestGitDeliveryAfterParentExit(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDailyGitDelivery$/^daily_git_self$")
+	cmd.Env = append(os.Environ(), "CREW_GIT_EXIT_TEST_DIR="+dir, "CREW_VERIFY_LIVE_GIT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	machine := filepath.Join(dir, "machine")
+	root := deliveryRoot(machine, "project-daily")
+	before, err := delivery.Inspect(root, "run-work")
+	if err != nil || before.Merged != "" || !before.Receipts["review"].Passed {
+		t.Fatal("missing pre-exit signed candidate", before.Phase, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "parent-exited"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(15 * time.Second); ; time.Sleep(60 * time.Millisecond) {
+		st, err := delivery.Inspect(root, "run-work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Phase == "completed" {
+			target, err := gitLocal(context.Background(), st.Plan.Workspace, "rev-parse", "refs/heads/"+st.Plan.Target)
+			if err != nil || target != before.Candidate || target != st.Merged {
+				t.Fatal(target, st.Merged, err)
+			}
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal(st.Phase)
+		}
+	}
+	s, err := domain.Open(machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	v, err := projectdata.View(context.Background(), s, "project-daily")
+	if err != nil || len(v.Executions) != 5 {
+		t.Fatal(v.Executions, err)
+	}
+	for _, r := range v.Executions {
+		snap, err := execution.Observe(rootFor(machine, "project-daily"), r.ID, nil)
+		if err != nil || snap.State != "delivered" {
+			t.Fatal(r, err)
+		}
+		n := 0
+		for _, e := range snap.Events {
+			if e.Source == "host" && e.Type == "upstream_started" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatal(r, n)
+		}
+	}
 }
