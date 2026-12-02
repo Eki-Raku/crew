@@ -98,6 +98,9 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom st
 			return "", reject("ineligible", "Prerequisite is unfinished.")
 		}
 	}
+	if err = checkGitSigner(t, *st, a.Employee); err != nil {
+		return "", err
+	}
 	if err = checkDevelopmentRole(ctx, tx, t, a.Employee, st.Kind); err != nil {
 		return "", err
 	}
@@ -127,7 +130,7 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom st
 	if auto && (a.Previous == nil || quotaFrom != *a.Previous) {
 		return "", reject("reconcile_required", "Use the original native exit receipt to reserve a quota continuation.")
 	}
-	if st.Kind != "review" && st.Kind != "acceptance" && a.Employee != t.Employee {
+	if st.Kind != "review" && st.Kind != "acceptance" && !(t.GitDelivery != nil && st.Kind == "verify_target") && a.Employee != t.Employee {
 		if packet == nil || a.Previous == nil || st.Execution == nil || *st.Execution != *a.Previous {
 			return "", reject("ineligible", "Replacing the task owner requires its latest execution handoff.")
 		}
@@ -195,6 +198,9 @@ func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
 	st := findStep(&t, e.Step.ID)
 	if st == nil || st.Revision != e.Step.Revision || st.Execution == nil || *st.Execution != e.ID {
 		return conflict("Step is no longer owned by this execution.")
+	}
+	if err = checkGitSigner(t, *st, e.Employee); err != nil {
+		return err
 	}
 	if err = checkDevelopmentRole(ctx, tx, t, e.Employee, st.Kind); err != nil {
 		return err

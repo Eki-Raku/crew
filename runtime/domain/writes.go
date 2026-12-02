@@ -140,6 +140,8 @@ func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelP
 		return "settings", err
 	case "controller.create", "employee.hire":
 		return createEmployee(ctx, tx, r)
+	case "project.delivery.configure":
+		return configureDelivery(ctx, tx, r)
 	case "project.create":
 		var a projectArgs
 		if err := decode(r.Data, &a); err != nil {

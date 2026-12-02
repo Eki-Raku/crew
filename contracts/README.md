@@ -110,3 +110,5 @@ D-041 的发现记录保持 `id,name,kind,path,version,status,detail` 七个字�
 `project.read.tasks[].rework_history` 逐轮保留 `decision_event_id`、`objective`、`work_step` 和 `acceptance_step`。退回与任务重开一次提交，原工作及相关下游步骤递增修订、回到 `pending`，任务为 `running`。使用快照中的当前步骤修订和全新执行 ID 依次派发返工及复验。返工沿用同一目标、任务、工作区和原文，派发提示包含对应的缺项。修正后的产物须有新版本，目标签收所选任务的验收标准须包含对应条件。
 
 宿主用 `Store.StepReceipt(ctx, projectID, eventID) (Fact, bool, error)` 按项目回读原始决定。相同决定 ID 重试时应核对用户、时间、结论、缺项、执行和候选后重放原 Fact。若先前保存的新版任务仍停在相同的失败验收，重放会重开一次。后续复查使用不可变决定和当前任务快照。
+
+**Git 交付配置。** `project.delivery.configure` 接受 `{project_id, expected_revision, delivery: {revision, target_branch, reviewer_id, acceptance}}`。普通项目和工作区读取返回可选的 `project.git_delivery`。Git 任务在 `task.plan` 中用 `task.git_delivery: {project_revision, reviewer_id, acceptor_id, artifact_path, repository_root?}` 固定所读修订，保留工作目录、两端分支和验收条件。空审查人表示由该候选的开发员工自审。专人审查时须由已指定员工签收。验收、审查、合入和目标验证回执均可通过 `project.read` 及 `events.read` 读取。
