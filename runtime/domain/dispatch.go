@@ -1,0 +1,312 @@
+package domain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+)
+
+type DispatchIntent struct {
+	ProjectID, ExecutionID, EmployeeID, TaskID, StepID, StepKind, WorkspaceID, WorkspaceRoot, Instructions, Model, Harness, ChannelID, CredentialRef, DutyPrompt string
+	ConfigRevision                                                                                                                                               int
+	Objective, Task                                                                                                                                              json.RawMessage
+}
+type ExecutionClaim struct {
+	Fresh           bool
+	State, RunnerID string
+}
+type ArtifactBinding struct{ ProjectID, ExecutionID, ArtifactID, Locator, Version string }
+
+func (s *Store) ExecutionIntent(ctx context.Context, projectID, executionID string) (DispatchIntent, error) {
+	var d DispatchIntent
+	var b []byte
+	err := s.db.QueryRowContext(ctx, "SELECT intent FROM executions WHERE project_id=? AND id=?", projectID, executionID).Scan(&b)
+	if err == nil {
+		err = json.Unmarshal(b, &d)
+	}
+	return d, noRows(err, "execution intent")
+}
+func terminal(state string) bool { return state == "exited" || state == "failed" || state == "stopped" }
+func eligibility(ctx context.Context, tx *sql.Tx, project, employee string) (config, string, error) {
+	var c config
+	var blob []byte
+	var cred string
+	var archived, enabled bool
+	var scope sql.NullString
+	err := tx.QueryRowContext(ctx, "SELECT p.project_id,e.config,e.archived,c.enabled,c.credential_ref FROM employees e JOIN positions p ON p.id=e.position_id JOIN channels c ON c.id=e.channel_id WHERE e.id=?", employee).Scan(&scope, &blob, &archived, &enabled, &cred)
+	if err != nil {
+		return c, "", noRows(err, "employee")
+	}
+	if !scope.Valid || scope.String != project || archived || !enabled {
+		return c, "", reject("ineligible", "Employee or channel is not eligible in this project.")
+	}
+	err = json.Unmarshal(blob, &c)
+	return c, cred, err
+}
+func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, error) {
+	var a dispatchArgs
+	if err := decode(r.Data, &a); err != nil {
+		return "", err
+	}
+	p := a.Project
+	t, err := taskByID(ctx, tx, p, a.Task)
+	if err != nil {
+		return "", err
+	}
+	g, err := currentGoal(ctx, tx, p, a.Objective)
+	if err != nil {
+		return "", err
+	}
+	if t.Objective != a.Objective || t.State == "completed" || t.State == "stopped" {
+		return "", conflict("Task does not match current objective or is finished.")
+	}
+	if g.Mode == "loop" {
+		if err = loopAllows(ctx, tx, t); err != nil {
+			return "", err
+		}
+	}
+	st := findStep(&t, a.Step.ID)
+	if st == nil || st.Revision != a.Step.Revision {
+		return "", conflict("Unknown or superseded step.")
+	}
+	if (st.State != "pending" && st.State != "failed") || (st.State == "pending" && st.Execution != nil) {
+		return "", reject("reconcile_required", "Step already has a receipt or unresolved execution.")
+	}
+	if st.Kind != "review" && st.Kind != "acceptance" && a.Employee != t.Employee {
+		return "", reject("ineligible", "Task belongs to another employee.")
+	}
+	for _, id := range st.Depends {
+		if dep := findStep(&t, id); dep == nil || dep.State != "succeeded" {
+			return "", reject("ineligible", "Prerequisite is unfinished.")
+		}
+	}
+	c, cred, err := eligibility(ctx, tx, p, a.Employee)
+	if err != nil {
+		return "", err
+	}
+	if c.Revision != a.ConfigRevision {
+		return "", conflict("Employee configuration changed.")
+	}
+	var busy int
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped')", a.Employee).Scan(&busy); err != nil {
+		return "", err
+	}
+	if busy != 0 {
+		return "", reject("employee_busy", "Employee already has an active or unresolved execution.")
+	}
+	var attempt int
+	err = tx.QueryRowContext(ctx, "SELECT coalesce(max(attempt),0)+1 FROM executions WHERE project_id=? AND task_id=? AND step_id=? AND step_revision=?", p, t.ID, st.ID, st.Revision).Scan(&attempt)
+	if err != nil {
+		return "", err
+	}
+	if a.Previous != nil {
+		prev, err := runByID(ctx, tx, p, *a.Previous)
+		if err != nil {
+			return "", err
+		}
+		if prev.Task != t.ID || !terminal(prev.State) {
+			return "", conflict("Previous execution is unrelated or still active.")
+		}
+	}
+	if attempt > 1 {
+		var prev string
+		err = tx.QueryRowContext(ctx, "SELECT id FROM executions WHERE project_id=? AND task_id=? AND step_id=? AND step_revision=? ORDER BY attempt DESC LIMIT 1", p, t.ID, st.ID, st.Revision).Scan(&prev)
+		if err != nil {
+			return "", err
+		}
+		if a.Previous == nil || *a.Previous != prev {
+			return "", conflict("Retry must identify the previous attempt.")
+		}
+	}
+	ob, _ := json.Marshal(g)
+	tb, _ := json.Marshal(t)
+	d := DispatchIntent{ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.Instructions, Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: cred, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
+	run := execution{ID: a.Run, Project: p, Task: t.ID, Step: a.Step, Attempt: attempt, Employee: a.Employee, Config: c, Objective: t.Objective, Cycle: t.Cycle, Stage: t.Stage, Workspace: t.Workspace.ID, State: "reserved", Previous: a.Previous}
+	intent, _ := json.Marshal(d)
+	body, _ := json.Marshal(run)
+	_, err = tx.ExecContext(ctx, "INSERT INTO executions(id,project_id,task_id,step_id,step_revision,employee_id,attempt,state,effective_revision,intent,body) VALUES(?,?,?,?,?,?,?,?,?,?,?)", a.Run, p, t.ID, st.ID, st.Revision, a.Employee, attempt, "reserved", t.Objective.Revision, string(intent), string(body))
+	if err != nil {
+		return "", err
+	}
+	st.State = "claimed"
+	// A merge receipt is claimed only once the host has pinned both Git refs.
+	// The execution reservation already fences this step in the meantime.
+	if st.Kind == "merge" {
+		st.State = "pending"
+	}
+	st.Execution = &a.Run
+	st.Actor = &a.Employee
+	t.State = "running"
+	if err = saveTask(ctx, tx, t); err != nil {
+		return "", err
+	}
+	return a.Run, workEvent(ctx, tx, p, r, "execution.reserved", object{"execution": run})
+}
+func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
+	c, _, err := eligibility(ctx, tx, e.Project, e.Employee)
+	if err != nil {
+		return err
+	}
+	if c != e.Config {
+		return conflict("Dispatch configuration must be reconciled before start.")
+	}
+	g, err := currentGoal(ctx, tx, e.Project, e.Objective)
+	if err != nil {
+		return err
+	}
+	t, err := taskByID(ctx, tx, e.Project, e.Task)
+	if err != nil {
+		return err
+	}
+	if t.Objective != e.Objective {
+		return conflict("Task target changed.")
+	}
+	st := findStep(&t, e.Step.ID)
+	if st == nil || st.Revision != e.Step.Revision || st.Execution == nil || *st.Execution != e.ID {
+		return conflict("Step is no longer owned by this execution.")
+	}
+	if g.Mode == "loop" {
+		return loopAllows(ctx, tx, t)
+	}
+	return nil
+}
+func (s *Store) ClaimExecution(ctx context.Context, projectID, executionID, runnerID string) (ExecutionClaim, error) {
+	var claim ExecutionClaim
+	if runnerID == "" {
+		return claim, invalid("Runner identity is required.")
+	}
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		e, err := runByID(ctx, tx, projectID, executionID)
+		if err != nil {
+			return err
+		}
+		claim.State = e.State
+		if e.Runner != nil {
+			claim.RunnerID = *e.Runner
+			return nil
+		}
+		if e.State != "reserved" {
+			return reject("reconcile_required", "Run was already handled.")
+		}
+		if err = canStart(ctx, tx, e); err != nil {
+			return err
+		}
+		e.Runner = &runnerID
+		claim = ExecutionClaim{true, e.State, runnerID}
+		if _, err = tx.ExecContext(ctx, "UPDATE executions SET claimed_by=? WHERE id=? AND claimed_by IS NULL", runnerID, e.ID); err != nil {
+			return err
+		}
+		return saveRun(ctx, tx, e)
+	})
+	return claim, err
+}
+
+// Durably consume the launch attempt before touching the outside world. A crash
+// on either side of the callback requires host reconciliation, never a blind retry.
+func (s *Store) WithExecutionAdmission(ctx context.Context, p, id, runner string, start func() error) error {
+	if runner == "" || start == nil {
+		return invalid("Missing runner or launch callback.")
+	}
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		e, err := runByID(ctx, tx, p, id)
+		if err != nil {
+			return err
+		}
+		if e.State != "reserved" || e.Runner == nil || *e.Runner != runner {
+			return reject("reconcile_required", "No fresh claim for this runner.")
+		}
+		if err = canStart(ctx, tx, e); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, "UPDATE executions SET launch_attempted=1 WHERE id=? AND launch_attempted=0", id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return reject("reconcile_required", "Launch may already have occurred.")
+		}
+		e.State = "starting"
+		if err = saveRun(ctx, tx, e); err != nil {
+			return err
+		}
+		return appendLocal(ctx, tx, p, eventKey("launch", id), "execution.state", "runner", runner, object{"execution_id": id, "state": "starting", "detail": "Launch intent consumed.", "evidence": []evidence{}})
+	})
+	if err != nil {
+		return err
+	}
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		e, err := runByID(ctx, tx, p, id)
+		if err != nil {
+			return err
+		}
+		if e.State != "starting" || e.Runner == nil || *e.Runner != runner {
+			return conflict("Execution changed before launch.")
+		}
+		if err = canStart(ctx, tx, e); err != nil {
+			return err
+		}
+		return start()
+	})
+}
+func (s *Store) RegisterArtifact(ctx context.Context, a ArtifactBinding) error {
+	if slices.Contains([]string{a.ProjectID, a.ExecutionID, a.ArtifactID, a.Locator, a.Version}, "") {
+		return invalid("Incomplete artifact identity.")
+	}
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		e, err := runByID(ctx, tx, a.ProjectID, a.ExecutionID)
+		if err != nil {
+			return err
+		}
+		if e.Runner == nil || e.State == "reserved" {
+			return reject("ineligible", "Artifact has no claimed execution.")
+		}
+		if err = saveMaterial(ctx, tx, a.ProjectID, "local", "artifact", eventKey(a.ExecutionID, a.ArtifactID), 1, a); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, "INSERT INTO artifacts VALUES(?,?,?,?,?) ON CONFLICT(project_id,execution_id,artifact_id) DO NOTHING", a.ProjectID, a.ExecutionID, a.ArtifactID, a.Locator, a.Version)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		return appendLocal(ctx, tx, a.ProjectID, eventKey("artifact", a.ExecutionID, a.ArtifactID), "artifact.registered", "runner", *e.Runner, object{"project_id": a.ProjectID, "execution_id": a.ExecutionID, "artifact_id": a.ArtifactID, "locator": a.Locator, "version": a.Version})
+	})
+}
+func (s *Store) Artifact(ctx context.Context, p, run, id string) (ArtifactBinding, error) {
+	a := ArtifactBinding{ProjectID: p, ExecutionID: run, ArtifactID: id}
+	err := s.db.QueryRowContext(ctx, "SELECT locator,version FROM artifacts WHERE project_id=? AND execution_id=? AND artifact_id=?", p, run, id).Scan(&a.Locator, &a.Version)
+	return a, noRows(err, "execution artifact")
+}
+
+func bindDomainRun(ctx context.Context, tx *sql.Tx, b SessionBinding) (bool, error) {
+	e, err := fetchJSON[execution](ctx, tx, "SELECT body FROM executions WHERE id=?", b.ExecutionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	if e.Project != b.ProjectID || e.Employee != b.EmployeeID || e.Config.Harness != b.Harness || e.Runner == nil || *e.Runner != b.RunnerID {
+		return true, conflict("Binding does not match the reserved execution.")
+	}
+	if e.Session != nil {
+		if *e.Session != b.SessionID || e.Upstream == nil || *e.Upstream != b.UpstreamRef {
+			return true, conflict("Execution already has a different native identity.")
+		}
+		return true, nil
+	}
+	if e.State != "starting" && e.State != "running" {
+		return true, conflict("Native start must follow a consumed launch attempt.")
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	e.State = "running"
+	e.Session = &b.SessionID
+	e.Upstream = &b.UpstreamRef
+	e.Confirmed = &now
+	return true, saveRun(ctx, tx, e)
+}

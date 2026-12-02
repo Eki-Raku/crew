@@ -1,0 +1,270 @@
+package domain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"time"
+)
+
+func (s *Store) recordWorkFact(ctx context.Context, kind string, f Fact, apply func(*sql.Tx) error) error {
+	if err := validFact(f, "runner", "native"); err != nil {
+		return err
+	}
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		seen, err := knownFact(ctx, tx, kind, f)
+		if err != nil || seen {
+			return err
+		}
+		if err = appendFact(ctx, tx, kind, f); err != nil {
+			return err
+		}
+		return apply(tx)
+	})
+}
+func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
+	var a struct {
+		Run      string     `json:"execution_id"`
+		State    string     `json:"state"`
+		Detail   string     `json:"detail"`
+		Evidence []evidence `json:"evidence"`
+	}
+	if err := decode(f.Data, &a); err != nil {
+		return err
+	}
+	return s.recordWorkFact(ctx, "execution.state", f, func(tx *sql.Tx) error {
+		e, err := runByID(ctx, tx, f.ProjectID, a.Run)
+		if err != nil {
+			return err
+		}
+		if terminal(e.State) || !slices.Contains([]string{"running", "waiting_input", "waiting_quota", "stop_requested", "exited", "failed", "stopped", "unknown"}, a.State) {
+			return conflict("Unexpected run state transition.")
+		}
+		if e.State == "reserved" && a.State != "failed" && a.State != "stopped" && a.State != "unknown" {
+			return conflict("Run has not entered the launch boundary.")
+		}
+		if a.State == "running" && e.Runner == nil {
+			return conflict("No actual runner claim.")
+		}
+		if err = registerEvidence(ctx, tx, e.Project, a.Evidence); err != nil {
+			return err
+		}
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		e.Confirmed = &at
+		e.State = a.State
+		if err = saveRun(ctx, tx, e); err != nil {
+			return err
+		}
+		t, err := taskByID(ctx, tx, e.Project, e.Task)
+		if err != nil {
+			return err
+		}
+		st := findStep(&t, e.Step.ID)
+		if st == nil || st.Execution == nil || *st.Execution != e.ID || st.State != "claimed" {
+			return nil
+		}
+		switch e.State {
+		case "failed", "stopped":
+			st.State = "failed"
+			t.State = "blocked"
+		case "waiting_input", "waiting_quota", "unknown":
+			t.State = "waiting"
+		case "exited":
+			t.State = "awaiting_acceptance"
+		case "running":
+			t.State = "running"
+		}
+		return saveTask(ctx, tx, t)
+	})
+}
+
+func matchesArtifact(items []evidence, a *artifact, passed bool) bool {
+	if a == nil {
+		return false
+	}
+	return slices.ContainsFunc(items, func(e evidence) bool {
+		return e.Artifact == *a && (e.Outcome == "passed" || (!passed && e.Outcome == "observed"))
+	})
+}
+func validateOutcome(ctx context.Context, tx *sql.Tx, t task, e execution, st step) error {
+	if len(st.Evidence) == 0 {
+		return invalid("A successful delivery must identify verified evidence.")
+	}
+	if st.Kind == "work" || st.Kind == "merge" {
+		if st.Output == nil {
+			return invalid("Work and merge need a versioned output.")
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM artifacts WHERE project_id=? AND execution_id=? AND locator=? AND version=?", t.Project, e.ID, st.Output.Locator, st.Output.Version).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return reject("not_found", "Delivered output has not been registered against the execution.")
+		}
+		if !matchesArtifact(st.Evidence, st.Output, false) {
+			return invalid("Evidence must describe the delivered output version.")
+		}
+	}
+	if st.Kind == "work" {
+		return nil
+	}
+	if st.Input == nil {
+		return invalid("Signed step needs a versioned candidate.")
+	}
+	if st.Kind != "merge" && !matchesArtifact(st.Evidence, st.Input, true) {
+		return invalid("Passed evidence must cover the candidate version.")
+	}
+	if st.Kind == "merge" && st.TargetBefore == nil {
+		return invalid("Merge needs the original target reference.")
+	}
+	matched := slices.Contains(t.Inputs, *st.Input)
+	for _, id := range st.Depends {
+		d := findStep(&t, id)
+		if d == nil || d.State != "succeeded" {
+			return conflict("A step dependency changed.")
+		}
+		if d.Output != nil && *d.Output == *st.Input {
+			matched = true
+		}
+		if st.Kind == "merge" && (d.Kind == "review" || d.Kind == "acceptance") {
+			if d.Input == nil || *d.Input != *st.Input {
+				return conflict("Review and acceptance must cover the merged candidate.")
+			}
+			matched = true
+		}
+	}
+	if !matched {
+		return conflict("Signed candidate differs from the task's inputs and delivery prerequisites.")
+	}
+	return nil
+}
+
+func (s *Store) RecordStep(ctx context.Context, f Fact) error {
+	var a struct {
+		Task      string     `json:"task_id"`
+		Objective versionRef `json:"objective"`
+		Step      step       `json:"step"`
+	}
+	if err := decode(f.Data, &a); err != nil {
+		return err
+	}
+	st := a.Step
+	if st.Execution == nil || st.Actor == nil || !slices.Contains([]string{"succeeded", "failed", "uncertain"}, st.State) {
+		return invalid("Missing execution, actor or delivery outcome.")
+	}
+	return s.recordWorkFact(ctx, "step.recorded", f, func(tx *sql.Tx) error {
+		e, err := runByID(ctx, tx, f.ProjectID, *st.Execution)
+		if err != nil {
+			return err
+		}
+		if e.Task != a.Task || e.Step != (versionRef{st.ID, st.Revision}) || e.Employee != *st.Actor || e.Objective.ID != a.Objective.ID || e.Runner == nil || e.State == "reserved" {
+			return conflict("Delivery does not belong to this run and employee.")
+		}
+		var effective int
+		if err = tx.QueryRowContext(ctx, "SELECT effective_revision FROM executions WHERE id=?", e.ID).Scan(&effective); err != nil {
+			return err
+		}
+		if a.Objective.Revision != effective {
+			return conflict("Delivery goal version was not effective on this execution.")
+		}
+		t, err := taskByID(ctx, tx, e.Project, e.Task)
+		if err != nil {
+			return err
+		}
+		planned := findStep(&t, st.ID)
+		if planned == nil || planned.Kind != st.Kind || !slices.Equal(planned.Depends, st.Depends) {
+			return conflict("Delivery changed the planned step.")
+		}
+		if err = registerEvidence(ctx, tx, t.Project, st.Evidence); err != nil {
+			return err
+		}
+		if t.Objective != a.Objective || planned.Revision != st.Revision {
+			// Evidence against a superseded goal stays in the journal; release only this
+			// old claim, so the new version can be planned without inheriting its outcome.
+			if planned.Execution != nil && *planned.Execution == e.ID && planned.State == "claimed" {
+				*planned = step{ID: planned.ID, Kind: planned.Kind, Revision: planned.Revision + 1, Depends: planned.Depends, State: "pending", Evidence: []evidence{}}
+				t.State = "queued"
+				return saveTask(ctx, tx, t)
+			}
+			return nil
+		}
+		if planned.Execution == nil || *planned.Execution != e.ID || (planned.State != "claimed" && !(planned.Kind == "merge" && planned.State == "pending")) {
+			return conflict("Step was already signed or is controlled by another run.")
+		}
+		if st.State == "succeeded" {
+			if err = validateOutcome(ctx, tx, t, e, st); err != nil {
+				return err
+			}
+		}
+		*planned = st
+		complete := true
+		hasAcceptance := false
+		for _, d := range t.Steps {
+			complete = complete && d.State == "succeeded"
+			hasAcceptance = hasAcceptance || d.Kind == "acceptance"
+		}
+		switch {
+		case complete && hasAcceptance:
+			t.State = "completed"
+		case st.State == "failed" || st.State == "uncertain":
+			t.State = "blocked"
+		default:
+			t.State = "awaiting_acceptance"
+		}
+		if err = saveTask(ctx, tx, t); err != nil {
+			return err
+		}
+		evidenceForTask := st.Evidence
+		if t.State == "completed" {
+			for _, d := range t.Steps {
+				if d.Kind == "acceptance" {
+					evidenceForTask = d.Evidence
+					break
+				}
+			}
+		}
+		return appendLocal(ctx, tx, t.Project, eventKey("task-state", f.EventID), "task.state", "runner", f.SourceRef, object{"task_id": t.ID, "objective": t.Objective, "state": t.State, "evidence": evidenceForTask})
+	})
+}
+
+// WorkContext reconstructs working memory from source records. A caller's generated
+// summary is never an input to this method or to objective revisions.
+func (s *Store) WorkContext(ctx context.Context, projectID, taskID string) (json.RawMessage, error) {
+	var result json.RawMessage
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		t, err := taskByID(ctx, tx, projectID, taskID)
+		if err != nil {
+			return err
+		}
+		g, err := loadGoal(ctx, tx, projectID, t.Objective)
+		if err != nil {
+			return err
+		}
+		decisions, err := materialList(ctx, tx, projectID, "decision", true)
+		if err != nil {
+			return err
+		}
+		evidence, err := materialList(ctx, tx, projectID, "evidence", false)
+		if err != nil {
+			return err
+		}
+		pending := []string{}
+		for _, d := range t.Steps {
+			if d.State != "succeeded" {
+				pending = append(pending, d.ID)
+			}
+		}
+		out := object{"objective": g, "task": t, "decisions": decisions, "evidence": evidence, "pending_steps": pending}
+		if g.Mode == "loop" {
+			l, err := readLoop(ctx, tx, projectID, g.ID)
+			if err != nil {
+				return err
+			}
+			out["loop"] = l
+		}
+		result, err = json.Marshal(out)
+		return err
+	})
+	return result, err
+}

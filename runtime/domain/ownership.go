@@ -83,6 +83,13 @@ func (s *Store) WithDispatchAdmission(ctx context.Context, projectID, employeeID
 		if project != projectID || channel != channelID || !enabled || archived {
 			return reject("ineligible", "Employee, project or channel is ineligible for a new dispatch.")
 		}
+		var occupied int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped')", employeeID).Scan(&occupied); err != nil {
+			return err
+		}
+		if occupied != 0 {
+			return reject("employee_busy", "A reserved execution requires its own admission ticket.")
+		}
 		return start()
 	})
 }
@@ -129,17 +136,31 @@ func (s *Store) BindSession(ctx context.Context, b SessionBinding) error {
 		return invalid("Incomplete native execution binding.")
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		var scope, harness string
-		err := tx.QueryRowContext(ctx, `SELECT coalesce(p.project_id,''), c.app_id FROM employees e JOIN positions p ON e.position_id=p.id
+		managed, bindErr := bindDomainRun(ctx, tx, b)
+		if bindErr != nil {
+			return bindErr
+		}
+		var err error
+		if !managed {
+			var occupied int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped')", b.EmployeeID).Scan(&occupied); err != nil {
+				return err
+			}
+			if occupied != 0 {
+				return reject("employee_busy", "Employee has another reserved execution.")
+			}
+			var scope, harness string
+			err = tx.QueryRowContext(ctx, `SELECT coalesce(p.project_id,''), c.app_id FROM employees e JOIN positions p ON e.position_id=p.id
             JOIN channels c ON c.id=e.channel_id WHERE e.id=?`, b.EmployeeID).Scan(&scope, &harness)
-		if errors.Is(err, sql.ErrNoRows) {
-			return reject("not_found", "Unknown execution employee.")
-		}
-		if err != nil {
-			return err
-		}
-		if scope != b.ProjectID || harness != b.Harness {
-			return reject("ineligible", "Execution employee and native binding disagree.")
+			if errors.Is(err, sql.ErrNoRows) {
+				return reject("not_found", "Unknown execution employee.")
+			}
+			if err != nil {
+				return err
+			}
+			if scope != b.ProjectID || harness != b.Harness {
+				return reject("ineligible", "Execution employee and native binding disagree.")
+			}
 		}
 		var old SessionBinding
 		var owner string

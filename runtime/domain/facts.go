@@ -91,15 +91,12 @@ func (s *Store) RecordObservation(ctx context.Context, f Fact) error {
 }
 
 type evidence struct {
-	ID       string `json:"id"`
-	Source   source `json:"source"`
-	Artifact struct {
-		Locator string `json:"locator"`
-		Version string `json:"version"`
-	} `json:"artifact"`
-	Outcome   string `json:"outcome"`
-	Summary   string `json:"summary"`
-	CheckedAt string `json:"checked_at"`
+	ID        string   `json:"id"`
+	Source    source   `json:"source"`
+	Artifact  artifact `json:"artifact"`
+	Outcome   string   `json:"outcome"`
+	Summary   string   `json:"summary"`
+	CheckedAt string   `json:"checked_at"`
 }
 type recovery struct {
 	Execution string     `json:"execution_id"`
