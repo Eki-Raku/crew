@@ -2,8 +2,10 @@ package execution
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,6 +15,10 @@ import (
 type StopRequest struct {
 	Command string `json:"request_id"`
 	Run     string `json:"execution_id"`
+}
+
+func ProjectStopRequest(run string) StopRequest {
+	return StopRequest{Command: fmt.Sprintf("domain-stop-%x", sha256.Sum256([]byte(run))), Run: run}
 }
 
 // Stop records a trusted explicit request. The owning live host alone signals

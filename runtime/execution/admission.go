@@ -91,6 +91,9 @@ func admitted(ctx context.Context, store *domain.Store, r Request, start func() 
 	var err error
 	if m.Intent {
 		claim, claimErr := store.ClaimExecution(ctx, m.Project, r.Run, r.RunnerID)
+		if errors.Is(claimErr, domain.ErrStoppedBeforeLaunch) {
+			return claimErr
+		}
 		if claimErr != nil {
 			return failure("claim_denied")
 		}

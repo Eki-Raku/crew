@@ -39,3 +39,17 @@ Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`�
 `loop.record` 用上一修订号作条件更新，保留旧周期与证据。完成当前周期可等待下一触发或在有新事实时继续；暂停和停止分别控制后续开工。已停止使命终结。同源的同一版本观察，即使改名也不能唤醒等待中的使命。测试使用独立临时项目和虚构的玩家观察。
 
 `employee.configure` 保留初始员工快照。职责或目标变更进入持久待投递队列。已连接的独立执行端在事件到达或观察循环中调用 `DeliverPendingUpdates(ctx, projectID, executionID, sessionID, epoch, send)`，窗口关闭后仍能消费。回调收到稳定投递 ID 和实际内容，成功只记录已投递。上游确认后调用 `RecordUpdateReceipt(ctx, kind, fact)`。原生能力未知或人工持有期间保留待生效；模型、渠道和 CLI 变更仅在下一执行交接时使用。
+
+## 执行交接、额度和停止
+
+同一任务的下一次执行遇到模型、CLI、渠道或渠道验证版本变化时，`execution.dispatch` 保留原员工和工作区，以 `previous_execution_id` 关联原执行。接手人从 `DispatchIntent.Handoff` 和启动指令取得目标、约束、旧会话、进度、版本化产物、证据和待办。通过 `execution.handoff` 保存的交接包可从 `project.read.handoffs` 回读。更换工作负责人时，原执行须已收尾，交接包须匹配该步骤最近一次执行。
+
+独立宿主用 `Store.RecordResource(ctx, executionID, fact)` 登记原生资源观察。事实必须来自执行绑定的宿主或原生会话。调度只使用已确认的剩余额度或上游可用性标记。令牌、成本和估算值可作为使用记录。渠道验证器可以报告 `BillingSource` 和 `QuotaGroupID`，已确认的同组额度会影响所有绑定到该组的渠道。没有可用性证明时保留未知。
+
+额度耗尽后先记录资源事实，再用 `RecordExecutionState` 登记 `waiting_quota`。默认等待原渠道确认恢复。开启 `find_employee` 后，`PrepareQuotaHandoff(ctx, projectID, executionID, suitableEmployeeIDs)` 可记录适合接手的现有项目员工，返回空串时继续等待。自动匹配默认采用同岗位员工，协调者也可传入明确适合的其他项目内员工。订阅、中转、API 均需有已确认的可用额度，员工须空闲且渠道启用。
+
+对于已经退出的限额进程，独立宿主重放持久化的 `source_exit_observed` 到 `ReserveQuotaContinuation(ctx, QuotaExitReceipt)`。传入项目、原执行、Crew 会话、原生会话、宿主 ID 和原退出时间。返回空串时等待。返回执行 ID 时，旧执行已结束，后继已在同一事务预留。宿主重开后用同一回执找回该 ID，并通过 `ClaimExecution`、`WithExecutionAdmission` 启动。程序已进入启动边界且结果未知时，核对原执行现场。人工持有会话或收到停止请求时，停止自动续行。
+
+`execution.stop` 的项目和执行 ID 对应一次具体执行。界面收到操作回执后可显示已请求停止。独立宿主观察实际进程并报告 `stopped`、`exited` 或 `failed`，领域保留最终观察结果。
+
+项目或专题可在协调岗位下设下一级协调岗位或执行岗位，岗位可有多名员工，每名员工归属唯一。带工作分支、目标分支或合并步骤的开发任务由执行岗位承担。项目协调者可规划、验收和承担协调任务。工作区员工记录同时提供持有任务数、排队数、当前执行、任务说明和最近确认的进度。

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crew.local/runtime/discovery"
+	"crew.local/runtime/domain"
 	"crew.local/runtime/internal/projectdata"
 	"encoding/json"
 	"errors"
@@ -165,11 +166,10 @@ func Start(root, worker string, r Request) error {
 		return err
 	}
 	cmd := exec.Command(worker, "host", root, r.Run)
-	detach(cmd)
-	if err = cmd.Start(); err != nil {
+	if err = StartDetached(cmd); err != nil {
 		return fmt.Errorf("dispatch reserved, host launch unconfirmed: %w", err)
 	}
-	return cmd.Process.Release()
+	return nil
 }
 func readRequest(dir string) (Request, error) {
 	var r Request
@@ -293,6 +293,13 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		if tree.pid() != 0 {
 			_ = tree.stop()
 			return failure("launch_outcome_uncertain")
+		}
+		if errors.Is(err, domain.ErrStoppedBeforeLaunch) {
+			stop := ProjectStopRequest(run)
+			if err := Stop(root, stop); err != nil {
+				return err
+			}
+			return emit("host", "stopped_before_launch", stop.Command, 0)
 		}
 		var problem *Failure
 		if errors.As(err, &problem) {
@@ -464,5 +471,8 @@ func StartDetached(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	return cmd.Process.Release()
+	// Reap our child while the caller lives. The independent session outlives
+	// the caller if it exits before this goroutine returns.
+	go func() { _ = cmd.Wait() }()
+	return nil
 }

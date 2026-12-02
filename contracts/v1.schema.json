@@ -180,6 +180,7 @@
         "kind": {"enum":["subscription","relay","api"]},
         "enabled": {"type":"boolean"},
         "connection": {"enum":["verified","unavailable","unknown"]},
+        "quota_status": {"enum":["unknown","available","exhausted"]},
         "binding_revision": {"$ref":"#/$defs/Sequence"},
         "binding_status": {"enum":["verified","needs_verification"]},
         "auth_method": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
@@ -1152,6 +1153,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "execution_id": {"$ref":"#/$defs/Id"},
                 "channel_id": {"$ref":"#/$defs/Id"},
                 "quota_group_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
                 "measure": {"enum":["quota","tokens","credits","cost"]},

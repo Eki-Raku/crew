@@ -34,12 +34,16 @@ func (s *Store) probe(ctx context.Context, a channelArgs) (ChannelProbeResult, e
 
 func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelProbeResult) (string, error) {
 	switch r.Op {
+	case "execution.stop":
+		return requestStop(ctx, tx, r)
 	case "goal.record":
 		return s.recordGoal(ctx, tx, r)
 	case "task.plan":
 		return s.planTask(ctx, tx, r)
 	case "loop.record":
 		return s.recordLoop(ctx, tx, r)
+	case "execution.handoff":
+		return recordHandoff(ctx, tx, r)
 	case "execution.dispatch":
 		return s.dispatch(ctx, tx, r)
 	case "goal.accept":

@@ -164,3 +164,28 @@ test('signoff history stays scoped to this project and exact goal revision', asy
   )
   assert.equal(goalSignoffs({}, [event], 'p', goal).current, current)
 })
+
+test('stop targets one live local execution and repeats its request identity', async () => {
+  const { canStopExecution, stopRequest } = await import(
+    '../src/workflow-model.js'
+  )
+  const run = {
+    id: 'run-A',
+    project_id: 'p',
+    state: 'running',
+    initial_config: { harness: 'codex' },
+  }
+  assert.equal(canStopExecution(run), true)
+  assert.deepEqual(stopRequest('p', run), stopRequest('p', run))
+  assert.deepEqual(stopRequest('p', run).data, {
+    project_id: 'p',
+    execution_id: 'run-A',
+  })
+  assert.notEqual(
+    stopRequest('p', run).request_id,
+    stopRequest('p', { ...run, id: 'run-B' }).request_id,
+  )
+  for (const state of ['stop_requested', 'stopped', 'exited', 'failed'])
+    assert.equal(canStopExecution({ ...run, state }), false)
+  assert.throws(() => stopRequest('another', run))
+})

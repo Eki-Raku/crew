@@ -2,6 +2,8 @@ import { command } from './onboarding.js'
 import {
   objectiveRequest,
   signoffRequest,
+  canStopExecution,
+  stopRequest,
   signoffChoices,
   goalSignoffs,
   cycleRequest,
@@ -30,6 +32,7 @@ const labels = {
   completed: '已完成',
   blocked: '受阻',
   paused: '已暂停',
+  stop_requested: '已请求停止，等待执行结束',
   stopped: '已停止',
   exited: '已退出',
   launch_unconfirmed: '启动待确认',
@@ -300,7 +303,7 @@ export function projectWorkbench({
                   s.kind === 'acceptance' &&
                   s.state === 'claimed' &&
                   r?.state === 'exited'
-                return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
+                return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${canStopExecution(r) ? button('stop', '停止执行', r.id) : ''}${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
               })
               .join('')}${decisionHistory(t)}</section>`,
         )
@@ -326,7 +329,13 @@ export function projectWorkbench({
     )
   }
   function eventRow(x, project) {
-    return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>${e(eventsZh[x.event] || x.event)}</strong><small>${project ? e(project) + ' · ' : ''}${e(x.data.detail || title(x.data.step?.kind || x.data.state || ''))} · ${e(x.source.kind)} · #${x.seq}</small></li>`
+    const stopState =
+      x.event === 'execution.state' &&
+      ['stop_requested', 'stopped'].includes(x.data.state)
+    const detail = stopState
+      ? title(x.data.state) + ' · ' + x.data.execution_id
+      : x.data.detail || title(x.data.step?.kind || x.data.state || '')
+    return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>${e(eventsZh[x.event] || x.event)}</strong><small>${project ? e(project) + ' · ' : ''}${e(detail)} · ${e(x.source.kind)} · #${x.seq}</small></li>`
   }
   function timeRows(employee) {
     if (!data)
@@ -510,17 +519,21 @@ export function projectWorkbench({
   }
   async function write(req) {
     if (outbox && req !== outbox) throw Error('请先核对或重试上一请求。')
-    if (req.op === 'execution.dispatch' && !api()?.DispatchProject)
-      throw Error('独立宿主派发尚未接通。')
+    const hostMethod = {
+      'execution.dispatch': 'DispatchProject',
+      'execution.stop': 'StopProject',
+    }[req.op]
+    if (hostMethod && !api()?.[hostMethod])
+      throw Error('独立执行宿主尚未接通。')
     outbox = req
     try {
-      if (req.op === 'execution.dispatch') {
+      if (hostMethod) {
         const response = JSON.parse(
-          await api().DispatchProject(JSON.stringify(req)),
+          await api()[hostMethod](JSON.stringify(req)),
         )
         if (!response.ok) {
           outbox = null
-          throw Error(response.error?.detail || '派发请求未确认。')
+          throw Error(response.error?.detail || '执行请求未确认。')
         }
       } else await call(req)
       outbox = null
@@ -577,6 +590,12 @@ export function projectWorkbench({
       if (key === 'artifact') {
         const [execution, artifact] = JSON.parse(id)
         preview = await api().ProjectArtifact(projectID, execution, artifact)
+        return
+      }
+      if (key === 'stop') {
+        const target = data.snap.executions.find((r) => r.id === id)
+        await write(stopRequest(projectID, target))
+        await refresh()
         return
       }
       if (['take', 'return'].includes(key)) {

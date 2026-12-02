@@ -69,11 +69,14 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 		}
 		// A trusted host may close an unclaimed reservation without a native
 		// receipt. The store itself knows its launch boundary was never entered.
-		unstartedClose := e.State == "reserved" && e.Runner == nil && f.SourceKind == "runner" && (a.State == "failed" || a.State == "stopped")
+		unstartedClose := (e.State == "reserved" || e.State == "stop_requested") && e.Runner == nil && f.SourceKind == "runner" && (a.State == "failed" || a.State == "stopped")
 		if !unstartedClose {
 			if err = verifyRunSource(ctx, tx, e, f); err != nil {
 				return err
 			}
+		}
+		if e.State == "stop_requested" && !terminal(a.State) {
+			return conflict("A pending stop can only be settled with a terminal receipt.")
 		}
 		if terminal(e.State) || !slices.Contains([]string{"running", "waiting_input", "waiting_quota", "stop_requested", "exited", "failed", "stopped", "unknown"}, a.State) {
 			return conflict("Unexpected run state transition.")
@@ -85,6 +88,28 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 			}
 			if !attempted {
 				return conflict("Run has not entered the launch boundary.")
+			}
+		}
+		if a.State == "running" {
+			var exited bool
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM quota_exits WHERE execution_id=?)", e.ID).Scan(&exited); err != nil {
+				return err
+			}
+			if exited {
+				return conflict("The confirmed native exit requires a new execution.")
+			}
+		}
+		if a.State == "waiting_quota" || e.State == "waiting_quota" && a.State == "running" {
+			intent, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
+			if err != nil {
+				return err
+			}
+			_, quota, err := quotaAt(ctx, tx, intent.Binding)
+			if err != nil {
+				return err
+			}
+			if (a.State == "waiting_quota" && quota != "exhausted") || (a.State == "running" && quota != "available") {
+				return conflict("Quota transition needs a matching confirmed resource observation.")
 			}
 		}
 		if err = registerEvidence(ctx, tx, e.Project, a.Evidence); err != nil {
@@ -114,6 +139,11 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 			t.State = "awaiting_acceptance"
 		case "running":
 			t.State = "running"
+		}
+		if e.State == "waiting_quota" {
+			if _, err = chooseQuotaHandoff(ctx, tx, e, nil); err != nil {
+				return err
+			}
 		}
 		return saveTask(ctx, tx, t)
 	})

@@ -149,6 +149,27 @@ func employeeScope(ctx context.Context, tx *sql.Tx, employee, project string) er
 	}
 	return nil
 }
+
+// Git workspaces and planned merges explicitly identify code delivery. Planning
+// and acceptance can still be performed by the project coordinator.
+func checkDevelopmentRole(ctx context.Context, tx *sql.Tx, t task, employee, stepKind string) error {
+	if stepKind != "work" && stepKind != "merge" {
+		return nil
+	}
+	if t.Workspace.Branch == nil && t.Workspace.Target == nil && !slices.ContainsFunc(t.Steps, func(st step) bool { return st.Kind == "merge" }) {
+		return nil
+	}
+	var level string
+	err := tx.QueryRowContext(ctx, "SELECT p.level FROM employees e JOIN positions p ON p.id=e.position_id WHERE e.id=? AND p.project_id=?", employee, t.Project).Scan(&level)
+	if err != nil {
+		return noRows(err, "project employee")
+	}
+	if level != "executor" {
+		return reject("ineligible", "Assign code development and merge work to a project executor.")
+	}
+	return nil
+}
+
 func (s *Store) planTask(ctx context.Context, tx *sql.Tx, r request) (string, error) {
 	var a struct {
 		Project string `json:"project_id"`
@@ -166,6 +187,11 @@ func (s *Store) planTask(ctx context.Context, tx *sql.Tx, r request) (string, er
 	}
 	if err := employeeScope(ctx, tx, t.Employee, t.Project); err != nil {
 		return "", err
+	}
+	if slices.ContainsFunc(t.Steps, func(st step) bool { return st.Kind == "work" || st.Kind == "merge" }) {
+		if err := checkDevelopmentRole(ctx, tx, t, t.Employee, "work"); err != nil {
+			return "", err
+		}
 	}
 	g, err := currentGoal(ctx, tx, t.Project, t.Objective)
 	if err != nil {

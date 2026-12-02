@@ -278,3 +278,22 @@ export async function loadProject(project, call) {
   }
   return { snap, events }
 }
+
+export function canStopExecution(run) {
+  return (
+    ['starting', 'running', 'waiting_input', 'waiting_quota'].includes(
+      run?.state,
+    ) &&
+    ['codex', 'antigravity', 'claude'].includes(run.initial_config?.harness)
+  )
+}
+
+export function stopRequest(project, run) {
+  if (run?.project_id !== project || !canStopExecution(run))
+    throw Error('此执行当前无法申请停止。')
+  return command(
+    'execution.stop',
+    { project_id: project, execution_id: run.id },
+    'stop-' + run.id,
+  )
+}
