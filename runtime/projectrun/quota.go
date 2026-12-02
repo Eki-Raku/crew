@@ -15,12 +15,21 @@ import (
 )
 
 func quotaFact(ctx context.Context, s *domain.Store, snap execution.Snapshot, status string, at time.Time) error {
+	return quotaMeasurement(ctx, s, snap, execution.QuotaObservation{Status: status, SampledAt: at})
+}
+func quotaMeasurement(ctx context.Context, s *domain.Store, snap execution.Snapshot, observed execution.QuotaObservation) error {
+	at, status := observed.SampledAt, observed.Status
 	r := snap.Request
 	var group *string
-	if r.QuotaGroupID != "" {
+	if observed.Model == "" && r.QuotaGroupID != "" {
 		group = &r.QuotaGroupID
 	}
-	data, err := json.Marshal(map[string]any{"channel_id": r.ChannelID, "quota_group_id": group, "measure": "quota", "value": nil, "unit": "permission", "scope": "remaining", "estimated": false, "sampled_at": at.UTC(), "status": status})
+	fields := map[string]any{"channel_id": r.ChannelID, "quota_group_id": group, "measure": "quota", "value": nil, "unit": "permission", "scope": "remaining", "estimated": false, "sampled_at": at.UTC(), "status": status}
+	if observed.Model != "" {
+		fields["model"] = observed.Model
+		fields["valid_until"] = observed.ValidUntil.UTC()
+	}
+	data, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}
@@ -98,7 +107,8 @@ func quotaTick(ctx context.Context, s *domain.Store, machine, worker, root strin
 	if live.State != "waiting_quota" || live.Session != snap.Session || len(live.Events) == 0 || live.Events[len(live.Events)-1].ID != "source_exit_observed" {
 		return false, errors.New("quota source exit unconfirmed")
 	}
-	status, probeErr := execution.QuotaStatus(ctx, r)
+	observed, probeErr := execution.ObserveQuota(ctx, snap)
+	status := observed.Status
 	if probeErr != nil {
 		status = "unknown"
 	}
@@ -120,8 +130,11 @@ func quotaTick(ctx context.Context, s *domain.Store, machine, worker, root strin
 			if current == "" {
 				current = "unknown"
 			}
+			if observed.Model != "" && status == "unknown" {
+				break
+			}
 			if status != current && !(status == "unknown" && current == "exhausted") {
-				if err = quotaFact(ctx, s, snap, status, time.Now().UTC()); err != nil {
+				if err = quotaMeasurement(ctx, s, snap, observed); err != nil {
 					return false, err
 				}
 			}

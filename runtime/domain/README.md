@@ -58,6 +58,8 @@ Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`�
 
 独立宿主用 `Store.RecordResource(ctx, executionID, fact)` 登记原生资源观察。事实必须来自执行绑定的宿主或原生会话。调度只使用已确认的剩余额度或上游可用性标记。令牌、成本和估算值可作为使用记录。渠道验证器可以报告 `BillingSource` 和 `QuotaGroupID`，已确认的同组额度会影响所有绑定到该组的渠道。没有可用性证明时保留未知。
 
+命名 Codex API 和中转渠道按单个模型记录可用窗口。宿主在 `resource.observed` 中传入原生回合报告的 `model`、`sampled_at` 和 `valid_until`，并将 `quota_group_id` 置为 null。领域层核对执行预留的模型和渠道修订。选择替补、预留和启动前均按该员工的模型读取最新观测。到达截止时间后状态即为未知，重复读取同一原生事实不会续期。只有具体模型有这项观测，渠道总览的额度保持未知。
+
 额度耗尽后先记录资源事实，再用 `RecordExecutionState` 登记 `waiting_quota`。默认等待原渠道确认恢复。开启 `find_employee` 后，`PrepareQuotaHandoff(ctx, projectID, executionID, suitableEmployeeIDs)` 可记录适合接手的现有项目员工，返回空串时继续等待。自动匹配默认采用同岗位员工，协调者也可传入明确适合的其他项目内员工。订阅、中转、API 均需有已确认的可用额度，员工须空闲且渠道启用。
 
 对于已经退出的限额进程，独立宿主重放持久化的 `source_exit_observed` 到 `ReserveQuotaContinuation(ctx, QuotaExitReceipt)`。传入项目、原执行、Crew 会话、原生会话、宿主 ID 和原退出时间。返回空串时等待。返回执行 ID 时，旧执行已结束，后继已在同一事务预留。宿主重开后用同一回执找回该 ID，并通过 `ClaimExecution`、`WithExecutionAdmission` 启动。程序已进入启动边界且结果未知时，核对原执行现场。人工持有会话或收到停止请求时，停止自动续行。

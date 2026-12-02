@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	"crew.local/runtime/control"
 	"crew.local/runtime/domain"
@@ -164,10 +163,10 @@ func Finish(ctx context.Context, root, run string) error {
 		}
 		return monitorQuota(ctx, store, string(b), worker, root, s)
 	}
-	if s.State == "delivered" && (s.Request.Harness == "codex" || s.Request.Harness == "antigravity") {
-		status, err := execution.QuotaStatus(ctx, s.Request)
-		if err == nil && (status == "available" || status == "exhausted") {
-			return quotaFact(ctx, store, s, status, time.Now().UTC())
+	if s.State == "delivered" && (s.Request.Harness == "codex" || s.Request.Harness == "antigravity") || s.State == "failed" && s.Request.ProviderRef != "" {
+		observation, err := execution.ObserveQuota(ctx, s)
+		if err == nil && (observation.Status == "available" || observation.Status == "exhausted" || observation.Model != "" && !observation.SampledAt.IsZero()) {
+			return quotaMeasurement(ctx, store, s, observation)
 		}
 	}
 	return nil

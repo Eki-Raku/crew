@@ -205,7 +205,7 @@ func dispatchHandoff(ctx context.Context, tx *sql.Tx, t task, a *dispatchArgs, c
 	a.Previous = &previousAttempt
 	auto := key == quotaHandoffKey(t, prev.ID, a.Employee)
 	if auto {
-		if err = allowQuotaHandoff(ctx, tx, prev.ID, b); err != nil {
+		if err = allowQuotaHandoff(ctx, tx, prev.ID, b, c.Model); err != nil {
 			return nil, false, err
 		}
 	}

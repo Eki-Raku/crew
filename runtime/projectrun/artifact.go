@@ -62,7 +62,19 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) (result er
 				}
 			}
 		}
-		if err := quotaFact(ctx, store, s, "exhausted", last.Time); err != nil {
+		var writeErr error
+		if s.Request.ProviderRef != "" {
+			obs, e := execution.ObserveQuota(ctx, s)
+			if e != nil {
+				return e
+			}
+			if obs.Status == "exhausted" {
+				writeErr = quotaMeasurement(ctx, store, s, obs)
+			}
+		} else {
+			writeErr = quotaFact(ctx, store, s, "exhausted", last.Time)
+		}
+		if err := writeErr; err != nil {
 			return err
 		}
 		state = "waiting_quota"
