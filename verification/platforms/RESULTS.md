@@ -46,5 +46,6 @@ Linux 全流程在第二个干净容器中复跑通过。第二次的 GTK 文件
 ## M0 的缺口及后续状态
 
 - 基线运行端调用 stop 返回退出码 1 和仅含 scan、start、observe、watch、reconnect 的用法，缺少取消入口。严格检查会报告缺口。后续 3b16ac3 的 Linux 结果见本报告首节；Windows 原生检查仍待执行。
-- 当前机器是 macOS arm64，Docker 引擎为 Linux。本仓库工作流只有 Ubuntu 与 macOS 测试；未获分配原生 Windows runner。本轮 Windows 的 Win32 进程树、中文盘符路径、WebView2 实窗、安装及重接均未执行。[Windows 原生检查步骤](WINDOWS.md)
+- CI 环境勘误（2026-12-02）。M0 提交 `03ba7b9` 的 Python 测试使用 `ubuntu-latest` 和 `macos-latest`。本次合并前的 `master`（`85ae2ec`）与平台提交 `2f1abe8` 的 `Verify Crew` 工作流均只配置 `macos-latest`。本报告的 Debian 13.8 arm64 实测运行在 macOS arm64 主机的本地 Docker Linux 引擎中。[当前工作流](../../.github/workflows/tests.yml)
+- Windows x64 仅完成交叉构建与包内容核对，未原生验收。Win32 进程树、中文盘符路径、WebView2 实窗、安装及重接仍待在项目专用 Windows 环境验证。[Windows 原生检查步骤](WINDOWS.md)
 - 真实账号登录的上游任务、正式发行包安装升级、固定目标和 Loop 的完整交付需要单独验收。本次恢复使用本机文件交付；未执行真实上游审查或 Git 合并。
