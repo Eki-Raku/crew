@@ -23,6 +23,7 @@ import (
 )
 
 type Plan struct {
+	Daily            bool   `json:"daily,omitempty"`
 	DeveloperChannel string `json:"developer_channel,omitempty"`
 	ReviewerChannel  string `json:"reviewer_channel,omitempty"`
 	ID               string `json:"id"`
@@ -71,6 +72,10 @@ func location(root, id string) (string, error) {
 	return filepath.Join(root, id), nil
 }
 func git(ws string, input string, args ...string) (string, error) {
+	out, err := gitOutput(ws, input, args...)
+	return strings.TrimSpace(string(out)), err
+}
+func gitOutput(ws, input string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", ws}, args...)...)
@@ -82,8 +87,7 @@ func git(ws string, input string, args ...string) (string, error) {
 			cmd.Env = append(cmd.Env, v)
 		}
 	}
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	return cmd.Output()
 }
 func Schedule(root string, p Plan) error {
 	dir, err := location(root, p.ID)
@@ -202,7 +206,7 @@ func Receive(root string, r Receipt) error {
 		return control.Save(filepath.Join(dir, "state.json"), s)
 	})
 }
-func step(s *State, dir string, store *domain.Store) string {
+func step(s *State, dir string, store *domain.Store, mergeExecution bool) string {
 	p := s.Plan
 	if _, err := verifyRepo(dir, p); err != nil {
 		return "repository_identity_changed"
@@ -296,6 +300,9 @@ func step(s *State, dir string, store *domain.Store) string {
 	if err := claim(s, dir, "merge", p.Developer, p.DeveloperChannel, store); err != nil {
 		return "waiting_eligibility"
 	}
+	if p.Daily && !mergeExecution {
+		return "waiting_merge"
+	}
 	reason := "reconcile_required"
 	apply := func(allow bool) error {
 		if err := allowedMaterials(p, c, allow); err != nil {
@@ -319,7 +326,11 @@ func step(s *State, dir string, store *domain.Store) string {
 	s.Merged = c
 	return "waiting_verify_target"
 }
-func Advance(root, id string) (State, error) {
+func Advance(root, id string) (State, error) { return advance(root, id, false) }
+
+// Merge runs the already signed local update on behalf of the admitted merge employee.
+func Merge(root, id string) (State, error) { return advance(root, id, true) }
+func advance(root, id string, mergeExecution bool) (State, error) {
 	var s State
 	dir, err := location(root, id)
 	if err != nil {
@@ -345,7 +356,7 @@ func Advance(root, id string) (State, error) {
 			return errors.New("authority_required")
 		}
 		old := s.Phase
-		s.Phase = step(&s, dir, store)
+		s.Phase = step(&s, dir, store, mergeExecution)
 		if s.Phase == old {
 			return nil
 		}

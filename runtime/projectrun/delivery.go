@@ -152,7 +152,7 @@ func RunDelivery(ctx context.Context, root, work string) error {
 			return err
 		}
 		switch state.Phase {
-		case "waiting_work", "waiting_signoffs", "waiting_verify_target", "waiting_eligibility":
+		case "waiting_work", "waiting_signoffs", "waiting_verify_target", "waiting_eligibility", "waiting_merge":
 		default:
 			return nil
 		}
@@ -184,6 +184,11 @@ func RunDelivery(ctx context.Context, root, work string) error {
 		if page.More {
 			continue
 		}
+		if state.Plan.Daily {
+			if err := driveGitSteps(ctx, s, string(b), state); err != nil {
+				return err
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -193,6 +198,15 @@ func RunDelivery(ctx context.Context, root, work string) error {
 }
 func gitWork(ctx context.Context, s *domain.Store, machine string, in domain.DispatchIntent, runner string, step map[string]any, objective json.RawMessage, at string) error {
 	root := deliveryRoot(machine, in.ProjectID)
+	event := "candidate-" + key(in.ExecutionID+"/"+in.StepID)
+	if _, seen, err := s.StepReceipt(ctx, in.ProjectID, event); err != nil {
+		return err
+	} else if seen {
+		return ReceiveDomainStep(ctx, s, machine, in.ProjectID, in.ExecutionID, event)
+	}
+	if err := delivery.CommitProduct(root, in.ExecutionID); err != nil {
+		return err
+	}
 	p, c, err := delivery.Candidate(root, in.ExecutionID)
 	if err != nil {
 		return err
@@ -213,7 +227,6 @@ func gitWork(ctx context.Context, s *domain.Store, machine string, in domain.Dis
 	if err != nil {
 		return err
 	}
-	event := "candidate-" + key(in.ExecutionID+"/"+in.StepID)
 	if err := s.RecordStep(ctx, domain.Fact{ProjectID: in.ProjectID, EventID: event, SourceKind: "runner", SourceRef: runner, Data: data}); err != nil {
 		return err
 	}

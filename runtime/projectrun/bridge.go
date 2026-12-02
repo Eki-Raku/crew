@@ -86,6 +86,9 @@ func stage(ctx context.Context, store *domain.Store, machine, worker, project, r
 	if r.ProviderScope == "" {
 		r.ProviderScope = "native-default"
 	}
+	if err = preparePlannedGit(ctx, store, machine, worker, in); err != nil {
+		return err
+	}
 	if err = continueGitPlan(ctx, store, machine, worker, in); err != nil {
 		return err
 	}

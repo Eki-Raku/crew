@@ -46,7 +46,8 @@ func testProjectRun(t *testing.T, gitWork bool, outcome string, controllerOnly b
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	live := controllerOnly || outcome == "" && !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
+	dailyGit := strings.HasPrefix(outcome, "daily_git")
+	live := dailyGit && os.Getenv("CREW_VERIFY_LIVE_GIT") == "1" || controllerOnly || outcome == "" && !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
 	if live {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -111,7 +112,9 @@ for line in sys.stdin:
 fi
 case "$run" in`, 1)
 	}
-	if gitWork {
+	if dailyGit {
+		script = dailyGitCLI
+	} else if gitWork {
 		script = strings.Replace(script, "while [", "printf 'committed output' > product.txt && git add product.txt && git -c user.name=Fixture -c user.email=fixture@invalid commit -qm candidate || exit 1\nwhile [", 1)
 	}
 	if outcome == "stop_pair" {
@@ -195,6 +198,9 @@ case "$run" in`, 1)
 		if c, ok := data["config"].(obj); ok {
 			c["model"] = model
 			c["duty_prompt"] = "Return only the requested marker."
+			if dailyGit {
+				c["duty_prompt"] = "Perform only the assigned step for this local cafe product."
+			}
 		}
 		call(m)
 	}
@@ -219,7 +225,7 @@ case "$run" in`, 1)
 		cfg["channel_id"], cfg["harness"], cfg["model"] = "channel-local", "codex", model
 		call(hire)
 	}
-	if gitWork {
+	if gitWork && !dailyGit {
 		repo := filepath.Join(dir, "source")
 		git := func(args ...string) string {
 			t.Helper()
@@ -256,7 +262,7 @@ case "$run" in`, 1)
 			call(m)
 		case "task.plan":
 			task := data["task"].(obj)
-			if outcome != "" {
+			if outcome != "" && !dailyGit {
 				task["steps"] = task["steps"].([]any)[:2]
 			}
 			task["project_id"] = "project-daily"
@@ -270,7 +276,40 @@ case "$run" in`, 1)
 				w["branch"] = "work"
 				w["target_branch"] = "main"
 			}
-			call(m)
+			if dailyGit {
+				task["instructions"] = "Create welcome.txt containing exactly Welcome to our local cafe. Commit this product in the assigned worktree."
+				task["acceptance"] = []string{"welcome.txt contains exactly Welcome to our local cafe."}
+				repo := filepath.Dir(v.Project.Material)
+				_, err := gitLocal(ctx, repo, "init", "-q", "-b", "main")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = gitLocal(ctx, repo, "-c", "user.name=Cafe", "-c", "user.email=cafe@local.invalid", "commit", "--allow-empty", "-qm", "Initial menu"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = gitLocal(ctx, repo, "branch", "delivery"); err != nil {
+					t.Fatal(err)
+				}
+				opts := GitTaskOptions{RepoRoot: repo, TargetBranch: "delivery", ArtifactPath: "welcome.txt", AcceptorID: "employee-coordinator"}
+				if outcome == "daily_git_review" {
+					opts.ReviewerID = "employee-coordinator"
+				}
+				var reviewer any
+				if opts.ReviewerID != "" {
+					reviewer = opts.ReviewerID
+				}
+				call(obj{"version": "crew.v1", "kind": "request", "request_id": "configure-git", "op": "project.delivery.configure", "data": obj{"project_id": "project-daily", "expected_revision": 0, "delivery": obj{"revision": 1, "target_branch": "delivery", "reviewer_id": reviewer, "acceptance": []string{"welcome.txt contains exactly Welcome to our local cafe."}}}})
+				w["target_branch"] = "delivery"
+				task["git_delivery"] = obj{"project_revision": 1, "reviewer_id": reviewer, "acceptor_id": opts.AcceptorID, "artifact_path": opts.ArtifactPath, "repository_root": opts.RepoRoot}
+
+				raw, _ := json.Marshal(m)
+				out, err := PlanGitTask(ctx, s, machine, raw, opts)
+				if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+					t.Fatal(string(out), err)
+				}
+			} else {
+				call(m)
+			}
 		case "execution.dispatch":
 			if data["step"].(obj)["id"] == "step-work" {
 				data["employee_id"] = owner
@@ -375,6 +414,10 @@ case "$run" in`, 1)
 	out, err := Dispatch(ctx, s, machine, worker, dispatch)
 	if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
 		t.Fatal(string(out), err)
+	}
+	if dailyGit {
+		verifyDailyGit(t, ctx, s, machine, filepath.Dir(v.Project.Material), outcome)
+		return
 	}
 	if strings.HasPrefix(outcome, "quota_") {
 		exerciseQuotaWait(t, ctx, s, machine, worker, dir, outcome)

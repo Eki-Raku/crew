@@ -262,3 +262,32 @@ func Candidate(root, id string) (Plan, string, error) {
 	}
 	return p, c, nil
 }
+
+// CommitProduct records the one planned product in the dedicated development
+// worktree if the native editor could write the product but not Git metadata.
+func CommitProduct(root, id string) error {
+	p, err := Worktree(root, id)
+	if err != nil {
+		return err
+	}
+	if !p.Daily {
+		return nil
+	}
+	head, err := git(p.Workspace, "", "rev-parse", "HEAD")
+	if err != nil || head != p.Before {
+		return err
+	}
+	changes, err := gitOutput(p.Workspace, "", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return err
+	}
+	// Porcelain v1 -z retains the two status columns and the exact path bytes.
+	if len(changes) < 4 || changes[2] != ' ' || string(changes[3:]) != p.Artifact+"\x00" {
+		return errors.New("expected exactly the planned product change")
+	}
+	if _, err = git(p.Workspace, "", "--literal-pathspecs", "add", "--", p.Artifact); err != nil {
+		return err
+	}
+	_, err = git(p.Workspace, "", "-c", "user.name="+p.Developer, "-c", "user.email=crew@localhost", "--literal-pathspecs", "commit", "--only", "-m", "Deliver "+p.Artifact, "--", p.Artifact)
+	return err
+}
