@@ -5,24 +5,28 @@ import { createSetupFlow } from '../src/setup-flow.js'
 test('only explicit Claude model verification sends a scoped request; failed revalidation preserves previous models', async () => {
   const workspace = { positions: [], employees: [], projects: [], channels: [], settings: { quota_policy: 'wait' } }
   const sent = []
+  const reads = []
   let failure
   const bridge = {
     ScanApplications: () => [{ id: 'claude', name: 'Claude Code', kind: 'local_cli', status: 'detected' }],
     ReadSetupDraft: () => '{}',
-    ClaudeModelCandidates: () => ({ connection: 'logged_in', candidate_scope: 'scope-1', candidates: [{ value: 'sonnet', resolved_model: 'model-exact' }] }),
+    ClaudeModelCandidates: (...route) => {
+      reads.push(route)
+      return { connection: 'logged_in', candidate_scope: 'scope-1', candidates: [{ value: 'sonnet', resolved_model: 'model-exact' }] }
+    },
     CallOrganization: raw => {
       const r = JSON.parse(raw)
       if (r.op === 'workspace.read') return JSON.stringify({ ok: true, data: workspace })
       sent.push(r)
       if (failure) return JSON.stringify({ ok: false, error: { code: 'unavailable', detail: failure } })
-      workspace.channels = [{ id: 'channel-claude', app_id: 'claude', models: ['model-exact'], binding_revision: 1, binding_status: 'verified', connection: 'verified', enabled: true }]
+      if (r.op === 'channel.connect') workspace.channels.push({ id: r.data.channel_id, kind: r.data.kind, app_id: 'claude', models: ['model-exact'], binding_revision: 1, binding_status: 'verified', connection: 'verified', enabled: true })
       return JSON.stringify({ ok: true, data: {} })
     },
   }
   const flow = createSetupFlow(() => bridge, String, () => {}, () => {})
   await flow.init()
   await flow.action('scan')
-  assert.match(flow.setup(), /查看模型验证/)
+  assert.match(flow.setup(), /添加 Claude 渠道/)
   await flow.action('claude-list-channel-claude')
   assert.match(flow.claudePanel(), /已验证模型 · 暂无/)
   assert.match(flow.claudePanel(), /可能消耗配额/)
@@ -30,6 +34,7 @@ test('only explicit Claude model verification sends a scoped request; failed rev
   assert.equal(sent.length, 0)
   flow.change('claude-model', 'model', 'sonnet')
   await flow.submit('claude-model', { model: 'sonnet' })
+  assert.deepEqual(reads[0], ['channel-claude', 'subscription', 'os-profile:claude-default'])
   assert.equal(sent[0].op, 'channel.connect')
   assert.equal(sent[0].data.candidate_scope, 'scope-1')
   assert.equal(sent[0].data.model_value, 'sonnet')
@@ -52,4 +57,31 @@ test('only explicit Claude model verification sends a scoped request; failed rev
   await flow.submit('claude-model', { model: 'sonnet' })
   assert.equal(sent.length, attempts)
   assert.match(flow.claudePanel(), /已验证模型 · model-exact/)
+  failure = undefined
+  for (const kind of ['relay', 'api']) {
+    const id = 'work-' + kind
+    await flow.action(kind === 'relay' ? 'add-claude' : 'add-channel')
+    flow.change('named-channel', 'app', 'claude')
+    flow.change('named-channel', 'kind', kind)
+    const form = kind === 'relay' ? flow.setup() : flow.settings()
+    assert.ok(form.includes('value="' + kind + '" selected'))
+    assert.doesNotMatch(form, /name="provider"/)
+    await flow.submit('named-channel', { name: id, app: 'claude', kind })
+    await flow.action('claude-reread')
+    const ref = 'claude-profile:' + kind
+    assert.deepEqual(reads.at(-1), [id, kind, ref])
+    flow.change('claude-model', 'model', 'sonnet')
+    await flow.submit('claude-model', { model: 'sonnet' })
+    assert.equal(sent.at(-1).op, 'channel.connect')
+    assert.equal(sent.at(-1).data.channel_id, id)
+    assert.equal(sent.at(-1).data.kind, kind)
+    assert.equal(sent.at(-1).data.credential_ref, ref)
+    await flow.action('claude-list-' + id)
+    assert.deepEqual(reads.at(-1), [id, kind, ref])
+    flow.change('claude-model', 'model', 'sonnet')
+    await flow.submit('claude-model', { model: 'sonnet' })
+    assert.equal(sent.at(-1).op, 'channel.reverify')
+    assert.equal(sent.at(-1).data.channel_id, id)
+  }
+  assert.deepEqual(workspace.channels.map(c => c.kind), ['subscription', 'relay', 'api'])
 })

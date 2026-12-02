@@ -15,8 +15,8 @@ type ClaudeCandidateList struct {
 }
 
 // ClaudeModelCandidates asks the CLI for its local catalog without sending a model turn.
-func (d *Desktop) ClaudeModelCandidates(channelID string) (ClaudeCandidateList, error) {
-	channel, err := d.route(channelID, "claude")
+func (d *Desktop) ClaudeModelCandidates(channelID, kind, credentialRef string) (ClaudeCandidateList, error) {
+	channel, err := d.route(channelID, "claude", kind, credentialRef)
 	if err != nil {
 		return ClaudeCandidateList{}, err
 	}

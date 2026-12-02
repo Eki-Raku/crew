@@ -88,11 +88,18 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     }
     return reasons[code] || fallback
   }
-  async function readClaudeCandidates(channelID) {
-    claudeReview = { channelID, models: [], scope: '', selected: '', message: '' }
+  const channelKinds = { subscription: '订阅', relay: '中转', api: 'API' }
+  async function readClaudeCandidates(channelID, kind) {
+    claudeReview = { channelID, kind, models: [], scope: '', selected: '', message: '' }
     try {
       await refresh()
-      const catalog = await api().ClaudeModelCandidates(channelID)
+      const existing = ws.channels.find(c => c.id === channelID)
+      if (existing && (existing.app_id !== 'claude' || (kind && existing.kind !== kind))) throw Error('已有同名渠道，请使用可区分的名称。')
+      kind = existing?.kind || kind || 'subscription'
+      if (!Object.hasOwn(channelKinds, kind)) throw Error('请选择有效的渠道类型。')
+      const ref = kind === 'subscription' ? 'os-profile:claude-default' : 'claude-profile:' + kind
+      Object.assign(claudeReview, { kind, ref })
+      const catalog = await api().ClaudeModelCandidates(channelID, kind, ref)
       claudeReview.models = catalog.candidates || []
       claudeReview.scope = catalog.candidate_scope || ''
       claudeReview.message = catalog.reason ? claudeError(catalog.reason, '未能核实原生来源。') : ''
@@ -106,11 +113,11 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     const { channelID, models, selected, message } = claudeReview
     const linked = ws?.channels.find(c => c.id === channelID && c.app_id === 'claude')
     const verified = linked?.models || []
-    return `<section class="card" data-claude-review tabindex="-1"><h2>Claude 模型验证</h2><p>渠道 · ${escape(channelID)}</p>
+    return `<section class="card" data-claude-review tabindex="-1"><h2>Claude 模型验证</h2><p>渠道 · ${escape(channelID)} · ${escape(channelKinds[claudeReview.kind] || '')}</p><p>类别由你标注。验证只确认所选模型实际回应，账号、计费和可用额度均未知。</p>
       <p>${linked?.binding_status === 'needs_verification' ? '历史已验证模型（渠道待复核）' : '已验证模型'} · ${escape(verified.join('、') || '暂无')}</p>
       <form data-flow-form="claude-model"><label>CLI 候选模型（待验证）${select('model', models.map(m => [m.value, m.resolved_model && m.resolved_model !== m.value ? m.value + ' · ' + m.resolved_model : m.value]), '选择要验证的模型', selected)}</label>
       <p>点击验证会向所选模型发送一次请求，可能消耗配额。</p>
-      <button ${pending || !selected || !claudeReview.scope ? 'disabled' : ''}>验证此模型</button>${btn('claude-list-' + channelID, '重新读取候选')}</form>
+      <button ${pending || !selected || !claudeReview.scope ? 'disabled' : ''}>验证此模型</button>${btn('claude-reread', '重新读取候选')}</form>
       ${message ? '<p role="status">' + escape(message) + '</p>' : ''}</section>`
   }
   function settings() {
@@ -122,7 +129,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         <div class="channel-row"><span>额度不足时<small>${wait ? '等待额度恢复' : '寻找可接手的员工'}</small></span>${btn(wait ? 'quota-find_employee' : 'quota-wait', wait ? '改为寻找员工' : '改为等待')}</div>
         <div class="channel-row"><span>允许通过 Git 上传 .crew 项目资料<small>${prefs.allow_project_git_upload ? '已允许' : '已关闭'}</small></span>${btn(prefs.allow_project_git_upload ? 'upload-off' : 'upload-on', prefs.allow_project_git_upload ? '关闭上传许可' : '允许上传')}</div>
       </section><section class="card"><h2>已接入渠道</h2>${ws.channels.map(c =>
-        `<div class="channel-row"><span>${escape(c.id)}<small>${escape(c.app_id)} · ${escape(({ subscription: '订阅', relay: '中转', api: 'API' })[c.kind])} · ${c.enabled ? '已启用' : '已停用'}</small>
+        `<div class="channel-row"><span>${escape(c.id)}<small>${escape(c.app_id)} · ${escape(channelKinds[c.kind])} · ${c.enabled ? '已启用' : '已停用'}</small>
         <small>计费来源 · ${escape(c.billing_source || '未知')}</small><small>已核验模型 · ${escape(c.models?.join('、') || '未知')}</small></span>
         ${c.app_id === 'claude' ? btn('claude-list-' + c.id, '查看模型验证') : btn('reverify-' + c.id, '重新验证')}${btn((c.enabled ? 'disable-' : 'enable-') + c.id, c.enabled ? '停用渠道' : '启用渠道')}</div>`
       ).join('') || '<p>尚无已接入渠道。</p>'}${channelDraft ? namedChannelForm() : btn('add-channel', '添加渠道')}</section>${claudePanel()}${employeeSettings()}</article>`
@@ -131,8 +138,9 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     const options = apps.filter(a => a.kind === 'local_cli' && a.status === 'detected')
     return `<form data-flow-form="named-channel">${field('name', '渠道名称', channelDraft.name)}
       <label>本机配置${select('app', options.map(a => [a.id, a.name]), '选择已有配置', channelDraft.app)}</label>
-      <label>渠道类型${select('kind', channelDraft.app === 'codex' ? [['subscription', '订阅'], ['relay', '中转'], ['api', 'API']] : [['subscription', '订阅']], '选择类型', channelDraft.kind)}</label>
-      ${channelDraft.kind !== 'subscription' ? '<label>已有 Codex 提供方 ID<input required name="provider" pattern="[A-Za-z][A-Za-z0-9_\\-]{0,63}" value="' + escape(channelDraft.provider) + '"></label>' : ''}
+      <label>渠道类型${select('kind', ['codex', 'claude'].includes(channelDraft.app) ? Object.entries(channelKinds) : [['subscription', '订阅']], '选择类型', channelDraft.kind)}</label>
+      ${channelDraft.app === 'codex' && channelDraft.kind !== 'subscription' ? '<label>已有 Codex 提供方 ID<input required name="provider" pattern="[A-Za-z][A-Za-z0-9_\\-]{0,63}" value="' + escape(channelDraft.provider) + '"></label>' : ''}
+      ${channelDraft.app === 'claude' ? '<p>使用当前本机 Claude CLI 配置。请选择类别并为此渠道命名。</p>' : ''}
       <button ${pending || !options.length ? 'disabled' : ''}>${channelDraft.app === 'claude' ? '查看候选模型' : '验证并添加'}</button>${btn('cancel-channel', '取消')}</form>`
   }
   function employeeSettings() {
@@ -153,7 +161,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       <p>渠道和模型从下次执行起使用。</p><button ${pending ? 'disabled' : ''}>保存员工配置</button>${btn('cancel-config', '取消')}</form>`
   }
   function connectSection() {
-    return `<section class="card"><h2>接入渠道</h2><p>选择已有的本机登录，验证身份和可用模型。</p>
+    return `<section class="card"><h2>接入渠道</h2><p>选择已有的本机配置并验证可用模型。</p>
       ${btn('scan', apps.length ? '重新扫描' : '扫描本机应用')}
       ${apps
         .map((a) => {
@@ -167,9 +175,18 @@ export function createSetupFlow(api, escape, redraw, navigate) {
               : a.status === 'detected'
                 ? '已发现 · 尚未验证'
                 : '当前不可用'
-          return `<div class="channel-row"><span>${escape(a.name)}<small>${escape(status)}</small></span>${a.id === 'claude' ? btn('claude-list-' + (linked?.id || 'channel-claude'), '查看模型验证', a.status !== 'detected') : a.kind === 'local_cli' ? (linked ? btn('reverify-' + linked.id, '重新验证渠道', a.status !== 'detected') : btn('connect-' + a.id, '验证并接入', a.status !== 'detected')) : ''}</div>`
+          const unavailable = a.status !== 'detected'
+          let actions = ''
+          if (a.id === 'claude') {
+            actions = ws.channels.filter(c => c.app_id === a.id)
+              .map(c => btn('claude-list-' + c.id, '重验 · ' + c.id, unavailable)).join('')
+            actions += btn('add-claude', '添加 Claude 渠道', unavailable)
+          } else if (a.kind === 'local_cli') {
+            actions = linked ? btn('reverify-' + linked.id, '重新验证渠道', unavailable) : btn('connect-' + a.id, '验证并接入', unavailable)
+          }
+          return `<div class="channel-row"><span>${escape(a.name)}<small>${escape(status)}</small></span>${actions}</div>`
         })
-        .join('')}</section>`
+        .join('')}${channelDraft ? namedChannelForm() : ''}</section>`
   }
   function controllerForm() {
     const channel = channels().find((c) => c.id === draft.channel)
@@ -365,6 +382,10 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         configDraft = { ...emp.config, id: emp.id, name: emp.name, originalModel: emp.config.model, originalChannel: emp.config.channel_id }
         return
       }
+      if (key === 'claude-reread' && claudeReview) {
+        await readClaudeCandidates(claudeReview.channelID, claudeReview.kind)
+        return
+      }
       if (key.startsWith('claude-list-')) {
         await readClaudeCandidates(key.slice('claude-list-'.length))
         return
@@ -376,9 +397,10 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         await refresh()
         return
       }
-      if (key === 'add-channel') {
+      if (key === 'add-channel' || key === 'add-claude') {
+        claudeReview = null
         apps = await api().ScanApplications()
-        channelDraft = { name: '', app: '', kind: 'subscription', provider: '' }
+        channelDraft = { name: '', app: key === 'add-claude' ? 'claude' : '', kind: 'subscription', provider: '' }
         return
       }
       if (key === 'cancel-channel') { channelDraft = null; return }
@@ -499,11 +521,11 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         claudeReview.message = ''
         try {
           const channel = ws.channels.find(c => c.id === channelID)
-          if (channel && channel.app_id !== 'claude') throw Error('渠道名称已被其他应用使用。')
+          if (channel && (channel.app_id !== 'claude' || (channel.kind || 'subscription') !== claudeReview.kind)) throw Error('渠道名称已被其他应用使用。')
           const selection = { channel_id: channelID, candidate_scope: claudeReview.scope, model_value: selected }
           await call(channel
             ? command('channel.reverify', { ...selection, expected_revision: channel.binding_revision || 0 })
-            : command('channel.connect', { ...selection, app_id: 'claude', kind: 'subscription', credential_ref: 'os-profile:claude-default', enabled: true }))
+            : command('channel.connect', { ...selection, app_id: 'claude', kind: claudeReview.kind, credential_ref: claudeReview.ref, enabled: true }))
 
           await refresh()
           claudeReview.message = '所选模型验证成功。'
@@ -519,7 +541,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         if (ws.channels.some(c => c.id === id)) throw Error('已有同名渠道，请使用可区分的名称。')
         if (app.id === 'claude') {
           channelDraft = null
-          await readClaudeCandidates(id)
+          await readClaudeCandidates(id, data.kind)
           return
         }
         const kind = data.kind

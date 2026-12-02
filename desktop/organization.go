@@ -52,10 +52,10 @@ func (d *Desktop) domainStore() (*domain.Store, error) {
 	return st, err
 }
 
-func (d *Desktop) route(id, app string) (execution.Channel, error) {
+func (d *Desktop) route(id, app, kind, ref string) (execution.Channel, error) {
 	for _, a := range d.ScanApplications() {
 		if a.ID == app && a.Kind == "local_cli" && a.Status == "detected" {
-			return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: "os-profile:" + app + "-default", Kind: "subscription", CredentialRef: "os-profile:" + app + "-default", Executable: a.Path}, nil
+			return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: "os-profile:" + app + "-default", Kind: kind, CredentialRef: ref, Executable: a.Path}, nil
 		}
 	}
 	return execution.Channel{}, errors.New("未发现可核验的本机渠道")
@@ -66,11 +66,10 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if req.Kind == "subscription" && req.CredentialRef != "os-profile:"+req.AppID+"-default" {
 		return result, errors.New("订阅渠道需要使用对应的原生登录配置")
 	}
-	channel, err := d.route(req.ChannelID, req.AppID)
+	channel, err := d.route(req.ChannelID, req.AppID, req.Kind, req.CredentialRef)
 	if err != nil {
 		return result, err
 	}
-	channel.Kind, channel.CredentialRef = req.Kind, req.CredentialRef
 	var probe execution.ChannelProbe
 	if req.AppID == "claude" && req.CandidateScope != "" && req.ModelValue != "" {
 		probe, err = execution.VerifyClaudeModel(ctx, channel, req.CandidateScope, req.ModelValue)

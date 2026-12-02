@@ -98,3 +98,20 @@ func TestReopenedManagementRejectsUnverifiedProgram(t *testing.T) {
 		t.Fatalf("profile change: %v", err)
 	}
 }
+
+func TestClaudeDesktopProfileRoute(t *testing.T) {
+	// Discovery only asks for --version. Use Git as a cross-platform local stand-in.
+	program, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	d := Desktop{ctx: context.Background(), paths: map[string]string{"claude": program, "codex": missing, "antigravity": missing}}
+	for kind, ref := range map[string]string{"subscription": "os-profile:claude-default", "relay": "claude-profile:relay", "api": "claude-profile:api"} {
+		id := "team-" + kind
+		ch, err := d.route(id, "claude", kind, ref)
+		if err != nil || ch.ID != id || ch.AppID != "claude" || ch.Kind != kind || ch.CredentialRef != ref || ch.Executable != program {
+			t.Fatalf("%s: %+v, %v", kind, ch, err)
+		}
+	}
+}
