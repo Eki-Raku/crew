@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _platform import make_link
 from crew import context_cli, context_hooks, context_store as cs, core, hosts
 
 
@@ -23,7 +24,7 @@ class ContextRegressions(unittest.TestCase):
         self.project = self.root / "project with ' quotes"
         self.project.mkdir()
         (self.project / '.crew').mkdir()
-        (self.project / '.crew' / 'config.json').write_text('{"schema_version": 1, "roles": {}}')
+        (self.project / '.crew' / 'config.json').write_text('{"schema_version": 1, "roles": {}}', encoding='utf-8')
         self.env = patch.dict(os.environ, {
             'CREW_DATA_HOME': str(self.root / 'data'),
             'CODEX_HOME': str(self.root / 'codex'),
@@ -107,11 +108,11 @@ class ContextRegressions(unittest.TestCase):
 
     def test_explicit_data_root_allows_parent_alias_but_not_leaf_alias(self):
         real = self.root / 'real-parent'; real.mkdir()
-        alias = self.root / 'parent-alias'; alias.symlink_to(real, target_is_directory=True)
+        alias = self.root / 'parent-alias'; make_link(alias, real, directory=True)
         store = cs.ContextStore(self.project, data_home=alias / 'data')
         self.assertEqual(store.path.parent, real / 'data')
         self.assertTrue(store.path.is_file())
-        (real / 'linked-data').symlink_to(real / 'data', target_is_directory=True)
+        make_link(real / 'linked-data', real / 'data', directory=True)
         with self.assertRaises(core.Error):
             cs.ContextStore(self.project, data_home=alias / 'linked-data')
 
@@ -138,7 +139,11 @@ class ContextRegressions(unittest.TestCase):
 
     def test_nonregular_database_sidecar_is_rejected(self):
         store = cs.ContextStore(self.project)
-        wal = Path(str(store.path) + '-wal'); os.mkfifo(wal)
+        wal = Path(str(store.path) + '-wal')
+        if hasattr(os, 'mkfifo'):
+            os.mkfifo(wal)
+        else:
+            wal.mkdir()
         with self.assertRaisesRegex(cs.ContextError, 'regular file'): store._check_paths()
 
     def test_database_and_sidecar_symlinks_are_rejected(self):
@@ -147,16 +152,16 @@ class ContextRegressions(unittest.TestCase):
                 data = self.root / ('db' + (suffix or '-main'))
                 data.mkdir()
                 target = self.root / ('target' + (suffix or '-main'))
-                target.write_text('private')
-                (data / ('context.sqlite3' + suffix)).symlink_to(target)
+                target.write_text('private', encoding='utf-8')
+                make_link(data / ('context.sqlite3' + suffix), target)
                 with self.assertRaises(core.Error):
                     cs.ContextStore(self.project, data)
-                self.assertEqual(target.read_text(), 'private')
+                self.assertEqual(target.read_text(encoding='utf-8'), 'private')
 
     def test_data_directory_symlink_is_rejected(self):
         target = self.root / 'outside'
         target.mkdir()
-        (self.root / 'data').symlink_to(target, target_is_directory=True)
+        make_link(self.root / 'data', target, directory=True)
         with self.assertRaises(core.Error):
             cs.ContextStore(self.project)
         self.assertEqual(list(target.iterdir()), [])

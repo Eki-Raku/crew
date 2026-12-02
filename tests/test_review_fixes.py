@@ -16,7 +16,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.root = Path(self.tmp.name).resolve()
         self.project = self.root / 'project'; self.project.mkdir(); (self.project / '.crew').mkdir()
-        (self.project / '.crew' / 'config.json').write_text('{"schema_version": 1, "roles": {}}')
+        (self.project / '.crew' / 'config.json').write_text('{"schema_version": 1, "roles": {}}', encoding='utf-8')
         self.env = patch.dict(os.environ, {'CODEX_HOME': str(self.root / 'home'), 'CREW_DATA_HOME': str(self.root / 'data'),
                                            'CREW_HOST': 'codex', 'CREW_LANG': 'en'})
         self.env.start(); hosts.select('codex')
@@ -26,27 +26,27 @@ class Base(unittest.TestCase):
 class ReceiptTests(Base):
     def test_damaged_receipt_is_reset_not_fatal(self):
         p = core.receipt_path(self.project)
-        p.parent.mkdir(parents=True); p.write_text('{not json')
+        p.parent.mkdir(parents=True); p.write_text('{not json', encoding='utf-8')
         core.record({'hook_event_name': 'SessionStart', 'session_id': 's'}, self.project)
-        self.assertEqual(len(json.loads(p.read_text())['events']), 1)
-        p.write_text('{"events": 5}')
+        self.assertEqual(len(json.loads(p.read_text(encoding='utf-8'))['events']), 1)
+        p.write_text('{"events": 5}', encoding='utf-8')
         self.assertEqual(core.doctor(self.project)['hook_receipts']['events'], [])
         core.record({'hook_event_name': 'PostCompact', 'trigger': 'auto', 'session_id': 's'}, self.project)
-        self.assertEqual(json.loads(p.read_text())['auto_compactions'], {'s': 1})
+        self.assertEqual(json.loads(p.read_text(encoding='utf-8'))['auto_compactions'], {'s': 1})
 
     def test_agents_backups_are_pruned(self):
         target = core.agents_target(); target.parent.mkdir(parents=True)
-        target.write_text('# mine\n')
+        target.write_text('# mine\n', encoding='utf-8')
         for i in range(8):
-            Path(str(target) + '.crew-backup-' + str(1000 + i)).write_text('old')
+            Path(str(target) + '.crew-backup-' + str(1000 + i)).write_text('old', encoding='utf-8')
             core.setup(apply=True)
-            target.write_text('# mine\n' + str(i) + '\n')
+            target.write_text('# mine\n' + str(i) + '\n', encoding='utf-8')
         backups = list(target.parent.glob('AGENTS.md.crew-backup-*'))
         self.assertLessEqual(len(backups), core.BACKUPS_KEPT)
 
     def test_doctor_flags_missing_cli_path(self):
         target = core.agents_target(); target.parent.mkdir(parents=True)
-        target.write_text(core.START + '\nBefore project work, run the Crew CLI at "/gone/bin/crew" with x\n' + core.END + '\n')
+        target.write_text(core.START + '\nBefore project work, run the Crew CLI at "/gone/bin/crew" with x\n' + core.END + '\n', encoding='utf-8')
         info = core.doctor(self.project)
         self.assertFalse(info['entry_command_exists'])
         self.assertTrue(info['warnings'])
@@ -142,9 +142,9 @@ class WorkflowEvidenceTests(Base):
         repo = self.root / 'repo'; repo.mkdir()
         run = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True)
         run('init'); run('config', 'user.email', 'a@b.c'); run('config', 'user.name', 'n')
-        (repo / 'kept.txt').write_text('1'); (repo / 'old name.txt').write_text('2'); run('add', '.'); run('commit', '-m', 'x')
-        (repo / 'kept.txt').write_text('changed'); (repo / 'new.txt').write_text('n')
-        (repo / '.crew').mkdir(); (repo / '.crew' / 'config.json').write_text('{}')
+        (repo / 'kept.txt').write_text('1', encoding='utf-8'); (repo / 'old name.txt').write_text('2', encoding='utf-8'); run('add', '.'); run('commit', '-m', 'x')
+        (repo / 'kept.txt').write_text('changed', encoding='utf-8'); (repo / 'new.txt').write_text('n', encoding='utf-8')
+        (repo / '.crew').mkdir(); (repo / '.crew' / 'config.json').write_text('{}', encoding='utf-8')
         run('mv', 'old name.txt', 'new name.txt')
         self.assertEqual(dirty_paths(repo), ['kept.txt', 'new name.txt', 'new.txt', 'old name.txt'])  # a rename lists both sides
         self.assertEqual(dirty_paths(self.root / 'missing'), [])

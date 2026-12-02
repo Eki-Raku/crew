@@ -1,3 +1,4 @@
+from contextlib import closing
 import concurrent.futures
 import json
 import os
@@ -20,7 +21,7 @@ class ContextStoreTests(unittest.TestCase):
         self.project = self.root / 'project'
         self.project.mkdir()
         (self.project / '.crew').mkdir()
-        (self.project / '.crew' / 'config.json').write_text('{}')
+        (self.project / '.crew' / 'config.json').write_text('{}', encoding='utf-8')
         self.data = self.root / 'data'
         self.store = cs.ContextStore(self.project, self.data)
 
@@ -111,7 +112,7 @@ class ContextStoreTests(unittest.TestCase):
     def test_missing_task_row_with_session_mapping_recreates_empty_context(self):
         old = self.new()
         # Simulate an externally removed row; our public deletion never breaks FKs.
-        with sqlite3.connect(self.store.path) as conn:
+        with closing(sqlite3.connect(self.store.path)) as conn, conn:
             conn.execute('DELETE FROM tasks WHERE task_id=?', (old['task_id'],))
         fresh = self.new(task_id=old['task_id'])
         self.assertTrue(fresh['reset'])
@@ -219,7 +220,7 @@ class ContextStoreTests(unittest.TestCase):
         version = 1
         for i in range(cs.MAX_REQUESTS_PER_TASK + 7):
             version = self.store.patch(tid, version, {'progress': str(i)}, f'req-{i}')['version']
-        with sqlite3.connect(self.store.path) as conn:
+        with closing(sqlite3.connect(self.store.path)) as conn, conn:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM requests').fetchone()[0], cs.MAX_REQUESTS_PER_TASK)
             self.assertEqual(len(json.loads(conn.execute('SELECT field_versions FROM tasks').fetchone()[0])), 1)
         with self.assertRaises(cs.ConflictError):
@@ -300,7 +301,7 @@ class ContextStoreTests(unittest.TestCase):
     def test_process_exit_rolls_back_uncommitted_write(self):
         tid = self.new()['task_id']
         script = "import sqlite3,sys,os; c=sqlite3.connect(sys.argv[1]); c.execute('BEGIN IMMEDIATE'); c.execute(\"UPDATE tasks SET state='{\\\"summary\\\":\\\"not committed\\\"}'\"); os._exit(0)"
-        result = subprocess.run([sys.executable, '-c', script, str(self.store.path)], capture_output=True, text=True)
+        result = subprocess.run([sys.executable, '-c', script, str(self.store.path)], capture_output=True, encoding='utf-8')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(cs.ContextStore(self.project, self.data).read(tid)['state'], {})
 
@@ -321,7 +322,7 @@ class ContextStoreTests(unittest.TestCase):
 
     def test_git_worktrees_share_scope_subdirectories_too(self):
         def git(*args):
-            r = subprocess.run(['git', '-C', str(self.project), *args], capture_output=True, text=True)
+            r = subprocess.run(['git', '-C', str(self.project), *args], capture_output=True, encoding='utf-8')
             self.assertEqual(r.returncode, 0, r.stderr)
             return r
         git('init')
@@ -390,20 +391,25 @@ class ContextStoreTests(unittest.TestCase):
             with patch.dict(os.environ):
                 os.environ.pop('CREW_DATA_HOME', None)
                 self.assertEqual(cs.ContextStore(self.project).data_home, self.root / 'custom-codex' / 'crew')
-        self.assertEqual(self.store.path.stat().st_mode & 0o777, 0o600)
+        if os.name == 'nt':
+            # CRT permission bits only describe the read-only attribute on Windows.
+            import stat
+            self.assertFalse(self.store.path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        else:
+            self.assertEqual(self.store.path.stat().st_mode & 0o777, 0o600)
 
     def test_future_or_corrupt_schema_rejected_without_replacement(self):
-        with sqlite3.connect(self.store.path) as conn:
+        with closing(sqlite3.connect(self.store.path)) as conn, conn:
             conn.execute('PRAGMA user_version=999')
         with self.assertRaises(cs.ContextError):
             cs.ContextStore(self.project, self.data)
-        with sqlite3.connect(self.store.path) as conn:
+        with closing(sqlite3.connect(self.store.path)) as conn, conn:
             self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 999)
         corrupt = self.root / 'corrupt'; corrupt.mkdir()
-        (corrupt / 'context.sqlite3').write_text('not sqlite')
+        (corrupt / 'context.sqlite3').write_text('not sqlite', encoding='utf-8')
         with self.assertRaises(cs.ContextError):
             cs.ContextStore(self.project, corrupt)
-        self.assertEqual((corrupt / 'context.sqlite3').read_text(), 'not sqlite')
+        self.assertEqual((corrupt / 'context.sqlite3').read_text(encoding='utf-8'), 'not sqlite')
 
 
 if __name__ == '__main__':

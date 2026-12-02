@@ -33,7 +33,7 @@ class HookCLIContract(unittest.TestCase):
         # Isolated interpreter startup hook injects failures in the real CLI process.
         injection = self.root / 'instrument'
         injection.mkdir(exist_ok=True)
-        (injection / 'sitecustomize.py').write_text(inject)
+        (injection / 'sitecustomize.py').write_text(inject, encoding='utf-8')
         environment = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
                            PYTHONPATH=os.pathsep.join(map(str, (injection, ROOT))), CREW_HOST='codex',
                            CREW_WORKSPACE_HOME=str(self.path.parent), CREW_ATTEMPT_ID='', CREW_INSTALLATION_ID='',
@@ -42,7 +42,7 @@ class HookCLIContract(unittest.TestCase):
         start = time.monotonic()
         p = subprocess.run([sys.executable, str(ROOT / 'bin/crew'), 'hook', 'receive'],
                            input=json.dumps(self.event) if payload is None else payload, env=environment,
-                           cwd=self.root, capture_output=True, text=True, timeout=5)
+                           cwd=self.root, capture_output=True, encoding='utf-8', timeout=5)
         self.assertLess(time.monotonic() - start, 5)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn('Error in sitecustomize', p.stderr)
@@ -139,12 +139,13 @@ sqlite3.connect = lambda *a, **kw: connect(*a, factory=Broken, **kw)
         # A competing process can take the write lock during rule observation.
         # Its commit invalidates the pending recovery offer.
         change = """
+from contextlib import closing
 import sqlite3
 from crew import task_engine
 original = task_engine.rules
 def change(path, **kw):
     task_engine.rules = original
-    with sqlite3.connect(%r, timeout=.1) as other:
+    with closing(sqlite3.connect(%r, timeout=.1)) as other, other:
         other.execute("UPDATE tasks SET phase='paused'")
     return original(path, **kw)
 task_engine.rules = change
@@ -177,7 +178,7 @@ task_engine.rules = change
         self.deny('HOOK_TIMEOUT', inject=inject, payload=json.dumps(self.event) + '\r\n')
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         kernel.OpenProcess.restype = wintypes.HANDLE
-        for pid in map(int, pids.read_text().split()):
+        for pid in map(int, pids.read_text(encoding='utf-8').split()):
             handle = kernel.OpenProcess(0x100000, False, pid)
             if handle:
                 try:

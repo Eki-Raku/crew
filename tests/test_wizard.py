@@ -66,7 +66,7 @@ class WizardTests(unittest.TestCase):
         with self.assertRaises(c.Error): w.advance('project', self.project, reset=True)
         self.assertEqual(w.advance('project', self.project, reset=True, apply=True)['step']['id'], 'roles')
     def test_corrupt_state(self):
-        state = self.start(); Path(state['draft_file']).write_text('{}')
+        state = self.start(); Path(state['draft_file']).write_text('{}', encoding='utf-8')
         with self.assertRaises(c.Error): self.start()
     def test_global_scope(self):
         state=w.advance('global', self.project)

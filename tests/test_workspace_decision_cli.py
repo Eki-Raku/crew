@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _runtime_fixture import write_host
+
 from crew.workspace import Workspace
 
 
@@ -32,7 +34,7 @@ class WorkspaceDecisionCLI(unittest.TestCase):
             cwd=self.project,
             env=self.env,
             capture_output=True,
-            text=True,
+            encoding='utf-8',
             timeout=12,
         )
         self.assertTrue(result.stdout, result.stderr)
@@ -46,10 +48,7 @@ class WorkspaceDecisionCLI(unittest.TestCase):
         return self.ws.call(command, dict(p, project_id=self.pid))
 
     def test_listed_project_session_is_a_dispatch_target(self):
-        host = self.project / "fixture-host"
-        host.write_text('#!/bin/sh\ncase "$*" in\n  *--version*) echo "fixture 1.0" ;;\n'
-                        '  *--help*) echo "Usage: resume SESSION_ID --json" ;;\nesac\n')
-        host.chmod(0o700)
+        host = write_host(self.project / 'fixture-host', help_text='Usage: resume SESSION_ID --json')
         runtime = self.call("runtime.register", adapter="codex", path=str(host), probe=True)
         role = self.call("role.create", role_type="implementer", runtime_id=runtime["installation_id"])
         task = self.call("task.create", title="Check results", acceptance_mode="human")
@@ -89,7 +88,8 @@ class WorkspaceDecisionCLI(unittest.TestCase):
         opened = self.cli("session", "open", "--task", task_id, "--role", display["role_id"],
                           "--attempt", display["attempt_id"], "--session", display["session_id"])
         self.assertEqual("resume", opened["action"])
-        self.assertEqual([str(host), "resume", binding["native_id"]], opened["argv"])
+        expected_host = [sys.executable, str(host)] if os.name == "nt" else [str(host)]
+        self.assertEqual([*expected_host, "resume", binding["native_id"]], opened["argv"])
         self.assertFalse(opened["executed"])
 
         decision = ("task", "request-changes", "--task", task_id, "--deliverable-id", delivered["deliverable_id"],

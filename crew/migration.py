@@ -15,9 +15,7 @@ def migration_root(project):
 
 def _safe_destination(path):
     # Do not replace user symlinks or write through linked configuration folders.
-    for candidate in (path, *path.parents):
-        if candidate.is_symlink():
-            raise c.Error(f'Migration destination is a symlink: {candidate}')
+    c.safe_path(path)
     if path.exists() and not path.is_file():
         raise c.Error(f'Migration destination is not a file: {path}')
 
@@ -50,11 +48,13 @@ def legacy_inventory(project):
     exports = []
     for scope, directory in [('global', c.home() / 'agents'), ('project', project / '.codex' / 'agents')]:
         for p in sorted(directory.glob('rolepilot-*.toml')):
-            exports.append({'scope': scope, 'path': str(p), 'managed': p.read_text().startswith('# Managed by RolePilot.')})
+            exports.append({'scope': scope, 'path': str(p), 'managed': p.read_text(encoding='utf-8').startswith('# Managed by RolePilot.')})
     entries = []
     for p in (c.home() / 'AGENTS.md', c.home() / 'AGENTS.override.md'):
-        if p.is_file() and ('<!-- rolepilot:start -->' in p.read_text() or '<!-- rolepilot:end -->' in p.read_text()):
-            entries.append(str(p))
+        if p.is_file():
+            text = p.read_text(encoding='utf-8')
+            if '<!-- rolepilot:start -->' in text or '<!-- rolepilot:end -->' in text:
+                entries.append(str(p))
     return {
         'legacy_exports': exports, 'legacy_agents_entries': entries,
         'legacy_data_retained': [str(c.home() / 'rolepilot'), str(project / '.rolepilot')],

@@ -41,13 +41,13 @@ class MaxInstancesTests(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run(
             [sys.executable, str(CLI), *args, '--project', str(self.project)],
-            capture_output=True, text=True, env={**os.environ, **self.env_dict},
+            capture_output=True, encoding='utf-8', env={**os.environ, **self.env_dict},
         )
 
     def test_config_persists_default_one_and_validates_bounds(self):
         r = self.run_cli('role', 'create', 'implementer', '--model', 'gpt-6.1-sol', '--effort', 'medium', '--description', 'Impl', '--instructions', 'Do work')
         self.assertEqual(r.returncode, 0, r.stderr)
-        stored = json.loads(core.path('project', self.project).read_text())
+        stored = json.loads(core.path('project', self.project).read_text(encoding='utf-8'))
         self.assertEqual(stored['roles']['implementer']['max_instances'], 1)
         self.assertEqual(core.preflight(self.project)['max_instances'], {'implementer': 1})
 
@@ -80,7 +80,7 @@ class MaxInstancesTests(unittest.TestCase):
     def test_legacy_config_without_field_and_wizard_default_to_one(self):
         # Legacy config without max_instances normalizes to 1.
         core.role_write('project', self.project, 'backend', dict(core.presets('en')['implementer'], model='m', effort='low'), 'create')
-        raw = json.loads(core.path('project', self.project).read_text())
+        raw = json.loads(core.path('project', self.project).read_text(encoding='utf-8'))
         self.assertNotIn('max_instances', raw['roles']['backend'])
         self.assertEqual(core.effective(self.project)['roles']['backend']['max_instances'], 1)
         self.assertEqual(core.preflight(self.project)['max_instances']['backend'], 1)
@@ -92,14 +92,14 @@ class MaxInstancesTests(unittest.TestCase):
         s = wizard.advance('project', self.project, 'high', s['step']['id'], s['revision'])
         s = wizard.advance('project', self.project, True, 'confirm', s['revision'], apply=True, token=s['step']['preview']['confirmation_token'])
         self.assertEqual(s['status'], 'complete')
-        stored = json.loads(core.path('project', self.project).read_text())
+        stored = json.loads(core.path('project', self.project).read_text(encoding='utf-8'))
         self.assertEqual(stored['roles']['reviewer']['max_instances'], 1)
 
     def test_parallel_workflow_dispatch_hooks_deliver_and_review_independence(self):
         core.role_write('project', self.project, 'implementer', dict(core.presets('en')['implementer'], model='gpt-6.1-sol', effort='medium', max_instances=3), 'create')
         core.role_write('project', self.project, 'reviewer', dict(core.presets('en')['reviewer'], model='gpt-6-astra', effort='high'), 'create')
-        (self.project / 'a.py').write_text('a\n')
-        (self.project / 'b.py').write_text('b\n')
+        (self.project / 'a.py').write_text('a\n', encoding='utf-8')
+        (self.project / 'b.py').write_text('b\n', encoding='utf-8')
 
         store = WorkflowStore(self.project)
         task = store.context.open_session('codex', 'sess-p')['task_id']

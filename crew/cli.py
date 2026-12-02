@@ -119,7 +119,7 @@ def run(args):
         from . import migration
         return migration.migrate(project, args.scope, args.apply)
     if args.cmd == 'init':
-        models = json.loads(Path(args.models_file).read_text()) if args.models_file else None
+        models = json.loads(Path(args.models_file).read_text(encoding='utf-8')) if args.models_file else None
         if args.interactive:
             if args.answer is not None: raise c.Error('Use either --interactive or --answer')
             return guided_init(project, args.scope, models, args.reset, args.apply)
@@ -415,6 +415,10 @@ def tui(project):
         except (c.Error, OSError, ValueError) as e: print('Error: ' + str(e))
 
 def main():
+    # Redirected CLI and Hook streams carry UTF-8 JSON across process boundaries.
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure') and not stream.isatty():
+            stream.reconfigure(encoding='utf-8')
     # Parse language first so help and errors use the selected language.
     language_parser = argparse.ArgumentParser(add_help=False)
     language_parser.add_argument('--lang', choices=['zh', 'en'])

@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -56,33 +57,33 @@ class ContextIntegrationTests(unittest.TestCase):
         result = hooks.handle({'hook_event_name':'UserPromptSubmit'},str(self.project))
         self.assertIn('identity unavailable',result['hookSpecificOutput']['additionalContext'])
     def test_claude_cli_manual_flow(self):
-        result = subprocess.run([str(CLI),'--host','claude','context','open','--provider','claude','--session','manual-one','--project',str(self.project),'--lang','zh'],capture_output=True,text=True)
+        result = subprocess.run([sys.executable, str(CLI),'--host','claude','context','open','--provider','claude','--session','manual-one','--project',str(self.project),'--lang','zh'],capture_output=True,encoding='utf-8')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         opened=json.loads(result.stdout)
-        r=subprocess.run([str(CLI),'--host','claude','context','read','--task',opened['task_id'],'--project',str(self.project)],capture_output=True,text=True)
+        r=subprocess.run([sys.executable, str(CLI),'--host','claude','context','read','--task',opened['task_id'],'--project',str(self.project)],capture_output=True,encoding='utf-8')
         self.assertEqual(r.returncode,0,r.stdout+r.stderr)
         self.assertEqual(json.loads(r.stdout)['state'],{})
 
     def test_corrupt_store_does_not_block_prompt(self):
         self.store.path.write_bytes(b'not a sqlite database')
-        result = subprocess.run([str(CLI),'hook','receive','--project',str(self.project)],input=json.dumps(self.event()),capture_output=True,text=True)
+        result = subprocess.run([sys.executable, str(CLI),'hook','receive','--project',str(self.project)],input=json.dumps(self.event()),capture_output=True,encoding='utf-8')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertIn('unavailable',result.stdout)
     def test_new_cli_conflict_localized(self):
         task=self.store.open_session('claude','one')
         self.store.patch(task['task_id'],task['version'],{'summary':'current'})
-        payload=self.root/'patch.json';payload.write_text('{"summary":"stale"}')
-        r=subprocess.run([str(CLI),'context','patch','--task',task['task_id'],'--expected-version',str(task['version']),'--file',str(payload),'--project',str(self.project),'--lang','zh'],capture_output=True,text=True)
+        payload=self.root/'patch.json';payload.write_text('{"summary":"stale"}', encoding='utf-8')
+        r=subprocess.run([sys.executable, str(CLI),'context','patch','--task',task['task_id'],'--expected-version',str(task['version']),'--file',str(payload),'--project',str(self.project),'--lang','zh'],capture_output=True,encoding='utf-8')
         self.assertEqual(r.returncode,2)
         data=json.loads(r.stdout);self.assertIn('版本冲突',data['message']);self.assertEqual(data['error_type'],'ConflictError')
     def test_context_command_list_no_automatic_gc(self):
-        r=subprocess.run([str(CLI),'context','--help'],capture_output=True,text=True)
+        r=subprocess.run([sys.executable, str(CLI),'context','--help'],capture_output=True,encoding='utf-8')
         self.assertNotIn(',gc',r.stdout);self.assertIn('decision-restore',r.stdout)
 
     def test_deleted_decision_metadata_cli(self):
         self.store.decision_put('choice','deleted body',expected_version=0)
         self.store.decision_delete('choice',expected_version=1)
-        r=subprocess.run([str(CLI),'context','decisions','--include-deleted','--project',str(self.project)],capture_output=True,text=True)
+        r=subprocess.run([sys.executable, str(CLI),'context','decisions','--include-deleted','--project',str(self.project)],capture_output=True,encoding='utf-8')
         self.assertEqual(r.returncode,0,r.stdout)
         row=json.loads(r.stdout)[0];self.assertEqual(row['key'],'choice');self.assertEqual(row['version'],2);self.assertNotIn('value',row)
     def test_long_child_identity_hash(self):

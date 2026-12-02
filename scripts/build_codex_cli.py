@@ -16,14 +16,14 @@ import zipfile
 def build(root, output):
     root = Path(root).resolve(); output = Path(output).absolute()
     if output.exists(): raise ValueError('Output already exists; choose a new path')
-    portable = json.loads((root / 'plugin.json').read_text())
+    portable = json.loads((root / 'plugin.json').read_text(encoding='utf-8'))
     extension = portable['extensions']['com.openai']
     manifest = {k: portable[k] for k in ('name', 'version', 'description')}
     manifest.update(hooks=extension['hooks'], skills='./skills')
     paths = ('bin/crew', 'crew/*.py', 'crew/web/*.html', 'crew/web/*.css', 'crew/web/*.js',
              'hooks/*.json', 'skills/crew/SKILL.md', 'plugin.json', 'LICENSE')
     names = subprocess.check_output(['git', '-C', str(root), 'ls-files', '--cached', '--others',
-                                     '--exclude-standard', '-z', '--', *paths], text=True).split('\0')
+                                     '--exclude-standard', '-z', '--', *paths], encoding='utf-8').split('\0')
     members = []
     for name in filter(None, names):
         path = root / name

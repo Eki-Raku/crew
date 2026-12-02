@@ -69,7 +69,7 @@ def collect(project, root, cwd, *, deadline=None):
             env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
             command = ['git', 'rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir']
             paths = subprocess.check_output(command, cwd=cwd, env=dict(env, LC_ALL='C'), timeout=remaining_budget(deadline, 2),
-                                            stderr=subprocess.DEVNULL, text=True).splitlines()
+                                            stderr=subprocess.DEVNULL, encoding='utf-8').splitlines()
             if len(paths) != 3:
                 raise changed('unverified_git_boundary')
             result.update(kind='git', **{key: directory(Path(path).resolve()) for key, path in

@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from _platform import make_link
 from crew import core, hosts, workflow_hooks
 from crew.workflow import WorkflowStore, fingerprint
 from crew.context_store import ConflictError
@@ -101,18 +102,16 @@ class ArtifactFingerprintTests(unittest.TestCase):
         folder.mkdir()
         (folder / 'file').write_bytes(b'text')
         alias = self.root / 'alias'
-        try:
-            alias.symlink_to(project, target_is_directory=True)
-            (project / 'redirect').symlink_to(folder, target_is_directory=True)
-            (project / 'leaf').symlink_to(folder / 'file')
-        except OSError as exc:
-            if os.name == 'nt' and exc.winerror == 1314:
-                self.skipTest('Creating test symlinks requires Windows symlink privileges')
-            raise
+        make_link(alias, project, directory=True)
+        make_link(project / 'redirect', folder, directory=True)
         self.assertEqual(fingerprint(alias, ['src/file']), fingerprint(project, ['src/file']))
-        for path in ('redirect/file', 'leaf', 'src'):
+        for path in ('redirect/file', 'src'):
             with self.assertRaises(core.Error):
                 fingerprint(project, [path])
+        with self.subTest(path='leaf'):
+            make_link(project / 'leaf', folder / 'file')
+            with self.assertRaises(core.Error):
+                fingerprint(project, ['leaf'])
         replacement = project / 'replacement'
         replacement.mkdir()
         os.link(folder / 'file', replacement / 'file')
@@ -174,7 +173,7 @@ class WorkflowTests(unittest.TestCase):
         self.store = WorkflowStore(self.project)
         self.task = self.store.context.open_session('codex','parent')['task_id']
         self.d = self.store.start(self.task,'parent','Build feature with tests','implementer','reviewer')
-        (self.project/'app.py').write_text('version one')
+        (self.project/'app.py').write_text('version one', encoding='utf-8')
     def tearDown(self): self.env.stop(); self.tmp.cleanup()
     def change(self, action, **args):
         self.d = self.store.change(self.task,self.store.read(self.task)['version'],action,**args)
@@ -259,10 +258,10 @@ class WorkflowTests(unittest.TestCase):
         self.dispatch();self.deliver();self.dispatch('worker')
         with self.assertRaises(core.Error):self.change('review',verdict='pass',summary='self review')
     def test_changes_invalidate_review(self):
-        self.ready();(self.project/'app.py').write_text('changed')
+        self.ready();(self.project/'app.py').write_text('changed', encoding='utf-8')
         with self.assertRaises(core.Error):self.change('finish')
     def test_changed_before_review_rejected(self):
-        self.dispatch();self.deliver();self.dispatch('reviewer');(self.project/'app.py').write_text('changed')
+        self.dispatch();self.deliver();self.dispatch('reviewer');(self.project/'app.py').write_text('changed', encoding='utf-8')
         with self.assertRaises(core.Error):self.change('review',verdict='pass',summary='stale')
     def test_review_changes_then_new_implementation(self):
         self.dispatch();self.deliver();self.dispatch('reviewer');self.change('review',verdict='changes',summary='fix a defect')
@@ -295,21 +294,25 @@ class WorkflowTests(unittest.TestCase):
         result=workflow_hooks.handle({'hook_event_name':'Stop','session_id':'ordinary'},self.project)
         self.assertEqual(result,{})
     def test_artifact_boundaries(self):
-        self.dispatch();(self.project/'link').symlink_to(self.project/'app.py')
-        for files in ([], ['../secret'], ['/etc/passwd'],['link']):
+        self.dispatch()
+        for files in ([], ['../secret'], ['/etc/passwd']):
             with self.assertRaises(core.Error):self.change('deliver',files=files,summary='test',tests='test')
+        with self.subTest(path='link'):
+            make_link(self.project / 'link', self.project / 'app.py')
+            with self.assertRaises(core.Error):
+                self.change('deliver', files=['link'], summary='test', tests='test')
     def test_cli_read_and_conflict(self):
-        cmd=[str(CLI),'workflow','read','--task',self.task,'--project',str(self.project)]
-        r=subprocess.run(cmd,capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        cmd=[sys.executable, str(CLI),'workflow','read','--task',self.task,'--project',str(self.project)]
+        r=subprocess.run(cmd,capture_output=True,encoding='utf-8');self.assertEqual(r.returncode,0,r.stdout+r.stderr)
         self.assertEqual(json.loads(r.stdout)['phase'],'awaiting_assignment')
-        r=subprocess.run([str(CLI),'workflow','dispatch','--task',self.task,'--expected-version','0','--project',str(self.project)],capture_output=True,text=True)
+        r=subprocess.run([sys.executable, str(CLI),'workflow','dispatch','--task',self.task,'--expected-version','0','--project',str(self.project)],capture_output=True,encoding='utf-8')
         self.assertEqual(r.returncode,2);self.assertEqual(json.loads(r.stdout)['error_type'],'ConflictError')
     def test_cli_hooks_use_real_adapter_and_keep_exit_zero(self):
         event=dict(hook_event_name='Stop',session_id='parent',cwd=str(self.project))
-        r=subprocess.run([str(CLI),'hook','receive','--host','codex'],input=json.dumps(event),capture_output=True,text=True)
+        r=subprocess.run([sys.executable, str(CLI),'hook','receive','--host','codex'],input=json.dumps(event),capture_output=True,encoding='utf-8')
         self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertEqual(json.loads(r.stdout)['decision'],'block')
     def test_ready_can_retry_and_rebuild(self):
-        self.ready();(self.project/'app.py').write_text('new version')
+        self.ready();(self.project/'app.py').write_text('new version', encoding='utf-8')
         self.change('retry',reason='artifact changed')
         self.assertEqual(self.d['phase'],'changes_needed')
         self.dispatch('new-worker');self.deliver();self.dispatch('new-reviewer');self.change('review',verdict='pass',summary='reviewed new version')
@@ -321,7 +324,7 @@ class WorkflowTests(unittest.TestCase):
     def test_deleted_artifact_restoration_invalidates_review(self):
         (self.project/'app.py').unlink();self.ready()
         self.assertEqual(self.d['delivery']['files'],{'app.py':None})
-        (self.project/'app.py').write_text('restored')
+        (self.project/'app.py').write_text('restored', encoding='utf-8')
         with self.assertRaises(core.Error):self.change('finish')
     def test_review_dispatch_has_delivery_and_acceptance(self):
         from crew.workflow_cli import present
@@ -351,7 +354,7 @@ class WorkflowTests(unittest.TestCase):
         from crew.workflow_cli import present
         core.export_agents(self.project,'project',True)
         self.change('dispatch')
-        exported=tomllib.loads((self.project/'.codex/agents/crew-implementer.toml').read_text())
+        exported=tomllib.loads((self.project/'.codex/agents/crew-implementer.toml').read_text(encoding='utf-8'))
         self.assertEqual(present(self.d)['dispatch_input']['agent_type'],exported['name'])
 
     def test_long_sequence_keeps_delegation_at_each_goal(self):
@@ -395,7 +398,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result['hookSpecificOutput']['permissionDecision'],'deny')
     def test_retry_review_after_artifact_change_restarts_implementation(self):
         self.dispatch();self.deliver();self.dispatch('reviewer')
-        (self.project/'app.py').write_text('new content')
+        (self.project/'app.py').write_text('new content', encoding='utf-8')
         self.change('retry',reason='review interrupted after modifications')
         self.assertEqual(self.d['phase'],'changes_needed');self.assertIsNone(self.d['delivery'])
 
@@ -487,10 +490,10 @@ class WorkflowTests(unittest.TestCase):
         self.change('resource-retain',resource_id=resource,evidence='user requested leaving this demo running')
         self.change('next',goal='next');self.assertEqual(self.d['resources'],{})
     def test_resource_records_do_not_touch_real_files(self):
-        path=self.project/'keep-me';path.write_text('user data')
+        path=self.project/'keep-me';path.write_text('user data', encoding='utf-8')
         resource=self.add_resource(kind='temporary',locator=str(path))
         self.change('resource-release',resource_id=resource,evidence='reported release')
-        self.assertEqual(path.read_text(),'user data')
+        self.assertEqual(path.read_text(encoding='utf-8'),'user data')
     def test_resource_owner_and_duplicate_validation(self):
         self.add_resource()
         with self.assertRaises(core.Error):self.add_resource()
@@ -543,7 +546,7 @@ class WorkflowTests(unittest.TestCase):
 
         child.write_text(row('session_meta', id=aid, source={'subagent': {'thread_spawn': {
             'parent_thread_id': 'parent', 'agent_role': role, 'agent_path': agent_path,
-            'agent_nickname': 'Dewey'}}}) + '\n')
+            'agent_nickname': 'Dewey'}}}) + '\n', encoding='utf-8')
         parent.write_text('\n'.join([
             row('session_meta', id='parent', cli_version='0.169.0-alpha.11.1'),
             row('event_msg', type='item_completed', item={'type': 'SubAgentActivity',
@@ -556,7 +559,7 @@ class WorkflowTests(unittest.TestCase):
                 'model': slot['model'], 'reasoning_effort': slot['effort']}),
             row('response_item', type='function_call_output', call_id=call,
                 output=json.dumps({'task_name': agent_path})),
-        ]) + '\n')
+        ]) + '\n', encoding='utf-8')
         d = self.store.reconcile_codex(self.task, self.d['version'], parent, [child])
         self.assertEqual(d['phase'], 'implementing')
         self.assertEqual(d['attempt']['agent_id'], aid)

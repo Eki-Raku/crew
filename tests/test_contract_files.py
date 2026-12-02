@@ -1,3 +1,4 @@
+import hashlib
 import multiprocessing
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import uuid
 from contextlib import closing, contextmanager
 from unittest.mock import patch
 
-from crew import core
+from crew import core, task_engine
 from crew.workspace import SCHEMA_VERSION, Workspace
 
 
@@ -101,6 +102,27 @@ class FileContract(unittest.TestCase):
                     core.open_regular_at(parent, name)
         core.remove_file(target)
         self.assertEqual(list(target.parent.iterdir()), [])
+
+    def test_contract_rule_digest_reopens_same_file_object(self):
+        self.path.write_bytes(b'original')
+        version, digest = task_engine._windows_rule_file(self.path, read_digest=True)
+        self.assertEqual(task_engine._windows_rule_file(self.path), (version, None))
+        self.assertEqual(digest, hashlib.sha256(b'original').hexdigest())
+
+        original_digest = task_engine._rule_digest
+
+        def replace_after_read(stream, deadline):
+            digest = original_digest(stream, deadline)
+            replacement = self.root / 'replacement'
+            replacement.write_bytes(b'original')
+            # Windows can rename a delete-shared open file to an unused name.
+            self.path.rename(self.root / 'previous')
+            replacement.rename(self.path)
+            return digest
+
+        with patch.object(task_engine, '_rule_digest', side_effect=replace_after_read):
+            with self.assertRaisesRegex(OSError, 'rule changed'):
+                task_engine._windows_rule_file(self.path, read_digest=True)
 
     def test_contract_temp_collision_keeps_existing_file(self):
         token = uuid.uuid4()

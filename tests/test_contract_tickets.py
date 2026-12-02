@@ -224,7 +224,7 @@ print(json.dumps(dict(type='thread.started', thread_id='new-native')))
                          [('awaiting_receipt', False), ('awaiting_receipt', True), ('bound', True)])
         self.assertEqual(finished['session_id'], seen[-1]['session_id'])
         self.assertTrue(finished['finished_at'])
-        self.assertEqual(marker.read_text().splitlines(), ['one'])
+        self.assertEqual(marker.read_text(encoding='utf-8').splitlines(), ['one'])
         version = self.db.execute('PRAGMA data_version').fetchone()[0]
         for op in ('status', 'list'):
             self.ws.call('session.ticket-' + op, dict(project_id=self.project, kind='start', ticket_id=key,
@@ -358,7 +358,7 @@ Path('entered').write_text('received')
 end = time.monotonic() + 10
 while not Path('release').exists() and time.monotonic() < end:
     time.sleep(.02)
-""")
+""", encoding='utf-8')
         host.chmod(0o700)
         self.db.execute('UPDATE runtimes SET path=?,fingerprint=? WHERE installation_id=?',
                         (str(host), runtime._fingerprint(host), self.install))
@@ -511,11 +511,11 @@ while not Path('release').exists() and time.monotonic() < end:
 
     def test_readonly_rule_projection_after_rollback(self):
         rule = self.profile / 'AGENTS.md'
-        rule.write_text('initial')
+        rule.write_text('initial', encoding='utf-8')
         sid = self.bind()['session_id']
         attempt = self.ws.call('task.dispatch', dict(self.base, session_id=sid,
                                expected_version=self.task['revision']))['attempt_id']
-        rule.write_text('changed')
+        rule.write_text('changed', encoding='utf-8')
         self.db.execute("""INSERT OR REPLACE INTO workspace_cutovers
             (project_id,mode,source_digest,sources,backup_path,rollback_path) VALUES(?,'legacy','','{}','','rolled')""",
                         (self.project,))
@@ -555,7 +555,7 @@ while not Path('release').exists() and time.monotonic() < end:
     def test_gate_records_workdir_loss_after_ready(self):
         from crew import launch_gate, workdir_identity
         snapshot = workdir_identity.collect(self.project, self.root, self.root)
-        (self.folder / 'identity').write_text(json.dumps(snapshot))
+        (self.folder / 'identity').write_text(json.dumps(snapshot), encoding='utf-8')
         host_marker = self.folder / 'host-ran'
         command = [sys.executable, launch_gate.__file__, str(self.folder), sys.executable, '-c',
                    'from pathlib import Path; import sys; Path(sys.argv[1]).touch()', str(host_marker)]
@@ -565,12 +565,12 @@ while not Path('release').exists() and time.monotonic() < end:
                 while not (self.folder / 'ready').exists() and time.monotonic() < deadline and gate.poll() is None:
                     time.sleep(.01)
                 self.assertTrue((self.folder / 'ready').exists())
-                (self.root / '.git').write_text('invalid git boundary')
+                (self.root / '.git').write_text('invalid git boundary', encoding='utf-8')
                 (self.folder / 'grant').touch()
                 self.assertEqual(gate.wait(timeout=5), 124)
             finally:
                 (self.folder / 'abort').touch()
-        self.assertTrue(json.loads((self.folder / 'changed').read_text()))
+        self.assertTrue(json.loads((self.folder / 'changed').read_text(encoding='utf-8')))
         self.assertFalse(host_marker.exists())
 
     def test_contract_host_disabled_before_and_after_reservation(self):
@@ -788,7 +788,7 @@ while not Path('release').exists() and time.monotonic() < end:
         sid = self.bind()['session_id']
         dispatch = self.ws.call('task.dispatch',dict(self.base,session_id=sid,expected_version=self.task['revision']))
         before = self.db.execute('SELECT snapshot FROM task_rule_sources').fetchone()[0]
-        (self.profile / 'AGENTS.override.md').write_text('changed')
+        (self.profile / 'AGENTS.override.md').write_text('changed', encoding='utf-8')
         with patch.object(task_engine,'_rule_digest',side_effect=PermissionError):
             self.error('INVALID_EVIDENCE','task.policy',dict(self.base,acknowledge_rules=True,expected_version=dispatch['revision']))
         self.assertEqual(self.db.execute('SELECT snapshot FROM task_rule_sources').fetchone()[0],before)
@@ -822,7 +822,7 @@ class ProcessContract(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith('linux'),'requires native Linux procfs and boot_id')
     def test_contract_native_linux_proc(self):
         record = proc.capture(os.getpid())
-        self.assertEqual(record['domain'],Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+        self.assertEqual(record['domain'],Path('/proc/sys/kernel/random/boot_id').read_text(encoding='utf-8').strip())
         self.assertTrue(record['birth'].isdigit())
 
     @unittest.skipUnless(os.name=='nt','requires native Windows signalled process HANDLE')

@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
     def tearDown(self): self.env.stop(); self.tmp.cleanup()
     def add(self, name='builder', scope='global'): return c.role_write(scope, self.project, name, self.role, 'create')
     def cli(self, *args, input=None):
-        return subprocess.run([str(CLI), *args, '--project', str(self.project)], input=input, text=True, capture_output=True)
+        return subprocess.run([sys.executable, str(CLI), *args, '--project', str(self.project)], input=input, encoding='utf-8', capture_output=True)
     def test_empty(self): self.assertEqual(c.preflight(self.project)['status'], 'needs_setup')
     def test_crud(self):
         self.add(); self.assertEqual(c.effective(self.project)['roles']['builder']['source'], 'global')
@@ -37,7 +37,7 @@ class Tests(unittest.TestCase):
         for name, value in [('../evil', self.role), ('builder', dict(self.role, effort='huge')), ('builder', dict(self.role, model=''))]:
             with self.assertRaises(c.Error): c.role_write('global', self.project, name, value, 'create')
     def test_corrupt(self):
-        p = c.path('global', self.project); p.parent.mkdir(parents=True); p.write_text('{bad')
+        p = c.path('global', self.project); p.parent.mkdir(parents=True); p.write_text('{bad', encoding='utf-8')
         with self.assertRaises(c.Error): c.effective(self.project)
     def test_future_schema(self):
         p = c.path('global', self.project); c.save(p, {'schema_version': 99, 'roles': {}})
@@ -45,29 +45,29 @@ class Tests(unittest.TestCase):
     def test_setup_preview(self):
         r = c.setup(); self.assertFalse(Path(r['target']).exists())
     def test_setup_idempotent(self):
-        p = c.home() / 'AGENTS.md'; p.parent.mkdir(parents=True); p.write_text('Original\n')
-        c.setup(True); one = p.read_text(); c.setup(True); self.assertEqual(p.read_text(), one)
+        p = c.home() / 'AGENTS.md'; p.parent.mkdir(parents=True); p.write_text('Original\n', encoding='utf-8')
+        c.setup(True); one = p.read_text(encoding='utf-8'); c.setup(True); self.assertEqual(p.read_text(encoding='utf-8'), one)
         self.assertTrue(one.startswith('Original\n')); self.assertEqual(one.count(c.START), 1)
     def test_override_file(self):
-        p = c.home() / 'AGENTS.override.md'; p.parent.mkdir(parents=True); p.write_text('Priority\n')
+        p = c.home() / 'AGENTS.override.md'; p.parent.mkdir(parents=True); p.write_text('Priority\n', encoding='utf-8')
         self.assertEqual(c.setup(True)['target'], str(p))
     def test_empty_override(self):
         p = c.home() / 'AGENTS.override.md'; p.parent.mkdir(parents=True); p.touch()
         self.assertTrue(c.setup(True)['target'].endswith('AGENTS.md'))
     def test_uninstall_preserves_edits(self):
-        c.setup(True); p = c.agents_target(); p.write_text(p.read_text() + 'User new work\n')
-        c.uninstall(True); self.assertEqual(p.read_text(), 'User new work\n')
+        c.setup(True); p = c.agents_target(); p.write_text(p.read_text(encoding='utf-8') + 'User new work\n', encoding='utf-8')
+        c.uninstall(True); self.assertEqual(p.read_text(encoding='utf-8'), 'User new work\n')
     def test_malformed_marker(self):
-        p = c.home() / 'AGENTS.md'; p.parent.mkdir(parents=True); p.write_text(c.START)
+        p = c.home() / 'AGENTS.md'; p.parent.mkdir(parents=True); p.write_text(c.START, encoding='utf-8')
         with self.assertRaises(c.Error): c.setup(True)
     def test_export_toml(self):
         self.add(); r = c.export_agents(self.project, apply=True)
-        obj = tomllib.loads((Path(r['directory']) / 'crew-builder.toml').read_text())
+        obj = tomllib.loads((Path(r['directory']) / 'crew-builder.toml').read_text(encoding='utf-8'))
         self.assertEqual(obj['model_reasoning_effort'], 'low'); self.assertEqual(obj['developer_instructions'], self.role['instructions'])
     def test_global_export_no_project_leak(self):
         self.add(scope='project'); self.assertEqual(c.export_agents(self.project, 'global')['write'], [])
     def test_export_collision(self):
-        self.add(); dest = self.project / '.codex' / 'agents'; dest.mkdir(parents=True); (dest / 'crew-builder.toml').write_text('user content')
+        self.add(); dest = self.project / '.codex' / 'agents'; dest.mkdir(parents=True); (dest / 'crew-builder.toml').write_text('user content', encoding='utf-8')
         with self.assertRaises(c.Error): c.export_agents(self.project, apply=True)
     def test_export_clean(self):
         self.add(); c.export_agents(self.project, apply=True); c.export_agents(self.project, apply=True, clean=True)
@@ -78,7 +78,7 @@ class Tests(unittest.TestCase):
         e = {'hook_event_name': 'PostCompact', 'session_id': 'one', 'trigger': 'auto', 'transcript_path': '/never/read', 'secret': 'not stored'}
         c.record(e, self.project); c.record(e, self.project, True)
         state = c.doctor(self.project)['hook_receipts']; self.assertEqual(state['auto_compactions']['one'], 1)
-        self.assertNotIn('not stored', c.receipt_path(self.project).read_text())
+        self.assertNotIn('not stored', c.receipt_path(self.project).read_text(encoding='utf-8'))
     def test_hook_session_json(self):
         r = self.cli('hook', 'receive', input=json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(self.project)}))
         self.assertEqual(r.returncode, 0); self.assertIn('needs_setup', json.loads(r.stdout)['hookSpecificOutput']['additionalContext'])
@@ -104,7 +104,7 @@ class Tests(unittest.TestCase):
         self.assertIn('builder', c.effective(sub)['roles'])
     def test_collision_by_name(self):
         self.add(); dest = self.project / '.codex' / 'agents'; dest.mkdir(parents=True)
-        (dest / 'mine.toml').write_text('name = "crew_builder"')
+        (dest / 'mine.toml').write_text('name = "crew_builder"', encoding='utf-8')
         with self.assertRaises(c.Error): c.export_agents(self.project, apply=True)
 
     def test_deleted_export_drift(self):
@@ -166,13 +166,13 @@ class Tests(unittest.TestCase):
         role = json.loads(self.cli('role', 'show', 'blank').stdout)
         self.assertEqual(role['instructions'], ''); self.assertEqual(role['prompt_state'], 'empty_agent')
         c.export_agents(self.project, apply=True)
-        obj = tomllib.loads((self.project / '.codex/agents/crew-blank.toml').read_text())
+        obj = tomllib.loads((self.project / '.codex/agents/crew-blank.toml').read_text(encoding='utf-8'))
         self.assertEqual(obj['developer_instructions'], '')
         self.assertEqual(c.preflight(self.project)['status'], 'ready')
     def test_prompt_file_and_clear(self):
-        self.add(scope='project'); prompt = self.root / 'prompt.md'; prompt.write_text('第一行\nSecond line\n')
+        self.add(scope='project'); prompt = self.root / 'prompt.md'; prompt.write_text('第一行\nSecond line\n', encoding='utf-8')
         result = self.cli('role', 'update', 'builder', '--instructions-file', str(prompt))
-        self.assertEqual(result.returncode, 0); self.assertEqual(c.effective(self.project)['roles']['builder']['instructions'], prompt.read_text())
+        self.assertEqual(result.returncode, 0); self.assertEqual(c.effective(self.project)['roles']['builder']['instructions'], prompt.read_text(encoding='utf-8'))
         result = self.cli('role', 'update', 'builder', '--instructions', '')
         self.assertEqual(result.returncode, 0); self.assertEqual(c.effective(self.project)['roles']['builder']['prompt_state'], 'empty_agent')
     def test_empty_instructions_validation(self):
@@ -194,7 +194,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertTrue(c.effective(self.project)['roles']['tester']['instructions'].startswith('Verify'))
     def test_language_environment_and_errors(self):
-        with patch.dict(os.environ, {'CREW_LANG': 'zh'}):
+        with patch.dict(os.environ, {'CREW_LANG': 'zh', 'PYTHONIOENCODING': 'cp936'}):
             result = self.cli('role', 'show', 'absent')
             self.assertEqual(json.loads(result.stdout)['message'], '未找到角色')
             result = self.cli('role', 'show', 'absent', '--lang', 'en')
@@ -217,6 +217,6 @@ class Tests(unittest.TestCase):
             self.assertEqual(i18n.t('Current prompt: hello'), '当前提示词：hello')
             self.assertEqual(i18n.localize({'instructions': 'Role not found'})['instructions'], 'Role not found')
         finally: i18n.set_language('en')
-        self.assertIn('MIT License', (CLI.parents[1] / 'LICENSE').read_text())
+        self.assertIn('MIT License', (CLI.parents[1] / 'LICENSE').read_text(encoding='utf-8'))
 
 if __name__ == '__main__': unittest.main()

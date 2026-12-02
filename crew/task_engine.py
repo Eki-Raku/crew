@@ -311,6 +311,31 @@ def _file_version(st):
     return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
 
 
+def _rule_stat(path):
+    if os.name == 'nt':
+        info = path.lstat()
+        if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise core.Error(f'Unsafe rule file is a reparse point: {path}')
+        return info
+    return path.stat()
+
+
+def _windows_rule_file(path, *, read_digest=False, deadline=None):
+    # Use one kind of handle for all witnesses. The CRT fstat and path.stat
+    # implementations on Windows do not report interchangeable file identities.
+    with core.directory_fd(path.parent) as parent:
+        with os.fdopen(core.open_regular_at(parent, path.name), 'rb') as file:
+            version = core._artifact_version(file.fileno())
+            if not read_digest:
+                return version, None
+            digest = _rule_digest(file, deadline)
+            with os.fdopen(core.open_regular_at(parent, path.name), 'rb') as current:
+                if (core._artifact_version(file.fileno()) != version or
+                        core._artifact_version(current.fileno()) != version):
+                    raise OSError('rule changed while being read')
+            return version, digest
+
+
 def rules(workdir, *, global_root=None, deadline=None):
     directory = Path(workdir).resolve()
     roots = ([Path(global_root).resolve()] if global_root else []) + [*reversed(directory.parents), directory]
@@ -319,25 +344,31 @@ def rules(workdir, *, global_root=None, deadline=None):
         for name in ("AGENTS.override.md", "AGENTS.md"):
             path = folder / name
             try:
-                before = path.stat()
+                before = _rule_stat(path)
                 if (versions := rule_versions.get()) is not None:
                     versions[path] = _file_version(before)
             except FileNotFoundError:
                 if (versions := rule_versions.get()) is not None:
                     versions[path] = None
                 continue
-            except OSError as exc:
+            except (OSError, core.Error) as exc:
                 raise WorkspaceError('INVALID_EVIDENCE', 'Cannot inspect project rules', dict(path=str(path))) from exc
             if not stat.S_ISREG(before.st_mode):
                 continue
             try:
+                if os.name == 'nt':
+                    version, digest = _windows_rule_file(path, read_digest=True, deadline=deadline)
+                    if (versions := rule_versions.get()) is not None:
+                        versions[path] = version
+                    sources[str(path)] = digest
+                    break
                 with path.open("rb") as file:
                     opened = os.fstat(file.fileno())
                     digest = _rule_digest(file, deadline)
                     after = os.fstat(file.fileno())
                 if any(_file_version(st) != _file_version(before) for st in (opened, after, path.stat())):
                     raise OSError('rule changed while being read')
-            except OSError as exc:
+            except (OSError, core.Error) as exc:
                 raise WorkspaceError('INVALID_EVIDENCE', 'Cannot verify project rules', dict(path=str(path))) from exc
             sources[str(path)] = digest
             break
@@ -386,10 +417,14 @@ def rule_snapshot(db, project, session_id, *, deadline=None):
             fail('VERSION_CONFLICT','Rule context changed before commit')
         for path,observed in (rule_versions.get() or {}).items():
             try:
-                current = _file_version(path.stat())
+                info = _rule_stat(path)
+                if os.name == 'nt' and stat.S_ISREG(info.st_mode):
+                    current, _ = _windows_rule_file(path)
+                else:
+                    current = _file_version(info)
             except FileNotFoundError:
                 current = None
-            except OSError as exc:
+            except (OSError, core.Error) as exc:
                 raise WorkspaceError('INVALID_EVIDENCE','Cannot verify project rules',dict(path=str(path))) from exc
             if observed != current:
                 fail('VERSION_CONFLICT','Rule sources changed during confirmation')

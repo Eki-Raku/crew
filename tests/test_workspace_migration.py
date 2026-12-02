@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -431,7 +432,7 @@ class WorkspaceMigrationTests(unittest.TestCase):
         self.assertEqual(rollback['mode'], 'legacy')
         self.assertFalse(workspace_active(self.project))
         root = Path(rollback['rollback_path'])
-        events = json.loads((root/'workspace-events.json').read_text())
+        events = json.loads((root/'workspace-events.json').read_text(encoding='utf-8'))
         self.assertIn(created['task_id'], [r['task_id'] for r in events['events']])
         with closing(sqlite3.connect(root/'workspace.sqlite3')) as saved:
             self.assertTrue(saved.execute('SELECT 1 FROM tasks WHERE task_id=?',(created['task_id'],)).fetchone())
@@ -511,10 +512,10 @@ class WorkspaceMigrationTests(unittest.TestCase):
             self.assertEqual(self.ws.call('role.prompt',{'project_id':project,'role_id':role_id})['effective'],'v2')
 
     def test_known_native_session_rebinds_and_old_counter_stays_separate(self):
-        executable = self.root/'bin/codex'
+        # Migration discovers an installation on PATH without invoking the host.
+        executable = self.root / 'bin' / ('codex.exe' if os.name == 'nt' else 'codex')
         executable.parent.mkdir()
-        executable.write_text('#!/bin/sh\nexit 0\n')
-        executable.chmod(0o700)
+        shutil.copy2(sys.executable, executable)
         home = Path(os.environ['CODEX_HOME'])
         home.mkdir()
         role = {'description':'d', 'model':'m','effort':'low','instructions':'p'}
@@ -561,7 +562,7 @@ class WorkspaceMigrationTests(unittest.TestCase):
         cli = Path(__file__).resolve().parents[1] / 'bin/crew'
         completed = subprocess.run([sys.executable, str(cli), '--lang', 'en', '--host', host,
                                     'context', action, '--project', str(self.project), *arguments],
-                                   cwd=self.project, capture_output=True, text=True)
+                                   cwd=self.project, capture_output=True, encoding='utf-8')
         self.assertEqual(completed.returncode, 0 if success else 2, completed.stdout + completed.stderr)
         return json.loads(completed.stdout)
 
@@ -641,7 +642,7 @@ class WorkspaceMigrationTests(unittest.TestCase):
         core.atomic(path, 'broken')
         with self.assertRaises(WorkspaceError):
             self.call('workspace.migrate', apply=True)
-        self.assertEqual(path.read_text(),'broken')
+        self.assertEqual(path.read_text(encoding='utf-8'),'broken')
         self.assertEqual(self.call('workspace.status')['mode'],'legacy')
 
 

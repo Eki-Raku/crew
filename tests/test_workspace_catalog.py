@@ -189,7 +189,7 @@ class CatalogTests(unittest.TestCase):
     def test_route_ambiguity_and_missing_type(self):
         source = self.root / "ambiguous.md"
         self.call("route.init", path=str(source))
-        with source.open("a") as out:
+        with source.open("a", encoding="utf-8") as out:
             out.write("| review | codex | x | |\n")
         with self.assertRaises(WorkspaceError) as issue:
             self.call("route.explain", type="review")

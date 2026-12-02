@@ -35,7 +35,7 @@ class WorkspaceCommands(unittest.TestCase):
 
     def cli(self, *args, data=None):
         result = subprocess.run([sys.executable, str(CLI), *args], cwd=self.project, env=self.env,
-                                input=data, capture_output=True, text=True, timeout=12)
+                                input=data, capture_output=True, encoding='utf-8', timeout=12)
         self.assertTrue(result.stdout.strip(), result.stderr)
         return result.returncode, json.loads(result.stdout)
 

@@ -185,8 +185,12 @@ def _read_db(path):
         if candidate.exists() and not candidate.is_file():
             raise WorkspaceError('MIGRATION_SOURCE_INVALID', f'Expected regular file: {candidate}')
     db = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)
-    db.row_factory = sqlite3.Row
-    db.execute('PRAGMA query_only=ON')
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA query_only=ON')
+    except BaseException:
+        db.close()
+        raise
     return db
 
 

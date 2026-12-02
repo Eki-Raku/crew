@@ -1,6 +1,7 @@
 """Exercise process-independent writes, project routing, and packaged entry points."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 import stat
@@ -11,6 +12,9 @@ from threading import Barrier
 import time
 import unittest
 from unittest.mock import patch
+
+from _platform import make_link
+from _runtime_fixture import write_host
 
 from crew.workspace import Workspace, _connect, workspace_active
 from crew.workspace_base import WorkspaceError
@@ -62,7 +66,7 @@ class WorkspaceServiceTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             self.assertEqual(list(pool.map(open_store, range(8))), [[]] * 8)
-        self.assertEqual(stat.S_IMODE(new_db.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(new_db.stat().st_mode), 0o666 if os.name == 'nt' else 0o600)
 
     def test_first_processes_keep_all_writes_to_the_new_store(self):
         new_db = self.root / 'process-first-use' / 'workspace.sqlite3'
@@ -85,7 +89,7 @@ Workspace(sys.argv[1]).call('project.register', {'path': sys.argv[2]})
             list(pool.map(open_store, projects))
         items = Workspace(new_db).call('project.list')['items']
         self.assertCountEqual([item['root'] for item in items], map(str, projects))
-        self.assertEqual(stat.S_IMODE(new_db.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(new_db.stat().st_mode), 0o666 if os.name == 'nt' else 0o600)
 
     def test_read_only_connection_sees_commits_from_local_and_external_writers(self):
         update = 'UPDATE lock_regression SET value = value + 1'
@@ -121,7 +125,7 @@ with closing(sqlite3.connect(sys.argv[1])) as writer, writer:
                     db_path = Path(temp) / 'workspace.sqlite3'
                     leaf = db_path.with_name(db_path.name + suffix)
                     if kind == 'symlink':
-                        leaf.symlink_to(self.db)
+                        make_link(leaf, self.db)
                     else:
                         leaf.mkdir()
                     for read_only in (False, True):
@@ -143,14 +147,8 @@ with closing(sqlite3.connect(sys.argv[1])) as writer, writer:
         self.assertFalse(missing.parent.exists())
 
     def dispatch_inputs(self, *, probe=True, state='idle'):
-        self.executable = self.root / 'fixture-codex'
-        self.executable.write_text(
-            '#!/bin/sh\ncase "$*" in\n*--version*) echo "fixture 1.0.0";;\n'
-            '*--help*) echo "SESSION_ID --json --model --config";;\n'
-            """*) echo '{"type":"thread.started","thread_id":"worker-native"}';;\n"""
-            'esac\n'
-        )
-        self.executable.chmod(0o700)
+        self.executable = write_host(self.root / 'fixture-codex', version='fixture 1.0.0',
+                                     body="print(json.dumps({'type':'thread.started','thread_id':'worker-native'}))")
         scope = {'project_id': self.project}
         role = self.workspace.call('role.create', scope)['role_id']
         installation = self.workspace.call('runtime.register',
@@ -257,14 +255,14 @@ with closing(sqlite3.connect(sys.argv[1])) as writer, writer:
         from crew import runtime
 
         bind, dispatch = self.dispatch_inputs()
-        interpreter = self.root / 'shell'
-        interpreter.symlink_to('/bin/sh')
-        self.executable.write_text(self.executable.read_text().replace('#!/bin/sh', f'#!{interpreter}'))
-        self.workspace.call('runtime.probe', {'installation_id': bind['installation_id']})
+        dispatch_argv = runtime._dispatch_argv
+
+        def missing_interpreter(*args):
+            command, packet = dispatch_argv(*args)
+            return [str(self.root / 'absent-interpreter'), *command[1:]], packet
 
         def run_worker(argv):
-            interpreter.unlink()
-            with closing(_connect(self.db)) as db:
+            with closing(_connect(self.db)) as db, patch.object(runtime, '_dispatch_argv', missing_interpreter):
                 runtime._run_attempt(db, argv[-2], int(argv[-1]))
 
         with patch('crew.runtime._background', side_effect=run_worker):
@@ -273,7 +271,6 @@ with closing(sqlite3.connect(sys.argv[1])) as writer, writer:
         latest = self.workspace.call('task.get', {'task_id': dispatch['task_id']})
         self.assertEqual((latest['phase'], latest['active_attempt_id']), ('changes_requested', None))
         self.assertEqual(latest['attempts'][0]['run_state'], 'failed')
-        interpreter.symlink_to('/bin/sh')
         with patch('crew.runtime._background'):
             retry = self.workspace.call('task.dispatch', dict(dispatch, expected_version=latest['revision'],
                                         request_id='retry-after-known-failure'))

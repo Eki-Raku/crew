@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from _platform import make_link
 from crew import core as c
 from crew import migration as m
 
@@ -52,19 +53,19 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue((self.project / '.crew/config.json').exists())
     def test_symlink_refused(self):
         self.legacy(); elsewhere = self.root / 'elsewhere'; elsewhere.mkdir()
-        (c.home() / 'crew').symlink_to(elsewhere, target_is_directory=True)
+        make_link(c.home() / 'crew', elsewhere, directory=True)
         with self.assertRaises(c.Error): m.migrate(self.project, apply=True)
         self.assertFalse(list(elsewhere.iterdir()))
     def test_inventory_legacy_files_preserved(self):
         self.legacy(); directory = self.project / '.codex/agents'; directory.mkdir(parents=True)
-        old = directory / 'rolepilot-example.toml'; old.write_text('# Managed by RolePilot.\nname = "rolepilot_example"')
-        entry = c.home() / 'AGENTS.md'; entry.write_text('User text\n<!-- rolepilot:start -->\nold\n<!-- rolepilot:end -->\n')
+        old = directory / 'rolepilot-example.toml'; old.write_text('# Managed by RolePilot.\nname = "rolepilot_example"', encoding='utf-8')
+        entry = c.home() / 'AGENTS.md'; entry.write_text('User text\n<!-- rolepilot:start -->\nold\n<!-- rolepilot:end -->\n', encoding='utf-8')
         result = m.migrate(self.project, apply=True)
         self.assertTrue(result['legacy_exports'][0]['managed'])
         self.assertEqual(result['legacy_agents_entries'], [str(entry)])
-        self.assertTrue(old.exists()); self.assertIn('User text', entry.read_text())
+        self.assertTrue(old.exists()); self.assertIn('User text', entry.read_text(encoding='utf-8'))
     def test_invalid_source_no_partial_write(self):
-        self.legacy(); bad = self.project / '.rolepilot/config.json'; bad.parent.mkdir(); bad.write_text('{bad')
+        self.legacy(); bad = self.project / '.rolepilot/config.json'; bad.parent.mkdir(); bad.write_text('{bad', encoding='utf-8')
         with self.assertRaises(c.Error): m.migrate(self.project, apply=True)
         self.assertFalse((c.home() / 'crew/config.json').exists())
 

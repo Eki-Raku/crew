@@ -42,7 +42,7 @@ class SubagentNamingTests(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run(
             [sys.executable, str(CLI), *args, '--project', str(self.project)],
-            capture_output=True, text=True, env={**os.environ, **self.env_dict},
+            capture_output=True, encoding='utf-8', env={**os.environ, **self.env_dict},
         )
 
     def test_role_label_and_subagent_name_localize_builtin_and_keep_custom(self):
@@ -79,13 +79,13 @@ class SubagentNamingTests(unittest.TestCase):
                         dict(core.presets('en')['implementer'], model='gpt-6.1-sol', effort='medium', max_instances=2), 'create')
         core.export_agents(self.project, 'project', apply=True)
         toml_path = self.project / '.codex' / 'agents' / 'crew-implementer.toml'
-        parsed = tomllib.loads(toml_path.read_text())
+        parsed = tomllib.loads(toml_path.read_text(encoding='utf-8'))
         self.assertEqual(parsed['nickname_candidates'], ['gpt-6-1-sol implementer 1', 'gpt-6-1-sol implementer 2'])
         self.assertEqual(core.preflight(self.project)['export_drift'], [])
 
         # Missing or altered nickname_candidates triggers export drift.
-        without_nicks = '\n'.join(l for l in toml_path.read_text().splitlines() if not l.startswith('nickname_candidates')) + '\n'
-        toml_path.write_text(without_nicks)
+        without_nicks = '\n'.join(l for l in toml_path.read_text(encoding='utf-8').splitlines() if not l.startswith('nickname_candidates')) + '\n'
+        toml_path.write_text(without_nicks, encoding='utf-8')
         self.assertEqual(core.preflight(self.project)['export_drift'], ['implementer'])
 
     def test_preflight_and_role_spawn_return_fixed_variables(self):
@@ -181,7 +181,7 @@ class SubagentNamingTests(unittest.TestCase):
     def test_dispatch_report_and_hooks_use_canonical_subagent_names(self):
         core.role_write('project', self.project, 'implementer', dict(core.presets('en')['implementer'], model='gpt-6.1-sol', effort='low'), 'create')
         core.role_write('project', self.project, 'reviewer', dict(core.presets('en')['reviewer'], model='gpt-6-astra', effort='high'), 'create')
-        (self.project / 'app.py').write_text('ok\n')
+        (self.project / 'app.py').write_text('ok\n', encoding='utf-8')
         store = WorkflowStore(self.project)
         task = store.context.open_session('codex', 'sess-1')['task_id']
         d = store.start(task, 'sess-1', 'Ship feature', 'implementer', 'reviewer')

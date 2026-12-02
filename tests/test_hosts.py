@@ -33,7 +33,7 @@ class HostTests(unittest.TestCase):
         self.env.stop(); hosts.select('codex'); hosts.CURRENT, hosts.SOURCE, hosts.DETECTED = 'codex', 'default', (None, None); self.tmp.cleanup()
     def use(self, host): hosts.select(host)
     def cli(self, *args, input=None, env=None):
-        return subprocess.run([sys.executable, str(CLI), *args, '--project', str(self.project)], input=input, text=True, capture_output=True,
+        return subprocess.run([sys.executable, str(CLI), *args, '--project', str(self.project)], input=input, encoding='utf-8', capture_output=True,
                               env=dict(os.environ, **(env or {})))
     def hook(self, event, *args, env=None):
         r = self.cli('hook', 'receive', *args, input=json.dumps(dict({'cwd': str(self.project), 'session_id': 'sess-1'}, **event)), env=env)
@@ -68,7 +68,7 @@ class HostTests(unittest.TestCase):
         self.use('codex')
         self.assertEqual(c.effective(self.project)['roles'], {}); self.assertEqual(c.preflight(self.project)['roles_for_other_hosts_only'], ['reviewer'])
         c.role_write('project', self.project, 'reviewer', self.codex_role, 'create')
-        stored = json.loads(c.path('project', self.project).read_text())['roles']['reviewer']
+        stored = json.loads(c.path('project', self.project).read_text(encoding='utf-8'))['roles']['reviewer']
         self.assertEqual(stored['model'], 'gpt-example'); self.assertEqual(stored['hosts']['claude'], self.role)
         c.role_write('project', self.project, 'reviewer', {'instructions': 'Codex only edit'}, 'update')
         c.role_write('project', self.project, 'reviewer', None, 'disable')
@@ -79,10 +79,10 @@ class HostTests(unittest.TestCase):
         self.use('codex'); c.role_write('project', self.project, 'reviewer', self.codex_role, 'create')
         self.use('claude'); c.role_write('project', self.project, 'reviewer', self.role, 'create')
         c.role_write('project', self.project, 'reviewer', None, 'delete')
-        self.assertEqual(json.loads(c.path('project', self.project).read_text())['roles']['reviewer'], self.codex_role)
+        self.assertEqual(json.loads(c.path('project', self.project).read_text(encoding='utf-8'))['roles']['reviewer'], self.codex_role)
         with self.assertRaises(c.Error): c.role_write('project', self.project, 'reviewer', None, 'delete')
         self.use('codex'); c.role_write('project', self.project, 'reviewer', None, 'delete')
-        self.assertEqual(json.loads(c.path('project', self.project).read_text())['roles'], {})
+        self.assertEqual(json.loads(c.path('project', self.project).read_text(encoding='utf-8'))['roles'], {})
     def test_efforts_are_per_host(self):
         with self.assertRaises(c.Error): c.role_write('project', self.project, 'a', dict(self.role, effort='minimal'), 'create')
         self.use('codex')
@@ -124,7 +124,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(c.preflight(self.project)['status'], 'needs_export')
         r = c.export_agents(self.project, apply=True)
         self.assertEqual(r['directory'], str(self.project / '.claude' / 'agents')); self.assertIn('restart', r['note'])
-        text = (self.project / '.claude' / 'agents' / 'crew-reviewer.md').read_text()
+        text = (self.project / '.claude' / 'agents' / 'crew-reviewer.md').read_text(encoding='utf-8')
         head, body = text.split('\n---\n', 1)
         self.assertEqual(head.splitlines(), ['---', hosts.HEADER, 'name: crew-reviewer', 'description: "Reviews: \\"quoted\\" text"', 'model: "claude-opus-5-5"', 'effort: max'])
         self.assertEqual(body, 'Check the code.\nReport evidence.\n')
@@ -133,10 +133,10 @@ class HostTests(unittest.TestCase):
         self.assertNotIn('note', c.export_agents(self.project, apply=True))
     def test_export_empty_prompt_and_drift(self):
         c.role_write('project', self.project, 'blank', dict(self.role, instructions=''), 'create'); c.export_agents(self.project, apply=True)
-        self.assertTrue((self.project / '.claude' / 'agents' / 'crew-blank.md').read_text().endswith('effort: max\n---\n'))
+        self.assertTrue((self.project / '.claude' / 'agents' / 'crew-blank.md').read_text(encoding='utf-8').endswith('effort: max\n---\n'))
         c.role_write('project', self.project, 'blank', {'effort': 'low'}, 'update')
         self.assertEqual(c.preflight(self.project)['export_drift'], ['blank'])
-        (self.project / '.claude' / 'agents' / 'crew-blank.md').write_text('---\n' + hosts.HEADER + '\nname: crew-blank\n---\nhand edit\n')
+        (self.project / '.claude' / 'agents' / 'crew-blank.md').write_text('---\n' + hosts.HEADER + '\nname: crew-blank\n---\nhand edit\n', encoding='utf-8')
         self.assertEqual(c.preflight(self.project)['export_drift'], ['blank'])
     def test_export_skips_roles_of_other_host(self):
         self.use('codex'); c.role_write('project', self.project, 'backend', self.codex_role, 'create')
@@ -146,10 +146,10 @@ class HostTests(unittest.TestCase):
     def test_export_collisions_and_clean(self):
         c.role_write('project', self.project, 'reviewer', self.role, 'create')
         dest = self.project / '.claude' / 'agents'; dest.mkdir(parents=True)
-        (dest / 'mine.md').write_text('---\nname: "crew-reviewer"\ndescription: mine\n---\n')
+        (dest / 'mine.md').write_text('---\nname: "crew-reviewer"\ndescription: mine\n---\n', encoding='utf-8')
         with self.assertRaises(c.Error): c.export_agents(self.project, apply=True)
-        (dest / 'mine.md').write_text('---\nname: something-else\ndescription: mine\n---\n')
-        (dest / 'crew-reviewer.md').write_text('user content')
+        (dest / 'mine.md').write_text('---\nname: something-else\ndescription: mine\n---\n', encoding='utf-8')
+        (dest / 'crew-reviewer.md').write_text('user content', encoding='utf-8')
         with self.assertRaises(c.Error): c.export_agents(self.project, apply=True)
         (dest / 'crew-reviewer.md').unlink(); c.export_agents(self.project, apply=True)
         c.role_write('project', self.project, 'reviewer', None, 'disable')
@@ -179,7 +179,7 @@ class HostTests(unittest.TestCase):
         token = state['step']['preview']['confirmation_token']
         state = wizard.advance('project', self.project, True, 'confirm', state['revision'], True, token)
         self.assertEqual(state['status'], 'complete')
-        stored = json.loads(c.path('project', self.project).read_text())['roles']['reviewer']
+        stored = json.loads(c.path('project', self.project).read_text(encoding='utf-8'))['roles']['reviewer']
         self.assertEqual(stored['model'], 'gpt-example'); self.assertEqual(stored['hosts']['claude']['effort'], 'max')
         self.use('codex'); self.assertEqual(wizard.advance('project', self.project)['revision'], before['revision'])
 
@@ -256,32 +256,32 @@ class HostTests(unittest.TestCase):
         for payload in ('', '!', '[]', '{"hook_event_name":"UserPromptSubmit","cwd":5}'):
             r = self.cli('hook', 'receive', '--host', 'claude', input=payload, env=env)
             self.assertEqual(r.returncode, 0, payload); json.loads(r.stdout)
-        (self.root / 'claude').mkdir(); (self.root / 'claude' / 'crew').write_text('not a directory')
+        (self.root / 'claude').mkdir(); (self.root / 'claude' / 'crew').write_text('not a directory', encoding='utf-8')
         r = self.cli('hook', 'receive', '--host', 'claude', input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'cwd': str(self.project), 'session_id': 's'}), env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertIn('could not be read', r.stdout)
     def test_shipped_hook_files(self):
-        claude = json.loads((ROOT / 'hooks' / 'hooks.json').read_text())['hooks']; codex = json.loads((ROOT / 'hooks' / 'codex.json').read_text())['hooks']
+        claude = json.loads((ROOT / 'hooks' / 'hooks.json').read_text(encoding='utf-8'))['hooks']; codex = json.loads((ROOT / 'hooks' / 'codex.json').read_text(encoding='utf-8'))['hooks']
         for config, host, variable in ((claude, 'claude', '${CLAUDE_PLUGIN_ROOT}'), (codex, 'codex', '${PLUGIN_ROOT}')):
             self.assertEqual(sorted(config), sorted(['PostCompact', 'SessionEnd', 'SessionStart', 'SubagentStart', 'UserPromptSubmit'] + (['PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop'] if host == 'codex' else [])))
             for groups in config.values():
                 self.assertEqual(groups[0]['hooks'][0]['command'], f'python3 "{variable}/bin/crew" hook receive --host {host}')
         self.assertEqual(claude['SubagentStart'][0]['matcher'], '^crew-'); self.assertNotIn('matcher', codex['SubagentStart'][0])
-        self.assertEqual(json.loads((ROOT / 'plugin.json').read_text())['extensions']['com.openai']['hooks'], './hooks/codex.json')
-        self.assertEqual(json.loads((ROOT / '.claude-plugin' / 'plugin.json').read_text())['version'], json.loads((ROOT / 'plugin.json').read_text())['version'])
+        self.assertEqual(json.loads((ROOT / 'plugin.json').read_text(encoding='utf-8'))['extensions']['com.openai']['hooks'], './hooks/codex.json')
+        self.assertEqual(json.loads((ROOT / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))['version'], json.loads((ROOT / 'plugin.json').read_text(encoding='utf-8'))['version'])
 
     # ---- locks ----
     @unittest.skipIf(c.fcntl is None, 'stale lock recovery requires flock')
     def test_lock_left_by_dead_process_is_released(self):
         target = self.root / 'state.json'; gone = subprocess.Popen([sys.executable, '-c', 'pass']); gone.wait()
-        Path(str(target) + '.lock').write_text(str(gone.pid))
-        with c.lock(target): self.assertEqual(Path(str(target) + '.lock').read_text(), str(os.getpid()))
+        Path(str(target) + '.lock').write_text(str(gone.pid), encoding='utf-8')
+        with c.lock(target): self.assertEqual(Path(str(target) + '.lock').read_text(encoding='utf-8'), str(os.getpid()))
         self.assertFalse(Path(str(target) + '.lock').exists())
     @unittest.skipIf(c.fcntl is None, 'stale lock recovery requires flock')
     def test_stale_lock_recovery_leaves_replacement_inode_alone(self):
         lock = self.root / 'state.json.lock'
-        lock.write_text('123')
+        lock.write_text('123', encoding='utf-8')
         replacement = self.root / 'replacement'
-        replacement.write_text('123')
+        replacement.write_text('123', encoding='utf-8')
 
         def owner_is_gone(pid, signal):
             replacement.replace(lock)
@@ -289,13 +289,15 @@ class HostTests(unittest.TestCase):
 
         with patch.object(c.os, 'kill', side_effect=owner_is_gone):
             self.assertFalse(c._release_dead_lock(lock))
-        self.assertEqual(lock.read_text(), '123')
+        self.assertEqual(lock.read_text(encoding='utf-8'), '123')
 
     def test_lock_held_by_live_process_is_respected(self):
-        target = self.root / 'state.json'; Path(str(target) + '.lock').write_text(str(os.getpid()))
-        with self.assertRaises(c.Error):
-            with c.lock(target): pass
-        self.assertTrue(Path(str(target) + '.lock').exists())
+        target = self.root / 'state.json'
+        with c.lock(target):
+            with self.assertRaises(c.Error):
+                with c.lock(target, timeout=.1):
+                    pass
+            self.assertTrue(Path(str(target) + '.lock').exists())
 
 
 if __name__ == '__main__': unittest.main()

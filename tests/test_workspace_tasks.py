@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -6,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from _platform import make_link
 
 from crew import core
 from crew.workspace import Workspace
@@ -143,7 +146,7 @@ class WorkspaceTasks(unittest.TestCase):
         def race(snapshot, name, **kwargs):
             if name == 'src/last':
                 # An independent SQLite writer can enter during the last file's observation.
-                with sqlite3.connect(self.ws.path, timeout=0) as writer:
+                with closing(sqlite3.connect(self.ws.path, timeout=0)) as writer, writer:
                     writer.execute('BEGIN IMMEDIATE')
                     writer.rollback()
                 substitute = src / 'substitute'
@@ -202,7 +205,7 @@ class WorkspaceTasks(unittest.TestCase):
     def test_two_hosts_real_artifact_and_timeline(self):
         src = self.root / "src"
         src.mkdir()
-        (src / "file").write_text("v1")
+        (src / "file").write_text("v1", encoding='utf-8')
         ai = self.start(self.impl)
         self.close_worker(ai)
         delivered = self.submit(ai, files=["src/file"])
@@ -213,7 +216,7 @@ class WorkspaceTasks(unittest.TestCase):
         self.assertCode("INDEPENDENT_REVIEW_REQUIRED", lambda: self.act("dispatch", **self.impl))
         review = self.start(self.reviewer)
         self.close_worker(review)
-        (src / "file").write_text("v2")
+        (src / "file").write_text("v2", encoding='utf-8')
         self.assertCode("STALE_DELIVERY", lambda: self.call("preview-file", preview))
         self.assertCode(
             "STALE_DELIVERY",
@@ -268,7 +271,7 @@ class WorkspaceTasks(unittest.TestCase):
             self.assertEqual(self.call("restore", args), restored)
             self.assertEqual(restored["phase"], phase)
             self.assertEqual((restored["next_actor"] or {}).get("id"), role)
-            with sqlite3.connect(self.ws.path) as db:
+            with closing(sqlite3.connect(self.ws.path)) as db, db:
                 self.assertEqual(db.execute("SELECT next_role_id,previous_phase,previous_next_role FROM tasks "
                                             "WHERE task_id=?", (self.task["task_id"],)).fetchone(), (role, None, None))
             return restored
@@ -289,7 +292,7 @@ class WorkspaceTasks(unittest.TestCase):
         self.assertEqual(sum(e["type"] == "task.restored" for e in events), 2)
 
     def test_contract_restore_no_history_and_cancelled(self):
-        with sqlite3.connect(self.ws.path) as db:
+        with closing(sqlite3.connect(self.ws.path)) as db, db:
             db.execute("UPDATE tasks SET phase='archived',next_role_id=NULL WHERE task_id=?", (self.task["task_id"],))
         restored = self.act("restore", reason="legacy record")
         self.assertEqual((restored["phase"], restored["next_actor"]["id"]), ("todo", self.owner))
@@ -423,7 +426,7 @@ class WorkspaceTasks(unittest.TestCase):
                          [e["binding_source"] for e in events])
         self.assertEqual(self.owner, events[2]["actor_role_id"])
         self.assertEqual(alternate, events[2]["binding_id"])
-        with sqlite3.connect(self.ws.path) as db:
+        with closing(sqlite3.connect(self.ws.path)) as db, db:
             db.execute("UPDATE events SET payload_json=? WHERE seq=?",
                        (json.dumps(events[1]["payload"]), events[1]["seq"]))
         classic = self.call("events")["items"][1]
@@ -482,7 +485,7 @@ class WorkspaceTasks(unittest.TestCase):
                 str(self.root), "codex", {"hook_event_name": "SessionStart", "session_id": "impl-native"}
             )
         self.assertIn(a["attempt_id"], payload["hookSpecificOutput"]["additionalContext"])
-        (self.root / "AGENTS.md").write_text("Use src/only")
+        (self.root / "AGENTS.md").write_text("Use src/only", encoding='utf-8')
         self.assertTrue(self.call("recover", a)["rule_sources_changed"])
         self.assertCode("STALE_POLICY", lambda: self.submit(a))
         self.act("policy", scope={"allowed_paths": ["src/only"]}, reason="user narrowed scope")
@@ -536,7 +539,7 @@ class WorkspaceTasks(unittest.TestCase):
         target = "src/receipt.txt"
         self.act("policy", scope={"allowed_paths": [target]}, reason="authorize one file")
         (self.root / "src").mkdir()
-        (self.root / "src" / "escape").symlink_to(self.root, target_is_directory=True)
+        make_link(self.root / "src" / "escape", self.root, directory=True)
 
         def receive(tool_input, cwd=self.root):
             return self.ws.receive(str(self.root), "codex", {
@@ -581,7 +584,7 @@ class WorkspaceTasks(unittest.TestCase):
         assignment = self.start(worker)
         self.call("settings", threshold=1)
         transcript = sessions / "rollout.jsonl"
-        transcript.write_text(json.dumps({"type": "session_meta", "payload": {"id": "codex-native"}}) + "\n")
+        transcript.write_text(json.dumps({"type": "session_meta", "payload": {"id": "codex-native"}}) + "\n", encoding='utf-8')
 
         def append_item(item_id, *, turn="compact-turn", thread="codex-native", event_type="item_completed"):
             record = {
@@ -593,7 +596,7 @@ class WorkspaceTasks(unittest.TestCase):
                     "item": {"type": "ContextCompaction", "id": item_id},
                 },
             }
-            with transcript.open("a") as file:
+            with transcript.open("a", encoding="utf-8") as file:
                 print(json.dumps(record), file=file)
 
         def hook(name, **data):
@@ -646,18 +649,20 @@ class WorkspaceTasks(unittest.TestCase):
         }}
         outside = self.root / "outside.jsonl"
         outside.write_text(json.dumps({"type": "session_meta", "payload": {"id": "codex-native"}}) +
-                           "\n" + json.dumps(record) + "\n")
+                           "\n" + json.dumps(record) + "\n", encoding='utf-8')
         linked = sessions / "linked.jsonl"
-        linked.symlink_to(outside)
         mismatched = sessions / "mismatched.jsonl"
         mismatched.write_text(json.dumps({"type": "session_meta", "payload": {"id": "other"}}) +
-                              "\n" + json.dumps(record) + "\n")
-        for transcript in (outside, linked, mismatched):
-            result = self.ws.receive(str(self.root), "codex", {
-                "hook_event_name": "PostCompact", "session_id": "codex-native",
-                "turn_id": "turn", "transcript_path": str(transcript), "trigger": "manual",
-            })
-            self.assertEqual({}, result)
+                              "\n" + json.dumps(record) + "\n", encoding='utf-8')
+        for transcript in (outside, mismatched, linked):
+            with self.subTest(transcript=transcript.name):
+                if transcript == linked:
+                    make_link(linked, outside)
+                result = self.ws.receive(str(self.root), "codex", {
+                    "hook_event_name": "PostCompact", "session_id": "codex-native",
+                    "turn_id": "turn", "transcript_path": str(transcript), "trigger": "manual",
+                })
+                self.assertEqual({}, result)
         info = self.call("get")["compactions"][0]
         self.assertIsNone(info["observed_count"])
         self.assertIsNone(info["trigger"])
@@ -756,7 +761,7 @@ class WorkspaceTasks(unittest.TestCase):
         a = self.start(self.impl)
         view = lambda: self.call("get")["compactions"][0]
         self.assertIsNone(view()["observed_count"])
-        with sqlite3.connect(self.ws.path) as db:
+        with closing(sqlite3.connect(self.ws.path)) as db, db:
             db.execute("INSERT INTO compact_observation VALUES(?,0,?)", (a["session_id"], "2026-10-01T00:00:00Z"))
         info = view()
         self.assertEqual(("observed", 0, 0), (info["observation"], info["observed_count"], info["task_count"]))

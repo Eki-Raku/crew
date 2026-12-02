@@ -178,11 +178,17 @@ def _environment(runtime):
     return env
 
 
+def _host_command(path):
+    if sys.platform == 'win32' and Path(path).suffix.lower() == '.py':
+        return [sys.executable, path]
+    return [path]
+
+
 def _help(runtime, args):
     # Read only a bounded amount, including tools (such as agy) that write help to stderr.
     with tempfile.TemporaryFile() as output:
         try:
-            result = subprocess.run([runtime['path'], *args], stdin=subprocess.DEVNULL, stdout=output,
+            result = subprocess.run([*_host_command(runtime['path']), *args], stdin=subprocess.DEVNULL, stdout=output,
                                     stderr=subprocess.STDOUT, env=_environment(runtime), timeout=2, check=False)
         except (OSError, subprocess.TimeoutExpired):
             return ''
@@ -255,7 +261,7 @@ def prepare_probes(db, command, p):
             if not os.path.isabs(directory):
                 continue
             for adapter in KNOWN:
-                path = os.path.join(directory, adapter)
+                path = os.path.join(directory, adapter + '.exe' if os.name == 'nt' else adapter)
                 key = adapter, os.path.realpath(path), 'default'
                 if key not in seen and _fingerprint(path):
                     rows.append(_candidate(db, dict(adapter=adapter,path=path)))
@@ -281,7 +287,8 @@ def apply_probes(db, command, p, prepared):
             raise WorkspaceError('VERSION_CONFLICT', 'Installation changed before its capability evidence could be saved')
         # Concurrent probes of the same binary may finish out of order. A result
         # committed after our snapshot wins; its evidence applies to the same file.
-        if row['probed_at'] == snap['probed_at'] or row['fingerprint'] != measurement['file_identity']:
+        if (row['probed_at'] == snap['probed_at']
+                or row['fingerprint'] and row['fingerprint'] != measurement['file_identity']):
             db.execute('UPDATE runtimes SET version=?,capabilities=?,fingerprint=?,probed_at=? WHERE installation_id=?',
                        (measurement['version'], json.dumps(measurement['caps']),
                         measurement['file_identity'] if measurement['version'] else None,
@@ -441,7 +448,7 @@ def _resume_argv(runtime, native):
     if not SAFE_NATIVE.fullmatch(native) or runtime['adapter'] not in KNOWN:
         return []
     flag = {'codex': 'resume', 'claude': '--resume', 'agy': '--conversation'}[runtime['adapter']]
-    return [runtime['path'], flag, native]
+    return [*_host_command(runtime['path']), flag, native]
 
 
 def _opening(db, p):
@@ -566,7 +573,7 @@ def _process_start(pid, tty):
         return None
     try:
         result = subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'tty=', '-o', 'lstart='],
-                                capture_output=True, text=True, timeout=.5,
+                                capture_output=True, encoding='utf-8', timeout=.5,
                                 env=dict(os.environ, LC_ALL='C'))
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -599,7 +606,7 @@ def _focus_terminal(db, target):
                   'end tell\nreturn "absent"\nend run')
         try:
             result = subprocess.run(['/usr/bin/osascript', '-e', script, '--', tty],
-                                    capture_output=True, text=True, timeout=5)
+                                    capture_output=True, encoding='utf-8', timeout=5)
             if result.returncode == 0 and result.stdout.strip() == 'focused':
                 return dict(target, executed=True)
             if result.returncode != 0 or result.stdout.strip() != 'absent':
@@ -655,16 +662,16 @@ def _dispatch_argv(runtime, native, model, effort, packet):
         raise WorkspaceError('INVALID_INPUT', 'Invalid native session identifier')
     _validate_options(runtime, model, effort)
     if adapter == 'codex':
-        argv = [path, 'exec', *(['resume'] if native else []), '--json']
+        argv = [*_host_command(path), 'exec', *(['resume'] if native else []), '--json']
         if model:
             argv += ['--model', model]
         if effort:
             argv += ['-c', 'model_reasoning_effort=' + json.dumps(effort)]
         return [*argv, *([native] if native else []), '-'], packet
     if adapter == 'claude':
-        argv = [path, *(['--resume', native] if native else []), '--print', '--output-format', 'stream-json', '--verbose']
+        argv = [*_host_command(path), *(['--resume', native] if native else []), '--print', '--output-format', 'stream-json', '--verbose']
     elif adapter == 'agy':
-        argv = [path, *(['--conversation', native] if native else []), '--output-format', 'stream-json']
+        argv = [*_host_command(path), *(['--conversation', native] if native else []), '--output-format', 'stream-json']
     else:
         raise WorkspaceError('CAPABILITY_UNAVAILABLE', 'This adapter provides manual handoff only')
     if model:

@@ -137,7 +137,7 @@ def project_scope(project, *, deadline=None):
     env['LC_ALL'] = 'C'  # The diagnostic below distinguishes a missing repository from access errors.
     try:
         result = subprocess.run(['git', '-C', str(root), 'rev-parse', '--git-common-dir'],
-                                capture_output=True, text=True, timeout=_remaining(deadline, 5), env=env)
+                                capture_output=True, encoding='utf-8', timeout=_remaining(deadline, 5), env=env)
         if result.returncode == 0 and result.stdout.strip():
             common = Path(result.stdout.strip())
             common = (common if common.is_absolute() else root / common).resolve()
@@ -204,11 +204,15 @@ class ContextStore:
         timeout = _remaining(self.deadline, self.busy_timeout)
         target = self.path.as_uri() + '?mode=ro' if self.read_only else self.path
         conn = sqlite3.connect(target, uri=self.read_only, timeout=timeout, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute('PRAGMA foreign_keys=ON')
-        conn.execute('PRAGMA busy_timeout=' + str(max(0, int(timeout * 1000))))
-        if self.deadline is not None:
-            conn.set_progress_handler(lambda: int(time.monotonic() >= self.deadline), 100)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute('PRAGMA foreign_keys=ON')
+            conn.execute('PRAGMA busy_timeout=' + str(max(0, int(timeout * 1000))))
+            if self.deadline is not None:
+                conn.set_progress_handler(lambda: int(time.monotonic() >= self.deadline), 100)
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _initialize(self):

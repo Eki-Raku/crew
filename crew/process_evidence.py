@@ -59,7 +59,7 @@ def _birth(pid):
     if sys.platform.startswith('linux'):
         boot_file = Path('/proc/sys/kernel/random/boot_id')
         try:
-            boot = boot_file.read_text().strip()
+            boot = boot_file.read_text(encoding='utf-8').strip()
         except FileNotFoundError as exc:
             raise ValueError('unavailable Linux boot identity') from exc
         if not boot:

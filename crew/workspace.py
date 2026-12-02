@@ -73,8 +73,12 @@ def _connect(path, *, read_only=False, timeout=3, create=True):
             os.unlink(temporary)
     mode = 'ro' if read_only else 'rw'
     db = sqlite3.connect(path.as_uri() + f'?mode={mode}', uri=True, timeout=timeout, isolation_level=None)
-    db.row_factory = sqlite3.Row
-    db.execute('PRAGMA foreign_keys=ON')
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA foreign_keys=ON')
+    except BaseException:
+        db.close()
+        raise
     return db
 
 

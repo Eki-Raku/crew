@@ -26,7 +26,7 @@ def seed_v1(path):
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('PRAGMA journal_mode=WAL')
-        db.executescript(FROZEN.read_text())
+        db.executescript(FROZEN.read_text(encoding='utf-8'))
         pid = catalog.handle(db, 'project.register', {'path': str(path.parent)})['project_id']
         rid = catalog.handle(db, 'role.create', dict(project_id=pid, group='execution'))['role_id']
         tid = task_engine.handle(db, 'task.create', dict(project_id=pid, title='v1 task'))['task_id']
@@ -114,7 +114,7 @@ class SchemaContract(unittest.TestCase):
     def test_contract_worker_must_match_entire_ticket_invocation(self):
         script = self.path.parent / 'old' / 'crew' / 'runtime.py'
         script.parent.mkdir(parents=True)
-        script.write_text("import time\nprint('ready', flush=True)\ntime.sleep(30)\n")
+        script.write_text("import sys, time\nsys.stdout.buffer.write(b'ready\\n')\nsys.stdout.buffer.flush()\ntime.sleep(30)\n", encoding='utf-8')
         for action, ticket in [('open', 'open-ticket'), ('dispatch', 'launch'), ('start', 'one')]:
             with self.subTest(action=action), subprocess.Popen(
                 [sys.executable, str(script), action, str(self.path), ticket], stdout=subprocess.PIPE
@@ -208,7 +208,7 @@ with patch('sqlite3.connect', lambda *a, **kw: connect(*a, factory=Interrupted, 
         def run(*args):
             p = subprocess.run([sys.executable, str(ROOT / 'bin/crew'), *args], cwd=ROOT,
                                env=dict(os.environ, CREW_WORKSPACE_HOME=str(self.path.parent)),
-                               capture_output=True, text=True, timeout=5)
+                               capture_output=True, encoding='utf-8', timeout=5)
             return json.loads(p.stdout)
         for args in [('project', 'list'), ('role', 'list', '--project', str(self.path.parent))]:
             error = run(*args)['error']

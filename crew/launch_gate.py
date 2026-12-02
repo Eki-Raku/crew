@@ -54,7 +54,8 @@ def main():
                 try:
                     if os.name != 'nt':
                         os.execv(sys.argv[2], sys.argv[2:])
-                    with subprocess.Popen(sys.argv[2:]) as child:
+                    # Forward the worker's redirected pipes across the Windows launcher.
+                    with subprocess.Popen(sys.argv[2:], stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr) as child:
                         from crew.process_evidence import windows_child_identity
                         publish(channel, 'host', windows_child_identity(child))
                         code = child.wait()

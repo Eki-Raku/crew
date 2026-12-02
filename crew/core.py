@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import uuid
 import time
 try:
@@ -77,7 +78,14 @@ def safe_path(p):
         _windows_files.check_path(p)
     p = Path(os.path.abspath(p))
     for candidate in (p, *p.parents):
-        if candidate.is_symlink():
+        if os.name == 'nt':
+            try:
+                attributes = candidate.lstat().st_file_attributes
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise Error(f'Unsafe managed path is a reparse point: {candidate}')
+        elif candidate.is_symlink():
             raise Error(f'Unsafe managed path is a symlink: {candidate}')
     return p
 
@@ -334,7 +342,7 @@ def atomic(p, text):
             return
         fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=parent)
         try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                 f.write(text); f.flush(); os.fsync(f.fileno())
             safe_path(p)  # Fail if the directory/leaf was redirected during preparation.
             os.replace(tmp, p.name, src_dir_fd=parent, dst_dir_fd=parent)
@@ -489,7 +497,8 @@ def setup(apply=False):
     if hosts.CURRENT != 'codex': return {'host': hosts.CURRENT, 'status': 'not_applicable', 'changed': False, 'applied': False, 'note': NO_ENTRY}
     p = agents_target()
     command = str(Path(__file__).resolve().parents[1] / 'bin' / 'crew')
-    line = (f'Before project work, run the Crew CLI at {json.dumps(command)} '
+    interpreter = f' using the Python interpreter at {json.dumps(sys.executable)}' if os.name == 'nt' else ''
+    line = (f'Before project work, run the Crew CLI at {json.dumps(command)}{interpreter} '
             'with `preflight --project <project-path> --json`. If the host Hook advertises a different Crew CLI, '
             'use its executable path. If the recorded path is missing after an update, use `codex plugin list --json` '
             'to identify the installed, enabled Crew version from the same configured marketplace and verify its CLI '

@@ -12,6 +12,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
+from _platform import make_link, remove_link
 from crew import cli, core as c, hosts, i18n, wizard
 from crew.context_store import ContextStore
 
@@ -39,10 +40,10 @@ class SecurityRegressions(unittest.TestCase):
 
     def run_cli(self, *args, payload=None, timeout=5):
         return subprocess.run([sys.executable, str(CLI), *args, '--project', str(self.project)],
-                              input=payload, capture_output=True, text=True, timeout=timeout)
+                              input=payload, capture_output=True, encoding='utf-8', timeout=timeout)
 
     def test_project_config_directory_symlink_rejects_all_writers(self):
-        (self.project / '.crew').symlink_to(self.outside, target_is_directory=True)
+        make_link(self.project / '.crew', self.outside, directory=True)
         writers = [lambda: c.role_write('project', self.project, 'builder', self.role, 'create'),
                    lambda: c.set_enabled('project', self.project, False),
                    lambda: c.install_presets('project', self.project, ['reviewer'], 'example', 'low'),
@@ -55,7 +56,7 @@ class SecurityRegressions(unittest.TestCase):
         directory = self.project / '.crew'; directory.mkdir()
         for filename in ('config.json', 'onboarding.json'):
             with self.subTest(filename=filename):
-                link = directory / filename; link.symlink_to(self.outside / filename)
+                link = directory / filename; make_link(link, self.outside / filename)
                 with self.assertRaises(c.Error):
                     if filename == 'config.json': c.set_enabled('project', self.project, True)
                     else: wizard.advance('project', self.project)
@@ -72,32 +73,32 @@ class SecurityRegressions(unittest.TestCase):
                         target = self.outside / f'{host}-{linked}-{apply}' / 'agents'
                         target.mkdir(parents=True)
                         sentinel = target / spec.filename('builder')
-                        sentinel.write_text(spec.render('builder', self.role))
+                        sentinel.write_text(spec.render('builder', self.role), encoding='utf-8')
                         base = self.project / spec.project_dir[0]
-                        if linked == 'parent': base.symlink_to(target.parent, target_is_directory=True)
+                        if linked == 'parent': make_link(base, target.parent, directory=True)
                         else:
-                            base.mkdir(); (base / 'agents').symlink_to(target, target_is_directory=True)
+                            base.mkdir(); make_link(base / 'agents', target, directory=True)
                         with self.assertRaises(c.Error): c.export_agents(self.project, apply=apply, clean=True)
                         self.assertTrue(sentinel.exists())
-                        if linked == 'parent': base.unlink()
-                        else: (base / 'agents').unlink(); base.rmdir()
+                        if linked == 'parent': remove_link(base)
+                        else: remove_link(base / 'agents'); base.rmdir()
 
     def test_export_leaf_symlink_is_rejected_before_any_write(self):
         c.role_write('project', self.project, 'builder', self.role, 'create')
         dest = self.project / '.codex' / 'agents'; dest.mkdir(parents=True)
         target = self.outside / 'agent.toml'
-        link = dest / 'crew-builder.toml'; link.symlink_to(target)
+        link = dest / 'crew-builder.toml'; make_link(link, target)
         for apply in (False, True):
             with self.subTest(apply=apply), self.assertRaises(c.Error): c.export_agents(self.project, apply=apply)
         self.assertTrue(link.is_symlink()); self.assertFalse(target.exists())
 
     def test_lock_symlink_is_never_read_or_reclaimed(self):
         target = self.project / 'state.json'
-        outside = self.outside / 'lock'; outside.write_text('123456789')
-        link = Path(str(target) + '.lock'); link.symlink_to(outside)
+        outside = self.outside / 'lock'; outside.write_text('123456789', encoding='utf-8')
+        link = Path(str(target) + '.lock'); make_link(link, outside)
         with self.assertRaises(c.Error):
             with c.lock(target): pass
-        self.assertEqual(outside.read_text(), '123456789'); self.assertTrue(link.is_symlink())
+        self.assertEqual(outside.read_text(encoding='utf-8'), '123456789'); self.assertTrue(link.is_symlink())
 
     def test_atomic_rechecks_parent_before_replace(self):
         directory = self.project / '.crew'; directory.mkdir()
@@ -106,15 +107,33 @@ class SecurityRegressions(unittest.TestCase):
         real_fsync = os.fsync
         def swap(fd):
             real_fsync(fd)
-            directory.rename(displaced)
-            directory.symlink_to(self.outside, target_is_directory=True)
-        with patch.object(c.os, 'fsync', side_effect=swap), self.assertRaises(c.Error): c.atomic(target, '{}')
+            if os.name == 'nt':
+                # The live directory handle prevents the swap itself.
+                with self.assertRaises(PermissionError) as caught:
+                    directory.rename(displaced)
+                self.assertEqual(caught.exception.winerror, 32)
+            else:
+                directory.rename(displaced)
+                make_link(directory, self.outside, directory=True)
+        with patch.object(c.os, 'fsync', side_effect=swap) as flush:
+            if os.name == 'nt':
+                c.atomic(target, '{}')
+                self.assertFalse(displaced.exists())
+                self.assertEqual(target.read_bytes(), b'{}')
+            else:
+                with self.assertRaises(c.Error):
+                    c.atomic(target, '{}')
+                self.assertEqual(list(displaced.iterdir()), [])
+        flush.assert_called()
         self.assertEqual(list(self.outside.iterdir()), [])
-        self.assertEqual(list(displaced.iterdir()), [])
 
     def test_nonregular_config_is_rejected_without_blocking(self):
         directory = self.project / '.crew'; directory.mkdir()
-        os.mkfifo(directory / 'config.json')
+        path = directory / 'config.json'
+        if hasattr(os, 'mkfifo'):
+            os.mkfifo(path)
+        else:
+            path.mkdir()  # A directory is also invalid at this regular-file boundary.
         with self.assertRaises(c.Error): c.effective(self.project)
 
     def test_unknown_role_fields_fail_explicitly_for_each_host(self):
@@ -163,9 +182,9 @@ class SecurityRegressions(unittest.TestCase):
 
     def test_receipt_contention_returns_before_host_deadline(self):
         path = c.receipt_path(self.project); path.parent.mkdir(parents=True)
-        Path(str(path) + '.lock').write_text(str(os.getpid()))
-        before = time.monotonic()
-        result = self.run_cli('hook', 'receive', payload=json.dumps({'hook_event_name': 'UserPromptSubmit', 'cwd': str(self.project), 'session_id': 'busy'}))
+        with c.lock(path):
+            before = time.monotonic()
+            result = self.run_cli('hook', 'receive', payload=json.dumps({'hook_event_name': 'UserPromptSubmit', 'cwd': str(self.project), 'session_id': 'busy'}))
         self.assertLess(time.monotonic() - before, 2)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('could not be read', result.stdout)
@@ -181,7 +200,7 @@ class SecurityRegressions(unittest.TestCase):
     def test_manifests_match_version_and_referenced_files(self):
         from crew import __version__
         for filename in ('plugin.json', '.claude-plugin/plugin.json'):
-            self.assertEqual(json.loads((ROOT / filename).read_text())['version'], __version__)
+            self.assertEqual(json.loads((ROOT / filename).read_text(encoding='utf-8'))['version'], __version__)
         for filename in ('bin/crew', 'skills/crew/SKILL.md', 'hooks/codex.json', 'hooks/hooks.json', 'LICENSE'):
             self.assertTrue((ROOT / filename).is_file())
 

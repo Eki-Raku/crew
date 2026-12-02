@@ -92,7 +92,7 @@ def menu(project, ask, output):
                 output(store.read(task, since=int(since) if since else None))
             elif choice in ('4', '5'):
                 task = ask('Task ID'); version = int(ask('Expected version'))
-                data = json.loads(Path(ask('JSON file')).expanduser().read_text())
+                data = json.loads(Path(ask('JSON file')).expanduser().read_text(encoding='utf-8'))
                 output({'state': data})
                 if ask('Save? y/N').lower() == 'y':
                     output(getattr(store, 'patch' if choice == '4' else 'checkpoint')(task, version, data))

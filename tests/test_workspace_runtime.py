@@ -1,5 +1,6 @@
 """Runtime operations use disposable SQLite files and a deterministic fake CLI."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from io import BytesIO
 import json
 import os
@@ -12,7 +13,9 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from _runtime_fixture import write_host
 
 from crew import catalog, runtime, process_evidence
 from crew.workspace import Workspace
@@ -68,15 +71,8 @@ class RuntimeTests(unittest.TestCase):
         catalog.handle(self.db, 'route.init', {'project_id': self.project})
         task = ws.call('task.create', {'project_id': self.project, 'title': 'test'})
         self.task_id = task['task_id']
-        self.binary = self.root / 'mock host'
-        self.binary.write_text("""#!/bin/sh
-case "$*" in
-  *--version*) echo 'fixture-cli 1.2.3' ;;
-  *--help*) echo 'Usage: resume SESSION_ID --json --print --output-format --conversation --resume --model --config' ;;
-  *) exit 33 ;;
-esac
-""")
-        self.binary.chmod(0o700)
+        self.help_text = 'Usage: resume SESSION_ID --json --print --output-format --conversation --resume --model --config'
+        self.binary = write_host(self.root / 'mock host', help_text=self.help_text)
         self.install = runtime.handle(self.db, 'runtime.register', {'adapter': 'codex', 'path': str(self.binary), 'probe': True})
         self.base = {'project_id': self.project, 'role_id': self.role, 'task_id': self.task_id}
 
@@ -96,7 +92,7 @@ esac
         self.assertEqual(self.install['capabilities']['resume'], 'declared')
         self.assertEqual(self.install['capabilities']['compact'], 'unknown')
         self.assertEqual(self.install['version'], '1.2.3')
-        self.binary.write_text(self.binary.read_text() + '\n# changed')
+        self.binary.write_text(self.binary.read_text(encoding='utf-8') + '\n# changed', encoding='utf-8')
         row = runtime.handle(self.db, 'runtime.list', {})['items'][0]
         self.assertFalse(row['fresh'])
         self.assertEqual(row['capabilities']['resume'], 'unknown')
@@ -109,7 +105,7 @@ esac
                 if change == 'profile':
                     self.db.execute("UPDATE runtimes SET profile='other-profile'")
                 else:
-                    self.binary.write_text(self.binary.read_text() + '\n# replaced')
+                    self.binary.write_text(self.binary.read_text(encoding='utf-8') + '\n# replaced', encoding='utf-8')
                 self.db.execute('BEGIN IMMEDIATE')
                 try:
                     with self.assertRaises(WorkspaceError) as exc:
@@ -120,12 +116,26 @@ esac
 
     def test_late_concurrent_probe_does_not_overwrite_published_evidence(self):
         params = {'installation_id':self.install['installation_id']}
-        first = runtime.prepare_probes(self.db, 'runtime.probe', params)
-        second = runtime.prepare_probes(self.db, 'runtime.probe', params)
-        saved = runtime.apply_probes(self.db, 'runtime.probe', params, second)
-        late = runtime.apply_probes(self.db, 'runtime.probe', params, first)
-        self.assertEqual(late['probed_at'], saved['probed_at'])
-        self.assertEqual(late['capabilities'], saved['capabilities'])
+        for version in ('fixture 1.2.3', ''):
+            with self.subTest(version=version), patch.object(runtime, '_help', return_value=version):
+                first = runtime.prepare_probes(self.db, 'runtime.probe', params)
+                second = runtime.prepare_probes(self.db, 'runtime.probe', params)
+                saved = runtime.apply_probes(self.db, 'runtime.probe', params, second)
+                late = runtime.apply_probes(self.db, 'runtime.probe', params, first)
+                self.assertEqual(late['probed_at'], saved['probed_at'])
+                self.assertEqual(late['capabilities'], saved['capabilities'])
+
+    def test_windows_python_host_uses_interpreter_for_probe_and_launch(self):
+        with patch.object(runtime, 'sys', Mock(wraps=sys, platform='win32', executable=sys.executable)):
+            for path, prefix in [('host.PY', [sys.executable, 'host.PY']), ('host.exe', ['host.exe'])]:
+                with self.subTest(path=path):
+                    host = dict(self.install, path=path)
+                    with patch.object(runtime.subprocess, 'run') as probe:
+                        runtime._help(host, ['--version'])
+                        self.assertEqual(probe.call_args.args[0], [*prefix, '--version'])
+                    self.assertEqual(runtime._resume_argv(host, 'native'), [*prefix, 'resume', 'native'])
+                    argv, packet = runtime._dispatch_argv(host, 'native', None, None, 'hello')
+                    self.assertEqual((argv, packet), ([*prefix, 'exec', 'resume', '--json', 'native', '-'], 'hello'))
 
     def test_custom_profile_and_manual_adapter_remain_distinct(self):
         other = runtime.handle(self.db, 'runtime.register', {'adapter': 'codex', 'path': str(self.binary),
@@ -139,7 +149,7 @@ esac
         session = self.bind(state='idle')
         with patch('crew.runtime.subprocess.Popen') as popen:
             opened = runtime.handle(self.db, 'session.open', self.base)
-            self.assertEqual(opened['argv'], [str(self.binary), 'resume', 'exact-1'])
+            self.assertEqual(opened['argv'], ([sys.executable] if os.name == 'nt' else []) + [str(self.binary), 'resume', 'exact-1'])
             self.assertFalse(opened['executed'])
             popen.assert_not_called()
         again = self.bind()
@@ -182,11 +192,15 @@ esac
         self.assertEqual(runtime.launch_status(self.db, 'one')['state'], 'not_started')
 
     def test_stop_evidence_requires_matching_native_receipt(self):
-        self.binary.write_text(self.binary.read_text().replace('*) exit 33 ;;', '''*) echo '{"type":"thread.started","thread_id":"exact-1"}' ;;'''))
+        write_host(self.binary, help_text=self.help_text, body="""
+            if json.loads(sys.stdin.buffer.read())['goal'] != '核对输入':
+                raise SystemExit(31)
+            print(json.dumps({'type': 'thread.started', 'thread_id': 'exact-1'}))
+        """)
         runtime.handle(self.db, 'runtime.probe', {'installation_id': self.install['installation_id']})
         one = self.bind(state='idle')
         self.attempt(one['session_id'])
-        runtime.reserve_attempt(self.db, 'one', packet={'goal': 'test'})
+        runtime.reserve_attempt(self.db, 'one', packet={'goal': '核对输入'})
         with patch('crew.runtime._task_observation') as observe:
             runtime._run_attempt(self.db, 'one', 1)
             self.assertEqual([c.args[-1] for c in observe.call_args_list], ['started','stopped'])
@@ -205,11 +219,9 @@ esac
         self.assertNotIn('--effort', argv)
 
     def test_agy_conflicting_init_and_result_leave_attempt_unknown(self):
-        self.binary.write_text(self.binary.read_text().replace('*) exit 33 ;;', '''*)
-    echo '{"event":"init","conversation_id":"exact-1","init":{"model":"test","cwd":"/workspace"}}'
-    echo '{"event":"result","result":{"conversation_id":"other-id","status":"ok","response":"done"}}'
-    ;;
-'''))
+        write_host(self.binary, help_text=self.help_text, body=
+                   "print(json.dumps({'event':'init','conversation_id':'exact-1','init':{'model':'test','cwd':'/workspace'}}))\n"
+                   "print(json.dumps({'event':'result','result':{'conversation_id':'other-id','status':'ok','response':'done'}}))\n")
         self.install = runtime.handle(self.db, 'runtime.register', {'adapter': 'agy', 'path': str(self.binary), 'probe': True})
         session = self.bind(state='idle')
         self.attempt(session['session_id'])
@@ -220,7 +232,8 @@ esac
         self.assertEqual(runtime._launch_view(self.db, 'one')['state'], 'unknown')
 
     def test_new_session_id_from_receipt_is_linked_to_requested_role_and_task(self):
-        self.binary.write_text(self.binary.read_text().replace('*) exit 33 ;;', """*) echo '{"type":"thread.started","thread_id":"brand-new"}' ;;"""))
+        write_host(self.binary, help_text=self.help_text, body=
+                   "print(json.dumps({'type': 'thread.started', 'thread_id': 'brand-new'}))\n")
         runtime.handle(self.db, 'runtime.probe', {'installation_id':self.install['installation_id']})
         creation = dict(self.base, installation_id=self.install['installation_id'], prompt='User supplied first turn',
                         request_id='one-start')
@@ -252,7 +265,7 @@ esac
             date = chinese if env.get('LC_ALL') == 'zh_TW.UTF-8' else english
             return subprocess.CompletedProcess(argv, 0, f'ttys123  {date}\n')
 
-        with patch.object(runtime.sys, 'platform', 'darwin'), patch.object(runtime.os, 'ttyname', return_value=tty), \
+        with patch.object(runtime, 'sys', Mock(wraps=sys, platform='darwin', executable=sys.executable)), patch.object(runtime.os, 'ttyname', return_value=tty, create=True), \
                 patch.object(runtime.subprocess, 'run', side_effect=simulate_ps) as ps:
             with patch.dict(os.environ, {'TERM_PROGRAM': 'Apple_Terminal', 'LC_ALL': 'zh_TW.UTF-8'}):
                 runtime._remember_terminal(self.db, sid, 100)
@@ -277,7 +290,7 @@ esac
         for stored, output, status in cases:
             with self.subTest(stored=stored, output=output, status=status):
                 self.db.execute("INSERT OR REPLACE INTO runtime_terminals VALUES(?, '/dev/ttys123', 100, ?)", (sid, stored))
-                with patch.object(runtime.sys, 'platform', 'darwin'), \
+                with patch.object(runtime, 'sys', Mock(wraps=sys, platform='darwin', executable=sys.executable)), \
                         patch.object(runtime.subprocess, 'run', return_value=subprocess.CompletedProcess([], status, output)) as run:
                     result = runtime.open_session(self.db, self.base, terminal='desktop')
                 self.assertEqual(result['action'], 'locate')
@@ -292,7 +305,7 @@ esac
         self.db.execute("INSERT INTO runtime_terminals VALUES(?, '/dev/ttys123', 100, 'C birth time')", (sid,))
         cases = [(0, 'focused\n', 'focus', True), (0, 'absent\n', 'locate', False), (1, 'focused\n', 'locate', False)]
         for status, output, action, executed in cases:
-            with self.subTest(status=status, output=output), patch.object(runtime.sys, 'platform', 'darwin'), \
+            with self.subTest(status=status, output=output), patch.object(runtime, 'sys', Mock(wraps=sys, platform='darwin', executable=sys.executable)), \
                     patch.object(runtime, '_process_start', return_value='C birth time') as birth, \
                     patch.object(runtime.subprocess, 'run', return_value=subprocess.CompletedProcess([], status, output)) as osa:
                 result = runtime.open_session(self.db, self.base, terminal='desktop')
@@ -324,7 +337,7 @@ esac
             self.assertIsNone(self.db.execute('SELECT 1 FROM runtime_openings WHERE session_id=?', (sid,)).fetchone())
             retry = runtime.handle(self.db, 'session.open', self.base)
             self.assertEqual((retry['action'], retry['executed']), ('resume', False))
-            self.assertEqual(retry['argv'], [str(self.binary), 'resume', 'exact-1'])
+            self.assertEqual(retry['argv'], ([sys.executable] if os.name == 'nt' else []) + [str(self.binary), 'resume', 'exact-1'])
             self.assertEqual(runtime.open_session(self.db, self.base, terminal='desktop')['action'], 'open_requested')
             self.assertEqual(background.call_count, 2)
             with patch.object(runtime.subprocess, 'Popen') as native, self.assertRaises(WorkspaceError) as exc:
@@ -409,24 +422,15 @@ class NativeCliRoundTrip(unittest.TestCase):
         root = Path(temporary.name).resolve()
         workspace = Workspace(root / 'workspace.db')
         scope = {'project_id': workspace.call('project.register', {'path':str(root)})['project_id']}
-        binary = root / 'fixture-codex'
-        binary.write_text(f'#!{sys.executable}\n' + f'''
-from pathlib import Path
-import os, sys, time
-if '--version' in sys.argv:
-    print('fixture 1.2.3')
-elif '--help' in sys.argv:
-    print('SESSION_ID --json --model --config')
-else:
-    root = Path(__file__).parent
-    with (root / 'starts').open('a') as log:
-        print(os.getpid(), file=log)
-    if {emit_receipt!r}:
-        print('{{"type":"thread.started","thread_id":"live-fixture"}}', flush=True)
-    while not (root / 'release').exists():
-        time.sleep(.02)
-''')
-        binary.chmod(0o700)
+        binary = write_host(root / 'fixture-codex', body=f"""
+            root = Path(__file__).parent
+            with (root / 'starts').open('a', encoding='utf-8') as log:
+                print(os.getpid(), file=log)
+            if {emit_receipt!r}:
+                print('{{"type":"thread.started","thread_id":"live-fixture"}}', flush=True)
+            while not (root / 'release').exists():
+                time.sleep(.02)
+        """)
         self.addCleanup((root / 'release').touch)
         installed = workspace.call('runtime.register', {'adapter':'codex','path':str(binary),'probe':True})
         role = workspace.call('role.create', scope)['role_id']
@@ -455,17 +459,24 @@ else:
             for argv in scheduled:
                 workers.append(subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             starts = root / 'starts'
-            self.wait_for(lambda: starts.read_text().splitlines() if starts.exists() else [], bool)
+            self.wait_for(lambda: starts.read_text(encoding='utf-8').splitlines() if starts.exists() else [], bool)
             task = {'task_id': dispatch['task_id']}
             get = lambda: workspace.call('task.get', task)
             self.assertEqual(get()['active_attempt']['launch']['state'], 'awaiting_receipt')
-            with sqlite3.connect(root / 'workspace.db') as db:
+            with closing(sqlite3.connect(root / 'workspace.db')) as db:
                 group = json.loads(db.execute('SELECT packet FROM runtime_launches').fetchone()[0])
-                leader = json.loads(db.execute('SELECT process_evidence FROM runtime_launches').fetchone()[0])['launcher']
+                read_evidence = lambda: json.loads(db.execute('SELECT process_evidence FROM runtime_launches').fetchone()[0])
+                evidence = self.wait_for(read_evidence, lambda value: 'host' in value)
+                leader = evidence['launcher']
             worker = next(proc for proc in workers if proc.pid == group['worker_pid'])
             worker.kill()
-            self.assertEqual(worker.wait(4), -signal.SIGKILL)
-            self.assertTrue(process_evidence.group_state(leader) == process_evidence.MATCH)
+            if os.name == 'nt':
+                self.assertEqual(worker.wait(4), 1)
+                self.assertEqual(process_evidence.compare(evidence['host']), process_evidence.MATCH)
+                self.assertEqual(process_evidence.group_state(leader), process_evidence.UNKNOWN)
+            else:
+                self.assertEqual(worker.wait(4), -signal.SIGKILL)
+                self.assertEqual(process_evidence.group_state(leader), process_evidence.MATCH)
             lost = get()
             self.assertEqual((lost['phase'], lost['active_attempt']['launch']['state']), ('needs_reconcile', 'unknown'))
             self.assertEqual(get()['revision'], lost['revision'])
@@ -481,15 +492,32 @@ else:
                 replay = workspace.call('task.dispatch', dispatch)
                 self.assertEqual((replay['attempt_id'], replay['launch']['state']), (first, 'running'))
                 relaunch.assert_not_called()
-            self.assertEqual(len(starts.read_text().splitlines()), 1)
+            self.assertEqual(len(starts.read_text(encoding='utf-8').splitlines()), 1)
             (root / 'release').touch()
-            self.wait_for(lambda: process_evidence.group_state(leader) == process_evidence.GONE, bool)
-            stopped = workspace.call('task.observe', dict(receipt, type='attempt.stopped', source_event_key='end'))
-            self.assertEqual((stopped['phase'], stopped['active_attempt']['run_state'],
-                              stopped['active_attempt']['launch']['state']), ('working', 'stopped', 'stopped'))
+            if os.name == 'nt':
+                self.wait_for(lambda: process_evidence.compare(evidence['host']), lambda state: state == process_evidence.GONE)
+                self.wait_for(lambda: process_evidence.compare(leader), lambda state: state == process_evidence.GONE)
+                with self.assertRaises(WorkspaceError) as uncertain:
+                    workspace.call('task.observe', dict(receipt, type='attempt.stopped', source_event_key='end'))
+                self.assertEqual(uncertain.exception.code, 'RECONCILE_REQUIRED')
+                selector = dict(project_id=dispatch['project_id'], kind='launch', ticket_id=first,
+                                session_id=dispatch['session_id'])
+                ticket = workspace.call('session.ticket-status', selector)
+                decision = workspace.call('session.ticket-reconcile', dict(
+                    selector, expected_revision=ticket['revision'], request_id='settle-host',
+                    disposition='stopped', reason='Verified worker, launcher and fixture exited',
+                    evidence=dict(native_target='live-fixture', worker_disposition='exited',
+                                  method='checked native process creation times', observation='stopped')))
+                self.assertEqual(decision['state'], 'stopped')
+                self.assertEqual(get()['phase'], 'changes_requested')
+            else:
+                self.wait_for(lambda: process_evidence.group_state(leader) == process_evidence.GONE, bool)
+                stopped = workspace.call('task.observe', dict(receipt, type='attempt.stopped', source_event_key='end'))
+                self.assertEqual((stopped['phase'], stopped['active_attempt']['run_state'],
+                                  stopped['active_attempt']['launch']['state']), ('working', 'stopped', 'stopped'))
             ignored = workspace.call('task.observe', dict(receipt, type='attempt.started', source_event_key='later'))
             self.assertFalse(ignored['applied'])
-            self.assertEqual(ignored['active_attempt']['launch']['state'], 'stopped')
+            self.assertEqual(ignored['attempts'][0]['launch']['state'], 'stopped')
         finally:
             (root / 'release').touch()
             for process in workers:
@@ -537,9 +565,7 @@ else:
             db_path = root / 'workspace.db'
             workspace = Workspace(db_path)
             project = workspace.call('project.register', {'path':folder})['project_id']
-            executable = root / 'codex'
-            executable.write_text("#!/bin/sh\ncase \"$*\" in *--version*) echo 'fixture 1.2.3';; *) echo 'SESSION_ID --json';; esac\n")
-            executable.chmod(0o700)
+            executable = write_host(root / 'codex', help_text='SESSION_ID --json')
             registration = {'adapter':'codex','path':str(executable)}
             installed = workspace.call('runtime.register', registration)
             role = workspace.call('role.create', {'project_id':project,'group':'execution'})['role_id']
@@ -569,7 +595,7 @@ else:
                     rendezvous.wait(5)
                     workspace.receive(folder,'codex', {'hook_event_name':'PostCompact','session_id':'live-hook',
                                                       'compaction_id':'during-probes','trigger':'auto'})
-                    with sqlite3.connect(db_path) as read:
+                    with closing(sqlite3.connect(db_path)) as read:
                         count = read.execute('SELECT count(*) FROM compactions WHERE session_id=? AND source_event_key=?',
                                              (session['session_id'],'during-probes')).fetchone()[0]
                     self.assertEqual(count, 1)
@@ -593,13 +619,12 @@ else:
             project = workspace.call('project.register', {'path':str(root)})['project_id']
             route = root / 'routing.md'
             route.write_text('| type | adapter | model | effort |\n|---|---|---|---|\n'
-                             '| backend_fix | codex | | |\n| review | agy | | |\n')
+                             '| backend_fix | codex | | |\n| review | agy | | |\n', encoding='utf-8')
             workspace.call('route.bind', {'project_id':project, 'path':str(route)})
             task = workspace.call('task.create', {'project_id':project, 'title':'Integration fixture',
                                                    'workflow':'independent_review'})
             request = {'project_id':project, 'task_id':task['task_id']}
             for host, step in [('codex','deliver'), ('agy','review')]:
-                script = root / host
                 native = 'fixture-' + host
                 if host == 'codex':
                     receipts = [{'type': 'thread.started', 'thread_id': native}]
@@ -608,12 +633,9 @@ else:
                         {'event': 'init', 'conversation_id': native, 'init': {'model': 'test', 'cwd': '/workspace'}},
                         {'event': 'result', 'result': {'conversation_id': native, 'status': 'ok', 'response': 'done'}},
                     ]
-                output = ''.join(f"echo '{json.dumps(receipt)}'\n" for receipt in receipts)
-                script.write_text("#!/bin/sh\ncase \"$*\" in\n"
-                                  "*--version*) echo 'test-cli 1.0.0' ;;\n"
-                                  "*--help*) echo 'SESSION_ID --json --conversation --print --output-format' ;;\n"
-                                  f"*)\n{output};;\nesac\n")
-                script.chmod(0o700)
+                script = write_host(root / host, version='test-cli 1.0.0',
+                                    help_text='SESSION_ID --json --conversation --print --output-format',
+                                    body=f'for receipt in {receipts!r}:\n    print(json.dumps(receipt))')
                 install = workspace.call('runtime.register', {'path':str(script),'adapter':host,'probe':True})
                 role = workspace.call('role.create', {'project_id':project, 'group':'execution', 'role_type':host,
                                                       'runtime_id':install['installation_id']})['role_id']

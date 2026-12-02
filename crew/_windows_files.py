@@ -230,7 +230,7 @@ def atomic(parent, name, tmp, text):
     fd = None
     try:
         fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
-        with os.fdopen(fd, 'w', encoding='utf-8', closefd=False) as stream:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='', closefd=False) as stream:
             stream.write(text)
             stream.flush()
             os.fsync(fd)

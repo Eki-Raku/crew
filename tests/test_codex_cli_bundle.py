@@ -29,19 +29,19 @@ class CodexCliBundleTests(unittest.TestCase):
                 self.assertFalse(any('/.git/' in n or '__pycache__' in n for n in names))
     def test_existing_output_preserved(self):
         with tempfile.TemporaryDirectory() as d:
-            target=Path(d)/'existing.zip';target.write_text('keep')
+            target=Path(d)/'existing.zip';target.write_text('keep', encoding='utf-8')
             with self.assertRaises(ValueError):bundle.build(ROOT,target)
-            self.assertEqual(target.read_text(),'keep')
+            self.assertEqual(target.read_text(encoding='utf-8'),'keep')
 
     def test_missing_source_does_not_leave_output_and_retry_succeeds(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/'source';root.mkdir()
-            (root/'plugin.json').write_text((ROOT/'plugin.json').read_text())
+            (root/'plugin.json').write_text((ROOT/'plugin.json').read_text(encoding='utf-8'), encoding='utf-8')
             output=Path(d)/'retry.zip'
             with patch.object(bundle.subprocess,'check_output',return_value='plugin.json\0missing.py\0'):
                 with self.assertRaises(ValueError):bundle.build(root,output)
                 self.assertFalse(output.exists())
-                (root/'missing.py').write_text('# now available')
+                (root/'missing.py').write_text('# now available', encoding='utf-8')
                 bundle.build(root,output)
             self.assertTrue(zipfile.is_zipfile(output))
 
@@ -57,9 +57,9 @@ class CodexCliBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             output=Path(d)/'race.zip'
             def conflict(source,target):
-                Path(target).write_text('another writer')
+                Path(target).write_text('another writer', encoding='utf-8')
                 raise FileExistsError('concurrent output')
             with patch.object(bundle.os,'link',side_effect=conflict):
                 with self.assertRaises(FileExistsError):bundle.build(ROOT,output)
-            self.assertEqual(output.read_text(),'another writer')
+            self.assertEqual(output.read_text(encoding='utf-8'),'another writer')
             self.assertEqual(list(Path(d).iterdir()),[output])
