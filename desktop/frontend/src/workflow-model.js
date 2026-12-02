@@ -386,3 +386,17 @@ export function employeeActivity(snapshot, events, employee) {
   }
   return activities.sort((a, b) => rank(a.state) - rank(b.state) || b.seq - a.seq)[0]
 }
+
+export function handbackProgress(events, session, run) {
+  const epoch = session.owner_epoch - (session.owner === 'automation' ? 1 : 0)
+  if (session.owner === 'human') return null
+  const request = events.findLast(({ event, data }) => event === 'session.owner' &&
+    data.session_id === session.id && data.owner === 'reconciling' && data.owner_epoch === epoch)
+  if (!request) return null
+  const report = events.findLast(({ event, data, seq }) => seq > request.seq && event === 'execution.reconciled' &&
+    data.execution_id === run && data.session_id === session.id && data.request_id === request.data.request_id && data.owner_epoch === epoch)
+  const scopes = { messages: '原生消息', workspace: '工作区', artifacts: '产物', task: '任务' }
+  const missing = Object.entries(scopes).filter(([key]) => report?.data[key] !== 'verified').map(([, name]) => name)
+  const complete = session.owner === 'automation' && report?.data.decision === 'continue_original' && !missing.length
+  return { request: request.data.request_id, complete, missing, confirmed: report?.occurred_at, detail: report?.data.summary }
+}

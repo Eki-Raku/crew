@@ -253,3 +253,14 @@ test('a queued assignment supersedes an older finished run for the selected empl
   assert.equal(employeeActivity(snap, [], 'a').task.id, 'new')
   assert.equal(employeeActivity(snap, [], 'b').task.id, 'other')
 })
+
+test('handback uses only the receipt of this session, request, epoch and original run', async () => {
+  const { handbackProgress } = await import('../src/workflow-model.js')
+  const { readFile } = await import('node:fs/promises')
+  const events = (await readFile(new URL('../../../contracts/examples/recovery.jsonl', import.meta.url), 'utf8')).trim().split('\n').map(JSON.parse).filter(x => x.kind === 'event')
+  const session = { id: 'session-dev', owner_epoch: 3, owner: 'reconciling' }
+  const before = events.filter(x => x.seq <= 14)
+  assert.deepEqual(handbackProgress(before, session, 'run-work').missing, ['产物'])
+  assert.equal(handbackProgress(before, session, 'another-run').confirmed, undefined)
+  assert.equal(handbackProgress(events, { ...session, owner: 'automation', owner_epoch: 4 }, 'run-work').complete, true)
+})

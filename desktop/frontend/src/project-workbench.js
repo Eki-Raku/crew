@@ -15,6 +15,7 @@ import {
   gitPlanRequest,
   quotaHistory,
   employeeActivity,
+  handbackProgress,
 } from './workflow-model.js'
 
 const labels = {
@@ -446,7 +447,11 @@ export function projectWorkbench({
       .map((r) => {
         const s = data.snap.sessions.find((s) => s.id === r.session_id)
         if (!s) return ''
-        return `<h3>执行会话</h3><p class="mono">${e(s.native_id)}</p><p>${e(title(s.owner))} · 属主代数 ${e(s.owner_epoch)}</p>${s.owner === 'automation' ? button('take', '接管', s.id) : s.owner === 'human' ? button('return', '提交交回', s.id) : '<p>等待独立端对账</p>'}`
+        const progress = handbackProgress(data.events, s, r.id)
+        const handback = progress ? `<p role="status">${progress.complete ? '已交回自动执行' : progress.confirmed ? '已收到对账回执，等待核实' : '已提交交回，等待首次对账'} · 申请 ${e(progress.request)}</p>
+          ${progress.missing.length ? '<p>尚待确认 · ' + e(progress.missing.join('、')) + '</p>' : ''}
+          <p>最近对账确认 · ${e(loc(progress.confirmed))}</p>${progress.detail ? '<p>' + e(progress.detail) + '</p>' : ''}` : ''
+        return `<h3>执行会话</h3><p class="mono">${e(s.native_id)}</p><p>${e(title(s.owner))} · 属主代数 ${e(s.owner_epoch)}</p>${handback}${s.owner === 'automation' ? button('take', '接管', s.id) : s.owner === 'human' ? button('return', '提交交回', s.id) : ''}`
       })
       .join('')
   }
