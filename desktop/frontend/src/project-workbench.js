@@ -384,7 +384,7 @@ export function projectWorkbench({
     const { target, event, text, failure } = timelineDetail
     const { task, run, artifact } = target
     const lines = artifact
-      ? `<h3>产物内容</h3><p>${e(artifact.locator)}</p><small>版本 ${e(artifact.version)}</small>
+      ? `<h3>产物内容</h3><p class="mono">${e(artifact.locator)}</p><small class="mono">版本 ${e(artifact.version)}</small>
         ${failure ? '<p role="alert">' + e(failure) + '</p>' : text === null ? '<p>正在读取产物。</p>' : '<pre>' + e(text) + '</pre>'}`
       : `<p>${e(person(workspace(), task.employee_id))} · ${e(title(task.state))}</p>
         <h4>验收条件</h4><ul>${task.acceptance.map(v => '<li>' + e(v) + '</li>').join('')}</ul>
@@ -414,7 +414,8 @@ export function projectWorkbench({
     )
   }
   function eventRow(x, project, scope) {
-    const target = timelineTarget(cache.get(x.project_id)?.snap, x)
+    const viewer = scope.startsWith('employee-') ? scope.slice('employee-'.length) : null
+    const target = timelineTarget(cache.get(x.project_id)?.snap, x, viewer)
     const label = target && (target.artifact ? '查看产物' : '查看任务')
     const link = target ? button('timeline-entry', label, JSON.stringify([scope, x.project_id, x.seq])) : ''
     const binding = target ? `<small>${e(person(workspace(), target.run?.employee_id || target.task.employee_id))} · ${e(target.task.instructions)}</small>` : ''
@@ -711,7 +712,8 @@ export function projectWorkbench({
         const [scope, project, seq] = JSON.parse(id)
         const view = cache.get(project)
         const event = view?.events.find(row => row.seq === seq && row.project_id === project)
-        const target = event && timelineTarget(view.snap, event)
+        const viewer = scope.startsWith('employee-') ? scope.slice('employee-'.length) : null
+        const target = event && timelineTarget(view.snap, event, viewer)
         if (!target) throw Error('无法定位这条事件关联的任务。')
         const page = { scope, anchor: id, event, target, text: null, failure: '' }
         timelineDetail = page

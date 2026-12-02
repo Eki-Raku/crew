@@ -267,7 +267,7 @@ test('handback uses only the receipt of this session, request, epoch and origina
 
 test('a timeline receipt opens only its recorded product in the same project and execution', async () => {
   const { timelineTarget } = await import('../src/workflow-model.js')
-  const task = { id: 't' }
+  const task = { id: 't', employee_id: 'owner' }
   const run = { id: 'r', task_id: 't' }
   const product = { project_id: 'p', execution_id: 'r', artifact_id: 'a', locator: 'output', version: '2' }
   const snapshot = { project: { id: 'p' }, tasks: [task], executions: [run], artifacts: [
@@ -278,6 +278,10 @@ test('a timeline receipt opens only its recorded product in the same project and
   } } }
   assert.deepEqual(timelineTarget(snapshot, event), { task, run, artifact: product })
   assert.equal(timelineTarget(snapshot, { ...event, project_id: 'q' }), null)
+  assert.equal(timelineTarget(snapshot, event, 'reviewer-of-another-task'), null)
+  const unrelated = { id: 'other', task_id: 'different-task' }
+  const otherTask = { ...event, data: { ...event.data, candidate_execution_id: unrelated.id } }
+  assert.equal(timelineTarget({ ...snapshot, executions: [run, unrelated] }, otherTask).artifact, undefined)
   event.data.step.output.version = 'absent'
   assert.equal(timelineTarget(snapshot, event).artifact, undefined)
   const dispatch = { project_id: 'p', event: 'execution.reserved', data: { execution: run } }

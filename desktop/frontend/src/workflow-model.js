@@ -312,16 +312,18 @@ export function timelineEvents(snapshot, events, employee) {
 
 // Resolve within this project snapshot. A receipt links to an artifact only
 // when its own recorded ID or version identifies that exact product.
-export function timelineTarget(snapshot, event) {
+export function timelineTarget(snapshot, event, employee) {
   if (!snapshot || snapshot.project.id !== event.project_id) return null
   const d = event.data
   const runID = d.execution_id || d.execution?.id || d.step?.execution_id
   const run = snapshot.executions.find(r => r.id === runID)
   const taskID = run?.task_id || d.task_id || (event.event === 'task.planned' && d.id)
   const task = snapshot.tasks.find(t => t.id === taskID)
-  if (!task) return null
-  const products = (snapshot.artifacts || []).filter(a => a.project_id === event.project_id &&
-    a.execution_id === (d.candidate_execution_id || runID))
+  if (!task || (employee && task.employee_id !== employee)) return null
+  const sourceRun = d.candidate_execution_id
+    ? snapshot.executions.find(r => r.id === d.candidate_execution_id && r.task_id === task.id)
+    : run
+  const products = (snapshot.artifacts || []).filter(a => a.project_id === event.project_id && a.execution_id === sourceRun?.id)
   const refs = [d.step?.output, d.step?.input, ...(d.evidence || []).map(p => p.artifact)].filter(Boolean)
   const artifact = event.event === 'artifact.registered'
     ? products.find(a => a.artifact_id === d.artifact_id && a.locator === d.locator && a.version === d.version)
