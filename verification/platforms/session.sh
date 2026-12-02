@@ -17,6 +17,7 @@ runuser -u verifier -- env HOME=/home/verifier LANG=C.UTF-8 CHECK_MODE="${1:-m0}
     openbox >/evidence/openbox.log 2>&1 &
     if [ "$CHECK_MODE" = project-handoff ]; then exec /usr/bin/python3 /checks/project-handoff-window.py; fi
     if [ "$CHECK_MODE" = project-stop ]; then exec /usr/bin/python3 /checks/project-stop-window.py; fi
+    if [ "$CHECK_MODE" = channel-disable ]; then exec /usr/bin/python3 /checks/channel-disable-window.py; fi
     /usr/bin/python3 /checks/processes.py /usr/bin/crew-runtime /out/fixture /evidence/processes
     /usr/bin/python3 /checks/window.py
 '
