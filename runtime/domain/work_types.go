@@ -43,18 +43,19 @@ type workspace struct {
 }
 
 type task struct {
-	ID           string      `json:"id"`
-	Project      string      `json:"project_id"`
-	Objective    versionRef  `json:"objective"`
-	Cycle        *string     `json:"cycle_id"`
-	Stage        *versionRef `json:"stage"`
-	Employee     string      `json:"employee_id"`
-	State        string      `json:"state"`
-	Workspace    workspace   `json:"workspace"`
-	Steps        []step      `json:"steps"`
-	Instructions string      `json:"instructions"`
-	Acceptance   []string    `json:"acceptance"`
-	Inputs       []artifact  `json:"inputs"`
+	Rework       []reworkRound `json:"rework_history,omitempty"`
+	ID           string        `json:"id"`
+	Project      string        `json:"project_id"`
+	Objective    versionRef    `json:"objective"`
+	Cycle        *string       `json:"cycle_id"`
+	Stage        *versionRef   `json:"stage"`
+	Employee     string        `json:"employee_id"`
+	State        string        `json:"state"`
+	Workspace    workspace     `json:"workspace"`
+	Steps        []step        `json:"steps"`
+	Instructions string        `json:"instructions"`
+	Acceptance   []string      `json:"acceptance"`
+	Inputs       []artifact    `json:"inputs"`
 }
 
 type cycle struct {
