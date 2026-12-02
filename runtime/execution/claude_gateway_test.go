@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // This program only prints protocol fixtures. It never contacts a service,
@@ -26,7 +27,18 @@ case " $* " in
  echo '{"type":"control_response","response":{"subtype":"success","request_id":"crew-init","response":{"account":{"apiProvider":"firstParty","tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY"},"models":[{"value":"alias","resolvedModel":"fixture-model","displayName":"Fixture"}]}}}'
  ;;
 *)
+ case "$CREW_FIXTURE_REPLY" in
+   hang) touch "$CREW_FIXTURE_READY"; exec sleep 10;;
+   empty) exit 0;;
+   failed) exit 1;;
+   rate_limit) echo '{"type":"system","subtype":"api_retry","error_status":429}'; exec sleep 10;;
+ esac
  echo '{"type":"system","subtype":"init","cwd":"'$PWD'","session_id":"fixture","apiKeySource":"ANTHROPIC_API_KEY"}'
+ if [ "$CREW_FIXTURE_REPLY" = synthetic ]; then
+   echo '{"type":"assistant","session_id":"fixture","message":{"model":"<synthetic>","content":[{"type":"text","text":"OK"}]}}'
+   echo '{"type":"result","session_id":"fixture","subtype":"success","is_error":false,"result":"OK","num_turns":0}'
+   exit 0
+ fi
  echo '{"type":"assistant","session_id":"fixture","message":{"model":"'$CREW_FIXTURE_MODEL'","content":[{"type":"text","text":"OK"}]}}'
  echo '{"type":"result","session_id":"fixture","subtype":"success","is_error":false,"result":"OK","num_turns":1,"modelUsage":{"fixture-model":{"provider":"firstParty","inputTokens":5,"outputTokens":1}}}'
  ;;
@@ -89,6 +101,83 @@ func TestClaudeGatewayOfflineBindingAndSelection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClaudeGatewayVerificationReceiptOutcome(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	program := filepath.Join(dir, "claude-fixture")
+	if err := os.WriteFile(program, []byte(claudeGatewayFixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := Channel{ID: "local", AppID: "claude", Kind: "relay", CredentialRef: "claude-profile:relay", Executable: program}
+	t.Setenv("CREW_FIXTURE_ENDPOINT", "https://route.invalid/anthropic")
+	t.Setenv("CREW_FIXTURE_MODEL", "fixture-model")
+	cat, err := ClaudeCandidates(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, reply, model, want string
+		timeout                  time.Duration
+	}{
+		{"deadline elapsed", "hang", "fixture-model", "claude_verification_timeout", 250 * time.Millisecond},
+		{"exited without receipt", "empty", "fixture-model", "server_auth_unverified", 3 * time.Second},
+		{"failed without receipt", "failed", "fixture-model", "server_auth_unverified", 3 * time.Second},
+		{"synthetic success", "synthetic", "fixture-model", "server_auth_unverified", 3 * time.Second},
+		{"rate limit", "rate_limit", "fixture-model", "rate_limited", 3 * time.Second},
+		{"wrong model", "", "different-model", "channel_model_unverified", 3 * time.Second},
+		{"verified", "", "fixture-model", "", 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ready := filepath.Join(dir, "timeout-started")
+			t.Setenv("CREW_FIXTURE_READY", ready)
+			t.Setenv("CREW_FIXTURE_REPLY", tc.reply)
+			t.Setenv("CREW_FIXTURE_MODEL", tc.model)
+			p, err := verifyClaudeSelectionWithin(ctx, c, cat.CandidateScope, "alias", anthropicAPI, tc.timeout)
+			if tc.reply == "hang" {
+				if _, err := os.Stat(ready); err != nil {
+					t.Fatal("CLI never began waiting", err)
+				}
+			}
+			if tc.want == "" {
+				if err != nil || p.Connection != "verified" || len(p.Models) != 1 || p.Models[0] != tc.model {
+					t.Fatal(p, err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.want || p.Connection == "verified" || len(p.Models) != 0 {
+				t.Fatalf("got %v, %v; want %s without a verified model", p, err, tc.want)
+			}
+		})
+	}
+	t.Run("canceled while waiting", func(t *testing.T) {
+		ready := filepath.Join(dir, "cancel-started")
+		t.Setenv("CREW_FIXTURE_READY", ready)
+		t.Setenv("CREW_FIXTURE_REPLY", "hang")
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, err := verifyClaudeSelectionWithin(ctx, c, cat.CandidateScope, "alias", anthropicAPI, 5*time.Second)
+			result <- err
+		}()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				cancel()
+				t.Fatalf("CLI never began waiting: %v", <-result)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+		if err := <-result; err != context.Canceled {
+			t.Fatalf("canceled verification returned %v", err)
+		}
+	})
 }
 
 func TestClaudeGatewayNativeSourceLabels(t *testing.T) {

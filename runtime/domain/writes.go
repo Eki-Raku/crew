@@ -52,8 +52,10 @@ func claudeFailureDetail(err error) string {
 			return "rate_limited"
 		case "model_not_found":
 			return "model_not_found"
-		case "channel_model_unverified", "server_auth_unverified":
+		case "channel_model_unverified":
 			return "channel_model_unverified"
+		case "claude_verification_timeout":
+			return "claude_verification_timeout"
 		}
 	}
 	return "claude_verification_unavailable"

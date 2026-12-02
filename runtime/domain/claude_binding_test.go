@@ -181,7 +181,8 @@ func TestClaudePublicFailureDetails(t *testing.T) {
 		{"authentication_failed", "native_login_unverified"},
 		{"native_source_unknown", "native_source_unknown"}, {"candidate_changed", "candidate_changed"},
 		{"rate_limit", "rate_limited"}, {"rate_limited", "rate_limited"}, {"model_not_found", "model_not_found"},
-		{"channel_model_unverified", "channel_model_unverified"}, {"server_auth_unverified", "channel_model_unverified"},
+		{"channel_model_unverified", "channel_model_unverified"}, {"server_auth_unverified", generic},
+		{"claude_verification_timeout", "claude_verification_timeout"}, {"context canceled", generic},
 		{"private native diagnostic", generic}, {"rate_limited: sensitive native context", generic},
 	} {
 		nativeError = errors.New(tc.native)

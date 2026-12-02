@@ -48,10 +48,18 @@ test('only explicit Claude model verification sends a scoped request; failed rev
   assert.equal(sent[1].op, 'channel.reverify')
   assert.equal(sent[1].data.expected_revision, 1)
   assert.match(flow.claudePanel(), /已限流/)
-  for (const [code, expected] of [['model_not_found', '服务未提供所选模型'], ['native_source_unknown', '未确认该模型的服务来源'], ['candidate_changed', '重新读取候选']]) {
+  for (const [code, expected] of [
+    ['claude_verification_timeout', '等待模型回执超时，未确认结果。'],
+    ['claude_verification_unavailable', '本次没有获得可核实的回复'],
+    ['channel_model_unverified', '服务返回的模型与所选模型不符'],
+    ['model_not_found', '服务未提供所选模型'],
+    ['native_source_unknown', '未确认该模型的服务来源'],
+    ['candidate_changed', '重新读取候选'],
+  ]) {
     failure = code
     await flow.submit('claude-model', { model: 'sonnet' })
     assert.ok(flow.claudePanel().includes(expected))
+    assert.doesNotMatch(flow.claudePanel(), /所选模型验证成功/)
   }
   const attempts = sent.length
   await flow.submit('claude-model', { model: 'sonnet' })

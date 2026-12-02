@@ -214,9 +214,16 @@ func discoverClaude(ctx context.Context, c Channel, origin, work string) (claude
 }
 
 func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin string) (ChannelProbe, error) {
+	return verifyClaudeSelectionWithin(ctx, c, scope, value, origin, 35*time.Second)
+}
+
+func verifyClaudeSelectionWithin(ctx context.Context, c Channel, scope, value, origin string, timeout time.Duration) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unknown"}
 	d, err := discoverClaude(ctx, c, origin, "")
 	p.AuthMethod = d.catalog.AuthMethod
+	if ctx.Err() != nil {
+		return p, ctx.Err()
+	}
 	if err != nil {
 		return p, err
 	}
@@ -233,7 +240,8 @@ func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin 
 	if model == "" {
 		return p, failure("model_not_found")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	replyTimeout := failure("claude_verification_timeout")
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, replyTimeout)
 	defer cancel()
 	ws, err := os.MkdirTemp("", "crew-claude-check-")
 	if err != nil {
@@ -249,6 +257,9 @@ func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin 
 		return p, err
 	}
 	if err = cmd.Start(); err != nil {
+		if ctx.Err() == context.Canceled {
+			return p, ctx.Err()
+		}
 		return p, failure("native_probe_failed")
 	}
 	defer func() {
@@ -272,13 +283,25 @@ func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin 
 			return p, parseErr
 		}
 	}
-	if sc.Err() != nil || cmd.Wait() != nil || !stream.complete || !stream.serviceTurn || stream.session == "" || stream.answer == "" || stream.answer != stream.assistantText {
+	if sc.Err() != nil || cmd.Wait() != nil {
+		if context.Cause(ctx) == replyTimeout {
+			return p, replyTimeout
+		}
+		if ctx.Err() != nil {
+			return p, ctx.Err()
+		}
+		return p, failure("server_auth_unverified")
+	}
+	if !stream.complete || !stream.serviceTurn || stream.session == "" || stream.answer == "" || stream.answer != stream.assistantText {
 		return p, failure("server_auth_unverified")
 	}
 	if !claudeModelID.MatchString(stream.actualModel) || stream.actualModel != model || claudeProfile(c.AppID, c.Kind, c.CredentialRef) && !stream.serviceOnActualModel {
 		return p, failure("channel_model_unverified")
 	}
 	after, err := discoverClaude(ctx, c, origin, ws)
+	if ctx.Err() == context.Canceled {
+		return p, ctx.Err()
+	}
 	if err != nil || after.catalog.CandidateScope != scope {
 		return p, failure("candidate_changed")
 	}

@@ -80,6 +80,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       rate_limit: '服务已限流，可稍后重验。',
       model_not_found: '服务未提供所选模型。可重新读取候选或稍后重验。',
       channel_model_unverified: '服务返回的模型与所选模型不符。',
+      claude_verification_timeout: '等待模型回执超时，未确认结果。',
       server_auth_unverified: '服务未确认本次登录或模型响应，可稍后重验。',
       authentication_failed: '服务未接受本次身份验证。请检查登录后重试。',
       claude_verification_unavailable: '本次没有获得可核实的回复，可稍后重验。',
