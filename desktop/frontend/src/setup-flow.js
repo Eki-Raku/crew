@@ -17,7 +17,6 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     error = '',
     timer,
     selectedProject = '',
-    selectedPosition = '',
     loaded = false
   const selectedRoles = new Set()
   const messages = new Map()
@@ -178,7 +177,9 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     else if (!controller())
       body = connectSection() + (channels().length ? controllerForm() : '')
     else if (ws.projects.length)
-      body = ws.projects.map(team).join('') + btn('goal', '与总控讨论工作目标')
+      body = ws.projects
+        .map((p) => team(p) + btn('goal-' + p.id, '与总控讨论工作目标'))
+        .join('')
     else if (draft.confirmed) body = scene()
     else
       body = `<h2>与${escape(controller().name)}配置团队</h2>${chat(true)}${connectSection()}${recommendation()}`
@@ -289,10 +290,26 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         await dispatch('请开始团队配置对话，先询问我的工作模式。', true)
         return
       }
-      if (key === 'goal') {
+      if (key.startsWith('goal-')) {
+        await refresh()
+        const project = ws.projects.find((p) => p.id === key.slice(5))
+        if (!project) throw Error('项目已不可用')
+        const members = ws.employees
+          .filter((e) => e.project_id === project.id && !e.archived)
+          .map((e) => ({
+            岗位: ws.positions.find((p) => p.id === e.position_id)?.name,
+            姓名: e.name,
+          }))
         await readChat(controller().id)
         navigate('employee')
-        await dispatch('请询问我接下来希望团队达成的目标。', false)
+        await dispatch(
+          '项目「' +
+            project.name +
+            '」已确认的团队是 ' +
+            JSON.stringify(members) +
+            '。请以这些最终配置为准，询问我接下来希望团队达成的目标。',
+          false,
+        )
         return
       }
       if (key === 'folder') {
@@ -310,12 +327,10 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       if (key.startsWith('project-')) {
         selectedProject = key.slice(8)
         selectedRoles.clear()
-        selectedPosition = ''
         return
       }
       if (key.startsWith('position-')) {
         const id = key.slice(9)
-        selectedPosition = id
         if (selectedRoles.has(id)) selectedRoles.delete(id)
         else selectedRoles.add(id)
         return
