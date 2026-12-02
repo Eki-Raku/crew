@@ -76,6 +76,7 @@ export function teamCommands({ kind, name, folder, mode, roles }, workspace) {
         throw Error('请选择本团队同一上级下已建立的执行岗位。')
       return rolesToPosition.get(index)
     }
+    if (!role.position?.trim()) throw Error('请填写新岗位的名称。')
     const position = {
       id: 'position-' + crypto.randomUUID(), project_id: project,
       name: role.position.trim(), level: role.level,
@@ -101,7 +102,6 @@ export function teamCommands({ kind, name, folder, mode, roles }, workspace) {
     const c = verifiedChannels(workspace).find((c) => c.id === r.channel_id)
     if (
       !r.name.trim() ||
-      !r.position.trim() ||
       !r.duty.trim() ||
       !r.model.trim() ||
       !c ||

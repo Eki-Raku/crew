@@ -110,3 +110,14 @@ test('shared position is explicit and scoped to a single team', () => {
   assert.notEqual(first.data.employee_id, second.data.employee_id)
   assert.notEqual(teamCommands(scene, workspace)[2].data.position_id, first.data.position_id)
 })
+
+test('only a new position requires a name, including after clearing the hidden field', () => {
+  const developer = { ...role, level: 'executor', position: '开发' }
+  const another = { ...developer, name: '第二位员工', position: '', samePosition: '1' }
+  const scene = { roles: [role, developer, another], name: '日常', kind: 'daily', mode: '协作' }
+  const [project, , first, second] = teamCommands(scene, workspace)
+  assert.equal(project.data.positions.length, 2)
+  assert.equal(first.data.position_id, second.data.position_id)
+  another.samePosition = 'new'
+  assert.throws(() => teamCommands(scene, workspace), /请填写新岗位的名称/)
+})
