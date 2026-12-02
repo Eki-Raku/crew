@@ -298,10 +298,9 @@ func step(s *State, dir string, store *domain.Store) string {
 	}
 	reason := "reconcile_required"
 	apply := func(allow bool) error {
-		if store != nil {
-			if err := allowedMaterials(p, c, allow); err != nil {
-				return err
-			}
+		if err := allowedMaterials(p, c, allow); err != nil {
+			reason = "project_material_blocked"
+			return err
 		}
 		reason = guardedUpdate(dir, s, tx)
 		if reason != "" {

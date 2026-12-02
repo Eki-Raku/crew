@@ -35,6 +35,23 @@ func claim(s *State, dir, gate, actor, channel string, store *domain.Store) erro
 	return store.WithDispatchAdmission(context.Background(), s.Plan.Project, actor, channel, save)
 }
 func allowedMaterials(p Plan, c string, allow bool) error {
+	check := func(files string) error {
+		for _, name := range strings.Split(files, "\x00") {
+			if (name == ".crew" || strings.HasPrefix(name, ".crew/")) && (!allow || !strings.HasPrefix(name, ".crew/crew-v1/shared/")) {
+				return errors.New("project material is outside permitted Git scope")
+			}
+		}
+		return nil
+	}
+	for _, args := range [][]string{{"ls-files", "--cached", "-z", "--", ".crew"}, {"ls-tree", "-r", "--name-only", "-z", c, "--", ".crew"}} {
+		files, err := git(p.Workspace, "", args...)
+		if err != nil {
+			return err
+		}
+		if err = check(files); err != nil {
+			return err
+		}
+	}
 	commits, err := git(p.Workspace, "", "rev-list", p.Before+".."+c)
 	if err != nil {
 		return err
@@ -44,10 +61,8 @@ func allowedMaterials(p Plan, c string, allow bool) error {
 		if err != nil {
 			return err
 		}
-		for _, name := range strings.Split(files, "\x00") {
-			if strings.HasPrefix(name, ".crew/") && (!allow || !strings.HasPrefix(name, ".crew/crew-v1/shared/")) {
-				return errors.New("project material is outside permitted Git scope")
-			}
+		if err = check(files); err != nil {
+			return err
 		}
 	}
 	return nil
