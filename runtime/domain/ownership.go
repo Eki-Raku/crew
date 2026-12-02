@@ -100,6 +100,13 @@ func (s *Store) WithAutomaticInput(ctx context.Context, projectID, executionID, 
 		if o.Owner != "automation" {
 			return reject("human_owned", "Automatic input is suspended.")
 		}
+		var closed bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM executions WHERE project_id=? AND id=? AND state IN ('stop_requested','exited','failed','stopped'))", projectID, executionID).Scan(&closed); err != nil {
+			return err
+		}
+		if closed {
+			return reject("ineligible", "Automatic input is closed for this execution.")
+		}
 		return send()
 	})
 }

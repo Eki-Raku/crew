@@ -10,6 +10,8 @@ import (
 )
 
 type DispatchIntent struct {
+	AutomaticQuotaHandoff                                                                                                                                        bool
+	Handoff                                                                                                                                                      json.RawMessage
 	ProjectID, ExecutionID, EmployeeID, TaskID, StepID, StepKind, WorkspaceID, WorkspaceRoot, Instructions, Model, Harness, ChannelID, CredentialRef, DutyPrompt string
 	ConfigRevision, ChannelRevision                                                                                                                              int
 	Binding                                                                                                                                                      ChannelBinding
@@ -48,9 +50,21 @@ func eligibility(ctx context.Context, tx *sql.Tx, project, employee string) (con
 		return c, b, err
 	}
 	b, err = bindingForModel(ctx, tx, c)
+	if err != nil {
+		return c, b, err
+	}
+	_, status, err := quotaAt(ctx, tx, b)
+	if err == nil && status == "exhausted" {
+		err = reject("ineligible", "Channel quota is exhausted. Wait for a verified recovery or use a recorded handoff.")
+	}
 	return c, b, err
 }
 func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, error) {
+	return s.reserve(ctx, tx, r, "")
+}
+
+// quotaFrom is set only by the transaction that closes a confirmed waiting run.
+func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom string) (string, error) {
 	var a dispatchArgs
 	if err := decode(r.Data, &a); err != nil {
 		return "", err
@@ -79,13 +93,13 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	if (st.State != "pending" && st.State != "failed") || (st.State == "pending" && st.Execution != nil) {
 		return "", reject("reconcile_required", "Step already has a receipt or unresolved execution.")
 	}
-	if st.Kind != "review" && st.Kind != "acceptance" && a.Employee != t.Employee {
-		return "", reject("ineligible", "Task belongs to another employee.")
-	}
 	for _, id := range st.Depends {
 		if dep := findStep(&t, id); dep == nil || dep.State != "succeeded" {
 			return "", reject("ineligible", "Prerequisite is unfinished.")
 		}
+	}
+	if err = checkDevelopmentRole(ctx, tx, t, a.Employee, st.Kind); err != nil {
+		return "", err
 	}
 	c, binding, err := eligibility(ctx, tx, p, a.Employee)
 	if err != nil {
@@ -106,14 +120,18 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	if err != nil {
 		return "", err
 	}
-	if a.Previous != nil {
-		prev, err := runByID(ctx, tx, p, *a.Previous)
-		if err != nil {
-			return "", err
+	packet, auto, err := dispatchHandoff(ctx, tx, t, &a, c, binding)
+	if err != nil {
+		return "", err
+	}
+	if auto && (a.Previous == nil || quotaFrom != *a.Previous) {
+		return "", reject("reconcile_required", "Use the original native exit receipt to reserve a quota continuation.")
+	}
+	if st.Kind != "review" && st.Kind != "acceptance" && a.Employee != t.Employee {
+		if packet == nil || a.Previous == nil || st.Execution == nil || *st.Execution != *a.Previous {
+			return "", reject("ineligible", "Replacing the task owner requires its latest execution handoff.")
 		}
-		if prev.Task != t.ID || !terminal(prev.State) {
-			return "", conflict("Previous execution is unrelated or still active.")
-		}
+		t.Employee = a.Employee
 	}
 	if attempt > 1 {
 		var prev string
@@ -127,7 +145,10 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	}
 	ob, _ := json.Marshal(g)
 	tb, _ := json.Marshal(t)
-	d := DispatchIntent{ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.stepInstructions(*st), Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
+	d := DispatchIntent{AutomaticQuotaHandoff: auto, Handoff: packet, ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.stepInstructions(*st), Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
+	if packet != nil {
+		d.Instructions += "\n\n任务交接记录：\n" + string(packet) + "\n目标与约束：\n" + string(ob)
+	}
 	run := execution{ID: a.Run, Project: p, Task: t.ID, Step: a.Step, Attempt: attempt, Employee: a.Employee, Config: c, ChannelRevision: binding.Revision, Objective: t.Objective, Cycle: t.Cycle, Stage: t.Stage, Workspace: t.Workspace.ID, State: "reserved", Previous: a.Previous}
 	intent, _ := json.Marshal(d)
 	body, _ := json.Marshal(run)
@@ -174,6 +195,14 @@ func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
 	st := findStep(&t, e.Step.ID)
 	if st == nil || st.Revision != e.Step.Revision || st.Execution == nil || *st.Execution != e.ID {
 		return conflict("Step is no longer owned by this execution.")
+	}
+	if err = checkDevelopmentRole(ctx, tx, t, e.Employee, st.Kind); err != nil {
+		return err
+	}
+	if e.Previous != nil {
+		if err = checkContinuationStart(ctx, tx, e, binding); err != nil {
+			return err
+		}
 	}
 	if g.Mode == "loop" {
 		return loopAllows(ctx, tx, t)
@@ -316,13 +345,27 @@ func bindDomainRun(ctx context.Context, tx *sql.Tx, b SessionBinding) (bool, err
 		}
 		return true, nil
 	}
-	if e.State != "starting" && e.State != "running" {
+	// The native identity can arrive after a user stop, even after the host
+	// has reported the terminal outcome. Preserve the observed state in both cases.
+	switch e.State {
+	case "starting", "running":
+		e.State = "running"
+	case "stop_requested", "exited", "failed", "stopped":
+		var attempted bool
+		if err = tx.QueryRowContext(ctx, "SELECT launch_attempted FROM executions WHERE id=?", e.ID).Scan(&attempted); err != nil {
+			return true, err
+		}
+		if !attempted {
+			return true, conflict("An unstarted execution cannot bind a native session.")
+		}
+	default:
 		return true, conflict("Native start must follow a consumed launch attempt.")
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	e.State = "running"
 	e.Session = &b.SessionID
 	e.Upstream = &b.UpstreamRef
-	e.Confirmed = &now
+	if !terminal(e.State) {
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		e.Confirmed = &now
+	}
 	return true, saveRun(ctx, tx, e)
 }
