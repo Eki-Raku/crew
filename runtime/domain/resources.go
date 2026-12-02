@@ -180,6 +180,9 @@ func chooseQuotaHandoff(ctx context.Context, tx *sql.Tx, e execution, suitable [
 		return "", conflict("Original step is missing from the task.")
 	}
 	for _, id := range ids {
+		if err := checkGitSigner(t, *st, id); err != nil {
+			continue
+		}
 		if err = checkDevelopmentRole(ctx, tx, t, id, st.Kind); err != nil {
 			var f *failure
 			if errors.As(err, &f) && f.Code == "ineligible" {

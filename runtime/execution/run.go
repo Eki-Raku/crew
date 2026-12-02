@@ -281,7 +281,7 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			return err
 		}
 	}
-	cmd := localCommand(r, program, output)
+	cmd, dutyMode := localCommand(r, program, output)
 	diagnostics, err := os.OpenFile(filepath.Join(dir, "stderr"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -295,7 +295,7 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		return err
 	}
 	defer pipe.Close()
-	if err = admitted(ctx, store, r, tree.start); err != nil {
+	if err = admitted(ctx, store, r, dutyMode, tree.start); err != nil {
 		if tree.pid() != 0 {
 			_ = tree.stop()
 			return failure("launch_outcome_uncertain")

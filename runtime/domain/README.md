@@ -26,7 +26,11 @@
 
 ## 项目资料归属
 
-Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`，多个工作树或子目录归一到同一个项目。普通目录项目使用其实际目录。日常和专题使用独立、受管的本机目录。新版拥有 `.crew/crew-v1/`，含 `identity.json`、`shared/` 和 `local/`。启用上传许可仅改变正常 Git 操作的资格。新命名空间自身默认被 Git 忽略，创建时检查同名目录归属，保留项目原有文件。创建中断后，只有格式和项目 ID 均匹配的已准备命名空间才可被继续引用。
+Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`，多个工作树或子目录归一到同一个项目。普通目录项目使用其实际目录。日常和专题使用独立、受管的本机目录。新版拥有 `.crew/crew-v1/`，含 `identity.json`、`shared/` 和 `local/`。创建时核对目录归属，重试时核对格式和项目 ID。
+
+上传许可默认关闭。通过 `settings.update` 开启后，主资料根中的 Git 忽略规则逐个放行已登记的共享文档。此时正常的 `git add` 可以选择这些文档；提交与推送仍由项目实际操作触发。重新关闭会恢复对新资料的忽略，保留所有本地文档、已有 Git 历史及用户的索引。Git 会继续显示已跟踪文件的改动。
+
+独立端在受管 Git 操作前使用 `WithProjectGitPolicy(ctx, projectID, apply)`。回调在设置写锁下收到当前许可和已登记共享文档的「仓库相对路径 → 文件原始字节的 SHA-256」映射。执行端用实际待提交或待传播的变更核对路径与内容。关闭时映射为空。文件系统离线导致忽略规则暂时无法写入时，设置已入库，受管操作仍可读取当前许可。重新打开控制库或重放原操作可重试未完成的规则更新。
 
 在 runtime 目录运行 `go test -race ./domain`。测试使用临时机库、合同首启与交回样例、中文空格路径、真实关联工作树、独立连接、跨重开和竞争写入。
 
@@ -38,7 +42,11 @@ Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`�
 
 `loop.record` 用上一修订号作条件更新，保留旧周期与证据。完成当前周期可等待下一触发或在有新事实时继续；暂停和停止分别控制后续开工。已停止使命终结。同源的同一版本观察，即使改名也不能唤醒等待中的使命。测试使用独立临时项目和虚构的玩家观察。
 
-`employee.configure` 保留初始员工快照。职责或目标变更进入持久待投递队列。已连接的独立执行端在事件到达或观察循环中调用 `DeliverPendingUpdates(ctx, projectID, executionID, sessionID, epoch, send)`，窗口关闭后仍能消费。回调收到稳定投递 ID 和实际内容，成功只记录已投递。上游确认后调用 `RecordUpdateReceipt(ctx, kind, fact)`。原生能力未知或人工持有期间保留待生效；模型、渠道和 CLI 变更仅在下一执行交接时使用。
+独立执行端确定实际启动方式后，调用 `ClaimExecutionWithDutyMode(ctx, projectID, executionID, runnerID, mode)` 认领执行。现有的 Codex `exec`、Antigravity `--print` 和 Claude `--print` 传 `DutyPromptAtLaunch`。有运行中输入通道的启动方式传 `DutyPromptLive`。原入口 `ClaimExecution` 对应 `DutyPromptUnknown`。首次成功认领在同一事务中固定模式。
+
+`employee.configure` 保存新职责并保留执行的初始快照。`project.read.execution_updates[].data` 用 `execution_id`、`field=duty_prompt`、`revision` 和 `value` 定位此次修改。只在启动时接收职责的执行记为 `next_execution`，下次新执行读取最新配置。能力未知或支持运行中输入的执行记为 `pending`。旧数据库中的职责更新保留原状态。
+
+独立执行端有可用的输入通道时，调用 `DeliverPendingUpdates(ctx, projectID, executionID, sessionID, epoch, send)` 投递待处理的职责和目标变更。回调收到稳定的投递 ID 和实际内容。人工接管期间暂停自动投递。职责送出成功记为 `submitted`，收到与该版本相符的原生证据后通过 `RecordUpdateReceipt(ctx, kind, fact)` 确认为 `effective`。模型、渠道和 CLI 变更用于下一次执行。
 
 ## 执行交接、额度和停止
 
@@ -55,3 +63,11 @@ Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`�
 项目或专题可在协调岗位下设下一级协调岗位或执行岗位，岗位可有多名员工，每名员工归属唯一。带工作分支、目标分支或合并步骤的开发任务由执行岗位承担。项目协调者可规划、验收和承担协调任务。工作区员工记录同时提供持有任务数、排队数、当前执行、任务说明和最近确认的进度。
 
 替补预留后、实际启动前改回等待时，宿主继续观察原渠道并重放原退出回执。原额度恢复且原员工可开工后，领域在一个事务中收回尚未启动的替补预留并建立原员工的新执行 ID。替补身份和回执保留在历史中，新执行的 `previous_execution_id` 指向替补，交接包指向最初的原生会话。重复唤醒返回当前后继。已进入启动边界的替补须由宿主核对现场，避免重复启动。若用户已明确停止执行，或仍持有原会话，自动恢复保持暂停。
+
+## Git 项目交付约定
+
+项目创建和招聘完成后，使用 `project.delivery.configure` 保存目标分支、审查员工和项目验收条件。写入时传 `expected_revision` 和下一版 `delivery.revision`。无配置时从 0 开始。审查人用真实项目员工 ID，`reviewer_id: null` 表示由开发员工自审。`project.read.project.git_delivery` 与 `workspace.read.projects[].git_delivery` 返回当前约定，项目事件保留历史修订。
+
+提交 Git 变更时，`task.plan` 使用原有的 `workspace`、开发员工、验收条件与步骤，另传 `task.git_delivery` 中的 `project_revision`、`reviewer_id`、`acceptor_id` 和 `artifact_path`。多仓库项目用 `repository_root` 选择已登记的根目录。单根项目可省略该字段。尚无项目约定时修订为 0、自审，目标分支取自工作区。领域保存有效计划时并入项目验收条件，固定该任务的审查安排、验收员工和预期产物。独立宿主从 `project.read.tasks[]` 或 `ExecutionIntent.Task` 读取已保存的快照。项目配置的后续修订用于新计划。
+
+工作区 ID、工作目录和仓库内的工作分支归属具体改动。同一改动的只读审查、验收和员工交接可沿用。独立改动争用相同分支或目录时，后提交方得到 `revision_conflict`。正常签收链经过开发、同一候选的验收和审查、合并、目标验证。工作与审查引用 `git:<工作分支>:<产物路径>`，合并记录目标原版本及目标产物，最终检查引用 `git:<目标分支>:<产物路径>`。目标和产物的真实提交版本由宿主核实后用既有步骤回执登记。
