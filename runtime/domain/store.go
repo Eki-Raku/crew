@@ -102,6 +102,9 @@ func OpenWithVerifier(machineDir string, verify ChannelVerifier) (*Store, error)
 		db.Close()
 		return nil, err
 	}
+	// A project volume may be offline. Keep its projection queued and the
+	// machine store readable; an explicit settings save reports outstanding errors.
+	_ = store.refreshMaterialRules(context.Background(), "")
 	return store, nil
 }
 
@@ -121,7 +124,7 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 6 {
+	if id == applicationID && version == 7 {
 		return tx.Commit()
 	}
 	if id == 0 && version == 0 {
@@ -138,7 +141,7 @@ func (s *Store) initialize() error {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return err
 		}
-	} else if id != applicationID || (version < 1 || version > 5) {
+	} else if id != applicationID || (version < 1 || version > 6) {
 		return errors.New("unrecognized Crew database identity or format")
 	}
 	if version < 2 {
@@ -162,11 +165,21 @@ func (s *Store) initialize() error {
 	CREATE TABLE IF NOT EXISTS quota_exits(execution_id TEXT PRIMARY KEY REFERENCES executions(id),exit_time TEXT NOT NULL,successor TEXT UNIQUE REFERENCES executions(id));`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`ALTER TABLE executions ADD COLUMN duty_prompt_mode TEXT NOT NULL DEFAULT 'unknown'
-		CHECK(duty_prompt_mode IN ('unknown','at_launch','live'))`); err != nil {
+	if version < 6 {
+		if _, err := tx.Exec(`ALTER TABLE executions ADD COLUMN duty_prompt_mode TEXT NOT NULL DEFAULT 'unknown'
+			CHECK(duty_prompt_mode IN ('unknown','at_launch','live'))`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS material_git_pending(project_id TEXT PRIMARY KEY REFERENCES projects(id));
+		INSERT OR IGNORE INTO material_git_pending SELECT DISTINCT project_id FROM project_materials
+		WHERE area='shared' AND (SELECT allow_upload FROM settings WHERE singleton=1);
+		CREATE TRIGGER IF NOT EXISTS material_git_published AFTER INSERT ON project_materials
+		WHEN NEW.area='shared' AND (SELECT allow_upload FROM settings WHERE singleton=1)
+		BEGIN INSERT OR IGNORE INTO material_git_pending VALUES(NEW.project_id); END;`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 6"); err != nil {
+	if _, err := tx.Exec("PRAGMA user_version = 7"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -284,7 +297,10 @@ func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage,
 			return finish(r, err)
 		}
 		if seen != nil {
-			return seen, nil
+			if err = tx.Commit(); err != nil {
+				return nil, err
+			}
+			return s.materialResponse(ctx, r, seen)
 		}
 	}
 	if probeErr != nil {
@@ -323,7 +339,7 @@ func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage,
 	if err = tx.Commit(); err != nil {
 		return finish(r, err)
 	}
-	return out, nil
+	return s.materialResponse(ctx, r, out)
 }
 
 type queryer interface {

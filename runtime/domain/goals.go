@@ -321,7 +321,7 @@ func (s *Store) RecordDecision(ctx context.Context, projectID string, d Decision
 	if d.ID == "" || d.Text == "" || d.SourceRef == "" || d.Revision < 1 {
 		return invalid("Incomplete project decision.")
 	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		v, err := head(ctx, tx, projectID, "decision", d.ID)
 		if err != nil {
 			return err
@@ -337,6 +337,10 @@ func (s *Store) RecordDecision(ctx context.Context, projectID string, d Decision
 		}
 		return advance(ctx, tx, projectID, "decision", d.ID, d.Revision)
 	})
+	if err != nil {
+		return err
+	}
+	return s.refreshMaterialRules(ctx, projectID)
 }
 func readLoop(ctx context.Context, tx *sql.Tx, p, id string) (loop, error) {
 	var l loop
