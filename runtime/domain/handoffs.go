@@ -152,7 +152,7 @@ func recordHandoff(ctx context.Context, tx *sql.Tx, r request) (string, error) {
 
 // Internally link successive executions for changed runtime-bound settings even
 // when the caller has no previous run ID on the first attempt of the next step.
-func dispatchHandoff(ctx context.Context, tx *sql.Tx, t task, a *dispatchArgs, c config, b ChannelBinding) (json.RawMessage, bool, error) {
+func dispatchHandoff(ctx context.Context, tx *sql.Tx, t task, a *dispatchArgs, c config, b ChannelBinding, quotaFrom string) (json.RawMessage, bool, error) {
 	var prev execution
 	var err error
 	if a.Previous != nil {
@@ -170,6 +170,16 @@ func dispatchHandoff(ctx context.Context, tx *sql.Tx, t task, a *dispatchArgs, c
 		}
 		if err != nil {
 			return nil, false, err
+		}
+	}
+	previousAttempt := prev.ID
+	if quotaFrom != "" && quotaFrom != previousAttempt {
+		prev, err = runByID(ctx, tx, t.Project, quotaFrom)
+		if err != nil {
+			return nil, false, err
+		}
+		if prev.Task != t.ID || !terminal(prev.State) {
+			return nil, false, conflict("Quota recovery source is not settled for this task.")
 		}
 	}
 	h, key, err := savedHandoff(ctx, tx, t, prev.ID, a.Employee)
@@ -192,7 +202,7 @@ func dispatchHandoff(ctx context.Context, tx *sql.Tx, t task, a *dispatchArgs, c
 			return nil, false, err
 		}
 	}
-	a.Previous = &prev.ID
+	a.Previous = &previousAttempt
 	auto := key == quotaHandoffKey(t, prev.ID, a.Employee)
 	if auto {
 		if err = allowQuotaHandoff(ctx, tx, prev.ID, b); err != nil {
