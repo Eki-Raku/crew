@@ -3,6 +3,7 @@ package projectrun
 
 import (
 	"context"
+	"crew.local/runtime/internal/projectdata"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -30,39 +31,6 @@ func key(id string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
 func rootFor(machine, project string) string {
 	return filepath.Join(machine, "crew-v1", "project-runs", key(project))
 }
-func read(ctx context.Context, s *domain.Store, op string, data any, out any) error {
-	req, _ := json.Marshal(map[string]any{"version": "crew.v1", "kind": "request", "request_id": "read-" + op, "op": op, "data": data})
-	raw, err := s.Call(ctx, req)
-	if err != nil {
-		return err
-	}
-	var env envelope
-	if err = json.Unmarshal(raw, &env); err != nil {
-		return err
-	}
-	if !env.OK {
-		return errors.New("domain view unavailable")
-	}
-	return json.Unmarshal(env.Data, out)
-}
-
-type projectView struct {
-	Project struct {
-		ID       string
-		Material string `json:"material_root"`
-	}
-	Executions []struct{ ID, State string }
-}
-
-func view(ctx context.Context, store *domain.Store, project string) (projectView, error) {
-	var v projectView
-	err := read(ctx, store, "project.read", map[string]string{"project_id": project}, &v)
-	if err == nil && v.Project.ID != project {
-		err = errors.New("project identity mismatch")
-	}
-	return v, err
-}
-
 func Dispatch(ctx context.Context, store *domain.Store, machineDir, workerPath string, request json.RawMessage) (json.RawMessage, error) {
 	var e envelope
 	var id ids
@@ -121,7 +89,7 @@ func stage(ctx context.Context, store *domain.Store, machine, worker, project, r
 // Recover reopens project intents and reconciles existing output. The same
 // execution ID and independent-host reservation arbitrate concurrent recoveries.
 func Recover(ctx context.Context, store *domain.Store, machine, worker, project string) error {
-	v, err := view(ctx, store, project)
+	v, err := projectdata.View(ctx, store, project)
 	if err != nil {
 		return err
 	}

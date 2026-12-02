@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 )
@@ -31,7 +29,7 @@ func Stop(root string, r StopRequest) error {
 	if err != nil {
 		return err
 	}
-	if req.upstream() == "grokbot" || runtime.GOOS == "windows" {
+	if req.upstream() == "grokbot" {
 		return failure("stop_unsupported")
 	}
 	b, err := json.Marshal(r)
@@ -66,8 +64,8 @@ func stopAt(dir string) (*StopRequest, error) {
 	return &r, nil
 }
 
-// finish is joined before Wait reaps the PID, so it cannot signal a reused group.
-func watchStop(dir string, cmd *exec.Cmd) func() string {
+// The platform wait joins the watcher before releasing its owned signal target.
+func watchStop(dir string, stop func() error) func() string {
 	quit := make(chan struct{})
 	done := make(chan struct{})
 	var command string
@@ -78,7 +76,7 @@ func watchStop(dir string, cmd *exec.Cmd) func() string {
 		for {
 			r, err := stopAt(dir)
 			if err == nil && r != nil {
-				if stopGroup(cmd) == nil {
+				if stop() == nil {
 					command = r.Command
 				}
 				return
