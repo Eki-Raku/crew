@@ -272,12 +272,12 @@ func runNativeWindow(harness string, args []string) error {
 func nativeResumeCommand(ctx context.Context, b domain.SessionBinding, snap execution.Snapshot) (*exec.Cmd, error) {
 	r := snap.Request
 	if b.Harness == "codex" {
-		if err := checkLinuxCodexHistory(b.NativeID, snap); err != nil {
+		if err := checkLinuxCodexResume(ctx, b.NativeID, snap); err != nil {
 			return nil, err
 		}
 		// Keep the original subscription provider and prevent resume hooks or
 		// ongoing goals from initiating work before the user enters a message.
-		return interactiveResume(r, "resume", "-c", `model_provider="openai"`, "--disable", "hooks", "--disable", "goals", b.NativeID), nil
+		return interactiveResume(r, "resume", "-c", `model_provider="openai"`, "-c", `openai_base_url=""`, "--disable", "hooks", "--disable", "goals", b.NativeID), nil
 	}
 	if err := checkClaudeHistory(b.NativeID, snap); err != nil {
 		return nil, err

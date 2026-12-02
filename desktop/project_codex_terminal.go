@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -13,7 +14,7 @@ import (
 	"crew.local/runtime/execution"
 )
 
-func checkLinuxCodexHistory(id string, snap execution.Snapshot) error {
+func checkLinuxCodexResume(ctx context.Context, id string, snap execution.Snapshot) error {
 	r := snap.Request
 	if r.ProviderRef != "" {
 		return errors.New("Linux 终端入口仅支持默认本机订阅的 Codex 会话")
@@ -38,6 +39,9 @@ func checkLinuxCodexHistory(id string, snap execution.Snapshot) error {
 	scope, err := execution.NativeProfileScope("codex", r.Executable, r.Fingerprint)
 	if err != nil || scope != r.ProviderScope || !matchesCodexProgram(r) {
 		return errors.New("此终端的 Codex CLI 安装或配置与原会话不符")
+	}
+	if err := execution.CheckCodexResumeSubscription(ctx, r.Executable, r.Workspace); err != nil {
+		return errors.New("无法确认当前仍使用默认本机 Codex 订阅。请核对原工作区中的 Codex 登录和渠道配置后重试")
 	}
 	return nil
 }

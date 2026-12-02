@@ -1,5 +1,15 @@
 # Crew 平台实测 · 2026-12-02
 
+## Linux 员工原生会话 · Codex 退出后重开
+
+| 验证层 | 受测版本与结果 |
+| --- | --- |
+| Debian GTK 员工页 | Audit 在候选 `1462fc52892216c0de7e2e989ea034dd35e5aba1` 上使用隔离的 Linux GTK 工作台和离线 CLI。打开员工页、首次点击、窗口存活时再次点击、关窗后再点，累计启动次数依次为 `0 → 1 → 1 → 2`。两次启动均使用真实 PTY，同一精确 UUID 和原工作目录，自动输入为 0。 |
+| 真实 Codex CLI 与回环夹具 | Codex CLI 0.172.0 用合成回环响应生成 `source=exec` 的非交互会话。在隔离 PTY 中，两次按同一 UUID 重开均显示原回复，新增生成请求为 0。Audit 另观察到 API 鉴权配置曾允许重开并在输入前发出带鉴权的回环 GET。客户端也会按配置初始化 MCP。 |
+| 鉴权修正后的离线回归 | 在打开终端前和终端助手中重新核对原工作区的内置 OpenAI 路由与 ChatGPT 鉴权。假订阅通过；API、未知鉴权及自定义 OpenAI 基础地址均拒绝。真实 Codex CLI 0.172.0 的断网协议检查另确认，可识别 API、无账号及基础地址覆盖。GTK 实窗结果对应鉴权修正前的 `1462fc5`。 |
+
+本轮未调用真实商业模型，也未改变 Codex 原生 MCP 配置。Linux 的纯 Wayland 和 Windows 原生运行仍待另验。
+
 ## Linux 员工原生会话 · Claude Code 退出后重开
 
 候选 `f4cae9f87a56bbec957ae0244b9029fcf645da7e` 在 Debian ARM64 的断网容器中，使用 Xvfb 和真实 xterm 验证桌面桥接、终端及 Crew 助手。项目、渠道和 Claude CLI 均使用离线夹具。

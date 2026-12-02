@@ -9,12 +9,40 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
 )
+
+// The fixture implements only the read-only RPCs used for reopening a
+// subscription. It fails if the probe changes cwd, refreshes auth, or sends work.
+const codexResumeProbeFixture = `#!/bin/sh
+[ "$#" = 5 ] && [ "$1" = app-server ] && [ "$2" = --listen ] && [ "$3" = stdio:// ] &&
+[ "$4" = -c ] && [ "$5" = 'model_provider="openai"' ] || exit 1
+[ "$PWD" = "$CREW_FIXTURE_CODEX_CWD" ] || exit 1
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) echo '{"id":1,"result":{"userAgent":"fixture"}}';;
+    *'"method":"initialized"'*) ;;
+    *'"method":"modelProvider/list"'*)
+      if [ "$CREW_FIXTURE_CODEX_AUTH" = override ]; then
+        echo '{"id":2,"result":{"defaultProviderId":"openai","data":[{"id":"openai","settings":{"type":"openai"},"baseUrl":"https://gateway.invalid/v1"}]}}'
+      else
+        echo '{"id":2,"result":{"defaultProviderId":"openai","data":[{"id":"openai","settings":{"type":"openai"},"baseUrl":null}]}}'
+      fi;;
+    *'"method":"account/read"'*'"refreshToken":false'*)
+      case "$CREW_FIXTURE_CODEX_AUTH" in
+        chatgpt) echo '{"id":3,"result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}';;
+        api) echo '{"id":3,"result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}}';;
+        *) echo '{"id":3,"result":{"account":null,"requiresOpenaiAuth":true}}';;
+      esac;;
+    *) exit 1;;
+  esac
+done
+`
 
 func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
 	t.Run("codex", func(t *testing.T) { verifyProjectNativeSession(t, "codex") })
@@ -33,10 +61,14 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 	d := Desktop{ctx: context.Background()}
 	d.org.root = t.TempDir()
 	executable := filepath.Join(home, "cli-fixture")
-	if err := os.WriteFile(executable, []byte("local stand-in"), 0700); err != nil {
+	program := []byte("local stand-in")
+	if harness == "codex" {
+		program = []byte(codexResumeProbeFixture)
+	}
+	if err := os.WriteFile(executable, program, 0700); err != nil {
 		t.Fatal(err)
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("local stand-in")))
+	digest := fmt.Sprintf("%x", sha256.Sum256(program))
 	scope, err := execution.NativeProfileScope(harness, executable, digest)
 	if err != nil {
 		t.Fatal(err)
@@ -257,11 +289,21 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 	if err := reopen("employee-coordinator", run, session, true); !errors.Is(err, nativeUnbound) {
 		t.Fatal("wrong employee was not rejected", err)
 	}
-	if err := reopen(employee, run, session, true); err != nil {
-		t.Fatal("failed to open closed Codex session", err)
-	}
-	if len(linuxOpened) != 1 || linuxOpened[0].NativeID != thread || linuxOpened[0].EmployeeID != employee {
-		t.Fatal("wrong Linux session", linuxOpened)
+	if runtime.GOOS != "windows" {
+		t.Setenv("CREW_FIXTURE_CODEX_CWD", realWorkspace(t, intent.WorkspaceRoot))
+		for _, auth := range []string{"api", "unknown", "override"} {
+			t.Setenv("CREW_FIXTURE_CODEX_AUTH", auth)
+			if err := reopen(employee, run, session, true); err == nil || len(linuxOpened) != 0 {
+				t.Fatal("non-subscription route opened a terminal", auth, err)
+			}
+		}
+		t.Setenv("CREW_FIXTURE_CODEX_AUTH", "chatgpt")
+		if err := reopen(employee, run, session, true); err != nil {
+			t.Fatal("failed to open closed Codex session with confirmed subscription", err)
+		}
+		if len(linuxOpened) != 1 || linuxOpened[0].NativeID != thread || linuxOpened[0].EmployeeID != employee {
+			t.Fatal("wrong Linux session", linuxOpened)
+		}
 	}
 
 	meta["cwd"] = t.TempDir()
@@ -321,7 +363,9 @@ func TestCodexResumeCommandKeepsHistoryAndOmitsPrompt(t *testing.T) {
 	home, cwd := t.TempDir(), t.TempDir()
 	t.Setenv("CODEX_HOME", home)
 	program := filepath.Join(home, "fixture codex")
-	data := []byte("versioned Codex fixture")
+	data := []byte(codexResumeProbeFixture)
+	t.Setenv("CREW_FIXTURE_CODEX_CWD", realWorkspace(t, cwd))
+	t.Setenv("CREW_FIXTURE_CODEX_AUTH", "chatgpt")
 	if err := os.WriteFile(program, data, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -342,10 +386,17 @@ func TestCodexResumeCommandKeepsHistoryAndOmitsPrompt(t *testing.T) {
 	r := execution.Request{Executable: program, Workspace: cwd, Prompt: "do not submit this", ProviderScope: scope, Fingerprint: digest}
 	snap := execution.Snapshot{Request: r, State: "delivered", Events: []execution.Event{{Source: "host", Type: "delivered"}}}
 	cmd, err := nativeResumeCommand(context.Background(), b, snap)
-	want := []string{program, "resume", "-c", `model_provider="openai"`, "--disable", "hooks", "--disable", "goals", id}
+	want := []string{program, "resume", "-c", `model_provider="openai"`, "-c", `openai_base_url=""`, "--disable", "hooks", "--disable", "goals", id}
 	if err != nil || !slices.Equal(cmd.Args, want) || cmd.Dir != cwd || cmd.Stdin != os.Stdin {
 		t.Fatal(cmd, err)
 	}
+	for _, auth := range []string{"api", "unknown", "override"} {
+		t.Setenv("CREW_FIXTURE_CODEX_AUTH", auth)
+		if cmd, err := nativeResumeCommand(context.Background(), b, snap); err == nil || cmd != nil {
+			t.Fatal("terminal helper accepted changed auth or route", auth, err)
+		}
+	}
+	t.Setenv("CREW_FIXTURE_CODEX_AUTH", "chatgpt")
 	snap.Request.ProviderRef = "codex-provider:relay"
 	if _, err := nativeResumeCommand(context.Background(), b, snap); err == nil {
 		t.Fatal("named provider could be opened")
@@ -357,4 +408,13 @@ func TestCodexResumeCommandKeepsHistoryAndOmitsPrompt(t *testing.T) {
 	if _, err := nativeResumeCommand(context.Background(), b, snap); err == nil {
 		t.Fatal("changed executable could be opened")
 	}
+}
+
+func realWorkspace(t *testing.T, workspace string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

@@ -60,7 +60,7 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 			if !confirmClosed {
 				return errors.New("请确认 Codex 原窗口已关闭")
 			}
-			if err := checkLinuxCodexHistory(b.NativeID, snap); err != nil {
+			if err := checkLinuxCodexResume(d.ctx, b.NativeID, snap); err != nil {
 				return err
 			}
 			return openTerminal(d.ctx, d.org.root, b)
