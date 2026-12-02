@@ -130,18 +130,20 @@ func TestInstalledClaudeChannelAndContinuation(t *testing.T) {
 		t.Fatal(e, count.Load())
 	}
 	store, err := domain.OpenWithVerifier(t.TempDir(), func(ctx context.Context, req domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
-		probe, err := verify()
+		selected := Channel{ID: req.ChannelID, AppID: req.AppID, Kind: req.Kind, CredentialRef: req.CredentialRef, Executable: program}
+		probe, err := verifyClaudeSelection(ctx, selected, req.CandidateScope, req.ModelValue, srv.URL)
 		if err != nil {
 			return domain.ChannelProbeResult{}, err
 		}
 		i := probe.Installation
-		return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models, Route: &domain.VerifiedRoute{ProviderScope: i.ProviderScope, ExecutablePath: i.Path, ExecutableVersion: i.Version, Fingerprint: i.Fingerprint}}, nil
+		return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models, ModelEvidenceScope: probe.ModelEvidenceScope, Route: &domain.VerifiedRoute{ProviderScope: i.ProviderScope, ExecutablePath: i.Path, ExecutableVersion: i.Version, Fingerprint: i.Fingerprint}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	out, err := store.Call(ctx, json.RawMessage(`{"version":"crew.v1","kind":"request","op":"channel.connect","request_id":"connect-local","data":{"channel_id":"claude-local","app_id":"claude","kind":"subscription","credential_ref":"os-profile:claude-default","enabled":true}}`))
+	wire, _ := json.Marshal(map[string]any{"version": "crew.v1", "kind": "request", "op": "channel.connect", "request_id": "connect-local", "data": map[string]any{"channel_id": channel.ID, "app_id": channel.AppID, "kind": channel.Kind, "credential_ref": channel.CredentialRef, "enabled": true, "candidate_scope": d.catalog.CandidateScope, "model_value": choice.Value}})
+	out, err := store.Call(ctx, wire)
 	if err != nil || !strings.Contains(string(out), `"ok":true`) {
 		t.Fatal(string(out), err)
 	}
@@ -187,7 +189,7 @@ func TestInstalledClaudeChannelAndContinuation(t *testing.T) {
 	for _, tc := range []struct {
 		status int32
 		reason string
-	}{{429, "rate_limit"}, {404, "model_not_found"}} {
+	}{{429, "rate_limited"}, {404, "model_not_found"}} {
 		status.Store(tc.status)
 		before := count.Load()
 		probe, err := verify()

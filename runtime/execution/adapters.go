@@ -250,7 +250,9 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			var category string
 			if json.Unmarshal(e.Error, &category) == nil {
 				switch category {
-				case "model_not_found", "rate_limit", "authentication_failed":
+				case "rate_limit", "rate_limited":
+					s.problem = "rate_limited"
+				case "model_not_found", "authentication_failed":
 					s.problem = category
 				}
 			}
