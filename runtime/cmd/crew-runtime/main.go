@@ -18,6 +18,19 @@ func main() {
 	}
 }
 func run(a []string) error {
+	if len(a) == 1 && a[0] == "probe" {
+		var c execution.Channel
+		decoder := json.NewDecoder(os.Stdin)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&c); err != nil {
+			return err
+		}
+		p, err := execution.ProbeChannel(context.Background(), c)
+		if writeErr := json.NewEncoder(os.Stdout).Encode(p); writeErr != nil {
+			return writeErr
+		}
+		return err
+	}
 	if len(a) == 1 && a[0] == "scan" {
 		return json.NewEncoder(os.Stdout).Encode(discovery.Scan(context.Background()))
 	}
@@ -26,7 +39,9 @@ func run(a []string) error {
 	}
 	if len(a) == 2 && a[0] == "start" {
 		var r execution.Request
-		if err := json.NewDecoder(os.Stdin).Decode(&r); err != nil {
+		decoder := json.NewDecoder(os.Stdin)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&r); err != nil {
 			return err
 		}
 		self, err := os.Executable()
@@ -51,7 +66,7 @@ func run(a []string) error {
 			if err = json.NewEncoder(os.Stdout).Encode(s); err != nil {
 				return err
 			}
-			if s.State == "delivered" || s.State == "failed" {
+			if s.State == "delivered" || s.State == "failed" || s.State == "accepted" || s.State == "acceptance_unknown" {
 				return nil
 			}
 			time.Sleep(100 * time.Millisecond)

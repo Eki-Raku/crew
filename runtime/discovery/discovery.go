@@ -3,6 +3,7 @@ package discovery
 
 import (
 	"context"
+	"crew.local/runtime/internal/nativeenv"
 	"errors"
 	"io/fs"
 	"os"
@@ -76,6 +77,7 @@ func scan(ctx context.Context, selected map[string]string, dirs []string) []Appl
 			if filepath.IsAbs(path) {
 				ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 				cmd := exec.CommandContext(ctx, path, "--version")
+				cmd.Env = nativeenv.ForCLI()
 				cmd.WaitDelay = 250 * time.Millisecond
 				out, err := cmd.Output()
 				cancel()

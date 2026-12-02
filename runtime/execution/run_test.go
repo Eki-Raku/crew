@@ -111,3 +111,24 @@ func TestObserveSeparatesNativeAndHostEvidence(t *testing.T) {
 		t.Fatal(s, err)
 	}
 }
+
+func TestReadHistoricalSuccessfulDeliveryAfterCodexDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "r")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{"request.json": `{"run":"r","task":"t"}`, "events.jsonl": `{"source":"codex.exec.json","type":"thread.started","id":"native"}
+{"source":"codex.exec.json","type":"error"}
+{"source":"codex.exec.json","type":"turn.completed"}
+{"source":"host","type":"delivered"}
+`, "delivery.txt": "original"} {
+		if err := publish(filepath.Join(dir, name), []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := Observe(root, "r", nil)
+	if err != nil || s.State != "delivered" || s.Session != "native" || s.FailureCode != "" || len(s.Events) != 4 || s.Events[1].Type != "error" {
+		t.Fatal(s, err)
+	}
+}
