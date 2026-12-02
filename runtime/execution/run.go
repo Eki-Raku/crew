@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crew.local/runtime/discovery"
+	"crew.local/runtime/domain"
 	"crew.local/runtime/internal/projectdata"
 	"encoding/json"
 	"errors"
@@ -292,6 +293,13 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		if tree.pid() != 0 {
 			_ = tree.stop()
 			return failure("launch_outcome_uncertain")
+		}
+		if errors.Is(err, domain.ErrStoppedBeforeLaunch) {
+			stop := ProjectStopRequest(run)
+			if err := Stop(root, stop); err != nil {
+				return err
+			}
+			return emit("host", "stopped_before_launch", stop.Command, 0)
 		}
 		var problem *Failure
 		if errors.As(err, &problem) {

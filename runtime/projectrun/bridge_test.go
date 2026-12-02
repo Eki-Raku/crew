@@ -259,6 +259,48 @@ printf '%s\n' '{"type":"turn.completed"}'
 		exerciseStopPair(t, ctx, s, machine, worker, ws, dispatch)
 		return
 	}
+	if outcome == "stop_prelaunch" {
+		paused := filepath.Join(dir, "queued-worker")
+		if err := os.WriteFile(paused, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		out, err := Dispatch(ctx, s, machine, paused, dispatch)
+		if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), err)
+		}
+		stop := json.RawMessage(`{"version":"crew.v1","kind":"request","request_id":"stop-now","op":"execution.stop","data":{"project_id":"project-daily","execution_id":"run-work"}}`)
+		out, err = s.Call(ctx, stop)
+		if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), err)
+		}
+		root := rootFor(machine, "project-daily")
+		if output, err := exec.Command(worker, "host", root, "run-work").CombinedOutput(); err != nil {
+			t.Fatal(string(output), err)
+		}
+		out, err = Stop(ctx, s, machine, stop)
+		if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), err)
+		}
+		s.Close()
+		s, err = domain.Open(machine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := execution.Observe(root, "run-work", nil)
+		if err != nil || snap.State != "stopped_before_launch" || snap.Session != "" {
+			t.Fatal(snap.State, err)
+		}
+		for _, ev := range snap.Events {
+			if ev.Type == "upstream_started" || ev.Type == "failed" {
+				t.Fatal(ev)
+			}
+		}
+		v, err := projectdata.View(ctx, s, "project-daily")
+		if err != nil || len(v.Executions) != 1 || v.Executions[0].State != "stopped" {
+			t.Fatal(v, err)
+		}
+		return
+	}
 	out, err := Dispatch(ctx, s, machine, worker, dispatch)
 	if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
 		t.Fatal(string(out), err)
