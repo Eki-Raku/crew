@@ -19,3 +19,29 @@ test('management timeline links actual host dispatch and delivery to the same ru
   )
   assert.deepEqual(taskTimeline(null), [])
 })
+
+test('reconnection shows a distinct observation interval, recovered receipt and stable replay', () => {
+  const from = '2026-12-02T12:00:00.000000001Z'
+  const to = '2026-12-02T12:00:03Z'
+  const data = {
+    request: { task: 'task', run: 'run', prompt: '工作' },
+    events: [
+      { source: 'host', type: 'started', time: '2026-12-02T11:59:59Z' },
+      { source: 'host', type: 'delivered', time: '2026-12-02T12:00:02Z' },
+    ],
+    gaps: [
+      { from, to },
+      { from, to },
+      { from: to, to },
+    ],
+  }
+  const rows = taskTimeline(data)
+  assert.deepEqual(
+    rows.map((r) => r.type),
+    ['派发已启动', '观测空窗', '交付回执'],
+  )
+  assert.ok(rows[1].time.includes(from) && rows[1].time.includes(to))
+  assert.match(rows[1].source, /检查点/)
+  assert.match(rows[2].source, /回补/)
+  assert.deepEqual(taskTimeline(data), rows)
+})
