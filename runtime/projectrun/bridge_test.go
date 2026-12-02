@@ -781,6 +781,22 @@ func exerciseQuotaWait(t *testing.T, ctx context.Context, s *domain.Store, machi
 			if err != nil || reserved == "" {
 				t.Fatal("alternate reservation", reserved, err)
 			}
+			late := json.RawMessage(`{"version":"crew.v1","kind":"request","request_id":"late-stop-original","op":"execution.stop","data":{"project_id":"project-daily","execution_id":"run-work"}}`)
+			out, err := Stop(ctx, s, machine, late)
+			if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+				t.Fatal(string(out), err)
+			}
+			v, err := projectdata.View(ctx, s, project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			states := map[string]string{}
+			for _, e := range v.Executions {
+				states[e.ID] = e.State
+			}
+			if states[run] != "exited" || states[reserved] != "reserved" {
+				t.Fatal("late stop changed quota continuation", states)
+			}
 			back := json.RawMessage(`{"version":"crew.v1","kind":"request","request_id":"back-to-wait","op":"settings.update","data":{"expected_settings":{"quota_policy":"find_employee","allow_project_git_upload":false},"settings":{"quota_policy":"wait","allow_project_git_upload":false}}}`)
 			result, err = s.Call(ctx, back)
 			if err != nil || !bytes.Contains(result, []byte(`"ok":true`)) {
