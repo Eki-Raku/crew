@@ -285,7 +285,7 @@ func step(s *State, dir string, store *domain.Store, mergeExecution bool) string
 	}
 	if p.Daily && !mergeExecution {
 		switch s.Phase {
-		case "target_changed", "target_conflicted", "target_dirty", "target_operation_in_progress", "target_merge_pending", "target_checkout_changed", "target_checkout_unavailable", "non_fast_forward":
+		case "project_material_blocked", "target_changed", "target_conflicted", "target_dirty", "target_operation_in_progress", "target_merge_pending", "target_checkout_changed", "target_checkout_unavailable", "non_fast_forward":
 			return s.Phase
 		}
 		return "waiting_merge"
@@ -323,8 +323,8 @@ func step(s *State, dir string, store *domain.Store, mergeExecution bool) string
 	// Git commits candidate verification, target CAS and the plan marker together.
 	tx := fmt.Sprintf("start\nverify %s %s\nupdate %s %s %s\ncreate %s %s\nprepare\ncommit\n", branch, c, target, c, before, marker, c)
 	reason := "reconcile_required"
-	apply := func(allow bool) error {
-		if err := allowedMaterials(p, c, allow); err != nil {
+	apply := func(allow bool, files map[string]string) error {
+		if err := allowedMaterials(p, c, allow, files); err != nil {
 			reason = "project_material_blocked"
 			return err
 		}
@@ -339,9 +339,9 @@ func step(s *State, dir string, store *domain.Store, mergeExecution bool) string
 		return nil
 	}
 	if store != nil {
-		err = store.WithGitPolicy(context.Background(), apply)
+		err = store.WithProjectGitPolicy(context.Background(), p.Project, apply)
 	} else {
-		err = apply(false)
+		err = apply(false, nil)
 	}
 	if err != nil {
 		return reason

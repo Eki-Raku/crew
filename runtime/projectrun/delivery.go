@@ -204,8 +204,21 @@ func gitWork(ctx context.Context, s *domain.Store, machine string, in domain.Dis
 	} else if seen {
 		return ReceiveDomainStep(ctx, s, machine, in.ProjectID, in.ExecutionID, event)
 	}
-	if err := delivery.CommitProduct(root, in.ExecutionID); err != nil {
-		return err
+	if err := s.WithProjectGitPolicy(ctx, in.ProjectID, func(allow bool, files map[string]string) error {
+		return delivery.CommitProduct(root, in.ExecutionID, allow, files)
+	}); err != nil {
+		if !errors.Is(err, delivery.ErrMaterialPolicy) {
+			return err
+		}
+		step["state"] = "failed"
+		step["actor_id"] = in.EmployeeID
+		step["execution_id"] = in.ExecutionID
+		step["evidence"] = []any{map[string]any{"id": "blocked-" + key(in.ExecutionID), "source": map[string]string{"kind": "runner", "ref": runner}, "artifact": map[string]string{"locator": "crew:git-policy", "version": in.ExecutionID}, "outcome": "failed", "summary": err.Error(), "checked_at": at}}
+		data, e := json.Marshal(map[string]any{"task_id": in.TaskID, "objective": objective, "step": step})
+		if e != nil {
+			return e
+		}
+		return s.RecordStep(ctx, domain.Fact{ProjectID: in.ProjectID, EventID: "policy-" + key(in.ExecutionID), SourceKind: "runner", SourceRef: runner, Data: data})
 	}
 	p, c, err := delivery.Candidate(root, in.ExecutionID)
 	if err != nil {

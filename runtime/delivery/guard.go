@@ -265,17 +265,30 @@ func Candidate(root, id string) (Plan, string, error) {
 
 // CommitProduct records the one planned product in the dedicated development
 // worktree if the native editor could write the product but not Git metadata.
-func CommitProduct(root, id string) error {
+func CommitProduct(root, id string, allowShared bool, files map[string]string) error {
 	p, err := Worktree(root, id)
 	if err != nil {
 		return err
 	}
-	if !p.Daily {
+	head, err := git(p.Workspace, "", "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if err = allowedMaterials(p, head, allowShared, files); err != nil {
+		return err
+	}
+	if !p.Daily || head != p.Before {
 		return nil
 	}
-	head, err := git(p.Workspace, "", "rev-parse", "HEAD")
-	if err != nil || head != p.Before {
+	want, err := allowedPath(filepath.ToSlash(p.Artifact), allowShared, files)
+	if err != nil {
 		return err
+	}
+	if want != "" {
+		data, err := regular(filepath.Join(p.Workspace, p.Artifact))
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != want {
+			return fmt.Errorf("%w: %s differs from the registered document", ErrMaterialPolicy, p.Artifact)
+		}
 	}
 	changes, err := gitOutput(p.Workspace, "", "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
@@ -288,7 +301,28 @@ func CommitProduct(root, id string) error {
 	if _, err = git(p.Workspace, "", "--literal-pathspecs", "add", "--", p.Artifact); err != nil {
 		return err
 	}
-	_, err = git(p.Workspace, "", "-c", "user.name="+p.Developer, "-c", "user.email=crew@localhost", "--literal-pathspecs", "commit", "--only", "-m", "Deliver "+p.Artifact, "--", p.Artifact)
+	// Pin the exact index tree, including Git's normal clean filters, before
+	// publishing its commit to the development branch.
+	tree, err := git(p.Workspace, "", "write-tree")
+	if err != nil {
+		return err
+	}
+	paths, err := gitOutput(p.Workspace, "", "diff-tree", "-r", "--no-renames", "--name-only", "-z", head, tree)
+	if err != nil || string(paths) != p.Artifact+"\x00" {
+		return errors.New("expected only the planned product in candidate tree")
+	}
+	raw, err := gitOutput(p.Workspace, "", "diff-tree", "-r", "--no-renames", "--raw", "--no-abbrev", "-z", head, tree, "--", ".crew")
+	if err != nil {
+		return err
+	}
+	if err := checkMaterialDiff(p.Workspace, raw, allowShared, files); err != nil {
+		return err
+	}
+	candidate, err := git(p.Workspace, "", "-c", "user.name="+p.Developer, "-c", "user.email=crew@localhost", "commit-tree", tree, "-p", head, "-m", "Deliver "+p.Artifact)
+	if err != nil {
+		return err
+	}
+	_, err = git(p.Workspace, "", "update-ref", "-m", "Deliver "+p.Artifact, "refs/heads/"+p.Branch, candidate, head)
 	return err
 }
 
