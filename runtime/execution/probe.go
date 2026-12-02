@@ -132,7 +132,7 @@ func probeCodex(ctx context.Context, program string) (ChannelProbe, error) {
 }
 func codexAccount(ctx context.Context, program string, catalog bool) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unavailable"}
-	cmd := probeCommand(ctx, program, "app-server", "--listen", "stdio://")
+	cmd := probeCommand(ctx, program, "app-server", "--listen", "stdio://", "-c", `model_provider="openai"`)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return p, err
@@ -193,7 +193,7 @@ func codexAccount(ctx context.Context, program string, catalog bool) (ChannelPro
 			Data       []struct{ ID string }
 			NextCursor *string
 		}
-		if !call("model/list", map[string]any{"limit": 100, "cursor": cursor}, &list) || list.Data == nil {
+		if !call("model/list", map[string]any{"limit": 100, "cursor": cursor, "modelProvider": "openai"}, &list) || list.Data == nil {
 			break
 		}
 		if models == nil {

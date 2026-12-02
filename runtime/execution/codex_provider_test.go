@@ -162,3 +162,14 @@ func TestInstalledCodexUsesVerifiedProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifiedSubscriptionPinsItsOwnProvider(t *testing.T) {
+	r := Request{Harness: "codex", ChannelRevision: 3, Model: "catalog-model"}
+	for _, session := range []string{"", "existing-session"} {
+		r.ResumeSession = session
+		cmd, _ := localCommand(r, "codex", "fixture.txt")
+		if !slices.Contains(cmd.Args, `model_provider="openai"`) {
+			t.Fatal(cmd.Args)
+		}
+	}
+}
