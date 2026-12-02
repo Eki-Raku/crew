@@ -228,3 +228,20 @@ test('Git planning pins project rules, requires a developer and gates merge on b
   assert.deepEqual(review.depends_on, [work.id])
   assert.throws(() => gitPlanRequest(project, objective, null, { ...values, employee: 'coordinator' }, workspace))
 })
+
+test('quota handoffs distinguish reserved and started successors and ignore estimated or unrelated checks', async () => {
+  const { quotaHistory } = await import('../src/workflow-model.js')
+  const run = { id: 'A', employee_id: 'first', task_id: 'task', state: 'exited', initial_config: { channel_id: 'source' } }
+  const reserved = { ...run, id: 'B', previous_execution_id: 'A', employee_id: 'second', state: 'reserved' }
+  const snapshot = { executions: [run, reserved], handoffs: [{ from_execution_id: 'A', to_employee_id: 'second' }] }
+  const fact = { channel_id: 'source', measure: 'quota', scope: 'remaining', estimated: false, sampled_at: '2026-12-02T11:00:00Z', status: 'exhausted' }
+  const events = [{ event: 'execution.state', data: { execution_id: 'A', state: 'waiting_quota' } },
+    ...[fact, { ...fact, channel_id: 'other' }, { ...fact, estimated: true }].map(data => ({ event: 'resource.observed', data }))]
+  const [view] = quotaHistory(snapshot, events, 'task')
+  assert.equal(view.sample, fact)
+  assert.equal(view.planned, 'second')
+  assert.deepEqual(view.next, [{ run: reserved, started: false }])
+  events.push({ event: 'execution.started', data: { execution_id: 'B' } })
+  assert.equal(quotaHistory(snapshot, events, 'task')[0].next[0].started, true)
+  assert.deepEqual(quotaHistory(snapshot, events, 'unrelated-task'), [])
+})
