@@ -38,6 +38,12 @@ func (d *Desktop) ScanApplications() []discovery.Application {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == claudeWindowCommand {
+		if err := runClaudeWindow(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if handled, err := projectrun.WorkerCommand(context.Background(), os.Args[1:]); handled {
 		if err != nil {
 			log.Fatal(err)

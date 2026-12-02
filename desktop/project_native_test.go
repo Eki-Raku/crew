@@ -1,0 +1,252 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"crew.local/runtime/domain"
+	"crew.local/runtime/execution"
+)
+
+func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
+	const project, employee, runner = "project-daily", "employee-dev", "local-project-runner"
+	const run, session, thread = "run-work", "crew-session", "019b8175-9011-71b3-b8af-dec3211ce000"
+	type obj = map[string]any
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", "")
+	d := Desktop{ctx: context.Background()}
+	d.org.root = t.TempDir()
+	executable := filepath.Join(home, "cli-fixture")
+	if err := os.WriteFile(executable, []byte("local stand-in"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("local stand-in")))
+	scope, err := execution.NativeProfileScope("codex", executable, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.org.store, err = domain.OpenWithVerifier(d.org.root, func(_ context.Context, _ domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
+		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-model", "fixture-model-alt"}, Route: &domain.VerifiedRoute{ProviderScope: scope, ExecutablePath: executable, ExecutableVersion: "fixture", Fingerprint: digest}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := d.org.store
+	t.Cleanup(func() { _ = s.Close() })
+	call := func(raw []byte) []byte {
+		t.Helper()
+		reply, err := s.Call(d.ctx, raw)
+		var envelope struct{ OK bool }
+		if err != nil || json.Unmarshal(reply, &envelope) != nil || !envelope.OK {
+			t.Fatalf("organization fixture: %s %v", reply, err)
+		}
+		return reply
+	}
+	send := func(id, op string, data obj) []byte {
+		t.Helper()
+		raw, err := json.Marshal(obj{"version": "crew.v1", "kind": "request", "request_id": id, "op": op, "data": data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return call(raw)
+	}
+	fixture := func(name string) []obj {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "contracts", "examples", name+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var requests []obj
+		for _, line := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
+			var v obj
+			if err := json.Unmarshal(line, &v); err != nil {
+				t.Fatal(err)
+			}
+			if v["kind"] == "request" {
+				requests = append(requests, v)
+			}
+		}
+		return requests
+	}
+	for _, r := range fixture("onboarding") {
+		id := r["request_id"].(string)
+		a := r["data"].(map[string]any)
+		switch id {
+		case "connect-main":
+			a["credential_ref"] = "os-profile:codex-default"
+		case "hire-developer":
+			config := a["config"].(map[string]any)
+			config["model"], config["harness"], config["channel_id"] = "fixture-model", "codex", "channel-local"
+		case "make-controller", "create-daily", "hire-coordinator":
+		default:
+			continue
+		}
+		send(id, r["op"].(string), a)
+	}
+	workspace := t.TempDir()
+	for _, r := range fixture("fixed") {
+		id := r["request_id"].(string)
+		a := r["data"].(map[string]any)
+		a["project_id"] = project
+		switch id {
+		case "plan":
+			task := a["task"].(map[string]any)
+			task["project_id"] = project
+			task["workspace"] = obj{"id": "workspace-doc", "root": workspace, "branch": nil, "target_branch": nil}
+			task["steps"] = task["steps"].([]any)[:2]
+		case "record-goal", "start-work":
+		default:
+			continue
+		}
+		send(id, r["op"].(string), a)
+	}
+	intent, err := s.ExecutionIntent(d.ctx, project, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimExecution(d.ctx, project, run, runner); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithExecutionAdmission(d.ctx, project, run, runner, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindSession(d.ctx, domain.SessionBinding{ProjectID: project, EmployeeID: employee, ExecutionID: run, SessionID: session, RunnerID: runner, Harness: "codex", ProviderScope: scope, NativeID: thread, UpstreamRef: "pid:1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	write := func(path string, v any) {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(b, '\n'), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := filepath.Join(d.org.root, "crew-v1", "project-runs", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), run)
+	request, err := execution.ApplyBinding(execution.Request{Run: run, Harness: "codex", Workspace: intent.WorkspaceRoot, ChannelID: intent.ChannelID, Task: intent.TaskID, RunnerID: runner, Managed: &execution.ManagedRun{Intent: true, Project: project, Employee: employee, Session: session}}, intent.Binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Model = intent.Model
+	write(filepath.Join(root, "request.json"), request)
+	write(filepath.Join(root, "events.jsonl"), execution.Event{Source: "codex.exec.json", Type: "thread.started", ID: thread})
+	history := filepath.Join(home, ".codex", "sessions", "2026", "12", "02", "rollout-fixture-"+thread+".jsonl")
+	meta := obj{"id": thread, "cwd": intent.WorkspaceRoot, "model_provider": "openai"}
+	write(history, obj{"type": "session_meta", "payload": meta})
+
+	read := func() []byte { return send("native-read", "project.read", obj{"project_id": project}) }
+	before := read()
+	var opened []string
+	open := func(_ context.Context, id string) error { opened = append(opened, id); return nil }
+	for _, test := range []struct {
+		platform, project, employee, run, session string
+		want                                      error
+	}{
+		{"darwin", project, "employee-coordinator", run, session, nativeUnbound},
+		{"darwin", "other-project", employee, run, session, nativeUnbound},
+		{"darwin", project, employee, "other-run", session, nativeUnbound},
+		{"darwin", project, employee, run, "other-session", nativeUnbound},
+		{"linux", project, employee, run, session, nativeUnsupported},
+		{"darwin", project, employee, run, session, nil},
+		{"darwin", project, employee, run, session, nil},
+	} {
+		if err := d.openProjectNativeSession(test.project, test.employee, test.run, test.session, false, test.platform, open, nil); !errors.Is(err, test.want) {
+			t.Fatalf("%+v: %v", test, err)
+		}
+	}
+	meta["cwd"] = t.TempDir()
+	write(history, obj{"type": "session_meta", "payload": meta})
+	if err := d.openProjectNativeSession(project, employee, run, session, false, "darwin", open, nil); !errors.Is(err, nativeHistoryUnavailable) {
+		t.Fatal(err)
+	}
+	if !slices.Equal(opened, []string{thread, thread}) || !bytes.Equal(before, read()) {
+		t.Fatalf("targets %v, project or ownership changed", opened)
+	}
+}
+
+func TestClaudeWindowLaunchOnlyUsesBoundResume(t *testing.T) {
+	const id = "019b8175-9011-71b3-b8af-dec3211ce000"
+	root, home, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	b := domain.SessionBinding{ProjectID: "project", EmployeeID: "staff", ExecutionID: "run", SessionID: "session", NativeID: id}
+	r := execution.Request{Executable: filepath.Join(root, "Claude fixture"), Workspace: cwd, Prompt: "must not be sent"}
+	s := execution.Snapshot{Request: r, State: "upstream_started", Session: id}
+	if checkClaudeHistory(id, s) == nil {
+		t.Fatal("running process accepted")
+	}
+	s.State = "delivered"
+	s.Events = []execution.Event{{Source: "host", Type: "delivered"}}
+	if checkClaudeHistory(id, s) == nil {
+		t.Fatal("unverified transcript accepted")
+	}
+	p := filepath.Join(home, "projects", "fixture", id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := json.Marshal(map[string]string{"sessionId": id, "cwd": cwd})
+	if err := os.WriteFile(p, append(row, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkClaudeHistory(id, s); err != nil {
+		t.Fatal(err)
+	}
+	s.Request.Workspace = t.TempDir()
+	if checkClaudeHistory(id, s) == nil {
+		t.Fatal("session opened for a different workspace")
+	}
+	cmd := claudeResumeCommand(r, id)
+	if !slices.Equal(cmd.Args, []string{r.Executable, "--resume", id}) || cmd.Dir != cwd || cmd.Stdin != os.Stdin {
+		t.Fatal(cmd.Args, cmd.Dir)
+	}
+
+	program := filepath.Join(root, "Crew's fixture")
+	var opens int
+	fakeTerminal := func(_ context.Context, script string) error {
+		opens++
+		contents, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "#!/bin/sh\nexec " + shellArg(program) + " 'project-claude-window' " + shellArg(root) + " 'project' 'staff' 'run' 'session' '" + id + "'\n"
+		if string(contents) != want {
+			t.Fatal(string(contents))
+		}
+		return nil
+	}
+	ctx := context.Background()
+	declined := errors.New("LaunchServices denied the request")
+	if err := launchClaudeWindow(ctx, root, b, program, func(context.Context, string) error { return declined }); !errors.Is(err, declined) {
+		t.Fatal("host failure was lost", err)
+	}
+	if err := launchClaudeWindow(ctx, root, b, program, fakeTerminal); err != nil {
+		t.Fatal(err)
+	}
+	if err := launchClaudeWindow(ctx, root, b, program, fakeTerminal); err == nil || opens != 1 {
+		t.Fatal("duplicate window", opens, err)
+	}
+	dir := claudeWindowDir(root, id)
+	if err := os.Remove(filepath.Join(dir, "resume.command")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := launchClaudeWindow(ctx, root, b, program, fakeTerminal); err != nil || opens != 2 {
+		t.Fatal("cannot reopen after window closes", opens, err)
+	}
+}

@@ -160,3 +160,12 @@ func sameRequest(submitted, stored Request) bool {
 	}
 	return reflect.DeepEqual(submitted, stored)
 }
+
+// CheckClaudeResumeRoute reads local CLI profile and installation evidence to
+// compare with the historical request. It sends no model prompt.
+func CheckClaudeResumeRoute(ctx context.Context, r Request) error {
+	if r.Harness != "claude" {
+		return failure("resume_unsupported")
+	}
+	return verifyInstallation(ctx, &r)
+}

@@ -57,6 +57,15 @@ func (s *Store) SessionOwner(ctx context.Context, projectID, sessionID string) (
 	return ownerAt(ctx, s.db, projectID, sessionID)
 }
 
+// BoundSession reads the current native identity for this exact execution.
+func (s *Store) BoundSession(ctx context.Context, project, employee, run, session string) (SessionBinding, error) {
+	b := SessionBinding{ProjectID: project, EmployeeID: employee, ExecutionID: run, SessionID: session}
+	err := s.db.QueryRowContext(ctx, `SELECT runner_id,harness,provider_scope,native_id,upstream_ref
+		FROM session_owners WHERE project_id=? AND employee_id=? AND execution_id=? AND session_id=?`,
+		project, employee, run, session).Scan(&b.RunnerID, &b.Harness, &b.ProviderScope, &b.NativeID, &b.UpstreamRef)
+	return b, noRows(err, "native session binding")
+}
+
 // WithDispatchAdmission serializes one actual launch against channel/employee policy.
 // 'start' performs only the immediate effect; do not re-enter the Store from a callback.
 // The host owns side-effect idempotency, delivery steps and launch reconciliation.
