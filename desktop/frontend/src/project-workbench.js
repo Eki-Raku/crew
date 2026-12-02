@@ -243,6 +243,36 @@ export function projectWorkbench({
     )
     return [...evidence, ...files].join('') || '<p>暂无已记账的产物或证据。</p>'
   }
+  function decisionHistory(task) {
+    const rows = data.events.filter(
+      (event) =>
+        event.event === 'step.recorded' &&
+        event.data.task_id === task.id &&
+        event.data.step.kind === 'acceptance',
+    )
+    if (!rows.length) return ''
+    const decisions = rows.flatMap(({ data: record }) =>
+      record.step.evidence
+        .filter((proof) => proof.source.kind === 'user')
+        .map((proof) => {
+          const product = (data.snap.artifacts || []).find(
+            (a) =>
+              a.project_id === projectID &&
+              a.locator === proof.artifact.locator &&
+              a.version === proof.artifact.version &&
+              data.snap.executions.some(
+                (r) => r.id === a.execution_id && r.task_id === task.id,
+              ),
+          )
+          return `<li><strong>${proof.outcome === 'passed' ? '通过' : '退回'} · ${e(loc(proof.checked_at))}</strong><p>${e(proof.summary)}</p><small>目标 v${e(record.objective.revision)} · 验收步骤 v${e(record.step.revision)} · 产物版本 ${e(proof.artifact.version)}</small>${product ? button('artifact', '查看此次候选', JSON.stringify([product.execution_id, product.artifact_id])) : ''}</li>`
+        }),
+    )
+    return decisions.length
+      ? '<details><summary>验收决定记录</summary><ol>' +
+          decisions.join('') +
+          '</ol></details>'
+      : ''
+  }
   function taskCards(tasks) {
     return (
       tasks
@@ -251,7 +281,12 @@ export function projectWorkbench({
             `<section class="card"><h3>${e(t.instructions)}</h3><p>${e(person(workspace(), t.employee_id))} · ${e(title(t.state))} · 目标 v${e(t.objective.revision)}</p>${t.steps
               .map((s) => {
                 const r = data.snap.executions
-                  .filter((x) => x.task_id === t.id && x.step?.id === s.id)
+                  .filter(
+                    (x) =>
+                      x.task_id === t.id &&
+                      x.step?.id === s.id &&
+                      x.step.revision === s.revision,
+                  )
                   .at(-1)
                 const ready =
                   s.state === 'pending' &&
@@ -267,7 +302,7 @@ export function projectWorkbench({
                   r?.state === 'exited'
                 return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
               })
-              .join('')}</section>`,
+              .join('')}${decisionHistory(t)}</section>`,
         )
         .join('') || '<p>暂无已规划任务。</p>'
     )
