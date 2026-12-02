@@ -218,15 +218,24 @@ export function projectWorkbench({
     return proof
   }
   function evidences(tasks) {
-    const proof = receipts(tasks)
-    return (
-      proof
-        .map(
-          ({ proof: p, run }) =>
-            `<div class="card"><strong>${e(p.summary)}</strong><small>${e(p.outcome)} · ${e(p.source.kind)} · ${e(p.artifact.version)}</small>${run ? button('artifact', '查看产物', JSON.stringify([run, p.id])) : ''}</div>`,
-        )
-        .join('') || '<p>暂无已记账的产物或证据。</p>'
+    const taskIDs = new Set(tasks.map((task) => task.id))
+    const runs = new Set(
+      data.snap.executions
+        .filter((run) => taskIDs.has(run.task_id))
+        .map((run) => run.id),
     )
+    const artifacts = (data.snap.artifacts || []).filter(
+      (a) => a.project_id === projectID && runs.has(a.execution_id),
+    )
+    const evidence = receipts(tasks).map(
+      ({ proof: p }) =>
+        `<div class="card"><strong>${e(p.summary)}</strong><small>${e(p.outcome)} · ${e(p.source.kind)} · ${e(p.artifact.version)}</small></div>`,
+    )
+    const files = artifacts.map(
+      (a) =>
+        `<div class="card"><strong>${e(a.locator)}</strong><small>版本 ${e(a.version)}</small>${button('artifact', '查看产物', JSON.stringify([a.execution_id, a.artifact_id]))}</div>`,
+    )
+    return [...evidence, ...files].join('') || '<p>暂无已记账的产物或证据。</p>'
   }
   function taskCards(tasks) {
     return (
