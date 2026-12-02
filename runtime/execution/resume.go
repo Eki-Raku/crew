@@ -15,7 +15,7 @@ func claimResume(root string, r Request) (func(), error) {
 	if r.ResumeSession == "" {
 		return func() {}, nil
 	}
-	if r.upstream() != "codex" && r.upstream() != "antigravity" {
+	if r.upstream() != "codex" && r.upstream() != "antigravity" && r.upstream() != "claude" {
 		return nil, failure("resume_unsupported")
 	}
 	if !validID.MatchString(r.ResumeSession) {
