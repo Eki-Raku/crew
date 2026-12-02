@@ -5,7 +5,9 @@ import importlib
 import json
 import os
 import shutil
+import subprocess
 import time
+import uuid
 
 ui = importlib.import_module("project-stop-window")
 from window import data, evidence, launch, out, program, quit_window
@@ -39,6 +41,25 @@ def counts(run):
                 deliveries=Counter(e["type"] for e in ui.journal(run))["delivered"])
 
 
+def offline_acceptance(run):
+    task_id = ui.db_read("SELECT task_id FROM executions WHERE id=?", (run,))[0][0]
+    task = json.loads(ui.db_read("SELECT body FROM tasks WHERE id=?", (task_id,))[0][0])
+    step = next(s for s in task["steps"] if s["kind"] == "acceptance")
+    employee = task["employee_id"]
+    config = json.loads(ui.db_read("SELECT config FROM employees WHERE id=?", (employee,))[0][0])
+    after = "run-" + str(uuid.uuid4())
+    request = dict(version="crew.v1", kind="request", op="execution.dispatch", request_id="offline-" + after,
+                   data=dict(project_id=task["project_id"], execution_id=after, task_id=task_id,
+                             step=dict(id=step["id"], revision=step["revision"]), employee_id=employee,
+                             config_revision=config["revision"], objective=task["objective"], previous_execution_id=None))
+    proc = subprocess.run(["/checks/offline-project-step", str(data / "organization")],
+                          input=json.dumps(request), capture_output=True, text=True, check=True)
+    require(json.loads(proc.stdout)["ok"], proc.stdout)
+    wait_for(lambda: ui.states().get(after) == "exited", "independent follow-up step delivery")
+    require(not cursor(after), "desktop confirmed an unseen execution")
+    return after
+
+
 def verify(report):
     ui.project = "D035 Debian"
     ui.labels = {k: "D035-task-" + k for k in "AB"}
@@ -66,6 +87,10 @@ def verify(report):
     require(not alive(pid), pid)
     expected = dict(executions=1, native_launches=1, outputs=1, artifacts=1, deliveries=1)
     require(counts(run) == expected, counts(run))
+    after = offline_acceptance(run)
+    unseen_facts = ui.journal(after)
+    require(all(instant(closed) <= instant(e["time"]) for e in unseen_facts), unseen_facts)
+    expected["executions"] = 2
     start = now()
     win, new_pid = launch()
     require(new_pid != pid, new_pid)
@@ -73,6 +98,13 @@ def verify(report):
     ui.contains(run + " · 已退出")
     for label in ("桌面观测空窗", "上次确认", "重开读回", "补取来源", "codex.exec.json / item.completed", "host / delivered"):
         ui.contains(label)
+    ui.contains("首次读回 · 此前无桌面确认记录")
+    ui.contains("首条独立记录")
+    first = observed(after)
+    require(len(first) == 1 and first[0]["source"]["ref"] == "desktop-project-first-read", first)
+    first_gap = first[0]["data"]["gaps"][0]
+    require(first_gap["from"] == unseen_facts[0]["time"] and instant(unseen_facts[-1]["time"]) < instant(start), first_gap)
+    require(counts(after) == expected, counts(after))
     result = observed(run)
     require(len(result) == 1 and len(result[0]["data"]["gaps"]) == 1, result)
     gap = result[0]["data"]["gaps"][0]
@@ -81,7 +113,9 @@ def verify(report):
     suffix = facts[old["events_read"]:]
     require(suffix and all(e["source"] + " / " + e["type"] in gap["reason"] for e in suffix), suffix)
     require(all(instant(closed) <= instant(e["time"]) < instant(start) for e in suffix), suffix)
-    ui.scroll(ui.contains("桌面观测空窗"))
+    subprocess.run(["xdotool", "mousemove", "800", "740", "click", "--repeat", "8", "5"], check=True)
+    wait_for(lambda: 175 < ui.contains("补取来源").queryComponent().getExtents(ui.at.DESKTOP_COORDS).y < 825,
+             "backfill text inside the actual workbench viewport")
     evidence("recovered")
     ui.click("查看产物")
     ui.contains("D035-delivery-A")
@@ -96,6 +130,8 @@ def verify(report):
     ui.open_project()
     ui.contains("codex.exec.json / item.completed")
     require(observed(run) == result and counts(run) == expected, "another launch changed completed run")
+    require(observed(after) == first and counts(after) == expected, "unseen step duplicated on another launch")
+    report["previously_unobserved_step"] = dict(execution=after, journal=unseen_facts, observation=first[0], counts=counts(after))
     report.update(result="passed", task=ui.labels["A"], run=run, native_session=a["session"],
                   desktop_pids=[pid, new_pid, last_pid], workers={k: a[k] for k in ("host", "upstream", "child")},
                   old_cursor=old, confirmed_desktop_exit=closed, next_launch_requested=start,

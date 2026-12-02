@@ -46,6 +46,8 @@ if [ "$mode" = project-stop ]; then
 fi
 if [ "$scenario" = project-recovery ]; then
     cp "$here/project-recovery-window.py" "$ctx/checks/"
+    arch=$(docker image inspect --format '{{.Architecture}}' "$tag")
+    (cd "$ctx/runtime" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=vendor -trimpath -o "$ctx/checks/offline-project-step" "$here/offline-project-step.go")
 fi
 if [ "$scenario" = project-handoff ]; then
     cp "$here/project-handoff-window.py" "$ctx/checks/"

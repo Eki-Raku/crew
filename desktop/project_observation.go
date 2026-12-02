@@ -18,6 +18,7 @@ import (
 
 // Only the desktop advances this cursor. Detached workers can append facts while it is absent.
 type projectCursor struct {
+	Settled   bool            `json:"settled,omitempty"`
 	Opened    time.Time       `json:"desktop_started_at"`
 	Confirmed time.Time       `json:"confirmed_at"`
 	Count     int             `json:"events_read"`
@@ -59,6 +60,35 @@ func backfill(cursor projectCursor, journal execution.Snapshot) (string, string)
 	return "partial", "独立执行日志 · " + strings.Join(sources, "、")
 }
 
+// The first journal timestamp is a lower bound on independent activity. It is
+// never used as a desktop confirmation if the desktop has no prior cursor.
+func recoveryStart(cursor projectCursor, seen bool, opened time.Time, journal execution.Snapshot) (time.Time, string) {
+	if seen {
+		if !cursor.Opened.Equal(opened) {
+			return cursor.Confirmed, "desktop-project-observer"
+		}
+	} else if len(journal.Events) > 0 && journal.Events[0].Time.Before(opened) {
+		return journal.Events[0].Time, "desktop-project-first-read"
+	}
+	return time.Time{}, ""
+}
+
+func (d *Desktop) recordProjectGap(store *domain.Store, project string, o projectObservation, cursor projectCursor, journal execution.Snapshot, from time.Time, source string) (bool, error) {
+	if slices.ContainsFunc(o.Gaps, func(g projectGap) bool { return g.From.Equal(from) }) {
+		return false, nil
+	}
+	coverage, reason := backfill(cursor, journal)
+	o.Connection, o.LastSync = "connected", &journal.ObservedAt
+	o.Gaps = append(o.Gaps, projectGap{from, &journal.ObservedAt, coverage, reason})
+	body, err := json.Marshal(o)
+	if err != nil {
+		return false, err
+	}
+	id := fmt.Sprintf("desktop-observation-%x", sha256.Sum256([]byte(o.Run+"/"+from.Format(time.RFC3339Nano))))
+	err = store.RecordObservation(d.ctx, domain.Fact{ProjectID: project, EventID: id, SourceKind: "aggregator", SourceRef: source, OccurredAt: &journal.ObservedAt, Data: body})
+	return err == nil, err
+}
+
 // A read publishes one observation per interrupted execution. A retry after the fact
 // committed but before the local cursor was replaced finds the same gap start.
 func (d *Desktop) observeProjectRead(store *domain.Store, reply json.RawMessage) (bool, error) {
@@ -88,12 +118,7 @@ func (d *Desktop) observeProjectRead(store *domain.Store, reply json.RawMessage)
 	for _, run := range env.Data.Executions {
 		cursor, seen := cursors[run.ID]
 		terminal := slices.Contains([]string{"exited", "failed", "stopped"}, run.State)
-		if !seen && terminal {
-			continue
-		}
-		if seen && terminal && cursor.Opened.Equal(d.org.opened) {
-			delete(cursors, run.ID)
-			changed = true
+		if cursor.Settled {
 			continue
 		}
 		journal, err := projectrun.ObserveJournal(d.org.root, p, run.ID)
@@ -106,7 +131,8 @@ func (d *Desktop) observeProjectRead(store *domain.Store, reply json.RawMessage)
 		if journal.FailureCode == "partial_journal" {
 			continue // Retry once the independent writer finishes its record.
 		}
-		if seen && !cursor.Opened.Equal(d.org.opened) {
+		from, source := recoveryStart(cursor, seen, d.org.opened, journal)
+		if !from.IsZero() {
 			o := projectObservation{Run: run.ID}
 			for _, old := range env.Data.Observations {
 				if old.Run == run.ID {
@@ -114,31 +140,17 @@ func (d *Desktop) observeProjectRead(store *domain.Store, reply json.RawMessage)
 					break
 				}
 			}
-			if !slices.ContainsFunc(o.Gaps, func(g projectGap) bool { return g.From.Equal(cursor.Confirmed) }) {
-				coverage, reason := backfill(cursor, journal)
-				o.Connection, o.LastSync = "connected", &journal.ObservedAt
-				o.Gaps = append(o.Gaps, projectGap{cursor.Confirmed, &journal.ObservedAt, coverage, reason})
-				body, err := json.Marshal(o)
-				if err != nil {
-					return published, err
-				}
-				id := fmt.Sprintf("desktop-observation-%x", sha256.Sum256([]byte(run.ID+"/"+cursor.Confirmed.Format(time.RFC3339Nano))))
-				err = store.RecordObservation(d.ctx, domain.Fact{ProjectID: p, EventID: id, SourceKind: "aggregator", SourceRef: "desktop-project-observer", OccurredAt: &journal.ObservedAt, Data: body})
-				if err != nil {
-					return published, err
-				}
-				published = true
+			recorded, err := d.recordProjectGap(store, p, o, cursor, journal, from, source)
+			if err != nil {
+				return published, err
 			}
+			published = published || recorded
 		}
-		if terminal {
-			delete(cursors, run.ID)
-		} else {
-			next := projectCursor{Opened: d.org.opened, Confirmed: journal.ObservedAt, Count: len(journal.Events)}
-			if next.Count > 0 {
-				next.Last = journal.Events[next.Count-1]
-			}
-			cursors[run.ID] = next
+		next := projectCursor{Settled: terminal, Opened: d.org.opened, Confirmed: journal.ObservedAt, Count: len(journal.Events)}
+		if next.Count > 0 {
+			next.Last = journal.Events[next.Count-1]
 		}
+		cursors[run.ID] = next
 		changed = true
 	}
 	if changed {

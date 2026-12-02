@@ -328,7 +328,16 @@ export function projectWorkbench({
   }
   function observationGaps(run) {
     const gaps = data.snap.observations?.find(o => o.execution_id === run.id)?.gaps || []
-    return gaps.map(g => `<small><strong>桌面观测空窗</strong><small>上次确认 · ${e(loc(g.from))}</small><small>重开读回 · ${e(g.to ? loc(g.to) : '待确认')}</small><small>补取来源 · ${e(g.reason)}</small></small>`).join('')
+    if (!gaps.length) return ''
+    const firstRead = data.events.find(event => event.event === 'observation.changed' &&
+      event.source.ref === 'desktop-project-first-read' && event.data.execution_id === run.id)
+    return gaps.map(g => {
+      const first = firstRead && firstRead.data.last_sync_at === g.to
+      return `<small><strong>${first ? '首次读回 · 此前无桌面确认记录' : '桌面观测空窗'}</strong></small>
+        <small>${first ? '首条独立记录' : '上次确认'} · ${e(loc(g.from))}</small>
+        <small>重开读回 · ${e(g.to ? loc(g.to) : '待确认')}</small>
+        <small>补取来源 · ${e(g.reason)}</small>`
+    }).join('')
   }
   function taskCards(tasks) {
     return (
