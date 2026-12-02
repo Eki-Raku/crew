@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crew.local/runtime/discovery"
+	"crew.local/runtime/internal/projectdata"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -264,6 +265,16 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		}
 	}
 	output := filepath.Join(dir, "final.txt")
+	if r.Managed != nil && r.Managed.Intent {
+		intent, err := store.ExecutionIntent(ctx, r.Managed.Project, r.Run)
+		if err != nil {
+			return err
+		}
+		r.Prompt, err = projectdata.NativePrompt(ctx, store, intent)
+		if err != nil {
+			return err
+		}
+	}
 	cmd := localCommand(r, program, output)
 	diagnostics, err := os.OpenFile(filepath.Join(dir, "stderr"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {

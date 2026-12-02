@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crew.local/runtime/internal/projectdata"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -62,8 +63,18 @@ func testProjectRun(t *testing.T, gitWork bool, outcome string, controllerOnly b
 	script := `#!/bin/sh
 if [ "$1" = --version ]; then echo fixture-1; exit; fi
 while [ "$1" != -o ]; do shift; done
-printf PROJECT_RUN_OK > "$2"
 run=$(basename "$(dirname "$2")")
+cat > "$(dirname "$2")/received-prompt"
+case "$run" in
+  revised-work)
+    grep -Fq '"content":"PROJECT_RUN_OK"' "$(dirname "$2")/received-prompt" &&
+    grep -Fq 'Include the missing review date' "$(dirname "$2")/received-prompt" || exit 1
+    printf 'CORRECTED_WITH_DATE' > "$2";;
+  revised-check)
+    grep -Fq '"content":"CORRECTED_WITH_DATE"' "$(dirname "$2")/received-prompt" || exit 1
+    printf 'candidate inspected' > "$2";;
+  *) printf PROJECT_RUN_OK > "$2";;
+esac
 printf '{"type":"thread.started","thread_id":"native-%s"}\n' "$run"
 printf '%s\n' '{"type":"turn.completed"}'
 `
@@ -147,7 +158,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 		t.Log(dir)
 		return
 	}
-	v, err := view(ctx, s, "project-daily")
+	v, err := projectdata.View(ctx, s, "project-daily")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +259,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 		Executions []struct{ ID, State string }
 	}
 	for {
-		if err = read(ctx, s, "project.read", map[string]string{"project_id": "project-daily"}, &vAfter); err != nil {
+		if err = projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": "project-daily"}, &vAfter); err != nil {
 			t.Fatal(err)
 		}
 		if len(vAfter.Tasks) == 1 && vAfter.Tasks[0].Steps[0].State == "succeeded" && len(vAfter.Executions) == 1 && vAfter.Executions[0].State == "exited" {
@@ -331,21 +342,27 @@ printf '%s\n' '{"type":"turn.completed"}'
 				t.Fatal("invalid user decision was admitted")
 			}
 		}
+		if outcome == "failed" {
+			decision.Evidence = "Include the missing review date"
+		}
 		for i := 0; i < 2; i++ {
 			if err = RecordAcceptance(ctx, s, machine, decision); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var v struct{ Tasks []struct{ State string } }
-		if err = read(ctx, s, "project.read", map[string]string{"project_id": "project-daily"}, &v); err != nil {
+		if err = projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": "project-daily"}, &v); err != nil {
 			t.Fatal(err)
 		}
 		want := "completed"
 		if outcome == "failed" {
-			want = "blocked"
+			want = "running"
 		}
 		if len(v.Tasks) != 1 || v.Tasks[0].State != want {
 			t.Fatal(v)
+		}
+		if outcome == "failed" {
+			verifyRework(t, ctx, s, machine, worker, dispatch, decision)
 		}
 		decision.Outcome = map[string]string{"failed": "passed", "passed": "failed"}[outcome]
 		if RecordAcceptance(ctx, s, machine, decision) == nil {
@@ -376,7 +393,7 @@ func verifyControllerTurns(t *testing.T, ctx context.Context, s *domain.Store, d
 			}
 		}
 	}
-	if err := read(ctx, s, "workspace.read", map[string]any{}, &view); err != nil {
+	if err := projectdata.Read(ctx, s, "workspace.read", map[string]any{}, &view); err != nil {
 		t.Fatal(err)
 	}
 	var r execution.Request
@@ -429,4 +446,92 @@ func verifyControllerTurns(t *testing.T, ctx context.Context, s *domain.Store, d
 		}
 	}
 	t.Logf("controller=%s model=%s channel_revision=%d native_session=%s", r.ChatID, r.Model, r.ChannelRevision, r.ResumeSession)
+}
+
+func verifyRework(t *testing.T, ctx context.Context, s *domain.Store, machine, worker string, original json.RawMessage, returned AcceptanceDecision) {
+	t.Helper()
+	project := returned.ProjectID
+	launch := func(run, step, previous string) {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(original, &m); err != nil {
+			t.Fatal(err)
+		}
+		m["request_id"] = "dispatch-" + run
+		d := m["data"].(map[string]any)
+		d["execution_id"] = run
+		d["step"] = map[string]any{"id": step, "revision": 2}
+		d["previous_execution_id"] = previous
+		raw, _ := json.Marshal(m)
+		for i := 0; i < 2; i++ {
+			out, err := Dispatch(ctx, s, machine, worker, raw)
+			if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+				t.Fatal(string(out), err)
+			}
+		}
+		until := time.Now().Add(10 * time.Second)
+		root := rootFor(machine, project)
+		for {
+			snap, err := execution.Observe(root, run, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.State == "delivered" {
+				if err = Sync(ctx, s, root, run); err != nil {
+					t.Fatal(err)
+				}
+				n := 0
+				for _, e := range snap.Events {
+					if e.Type == "upstream_started" {
+						n++
+					}
+				}
+				if n != 1 {
+					t.Fatal("duplicate launch", run, n)
+				}
+				return
+			}
+			if snap.State == "failed" || time.Now().After(until) {
+				t.Fatalf("%s: %s %s", run, snap.State, snap.FailureCode)
+			}
+			time.Sleep(40 * time.Millisecond)
+		}
+	}
+	launch("revised-work", "step-work", "run-work")
+	launch("revised-check", "step-acceptance", "accept-run")
+	a, err := s.Artifact(ctx, project, "revised-work", "reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := returned
+	d.ExecutionID = "revised-check"
+	d.StepRevision++
+	d.DecisionID = "approve-revised"
+	d.Outcome = "passed"
+	d.Evidence = "Verified the revised candidate includes the review date."
+	d.CheckedAt = time.Now().UTC()
+	if RecordAcceptance(ctx, s, machine, d) == nil {
+		t.Fatal("old candidate accepted for revised work")
+	}
+	d.CandidateExecutionID = a.ExecutionID
+	d.ArtifactID = a.ArtifactID
+	d.Locator = a.Locator
+	d.Version = a.Version
+	if err := RecordAcceptance(ctx, s, machine, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordAcceptance(ctx, s, machine, returned); err != nil {
+		t.Fatal("replayed old decision", err)
+	}
+	var v struct {
+		Tasks []struct {
+			State   string
+			History []struct {
+				Decision string `json:"decision_event_id"`
+			} `json:"rework_history"`
+		}
+	}
+	if err := projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": project}, &v); err != nil || len(v.Tasks) != 1 || v.Tasks[0].State != "completed" || len(v.Tasks[0].History) != 1 || v.Tasks[0].History[0].Decision != "user-accept-"+key(returned.DecisionID) {
+		t.Fatal(v, err)
+	}
 }

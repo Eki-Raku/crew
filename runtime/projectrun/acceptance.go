@@ -2,6 +2,7 @@ package projectrun
 
 import (
 	"context"
+	"crew.local/runtime/internal/projectdata"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -62,7 +63,7 @@ func currentAcceptance(ctx context.Context, s *domain.Store, d AcceptanceDecisio
 		Tasks      []acceptanceTask
 		Objectives []acceptedVersion
 	}
-	if err := read(ctx, s, "project.read", map[string]string{"project_id": d.ProjectID}, &v); err != nil {
+	if err := projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": d.ProjectID}, &v); err != nil {
 		return acceptanceStep{}, err
 	}
 	wanted := acceptedVersion{d.ObjectiveID, d.ObjectiveRevision}
@@ -107,12 +108,35 @@ func RecordAcceptance(ctx context.Context, s *domain.Store, machineDir string, d
 	if run.Request.Managed == nil || !run.Request.Managed.Intent || run.Request.Managed.Project != d.ProjectID || run.Request.Managed.Employee != in.EmployeeID || run.Request.Run != in.ExecutionID || run.State != "delivered" || run.Session == "" {
 		return errors.New("acceptance execution has no confirmed native result")
 	}
-	st, err := currentAcceptance(ctx, s, d, in.TaskID)
+	var planned acceptanceTask
+	if err = json.Unmarshal(in.Task, &planned); err != nil {
+		return err
+	}
+	var st acceptanceStep
+	for _, step := range planned.Steps {
+		if step.ID == d.StepID && step.Kind == "acceptance" && step.Revision == d.StepRevision {
+			st = step
+			break
+		}
+	}
+	if st.ID == "" {
+		return errors.New("acceptance revision differs from its execution")
+	}
+	st.Actor = &in.EmployeeID
+	st.Execution = &in.ExecutionID
+	event := "user-accept-" + key(d.DecisionID)
+	live, liveErr := currentAcceptance(ctx, s, d, in.TaskID)
+	prior, seen, err := s.StepReceipt(ctx, d.ProjectID, event)
 	if err != nil {
 		return err
 	}
-	if st.Actor == nil || *st.Actor != in.EmployeeID {
-		return errors.New("acceptance assignee changed")
+	if !seen {
+		if liveErr != nil {
+			return liveErr
+		}
+		if live.Actor == nil || *live.Actor != in.EmployeeID {
+			return errors.New("acceptance assignee changed")
+		}
 	}
 	a, err := s.Artifact(ctx, d.ProjectID, d.CandidateExecutionID, d.ArtifactID)
 	if err != nil {
@@ -123,10 +147,6 @@ func RecordAcceptance(ctx context.Context, s *domain.Store, machineDir string, d
 		return errors.New("candidate version differs from displayed artifact")
 	}
 	if _, err = ReadArtifact(ctx, s, d.ProjectID, d.CandidateExecutionID, d.ArtifactID); err != nil {
-		return err
-	}
-	var planned acceptanceTask
-	if err = json.Unmarshal(in.Task, &planned); err != nil {
 		return err
 	}
 	matched := false
@@ -143,7 +163,6 @@ func RecordAcceptance(ctx context.Context, s *domain.Store, machineDir string, d
 	if !matched {
 		return errors.New("candidate is not the signed dependency output of this acceptance")
 	}
-	event := "user-accept-" + key(d.DecisionID)
 	evidence := map[string]any{"id": event, "source": map[string]string{"kind": "user", "ref": d.UserRef}, "artifact": product, "outcome": d.Outcome, "summary": d.Evidence, "checked_at": d.CheckedAt.UTC()}
 	st.State = "failed"
 	if d.Outcome == "passed" {
@@ -155,12 +174,59 @@ func RecordAcceptance(ctx context.Context, s *domain.Store, machineDir string, d
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(map[string]any{"task_id": in.TaskID, "objective": acceptedVersion{d.ObjectiveID, d.ObjectiveRevision}, "step": st})
+	payload := map[string]any{"task_id": in.TaskID, "objective": acceptedVersion{d.ObjectiveID, d.ObjectiveRevision}, "step": st, "candidate_execution_id": d.CandidateExecutionID}
+	if seen {
+		var source struct {
+			Candidate string `json:"candidate_execution_id"`
+		}
+		if err = json.Unmarshal(prior.Data, &source); err != nil {
+			return err
+		}
+		// Preserve the exact committed fact when retrying an existing decision.
+		// Its producing run was checked against the original dispatch dependencies above.
+		if source.Candidate == "" {
+			delete(payload, "candidate_execution_id")
+		}
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	if err = s.RecordStep(ctx, domain.Fact{ProjectID: d.ProjectID, EventID: event, SourceKind: "runner", SourceRef: run.Request.RunnerID, OccurredAt: &d.CheckedAt, Data: raw}); err != nil {
 		return err
+	}
+	_, ok, err := s.StepReceipt(ctx, d.ProjectID, event)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("decision receipt unavailable")
+	}
+	if seen {
+		return nil
+	}
+	if d.Outcome == "failed" {
+		var v struct {
+			Tasks []struct {
+				ID      string
+				History []struct {
+					Decision string `json:"decision_event_id"`
+				} `json:"rework_history"`
+			}
+		}
+		if err = projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": d.ProjectID}, &v); err != nil {
+			return err
+		}
+		for _, t := range v.Tasks {
+			if t.ID == in.TaskID {
+				for _, round := range t.History {
+					if round.Decision == event {
+						return nil
+					}
+				}
+			}
+		}
+		return errors.New("rejection did not reopen the reviewed candidate")
 	}
 	after, err := currentAcceptance(ctx, s, d, in.TaskID)
 	if err != nil {

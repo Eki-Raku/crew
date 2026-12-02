@@ -5,6 +5,7 @@ import (
 	"crew.local/runtime/delivery"
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
+	"crew.local/runtime/internal/projectdata"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -90,7 +91,7 @@ type stepPage struct {
 
 func readStepPage(ctx context.Context, s *domain.Store, project string, cursor uint64) (stepPage, error) {
 	var p stepPage
-	err := read(ctx, s, "events.read", map[string]any{"project_id": project, "after_seq": cursor, "limit": 100}, &p)
+	err := projectdata.Read(ctx, s, "events.read", map[string]any{"project_id": project, "after_seq": cursor, "limit": 100}, &p)
 	return p, err
 }
 func importStep(root, work string, state delivery.State, e stepEvent) error {
