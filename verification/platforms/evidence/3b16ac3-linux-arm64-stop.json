@@ -1,0 +1,250 @@
+{
+  "system": "Linux-7.0.14-linuxkit-aarch64-with-glibc2.41",
+  "machine": "aarch64",
+  "discovery": [
+    {
+      "id": "codex",
+      "name": "Codex CLI",
+      "kind": "local_cli",
+      "path": "/evidence/processes/中文 路径/codex",
+      "version": "codex offline-fixture 1",
+      "status": "detected",
+      "detail": "PATH: --version"
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity CLI",
+      "kind": "local_cli",
+      "path": "",
+      "version": "",
+      "status": "not_found",
+      "detail": "Searched PATH and known installation directories"
+    },
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "kind": "local_cli",
+      "path": "",
+      "version": "",
+      "status": "not_found",
+      "detail": "Searched PATH and known installation directories"
+    },
+    {
+      "id": "grokbot",
+      "name": "Grok Bot",
+      "kind": "hosted",
+      "path": "",
+      "version": "",
+      "status": "not_applicable",
+      "detail": "Cloud execution; routine configuration and execution unverified"
+    }
+  ],
+  "upstream": "offline Codex CLI fixture",
+  "authenticated": false,
+  "model_execution": false,
+  "cancellation": "tree exited",
+  "pids": {
+    "a": [
+      47,
+      60,
+      71
+    ],
+    "b": [
+      62,
+      78,
+      84
+    ]
+  },
+  "sessions": {
+    "a": "fixture-工作区 a",
+    "b": "fixture-工作区 b"
+  },
+  "linux_trees_before": {
+    "a": [
+      {
+        "pid": 47,
+        "state": "S",
+        "parent": 1,
+        "group": 47
+      },
+      {
+        "pid": 60,
+        "state": "S",
+        "parent": 47,
+        "group": 60
+      },
+      {
+        "pid": 71,
+        "state": "S",
+        "parent": 60,
+        "group": 60
+      }
+    ],
+    "b": [
+      {
+        "pid": 62,
+        "state": "S",
+        "parent": 1,
+        "group": 62
+      },
+      {
+        "pid": 78,
+        "state": "S",
+        "parent": 62,
+        "group": 78
+      },
+      {
+        "pid": 84,
+        "state": "S",
+        "parent": 78,
+        "group": 78
+      }
+    ]
+  },
+  "stop_calls": [
+    {
+      "called_at": "2026-12-02T10:22:46.280190+00:00",
+      "request": {
+        "request_id": "stop-a",
+        "execution_id": "a"
+      },
+      "exit": 0,
+      "diagnostic": ""
+    },
+    {
+      "called_at": "2026-12-02T10:22:46.282152+00:00",
+      "request": {
+        "request_id": "stop-a",
+        "execution_id": "a"
+      },
+      "exit": 0,
+      "diagnostic": ""
+    },
+    {
+      "called_at": "2026-12-02T10:22:46.412608+00:00",
+      "request": {
+        "request_id": "stop-a",
+        "execution_id": "a"
+      },
+      "exit": 0,
+      "diagnostic": ""
+    },
+    {
+      "called_at": "2026-12-02T10:22:46.417829+00:00",
+      "request": {
+        "request_id": "another-stop",
+        "execution_id": "a"
+      },
+      "exit": 1,
+      "diagnostic": "stop_already_requested"
+    }
+  ],
+  "cancel_exit": 0,
+  "cancel_diagnostic": "",
+  "b_alive_before_release": [
+    true,
+    true,
+    true
+  ],
+  "pids_confirmed_exited": {
+    "a": [
+      47,
+      60,
+      71
+    ],
+    "b": [
+      62,
+      78,
+      84
+    ]
+  },
+  "reconnected": [
+    {
+      "request": {
+        "task": "task-a",
+        "run": "a",
+        "workspace": "/evidence/processes/中文 路径/工作区 a",
+        "prompt": "验收 文本 a",
+        "executable": "/evidence/processes/中文 路径/codex"
+      },
+      "events": [
+        {
+          "time": "2026-12-02T10:22:46.153705218Z",
+          "source": "host",
+          "type": "started",
+          "pid": 47
+        },
+        {
+          "time": "2026-12-02T10:22:46.153984093Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 60
+        },
+        {
+          "time": "2026-12-02T10:22:46.154983635Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id": "fixture-工作区 a"
+        },
+        {
+          "time": "2026-12-02T10:22:46.354763093Z",
+          "source": "host",
+          "type": "stopped",
+          "id": "stop-a",
+          "pid": 60
+        }
+      ],
+      "observed_at": "2026-12-02T10:22:46.561395302Z",
+      "session": "fixture-工作区 a",
+      "last_confirmed_state": "stopped",
+      "stop_request": {
+        "request_id": "stop-a",
+        "execution_id": "a"
+      }
+    },
+    {
+      "request": {
+        "task": "task-b",
+        "run": "b",
+        "workspace": "/evidence/processes/中文 路径/工作区 b",
+        "prompt": "验收 文本 b",
+        "executable": "/evidence/processes/中文 路径/codex"
+      },
+      "events": [
+        {
+          "time": "2026-12-02T10:22:46.155330635Z",
+          "source": "host",
+          "type": "started",
+          "pid": 62
+        },
+        {
+          "time": "2026-12-02T10:22:46.155597135Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 78
+        },
+        {
+          "time": "2026-12-02T10:22:46.156188635Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id": "fixture-工作区 b"
+        },
+        {
+          "time": "2026-12-02T10:22:46.458430302Z",
+          "source": "codex.exec.json",
+          "type": "turn.completed"
+        },
+        {
+          "time": "2026-12-02T10:22:46.458629927Z",
+          "source": "host",
+          "type": "delivered"
+        }
+      ],
+      "observed_at": "2026-12-02T10:22:46.561560219Z",
+      "session": "fixture-工作区 b",
+      "last_confirmed_state": "delivered",
+      "artifact": "/evidence/processes/中文 路径/runs/b/delivery.txt"
+    }
+  ],
+  "isolation_and_reconnect": "passed"
+}

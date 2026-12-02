@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -57,8 +58,14 @@ func run() error {
 		}
 		return fmt.Errorf("fixture timed out waiting for release")
 	}
-	if len(args) != 8 || args[0] != "exec" || args[1] != "--skip-git-repo-check" || args[2] != "--json" ||
-		args[3] != "-s" || args[4] != "read-only" || args[5] != "-o" || args[7] != "-" {
+	// Both the M0 and stop-capable adapters specify the same options in different orders.
+	flags := flag.NewFlagSet("exec", flag.ContinueOnError)
+	stream := flags.Bool("json", false, "structured events")
+	skipGit := flags.Bool("skip-git-repo-check", false, "allow the temporary workspace")
+	sandbox := flags.String("s", "", "execution mode")
+	output := flags.String("o", "", "final output path")
+	if len(args) != 8 || args[0] != "exec" || flags.Parse(args[1:]) != nil || !*stream || !*skipGit ||
+		*sandbox != "read-only" || !filepath.IsAbs(*output) || flags.NArg() != 1 || flags.Arg(0) != "-" {
 		return fmt.Errorf("unsupported fixture arguments: %q", args)
 	}
 	dir, err := os.Getwd()
@@ -80,7 +87,7 @@ func run() error {
 	if err := child.Wait(); err != nil {
 		return err
 	}
-	if err := os.WriteFile(args[6], prompt, 0600); err != nil {
+	if err := os.WriteFile(*output, prompt, 0600); err != nil {
 		return err
 	}
 	return enc.Encode(map[string]string{"type": "turn.completed"})

@@ -1,4 +1,23 @@
-# M0 平台实测 · 2026-12-02
+# Crew 平台实测 · 2026-12-02
+
+## 运行候选 3b16ac3 · Linux 任务停止
+
+**Linux arm64 严格检查在两个独立容器通过。** 运行端取自 3b16ac3734a9dfeecaf8397f1b0e153361ae6a3b，runtime 源码树为 8856ee307be6b4e2e746002b22b1d1ce829d2c8a，包含引入停止能力的 9eaef3d。验证程序来自平台分支 a5471da，并适配了该候选的 Codex 参数顺序和停止回执。环境为 Debian 13.8、LinuxKit 7.0.14、Go 1.26.11 和普通用户 verifier。测试时容器无网络，两项任务都使用离线 Codex 协议夹具，无账号认证或模型调用。
+
+| 第二次实测 | 已记录的 Linux 行为 |
+| --- | --- |
+| 两项运行中的任务 | A 是宿主 47 → 上游 60 → 子进程 71，B 是 62 → 78 → 84。两棵树分别持有夹具会话，A、B 的上游进程组分别为 60、78。 |
+| 停止 A | 对执行 a 提交 stop-a。10:22:46.354763093 UTC 收到单条 host/stopped，回执关联上游 PID 60。A 的三个 PID 均从 /proc 消失，未生成交付文件。 |
+| 重复停止 | 首次提交、立即重试和 A 退出后再试，退出码均为 0。另一请求 ID 返回退出码 1 与 stop_already_requested。重接后 A 仍为 stopped，事件记录未增加。 |
+| B 继续 | A 退出后，B 的三个 PID 均存活，B 没有停止请求。放行后 10:22:46.458629927 UTC 交付“验收 文本 b”。重派和重接后仍是同一会话，只有一次上游启动和一次交付。B 的三个进程也全部回收。 |
+
+[完整双任务回执](evidence/3b16ac3-linux-arm64-stop.json) · [复验入口与命令](README.md#精确运行候选的停止复验)
+
+Windows x64 已交叉构建此候选的核心和夹具，并回读 ZIP、核对可执行文件哈希。候选源码对 Windows 显式返回 stop_unsupported。当前未分配项目原生 Windows 会话，Win32 进程树仍未实测。[Windows 原生复验说明](WINDOWS.md)
+
+macOS 真实上游已由协调方确认。本轮 Linux 验证使用夹具，GrokBot 按约定未做实测。更新夹具后再次运行 M0 图形回归，应用发现、正常关窗、强退和重接均通过；文件选择器仍出现下文已记录的 GTK 诊断。
+
+## M0 样机 03ba7b9
 
 产品提交 03ba7b991da9cf4c733fdf70c96ed3794fbe4e8c。runtime 源码树 44f85b1c8b436397991c4d3b0f82a341e462b2fe，desktop 源码树 a6f09b09e3eb8882477111e905eb5b544fe20f07。复验入口及命令见 [README.md](README.md)。
 
@@ -24,8 +43,8 @@
 
 Linux 全流程在第二个干净容器中复跑通过。第二次的 GTK 文件选择器操作期间，日志出现一次 gtk_widget_event 的 WIDGET_REALIZED_FOR_EVENT 断言提示；文件选择、显示、重扫和后续重接均完成。当前证据未定位该提示的来源。另以 --require-cancel 实测基线返回非零，记录仍保留双任务其余检查的通过结果。
 
-## 尚待验证
+## M0 的缺口及后续状态
 
-- 基线运行端调用 stop 返回退出码 1 和仅含 scan、start、observe、watch、reconnect 的用法，缺少取消入口。严格检查会报告缺口。Linux 和 Windows 都还需在实现停止能力的目标提交上验证 A 全树退出、B 继续，以及重复停止的行为。
+- 基线运行端调用 stop 返回退出码 1 和仅含 scan、start、observe、watch、reconnect 的用法，缺少取消入口。严格检查会报告缺口。后续 3b16ac3 的 Linux 结果见本报告首节；Windows 原生检查仍待执行。
 - 当前机器是 macOS arm64，Docker 引擎为 Linux。本仓库工作流只有 Ubuntu 与 macOS 测试；未获分配原生 Windows runner。本轮 Windows 的 Win32 进程树、中文盘符路径、WebView2 实窗、安装及重接均未执行。[Windows 原生检查步骤](WINDOWS.md)
 - 真实账号登录的上游任务、正式发行包安装升级及旧数据处理、固定目标和 Loop 的完整交付需要单独验收。本次恢复使用本机文件交付；未执行真实上游审查或 Git 合并。

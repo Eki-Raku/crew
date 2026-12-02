@@ -1,6 +1,6 @@
 # Windows x64 原生复验
 
-在 Crew 获分配的 Windows x64 桌面会话中，将验证包解压到 NTFS 本地磁盘。使用独立测试用户、Python 3.9 或更新版本及 WebView2 Runtime。Crew.exe 和 crew-runtime.exe 为验证二进制，fixture.exe 为离线上游夹具。记录 Windows 版本、架构、WebView2 版本及 revision.txt 中的产品版本。
+在 Crew 获分配的 Windows x64 会话中，将验证包解压到 NTFS 本地磁盘。使用独立测试用户及 Python 3.9 或更新版本，记录 Windows 版本、架构和 revision.txt 中的产品版本。Crew-runtime-windows-x64.zip 用于核心进程检查，包含 crew-runtime.exe 和离线夹具 fixture.exe。另一个包含 Crew.exe 的 M0 桌面验证包还需 WebView2 Runtime。
 
 在解压目录的 PowerShell 中执行下列命令。evidence 应为全新目录。
 
@@ -9,9 +9,11 @@ Get-FileHash *.exe -Algorithm SHA256
 py -3 processes.py .\crew-runtime.exe .\fixture.exe .\evidence --require-cancel
 ~~~
 
-检查 SHA256SUMS。脚本在“中文 路径”下放置测试夹具，检查两项任务的宿主、上游和子进程是否各自独立。它请求停止 A，同一请求重试后核验 A 的三个进程退出、取得停止回执、没有交付；B 仍运行，收到放行后仅交付自己的 UTF-8 文本一次。独立的重接进程再核对执行 ID、会话和工作区。结果写入 evidence/result.json。基线 03ba7b9 缺少 stop，严格模式应在完成其余检查后返回非零并记录缺口。仅复验该样机其余项时可省略 --require-cancel。首次发布、签名、安装升级和旧数据处理需要相应发行包。
+比对 SHA256SUMS。脚本同时启动 A 与 B，检查两棵进程树及独立会话。支持停止时，脚本对 A 提交相同请求，在停止前后重试，核对一个关联原上游 PID 的停止回执，再用另一请求 ID 检查冲突。B 应继续运行，放行后只交付自己的 UTF-8 原文一次，重接后两项终态应保持。结果写入 evidence/result.json。
 
-## 原生窗口
+03ba7b9 缺少 stop 命令。3b16ac3 的 Stop 实现在 Windows 明确返回 stop_unsupported，此处是源码结论，尚待原生运行留证。对这两种情况，严格模式会先校验其余可用行为，再以非零退出并保存取消诊断。单独复验其余流程可省略 --require-cancel。
+
+## M0 桌面包的原生窗口
 
 1. 在测试用户的 PowerShell 中设定独立数据目录，将夹具复制到专用目录。版本文件放在可执行文件旁。
 2. 启动 Crew.exe，查看“首次使用 → 应用清单”。确认 Codex 路径、版本及重新扫描后的版本变化，核对另外两项 CLI 和托管服务行。保存窗口截图，记录 WebView2 进程和版本。

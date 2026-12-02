@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import ctypes
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,14 @@ def wait_for(check, description, timeout=20):
             return value
         time.sleep(0.12)
     raise RuntimeError(f"Timed out waiting for {description}")
+
+
+def linux_process(pid):
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return dict(pid=pid, state=fields[0], parent=int(fields[1]), group=int(fields[2]))
+    except FileNotFoundError:
+        return None
 
 
 def alive(pid):
@@ -42,11 +51,13 @@ def alive(pid):
             return result == 258
         finally:
             kernel.CloseHandle(handle)
-    stat = Path(f"/proc/{pid}/stat")
-    try:
-        return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
-        return False
+    proc = linux_process(pid)
+    return proc is not None and proc["state"] != "Z"
+
+
+def exited(pid):
+    # Linux must also reap zombies. On Windows the process handle becomes signalled.
+    return not alive(pid) if os.name == "nt" else linux_process(pid) is None
 
 
 def require(value, message):
@@ -69,7 +80,8 @@ def verify(binary, fixture, out, require_cancel):
     profile = folder / "profile"
     profile.mkdir()
     env = dict(os.environ, HOME=str(profile), USERPROFILE=str(profile),
-               PATH=str(folder), CODEX_HOME=str(profile / ".codex"))
+               PATH=str(folder), CODEX_HOME=str(profile / ".codex"),
+               CREW_FIXTURE_AUDIT=str(out / "fixture.jsonl"))
     runs, observer = folder / "runs", folder / "observer"
 
     def command(*args, data=None, check=True):
@@ -84,7 +96,8 @@ def verify(binary, fixture, out, require_cancel):
     require(Path(row["path"]) == cli and row["version"] == "codex offline-fixture 1"
             and row["status"] == "detected", row)
     report = dict(system=platform.platform(), machine=platform.machine(), discovery=rows,
-                  upstream="offline fixture", cancellation="not tested")
+                  upstream="offline Codex CLI fixture", authenticated=False,
+                  model_execution=False, cancellation="not tested")
     requests, pids, sessions = {}, {}, {}
     try:
         for key in ("a", "b"):
@@ -106,9 +119,24 @@ def verify(binary, fixture, out, require_cancel):
             require(snap["request"] == req and all(alive(pid) for pid in pids[key]), snap)
         require(sessions["a"] != sessions["b"] and len(set(pids["a"] + pids["b"])) == 6, pids)
         report.update(pids=pids, sessions=sessions)
+        if os.name != "nt":
+            trees = {k: [linux_process(pid) for pid in ids] for k, ids in pids.items()}
+            for host, upstream, child in trees.values():
+                require(upstream["parent"] == host["pid"] and child["parent"] == upstream["pid"], trees)
+                require(child["group"] == upstream["group"], trees)
+            require(trees["a"][1]["group"] != trees["b"][1]["group"], trees)
+            report["linux_trees_before"] = trees
         # Drive the product operation, then inspect host, upstream and child.
-        stop_request = json.dumps(dict(request_id="stop-a", execution_id="a"))
-        result = command("stop", runs, data=stop_request, check=False)
+        stop_request = dict(request_id="stop-a", execution_id="a")
+
+        def stop(request):
+            called = datetime.now(timezone.utc).isoformat()
+            result = command("stop", runs, data=json.dumps(request), check=False)
+            report.setdefault("stop_calls", []).append(dict(called_at=called, request=request,
+                                                          exit=result.returncode, diagnostic=result.stderr.strip()))
+            return result
+
+        result = stop(stop_request)
         report["cancel_exit"] = result.returncode
         report["cancel_diagnostic"] = result.stderr.strip()
         missing_command = "usage:" in result.stderr and "stop" not in result.stderr
@@ -117,13 +145,22 @@ def verify(binary, fixture, out, require_cancel):
             Path(requests["a"]["workspace"], "release").touch()
         else:
             require(result.returncode == 0, result.stderr)
-            command("stop", runs, data=stop_request)  # retry the same request
-            wait_for(lambda: all(not alive(pid) for pid in pids["a"]), "all cancelled task processes to exit")
-            require(not (runs / "a" / "delivery.txt").exists(), "cancelled task delivered")
-            require(observe("a")["last_confirmed_state"] == "stopped", "missing stopped receipt")
+            require(stop(stop_request).returncode == 0, "repeat stop failed")
+            wait_for(lambda: all(exited(pid) for pid in pids["a"]), "stopped task processes to exit and be reaped")
+            stopped = observe("a")
+            require(stopped["last_confirmed_state"] == "stopped" and stopped["stop_request"] == stop_request, stopped)
+            receipts = [e for e in stopped["events"] if e["type"] == "stopped"]
+            require(len(receipts) == 1 and receipts[0]["source"] == "host" and
+                    receipts[0]["id"] == "stop-a" and receipts[0]["pid"] == pids["a"][1], receipts)
+            require(not stopped.get("artifact") and not (runs / "a" / "delivery.txt").exists(), stopped)
+            require(stop(stop_request).returncode == 0, "repeat stop after exit failed")
+            conflict = stop(dict(request_id="another-stop", execution_id="a"))
+            require(conflict.returncode != 0 and conflict.stderr.strip() == "stop_already_requested", conflict)
             report["cancellation"] = "tree exited"
-        require(all(alive(pid) for pid in pids["b"]), "task b interrupted")
+        report["b_alive_before_release"] = [alive(pid) for pid in pids["b"]]
+        require(all(report["b_alive_before_release"]), "task b interrupted")
         require(not (runs / "b" / "delivery.txt").exists(), "task b delivered before release")
+        require("stop_request" not in observe("b"), "another run received the stop")
         Path(requests["b"]["workspace"], "release").touch()
         keys = ("a", "b") if report["cancellation"].startswith("unavailable") else ("b",)
         for key in keys:
@@ -136,10 +173,17 @@ def verify(binary, fixture, out, require_cancel):
             require(s["request"] == requests[key] and s["session"] == sessions[key], s)
             if key in keys:
                 counts = Counter(e["type"] for e in s["events"])
+                require(s["last_confirmed_state"] == "delivered" and not s.get("failure_code"), s)
                 require(counts["started"] == counts["upstream_started"] == counts["delivered"] == 1, counts)
                 artifact = Path(s["artifact"])
                 require(artifact == runs / key / "delivery.txt" and
                         artifact.read_text(encoding="utf-8") == requests[key]["prompt"], artifact)
+            else:
+                require(s["events"] == stopped["events"] and s["stop_request"] == stop_request and
+                        s["last_confirmed_state"] == "stopped" and not s.get("artifact"), s)
+        wait_for(lambda: all(exited(pid) for group in pids.values() for pid in group),
+                 "both finished process trees to disappear")
+        report["pids_confirmed_exited"] = pids
         report["reconnected"] = snaps
         report["isolation_and_reconnect"] = "passed"
         print("PASS two independent process trees, streamed IDs, UTF-8 delivery and reconnect")

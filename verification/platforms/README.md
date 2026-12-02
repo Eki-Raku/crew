@@ -19,6 +19,19 @@ verification/platforms/linux.sh verification/platforms/.artifacts/linux-run
 
 查看 system.txt、engine.txt、build.txt 核对环境与包。window.json 记录每次关窗或强退前后的进程、会话、原始事件和空窗；processes/result.json 保存双任务记录。PNG 和同名文本对应实际窗口及其无障碍控件树。若图形断言失败，保留现场和已完成的记录。验证包、夹具、截图和原始记录保存在忽略目录，可以从新目录重跑。
 
+## 精确运行候选的停止复验
+
+在仓库根目录指定运行端提交与全新的输出目录。该入口使用当前工作树的验证程序，从 Git 导出指定提交的 runtime 源码，在 Linux 内构建。运行时容器使用独立测试用户、进程命名空间及 init，关闭网络。桌面程序不参与此项检查。
+
+~~~sh
+mkdir -p verification/platforms/.artifacts
+verification/platforms/runtime-stop.sh 3b16ac3734a9dfeecaf8397f1b0e153361ae6a3b verification/platforms/.artifacts/stop-run
+~~~
+
+脚本通过实际 CLI 同时派发 A 和 B，用 /proc 核对宿主、上游与子进程的父子关系和进程组。停止 A 后，它等待 A 的三个 PID 消失，再核对回执关联的执行、请求和上游 PID。立即重试及确认退出后重试均应成功，另一个停止请求 ID 应返回 stop_already_requested。B 在放行前仍应存活，放行后应仅交付一次。最后由新进程重接两项任务，核对各自会话和终态。若目标缺少停止能力，严格检查返回非零。
+
+revision.txt 按顺序记录运行端提交和 runtime 目录的 Git tree ID。processes/result.json 记录进程、停止调用、夹具身份和重接结果，processes/fixture.jsonl 记录实际参数。system.txt 记录 Linux 版本、架构与二进制哈希。同一来源交叉构建的 Crew-runtime-windows-x64.zip 可供原生 Windows runner 执行核心检查。
+
 ## Windows x64
 
 交叉构建需要 Go 1.26、Wails 2.17.1 CLI、Node/npm、Git 和 Python 3。WAILS 可指向本机已安装的 Wails CLI。在仓库根目录执行：
