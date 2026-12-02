@@ -26,6 +26,18 @@ func (d *Desktop) DispatchProject(request string) (string, error) {
 	response, err := projectrun.Dispatch(d.ctx, store, d.org.root, worker, json.RawMessage(request))
 	return string(response), err
 }
+
+func (d *Desktop) StopProject(request string) (string, error) {
+	d.org.mu.Lock()
+	defer d.org.mu.Unlock()
+	store, err := d.domainStore()
+	if err != nil {
+		return "", err
+	}
+	response, err := projectrun.Stop(d.ctx, store, d.org.root, json.RawMessage(request))
+	return string(response), err
+}
+
 func (d *Desktop) ProjectArtifact(project, execution, id string) (string, error) {
 	d.org.mu.Lock()
 	defer d.org.mu.Unlock()
