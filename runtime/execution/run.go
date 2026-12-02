@@ -20,20 +20,21 @@ import (
 )
 
 type Request struct {
-	Task          string `json:"task,omitempty"`
-	ChatID        string `json:"chat_id,omitempty"`
-	ResumeSession string `json:"resume_session,omitempty"`
-	Run           string `json:"run"`
-	Workspace     string `json:"workspace"`
-	Prompt        string `json:"prompt"`
-	Harness       string `json:"harness,omitempty"`
-	Model         string `json:"model,omitempty"`
-	RoutineID     string `json:"routine_id,omitempty"`
-	DutyPrompt    string `json:"duty_prompt,omitempty"`
-	ChannelID     string `json:"channel_id,omitempty"`
-	RunnerID      string `json:"runner_id,omitempty"`
-	ProviderScope string `json:"provider_scope,omitempty"`
-	Executable    string `json:"executable,omitempty"`
+	Managed       *ManagedRun `json:"managed,omitempty"`
+	Task          string      `json:"task,omitempty"`
+	ChatID        string      `json:"chat_id,omitempty"`
+	ResumeSession string      `json:"resume_session,omitempty"`
+	Run           string      `json:"run"`
+	Workspace     string      `json:"workspace"`
+	Prompt        string      `json:"prompt"`
+	Harness       string      `json:"harness,omitempty"`
+	Model         string      `json:"model,omitempty"`
+	RoutineID     string      `json:"routine_id,omitempty"`
+	DutyPrompt    string      `json:"duty_prompt,omitempty"`
+	ChannelID     string      `json:"channel_id,omitempty"`
+	RunnerID      string      `json:"runner_id,omitempty"`
+	ProviderScope string      `json:"provider_scope,omitempty"`
+	Executable    string      `json:"executable,omitempty"`
 }
 type Event struct {
 	Time   time.Time `json:"time"`
@@ -199,7 +200,18 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		return err
 	}
 	defer release()
+	ctx := context.Background()
+	store, err := authority(root, r)
+	if err != nil {
+		return err
+	}
+	if store != nil {
+		defer store.Close()
+	}
 	if r.upstream() == "grokbot" {
+		if store != nil {
+			return failure("managed_hosted_admission_unsupported")
+		}
 		return trigger(r, emit)
 	}
 	program := r.Executable
@@ -228,7 +240,17 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	}
 	defer pipe.Close()
 	detach(cmd)
-	if err = cmd.Start(); err != nil {
+	if err = admitted(ctx, store, r, cmd.Start); err != nil {
+		if cmd.Process != nil {
+			_ = stopGroup(cmd)
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return failure("launch_outcome_uncertain")
+		}
+		var problem *Failure
+		if errors.As(err, &problem) {
+			return err
+		}
 		return failure("upstream_launch_failed")
 	}
 	defer func() {
@@ -256,6 +278,11 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		}
 		if id != "" && r.ResumeSession != "" && id != r.ResumeSession {
 			return failure("resume_identity_mismatch")
+		}
+		if id != "" {
+			if err = bindNative(ctx, store, r, id, cmd.Process.Pid); err != nil {
+				return err
+			}
 		}
 		if id != "" && kind != "thread.started" {
 			if err = emit(r.upstream()+".binding", "session.bound", id, 0); err != nil {

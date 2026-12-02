@@ -37,6 +37,9 @@ func claimResume(root string, r Request) (func(), error) {
 		if err != nil {
 			return nil, err
 		}
+		if r.Managed != nil && (previous.Managed == nil || previous.Run != r.Managed.Previous || previous.Managed.Employee != r.Managed.Employee || previous.Managed.Session != r.Managed.Session || previous.Managed.Project != r.Managed.Project) {
+			continue
+		}
 		if previous.ChatID != r.ChatID || previous.Task != r.Task || previous.upstream() != r.upstream() || previous.ChannelID != r.ChannelID || previous.RunnerID != r.RunnerID || previous.ProviderScope != r.ProviderScope || previous.Model != r.Model || previous.DutyPrompt != r.DutyPrompt || previous.Executable != r.Executable || !sameWorkspace(previous.Workspace, r.Workspace) {
 			continue
 		}

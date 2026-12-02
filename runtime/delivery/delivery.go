@@ -19,24 +19,27 @@ import (
 	"time"
 
 	"crew.local/runtime/control"
+	"crew.local/runtime/domain"
 )
 
 type Plan struct {
-	ID        string `json:"id"`
-	Project   string `json:"project_id"`
-	Task      string `json:"task_id"`
-	Run       string `json:"execution_id"`
-	Revision  int    `json:"revision"`
-	Objective string `json:"objective_version"`
-	Criteria  string `json:"acceptance_criteria"`
-	Developer string `json:"developer_id"`
-	Reviewer  string `json:"reviewer_id,omitempty"`
-	Acceptor  string `json:"acceptor_id"`
-	Workspace string `json:"workspace"`
-	Branch    string `json:"work_branch"`
-	Target    string `json:"target_branch"`
-	Before    string `json:"target_before"`
-	Artifact  string `json:"artifact"`
+	DeveloperChannel string `json:"developer_channel,omitempty"`
+	ReviewerChannel  string `json:"reviewer_channel,omitempty"`
+	ID               string `json:"id"`
+	Project          string `json:"project_id"`
+	Task             string `json:"task_id"`
+	Run              string `json:"execution_id"`
+	Revision         int    `json:"revision"`
+	Objective        string `json:"objective_version"`
+	Criteria         string `json:"acceptance_criteria"`
+	Developer        string `json:"developer_id"`
+	Reviewer         string `json:"reviewer_id,omitempty"`
+	Acceptor         string `json:"acceptor_id"`
+	Workspace        string `json:"workspace"`
+	Branch           string `json:"work_branch"`
+	Target           string `json:"target_branch"`
+	Before           string `json:"target_before"`
+	Artifact         string `json:"artifact"`
 }
 type Receipt struct {
 	Request   string `json:"request_id"`
@@ -51,6 +54,7 @@ type Receipt struct {
 	SHA256    string `json:"evidence_sha256"`
 }
 type State struct {
+	Orders    map[string]Order   `json:"orders,omitempty"`
 	Plan      Plan               `json:"plan"`
 	Receipts  map[string]Receipt `json:"receipts"`
 	Phase     string             `json:"phase"`
@@ -180,7 +184,7 @@ func Receive(root string, r Receipt) error {
 		return control.Save(filepath.Join(dir, "state.json"), s)
 	})
 }
-func step(s *State) string {
+func step(s *State, dir string, store *domain.Store) string {
 	p := s.Plan
 	for _, g := range []string{"work", "acceptance", "review"} {
 		if r, ok := s.Receipts[g]; ok && !r.Passed {
@@ -206,6 +210,9 @@ func step(s *State) string {
 			return "target_changed"
 		}
 		s.Merged = c
+		if err := claim(s, dir, "verify_target", p.Acceptor, "", store); err != nil {
+			return "order_unconfirmed"
+		}
 		if v, ok := s.Receipts["verify_target"]; ok {
 			if v.Passed {
 				return "completed"
@@ -222,6 +229,21 @@ func step(s *State) string {
 	typ, err := git(p.Workspace, "", "cat-file", "-t", c+":"+filepath.ToSlash(p.Artifact))
 	if err != nil || typ != "blob" {
 		return "artifact_missing"
+	}
+	reviewer, channel := p.Reviewer, p.ReviewerChannel
+	if reviewer == "" {
+		reviewer = p.Developer
+		channel = p.DeveloperChannel
+	}
+	if _, seen := s.Receipts["acceptance"]; !seen {
+		if err := claim(s, dir, "acceptance", p.Acceptor, "", store); err != nil {
+			return "order_unconfirmed"
+		}
+	}
+	if _, seen := s.Receipts["review"]; !seen {
+		if err := claim(s, dir, "review", reviewer, channel, store); err != nil {
+			return "waiting_eligibility"
+		}
 	}
 	if !s.Receipts["acceptance"].Passed || !s.Receipts["review"].Passed {
 		return "waiting_signoffs"
@@ -247,7 +269,24 @@ func step(s *State) string {
 	}
 	// Git commits candidate verification, target CAS and the plan marker together.
 	tx := fmt.Sprintf("start\nverify %s %s\nupdate %s %s %s\ncreate %s %s\nprepare\ncommit\n", branch, c, target, c, before, marker, c)
-	if _, err = git(p.Workspace, tx, "update-ref", "-m", "crew delivery "+p.ID, "--stdin"); err != nil {
+	if err := claim(s, dir, "merge", p.Developer, p.DeveloperChannel, store); err != nil {
+		return "waiting_eligibility"
+	}
+	apply := func(allow bool) error {
+		if store != nil {
+			if err := allowedMaterials(p, c, allow); err != nil {
+				return err
+			}
+		}
+		_, err := git(p.Workspace, tx, "update-ref", "-m", "crew delivery "+p.ID, "--stdin")
+		return err
+	}
+	if store != nil {
+		err = store.WithGitPolicy(context.Background(), apply)
+	} else {
+		err = apply(false)
+	}
+	if err != nil {
 		return "reconcile_required"
 	}
 	s.Merged = c
@@ -265,8 +304,21 @@ func Advance(root, id string) (State, error) {
 		if err != nil {
 			return err
 		}
+		var store *domain.Store
+		machine, err := os.ReadFile(filepath.Join(root, ".machine"))
+		if err == nil {
+			store, err = domain.Open(string(machine))
+			if err != nil {
+				return err
+			}
+			defer store.Close()
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		} else if s.Plan.DeveloperChannel != "" || s.Plan.ReviewerChannel != "" {
+			return errors.New("authority_required")
+		}
 		old := s.Phase
-		s.Phase = step(&s)
+		s.Phase = step(&s, dir, store)
 		if s.Phase == old {
 			return nil
 		}
@@ -281,7 +333,7 @@ func Run(ctx context.Context, root, id string) error {
 			return err
 		}
 		switch s.Phase {
-		case "waiting_work", "waiting_signoffs", "waiting_verify_target":
+		case "waiting_work", "waiting_signoffs", "waiting_verify_target", "waiting_eligibility":
 		default:
 			return nil
 		}

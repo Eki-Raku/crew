@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,6 +22,16 @@ func main() {
 func run(a []string) error {
 	if len(a) > 0 && strings.HasPrefix(a[0], "delivery-") {
 		return deliveryCommand(a)
+	}
+	if len(a) == 6 && a[0] == "reconcile-handback" {
+		epoch, err := strconv.ParseInt(a[5], 10, 64)
+		if err != nil {
+			return err
+		}
+		return execution.Handback(context.Background(), a[1], a[2], a[3], a[4], epoch)
+	}
+	if len(a) == 3 && a[0] == "attach-control" {
+		return execution.AttachControl(a[1], a[2])
 	}
 	if len(a) == 2 && a[0] == "stop" {
 		var r execution.StopRequest
