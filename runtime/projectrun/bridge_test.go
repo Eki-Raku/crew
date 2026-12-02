@@ -16,14 +16,20 @@ import (
 	"testing"
 	"time"
 
+	"crew.local/runtime/delivery"
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
 )
 
 func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
+	testProjectRun(t, false)
+}
+func TestGitWorkBindsCommittedCandidate(t *testing.T) { testProjectRun(t, true) }
+func testProjectRun(t *testing.T, gitWork bool) {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	live := os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
+	live := !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
 	if live {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -43,6 +49,9 @@ func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 	native := filepath.Join(dir, "fixture-cli")
 	model := "fixture-model"
 	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo fixture-1; exit; fi\nwhile [ \"$1\" != -o ]; do shift; done\nprintf PROJECT_RUN_OK > \"$2\"\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"native-fixture\"}' '{\"type\":\"turn.completed\"}'\n"
+	if gitWork {
+		script = strings.Replace(script, "while [", "printf 'committed output' > product.txt && git add product.txt && git -c user.name=Fixture -c user.email=fixture@invalid commit -qm candidate || exit 1\nwhile [", 1)
+	}
 	if err := os.WriteFile(native, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +130,26 @@ func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 	if err := os.Mkdir(ws, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if gitWork {
+		repo := filepath.Join(dir, "source")
+		git := func(args ...string) string {
+			t.Helper()
+			c := exec.Command("git", args...)
+			o, err := c.CombinedOutput()
+			if err != nil {
+				t.Fatal(string(o), err)
+			}
+			return strings.TrimSpace(string(o))
+		}
+		git("init", "-q", "-b", "main", repo)
+		git("-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "base", "--allow-empty")
+		before := git("-C", repo, "rev-parse", "HEAD")
+		git("-C", repo, "worktree", "add", "-qb", "work", ws)
+		p := delivery.Plan{ID: "run-work", Run: "run-work", Project: "project-daily", Task: "task-doc", Objective: "goal-doc@1", Revision: 1, Criteria: "inspect committed output", Developer: "employee-coordinator", DeveloperChannel: "channel-local", Acceptor: "employee-controller", Workspace: ws, Branch: "work", Target: "main", Before: before, Artifact: "product.txt"}
+		if err := PrepareDelivery(machine, worker, p); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var dispatch json.RawMessage
 	b, err := os.ReadFile("../../contracts/examples/fixed.jsonl")
 	if err != nil {
@@ -145,6 +174,10 @@ func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 			w["root"] = ws
 			w["branch"] = nil
 			w["target_branch"] = nil
+			if gitWork {
+				w["branch"] = "work"
+				w["target_branch"] = "main"
+			}
 			call(m)
 		case "execution.dispatch":
 			if data["step"].(obj)["id"] == "step-work" {
@@ -203,6 +236,16 @@ func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 	}
 	if err = Recover(ctx, s, machine, worker, "project-daily"); err != nil {
 		t.Fatal(err)
+	}
+	if gitWork {
+		product, err := ReadArtifact(ctx, s, "project-daily", run, "candidate")
+		if err != nil || string(product) != "committed output" {
+			t.Fatal(string(product), err)
+		}
+		ledger, err := delivery.Inspect(deliveryRoot(machine, "project-daily"), run)
+		if err != nil || !ledger.Receipts["work"].Passed {
+			t.Fatal(ledger, err)
+		}
 	}
 	if _, err = ReadArtifact(ctx, s, "project-daily", run, "../../outside"); err == nil {
 		t.Fatal("unregistered artifact read")
