@@ -24,6 +24,7 @@ import (
 type Request struct {
 	ProviderRef       string `json:"provider_ref,omitempty"`
 	provider          providerRoute
+	claudeKeySource   string
 	QuotaGroupID      string      `json:"quota_group_id,omitempty"`
 	WorktreeWrite     bool        `json:"worktree_write,omitempty"`
 	ChannelRevision   int         `json:"channel_revision,omitempty"`
@@ -260,7 +261,7 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			return err
 		}
 	}
-	if r.ProviderRef != "" && r.provider.ID == "" {
+	if r.ProviderRef != "" && r.provider.ID == "" && r.claudeKeySource == "" {
 		return failure("channel_reverification_required")
 	}
 	program := r.Executable
@@ -374,10 +375,10 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	if stream.session == "" || !stream.complete {
 		return failure("native_completion_unverified")
 	}
-	if r.upstream() == "claude" && r.ChannelRevision > 0 && (stream.keySource != "none" || !stream.serviceTurn) {
+	if r.upstream() == "claude" && r.ChannelRevision > 0 && (stream.keySource != r.claudeKeySource || !stream.serviceTurn) {
 		return failure("native_source_unknown")
 	}
-	if r.upstream() == "claude" && r.ChannelRevision > 0 && (stream.actualModel != r.Model || stream.actualModel == "") {
+	if r.upstream() == "claude" && r.ChannelRevision > 0 && (stream.actualModel != r.Model || stream.actualModel == "" || r.ProviderRef != "" && (!stream.serviceOnActualModel || stream.answer == "" || stream.answer != stream.assistantText)) {
 		return failure("channel_model_unverified")
 	}
 	if r.upstream() != "codex" {

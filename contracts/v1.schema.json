@@ -906,7 +906,12 @@
               "required": ["channel_id","app_id","kind","credential_ref","enabled"],
               "dependentRequired": {"candidate_scope":["model_value"],"model_value":["candidate_scope"]},
               "if": {"required":["model_value"]},
-              "then": {"properties":{"app_id":{"const":"claude"},"kind":{"const":"subscription"}}}
+              "then": {"properties":{"app_id":{"const":"claude"}}},
+              "allOf": [
+                {"if":{"properties":{"app_id":{"const":"claude"},"kind":{"const":"api"}}},"then":{"properties":{"credential_ref":{"const":"claude-profile:api"}}}},
+                {"if":{"properties":{"app_id":{"const":"claude"},"kind":{"const":"relay"}}},"then":{"properties":{"credential_ref":{"const":"claude-profile:relay"}}}},
+                {"if":{"properties":{"app_id":{"const":"claude"},"kind":{"const":"subscription"}}},"then":{"properties":{"credential_ref":{"not":{"pattern":"^claude-profile:"}}}}}
+              ]
             }
           }
         },

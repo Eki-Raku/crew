@@ -310,6 +310,12 @@ def main():
                 wrong_channel = deepcopy(request)
                 wrong_channel["data"][key] = value
                 require(not validator.is_valid(wrong_channel), "Accepted selection for another route")
+            for kind in ("api", "relay"):
+                custom = deepcopy(request)
+                custom["data"].update(kind=kind, credential_ref="claude-profile:" + kind)
+                require(validator.is_valid(custom), "Rejected selected local Claude profile")
+                custom["data"]["kind"] = "subscription"
+                require(not validator.is_valid(custom), "Accepted custom profile as a subscription")
     wrong_app = deepcopy(discovery)
     wrong_app[-1]["path"] = "/example/grok"
     wrong_date = deepcopy(next(m for m in traces["fixed"] if m["kind"] == "event"))

@@ -243,3 +243,37 @@ func TestClaudeChangedNativeRouteDropsOldModels(t *testing.T) {
 	req(t, verify, "executable", "channel.reverify", claudeReverify(2, "list", "three"), "")
 	assertClaudeCatalog(t, s, 3, "third")
 }
+
+func TestClaudeCustomProfileRequiresCurrentModelEvidence(t *testing.T) {
+	for _, kind := range []string{"api", "relay"} {
+		t.Run(kind, func(t *testing.T) {
+			p := nativeFixture(t, "native")
+			p.Models = []string{"first-actual"}
+			p.BillingSource, p.QuotaGroupID, p.ModelEvidenceScope = "unused", "unused", "unused"
+			s := openStore(t, t.TempDir(), func(_ context.Context, q ChannelProbeRequest) (ChannelProbeResult, error) {
+				if q.Kind != kind || q.CredentialRef != "claude-profile:"+kind || q.ModelValue == "" {
+					t.Fatal(q)
+				}
+				return p, nil
+			})
+			a := claudeConnect("", "")
+			a.Kind, a.Ref = kind, "claude-profile:"+kind
+			req(t, s, "no-selection", "channel.connect", a, "unavailable")
+			a.CandidateScope, a.ModelValue = "snapshot", "alias"
+			req(t, s, "connect", "channel.connect", a, "")
+			employee := employeeArgs{ID: "controller", PositionID: "lead", Name: "Controller", Config: config{1, "alias", "claude", a.ID, "coordinate"}, Confirmation: source{"user", "chosen"}}
+			req(t, s, "alias", "controller.create", employee, "ineligible")
+			employee.Config.Model = "first-actual"
+			req(t, s, "actual", "controller.create", employee, "")
+			p.Models = []string{"second-actual"}
+			req(t, s, "reverify", "channel.reverify", claudeReverify(1, "next-snapshot", "next"), "")
+			assertClaudeCatalog(t, s, 2, "second-actual")
+			b, err := s.ChannelBinding(context.Background(), a.ID)
+			if err != nil || b.ModelEvidenceScope != "" || b.QuotaGroupID != "" || b.BillingSource != "" {
+				t.Fatal(b, err)
+			}
+			_, err = bindingForModel(context.Background(), s.db, employee.Config)
+			assertCode(t, err, "ineligible")
+		})
+	}
+}

@@ -26,6 +26,9 @@ type ChannelProbe struct {
 // Claude requires an explicit model selection through VerifyClaudeModel.
 func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unknown"}
+	if claudeProfile(c.AppID, c.Kind, c.CredentialRef) {
+		return p, failure("model_selection_required")
+	}
 	named := selectedProvider(c.AppID, c.Kind, c.CredentialRef)
 	if !named && c.Kind != "subscription" || c.AppID == "grokbot" {
 		return p, failure("unsupported_channel_probe")

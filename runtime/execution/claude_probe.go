@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -30,9 +32,10 @@ type ClaudeCatalog struct {
 }
 type claudeAccount struct{ APIProvider, TokenSource, APIKeySource, Email, Organization, OrganizationID, OrganizationUUID, AccountUUID, SubscriptionType string }
 type claudeDiscovery struct {
-	catalog ClaudeCatalog
-	install Installation
-	route   string
+	catalog   ClaudeCatalog
+	install   Installation
+	route     string
+	keySource string
 }
 
 func ClaudeCandidates(ctx context.Context, c Channel) (ClaudeCatalog, error) {
@@ -61,7 +64,8 @@ func claudeLoginMatches(method, email string, account claudeAccount) bool {
 
 func discoverClaude(ctx context.Context, c Channel, origin, work string) (claudeDiscovery, error) {
 	d := claudeDiscovery{catalog: ClaudeCatalog{Connection: "unknown", Identity: "unknown", Candidates: []ClaudeModelCandidate{}}}
-	if c.AppID != "claude" || c.Kind != "subscription" || !c.usesNativeProfile() {
+	custom := claudeProfile(c.AppID, c.Kind, c.CredentialRef)
+	if !custom && (c.AppID != "claude" || c.Kind != "subscription" || !c.usesNativeProfile()) {
 		return d, failure("unsupported_credential_reference")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
@@ -83,8 +87,8 @@ func discoverClaude(ctx context.Context, c Channel, origin, work string) (claude
 	authCmd.Dir = work
 	data, authErr := authCmd.Output()
 	var auth struct {
-		LoggedIn                                                            bool
-		AuthMethod, APIProvider, ConfigDirectory, Email, OrgID, AccountUUID string
+		LoggedIn                                                                          bool
+		AuthMethod, APIProvider, ConfigDirectory, Email, OrgID, AccountUUID, APIKeySource string
 	}
 	logged := json.Unmarshal(data, &auth) == nil && authErr == nil && auth.LoggedIn
 	cmd := probeCommand(ctx, c.Executable, "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--no-session-persistence")
@@ -143,17 +147,8 @@ func discoverClaude(ctx context.Context, c Channel, origin, work string) (claude
 		d.catalog.Connection = "unavailable"
 		return d, failure("native_login_unverified")
 	}
-	d.catalog.AuthMethod = auth.AuthMethod
-	if !initialized || auth.ConfigDirectory == "" || auth.APIProvider != "firstParty" || account.APIProvider != "firstParty" || account.APIKeySource != "" && account.APIKeySource != "none" {
+	if !initialized || auth.ConfigDirectory == "" || auth.APIProvider != "firstParty" || account.APIProvider != "firstParty" {
 		return d, failure("native_source_unknown")
-	}
-	if !claudeLoginMatches(auth.AuthMethod, auth.Email, account) {
-		return d, failure("native_source_unknown")
-	}
-	for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY"} {
-		if _, set := os.LookupEnv(key); set {
-			return d, failure("native_source_unknown")
-		}
 	}
 	// The CLI text status includes the effective endpoint from its settings,
 	// even when the parent environment has no ANTHROPIC_BASE_URL.
@@ -164,31 +159,54 @@ func discoverClaude(ctx context.Context, c Channel, origin, work string) (claude
 	if err != nil {
 		return d, failure("native_source_unknown")
 	}
+	token, key := "", ""
 	for _, line := range strings.Split(string(info), "\n") {
-		if endpoint, found := strings.CutPrefix(strings.TrimSpace(line), "Anthropic base URL:"); found {
-			selected = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+		label, value, found := strings.Cut(strings.TrimSpace(line), ":")
+		if !found {
+			continue
 		}
-		if token, ok := strings.CutPrefix(strings.TrimSpace(line), "Auth token:"); ok && strings.TrimSpace(token) != "CLAUDE_CODE_OAUTH_TOKEN" {
+		value = strings.TrimSpace(value)
+		switch label {
+		case "Anthropic base URL":
+			selected = strings.TrimRight(value, "/")
+		case "Auth token":
+			token = value
+		case "API key":
+			key = value
+		}
+	}
+	if custom {
+		source, ok := claudeGatewaySource(selected, token, key, auth.AuthMethod, auth.APIKeySource, account)
+		if !ok {
 			return d, failure("native_source_unknown")
 		}
-		if strings.HasPrefix(strings.TrimSpace(line), "API key:") {
+		d.keySource = source
+		d.catalog.AuthMethod = "native_gateway"
+		evidence, _ := json.Marshal([]string{install.ProviderScope, auth.ConfigDirectory, c.Kind, c.CredentialRef, selected, token, key})
+		d.route = fmt.Sprintf("claude-gateway:%x", sha256.Sum256(evidence))
+	} else {
+		d.catalog.AuthMethod = auth.AuthMethod
+		if !claudeLoginMatches(auth.AuthMethod, auth.Email, account) || account.APIKeySource != "" && account.APIKeySource != "none" || token != "" && token != "CLAUDE_CODE_OAUTH_TOKEN" || key != "" || origin != "" && selected != origin {
 			return d, failure("native_source_unknown")
 		}
+		for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY"} {
+			if _, set := os.LookupEnv(key); set {
+				return d, failure("native_source_unknown")
+			}
+		}
+		d.keySource = "none"
+		if auth.AccountUUID != "" && account.AccountUUID != "" && auth.AccountUUID != account.AccountUUID {
+			return d, failure("native_source_unknown")
+		}
+		if auth.OrgID != "" && account.OrganizationUUID != "" && auth.OrgID != account.OrganizationUUID {
+			return d, failure("native_source_unknown")
+		}
+		if auth.Email != "" && strings.EqualFold(account.Email, auth.Email) || auth.AccountUUID != "" && auth.AccountUUID == account.AccountUUID {
+			d.catalog.Identity = "reported"
+		}
+		identity, _ := json.Marshal([]any{install.ProviderScope, auth.ConfigDirectory, auth.AuthMethod, auth.Email, auth.OrgID, auth.AccountUUID, account, selected})
+		d.route = fmt.Sprintf("claude:%x", sha256.Sum256(identity))
 	}
-	if origin != "" && selected != origin {
-		return d, failure("native_source_unknown")
-	}
-	if auth.AccountUUID != "" && account.AccountUUID != "" && auth.AccountUUID != account.AccountUUID {
-		return d, failure("native_source_unknown")
-	}
-	if auth.OrgID != "" && account.OrganizationUUID != "" && auth.OrgID != account.OrganizationUUID {
-		return d, failure("native_source_unknown")
-	}
-	if auth.Email != "" && strings.EqualFold(account.Email, auth.Email) || auth.AccountUUID != "" && auth.AccountUUID == account.AccountUUID {
-		d.catalog.Identity = "reported"
-	}
-	identity, _ := json.Marshal([]any{install.ProviderScope, auth.ConfigDirectory, auth.AuthMethod, auth.Email, auth.OrgID, auth.AccountUUID, account, selected})
-	d.route = fmt.Sprintf("claude:%x", sha256.Sum256(identity))
 	catalog, _ := json.Marshal([]any{d.route, c.ID, d.catalog.Candidates})
 	d.catalog.CandidateScope = fmt.Sprintf("%x", sha256.Sum256(catalog))
 	d.catalog.Connection = "logged_in"
@@ -244,7 +262,7 @@ func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin 
 	sc.Buffer(make([]byte, 8192), 1<<20)
 	for sc.Scan() {
 		_, _, parseErr := stream.read(sc.Bytes())
-		if stream.session != "" && stream.keySource != "none" {
+		if stream.session != "" && stream.keySource != d.keySource {
 			return p, failure("native_source_unknown")
 		}
 		if stream.problem != "" {
@@ -257,7 +275,7 @@ func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin 
 	if sc.Err() != nil || cmd.Wait() != nil || !stream.complete || !stream.serviceTurn || stream.session == "" || stream.answer == "" || stream.answer != stream.assistantText {
 		return p, failure("server_auth_unverified")
 	}
-	if !claudeModelID.MatchString(stream.actualModel) || stream.actualModel != model {
+	if !claudeModelID.MatchString(stream.actualModel) || stream.actualModel != model || claudeProfile(c.AppID, c.Kind, c.CredentialRef) && !stream.serviceOnActualModel {
 		return p, failure("channel_model_unverified")
 	}
 	after, err := discoverClaude(ctx, c, origin, ws)
@@ -272,4 +290,42 @@ func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin 
 	}
 	p.Models = []string{model}
 	return p, nil
+}
+
+func claudeProfile(app, kind, ref string) bool {
+	return app == "claude" && (kind == "api" || kind == "relay") && ref == "claude-profile:"+kind
+}
+
+// Use only labels reported by the CLI. Neither an endpoint nor a credential
+// source label establishes an account, billing relationship or quota pool.
+func claudeGatewaySource(endpoint, token, key, method, statusKey string, account claudeAccount) (string, bool) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "api.anthropic.com") {
+		return "", false
+	}
+	ip := net.ParseIP(u.Hostname())
+	if u.Scheme != "https" && !(u.Scheme == "http" && (ip != nil && ip.IsLoopback() || strings.EqualFold(u.Hostname(), "localhost"))) {
+		return "", false
+	}
+	if token != "" && token != "ANTHROPIC_AUTH_TOKEN" || key != "" && key != "ANTHROPIC_API_KEY" || statusKey != key {
+		return "", false
+	}
+	if key == "" {
+		if account.APIKeySource != "" && account.APIKeySource != "none" {
+			return "", false
+		}
+	} else if account.APIKeySource != key {
+		return "", false
+	}
+	if token != "" {
+		if method != "oauth_token" || account.TokenSource != token {
+			return "", false
+		}
+	} else if key == "" || method != "api_key" || account.TokenSource != "" && account.TokenSource != "none" {
+		return "", false
+	}
+	if key != "" {
+		return key, true
+	}
+	return "none", true
 }
