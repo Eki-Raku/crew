@@ -128,3 +128,82 @@ func TestGitCommitBeforeRunnerReceipt(t *testing.T) {
 		t.Fatal(after, err)
 	}
 }
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "pinned-git" {
+		if err := PinnedGit(os.Args[2:]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func TestDeliveryRevalidatesRealRepositoryAndSignatures(t *testing.T) {
+	for _, attack := range []string{"changed_repository", "damaged_evidence", "late_checkout"} {
+		t.Run(attack, func(t *testing.T) {
+			root, p, c := setup(t)
+			sign(t, root, p, c, "work", "dev", 1, true)
+			r := sign(t, root, p, c, "review", "dev", 2, true)
+			sign(t, root, p, c, "acceptance", "checker", 3, true)
+			expected := ""
+			other := filepath.Join(root, "other")
+			switch attack {
+			case "changed_repository":
+				if err := os.Rename(p.Workspace, p.Workspace+"-original"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := git(root, "", "clone", "--no-local", p.Workspace+"-original", p.Workspace); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := git(p.Workspace, "", "branch", "main", p.Before); err != nil {
+					t.Fatal(err)
+				}
+				expected = "repository_identity_changed"
+			case "damaged_evidence":
+				if err := os.WriteFile(filepath.Join(root, p.ID, "evidence-"+r.SHA256), []byte("changed"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				expected = "evidence_unverified"
+			case "late_checkout":
+				if _, err := git(p.Workspace, "", "worktree", "add", "--detach", other, p.Before); err != nil {
+					t.Fatal(err)
+				}
+				hooks := filepath.Join(root, "hooks")
+				if err := os.Mkdir(hooks, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := git(p.Workspace, "", "config", "core.hooksPath", hooks); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("FIXTURE_OTHER_TREE", other)
+				t.Setenv("FIXTURE_RESULT", filepath.Join(root, "checkout-result"))
+				hook := "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\ngrep -q ' refs/crew/deliveries/' || exit 0\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR\nif git -C \"$FIXTURE_OTHER_TREE\" switch main 2>/dev/null; then echo occupied > \"$FIXTURE_RESULT\"; exit 1; fi\necho guarded > \"$FIXTURE_RESULT\"\n"
+				if err := os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte(hook), 0700); err != nil {
+					t.Fatal(err)
+				}
+				expected = "waiting_verify_target"
+			}
+			s, err := Advance(root, p.ID)
+			if err != nil || s.Phase != expected {
+				t.Fatal(s.Phase, expected, err)
+			}
+			ref, err := git(p.Workspace, "", "rev-parse", "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if attack == "late_checkout" {
+				note, err := os.ReadFile(filepath.Join(root, "checkout-result"))
+				if err != nil || string(note) != "guarded\n" || ref != c {
+					t.Fatal(string(note), ref, err)
+				}
+				head, err := git(other, "", "rev-parse", "HEAD")
+				if err != nil || head != p.Before {
+					t.Fatal(head, err)
+				}
+			} else if ref != p.Before {
+				t.Fatal("unexpected ref update", ref)
+			}
+		})
+	}
+}

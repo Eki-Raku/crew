@@ -112,6 +112,17 @@ func Schedule(root string, p Plan) error {
 		if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		b, err := identify(p)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(b)
+		if err != nil {
+			return err
+		}
+		if err = immutable(filepath.Join(dir, "binding.json"), raw); err != nil {
+			return err
+		}
 		return control.Save(path, State{Plan: p, Receipts: map[string]Receipt{}, Phase: "waiting_work"})
 	})
 }
@@ -174,7 +185,14 @@ func Receive(root string, r Receipt) error {
 		}
 		// Snapshot evidence into the private ledger, so later edits cannot replace it.
 		path := filepath.Join(dir, "evidence-"+r.SHA256)
-		if err = os.WriteFile(path, data, 0600); err != nil {
+		if err = immutable(path, data); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		if err = immutable(filepath.Join(dir, "signed-"+r.Gate+".json"), raw); err != nil {
 			return err
 		}
 		if r.Gate == "work" {
@@ -186,6 +204,9 @@ func Receive(root string, r Receipt) error {
 }
 func step(s *State, dir string, store *domain.Store) string {
 	p := s.Plan
+	if _, err := verifyRepo(dir, p); err != nil {
+		return "repository_identity_changed"
+	}
 	for _, g := range []string{"work", "acceptance", "review"} {
 		if r, ok := s.Receipts[g]; ok && !r.Passed {
 			return g + "_failed"
@@ -203,6 +224,9 @@ func step(s *State, dir string, store *domain.Store) string {
 	marker := fmt.Sprintf("refs/crew/deliveries/%x", key)
 	previous, _ := git(p.Workspace, "", "rev-parse", "--verify", marker)
 	if previous != "" {
+		if err := verifySignoffs(dir, s); err != nil {
+			return "evidence_unverified"
+		}
 		if previous != c {
 			return "uncertain"
 		}
@@ -272,14 +296,18 @@ func step(s *State, dir string, store *domain.Store) string {
 	if err := claim(s, dir, "merge", p.Developer, p.DeveloperChannel, store); err != nil {
 		return "waiting_eligibility"
 	}
+	reason := "reconcile_required"
 	apply := func(allow bool) error {
 		if store != nil {
 			if err := allowedMaterials(p, c, allow); err != nil {
 				return err
 			}
 		}
-		_, err := git(p.Workspace, tx, "update-ref", "-m", "crew delivery "+p.ID, "--stdin")
-		return err
+		reason = guardedUpdate(dir, s, tx)
+		if reason != "" {
+			return errors.New(reason)
+		}
+		return nil
 	}
 	if store != nil {
 		err = store.WithGitPolicy(context.Background(), apply)
@@ -287,7 +315,7 @@ func step(s *State, dir string, store *domain.Store) string {
 		err = apply(false)
 	}
 	if err != nil {
-		return "reconcile_required"
+		return reason
 	}
 	s.Merged = c
 	return "waiting_verify_target"

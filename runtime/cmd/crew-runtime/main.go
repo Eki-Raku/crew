@@ -20,6 +20,9 @@ func main() {
 	}
 }
 func run(a []string) error {
+	if len(a) > 0 && a[0] == "pinned-git" {
+		return pinnedGit(a[1:])
+	}
 	if len(a) > 0 && strings.HasPrefix(a[0], "delivery-") {
 		return deliveryCommand(a)
 	}

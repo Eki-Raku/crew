@@ -74,3 +74,5 @@ func launchDelivery(root, id string) error {
 	cmd := exec.Command(self, "delivery-host", root, id)
 	return execution.StartDetached(cmd)
 }
+
+func pinnedGit(a []string) error { return delivery.PinnedGit(a) }
