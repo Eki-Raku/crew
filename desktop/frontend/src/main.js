@@ -68,7 +68,7 @@ function inventory() {
       return `<tr><th scope="row">${escape(app.name)}<small>${hosted ? '托管服务' : '本机 CLI'}</small></th>
       <td class="mono">${escape(app.path || (hosted ? '不适用' : '未提供'))}${hosted ? '' : `<button class="path" data-pick="${escape(app.id)}" ${state.scanning ? 'disabled' : ''}>选择已有路径</button>`}</td>
       <td class="mono">${escape(app.version || (hosted ? '不适用' : '未提供'))}</td>
-      <td><strong>${escape(statusText(app))}</strong><small>${escape(app.detail)}</small></td></tr>`
+      <td><strong>${escape(statusText(app))}</strong><small>${escape(app.detail)}</small>${app.id === 'claude' && app.status === 'detected' ? '<button data-flow="claude-list-channel-claude">查看模型验证</button>' : ''}</td></tr>`
     })
     .join('')
   return `<article class="page wide">${intro('应用清单', '查看本机 CLI 的路径与版本，以及托管应用的检测状态。')}
@@ -76,7 +76,7 @@ function inventory() {
     <button class="primary" data-action="scan" ${state.scanning ? 'disabled' : ''}>重新扫描</button></div>
     <div class="table-wrap"><table><thead><tr><th>应用</th><th>实际路径</th><th>本地版本</th><th>检测状态</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${!rows && !state.scanning && !state.error ? blank('暂无检测记录', '发现服务返回了空清单。') : ''}
-    <p>发现应用后，仍需单独接入渠道。</p></article>`
+    <p>发现应用后，仍需单独接入渠道。</p>${flow.claudePanel()}</article>`
 }
 
 function roleButton(role) {
