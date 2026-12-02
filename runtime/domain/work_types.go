@@ -43,6 +43,7 @@ type workspace struct {
 }
 
 type task struct {
+	GitDelivery  *taskDelivery `json:"git_delivery,omitempty"`
 	Rework       []reworkRound `json:"rework_history,omitempty"`
 	ID           string        `json:"id"`
 	Project      string        `json:"project_id"`
