@@ -25,6 +25,10 @@ import (
 func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 	testProjectRun(t, false, "", false)
 }
+func TestProjectHandbackCommandAndReopen(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	testProjectRun(t, false, "handback", false)
+}
 func TestGitWorkBindsCommittedCandidate(t *testing.T) { testProjectRun(t, true, "", false) }
 func TestUserAcceptance(t *testing.T) {
 	for _, outcome := range []string{"passed", "failed"} {
@@ -459,6 +463,63 @@ case "$run" in`, 1)
 			t.Fatalf("detached facts missing: %+v", vAfter)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if outcome == "handback" {
+		project := "project-daily"
+		session := "session-" + key(project+"/"+run)
+		cmd := func(id, op string, epoch int) json.RawMessage {
+			b, _ := json.Marshal(obj{"version": "crew.v1", "kind": "request", "request_id": id, "op": op, "data": obj{"project_id": project, "session_id": session, "expected_epoch": epoch}})
+			return b
+		}
+		if out, e := s.Call(ctx, cmd("take", "session.takeover", 1)); e != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), e)
+		}
+		request := cmd("return", "session.handback", 2)
+		if out, e := Handback(ctx, s, machine, request); e != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), e)
+		}
+		verify := func(owner string, epoch int64, facts int) {
+			t.Helper()
+			o, e := s.SessionOwner(ctx, project, session)
+			if e != nil || o.Owner != owner || o.Epoch != epoch {
+				t.Fatal(o, e)
+			}
+			files, _ := filepath.Glob(filepath.Join(rootFor(machine, project), run, "handback-*.json"))
+			if len(files) != facts {
+				t.Fatal("unexpected receipt count", len(files), facts)
+			}
+		}
+		verify("reconciling", 3, 1)
+		if err := Recover(ctx, s, machine, worker, project); err != nil {
+			t.Fatal(err)
+		}
+		verify("reconciling", 3, 1)
+		history := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "2026", "01", "02")
+		if err := os.MkdirAll(history, 0700); err != nil {
+			t.Fatal(err)
+		}
+		meta, _ := json.Marshal(obj{"type": "session_meta", "payload": obj{"id": "native-run-work", "cwd": ws}})
+		log := append(meta, []byte("\n"+`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"PROJECT_RUN_OK"}}`+"\n")...)
+		if err := os.WriteFile(filepath.Join(history, "rollout-1-native-run-work.jsonl"), log, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s, err = domain.Open(machine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := Recover(ctx, s, machine, worker, project); err != nil {
+			t.Fatal(err)
+		}
+		verify("automation", 4, 2)
+		if _, err := Handback(ctx, s, machine, request); err != nil {
+			t.Fatal(err)
+		}
+		verify("automation", 4, 2)
+		return
 	}
 	if _, err = Dispatch(ctx, s, machine, worker, dispatch); err != nil {
 		t.Fatal(err)
