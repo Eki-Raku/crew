@@ -153,7 +153,7 @@ function render() {
       ? flow.setup()
       : state.page === 'apps'
         ? inventory()
-        : workspace()
+        : state.page === 'settings' ? flow.settings() : workspace()
 }
 
 async function scan() {
@@ -187,8 +187,9 @@ document.addEventListener('click', (event) => {
   }
   if (el.closest('form')) return
   const page = el.dataset.page || el.dataset.action
-  if (['setup', 'apps', 'work'].includes(page)) {
+  if (['setup', 'apps', 'work', 'settings'].includes(page)) {
     state.page = page
+    if (page === 'settings') flow.action('refresh-settings')
     if (page === 'setup') flow.selectController()
     if (page === 'apps' && !state.scanned) return scan()
   } else if (page === 'scan') return scan()

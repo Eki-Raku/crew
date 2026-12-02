@@ -66,6 +66,18 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   const last = () => turns.at(-1)
   const running = () =>
     last() && !['delivered', 'failed'].includes(last().state)
+  function settings() {
+    const prefs = ws?.settings
+    if (!prefs) return alert() + waiting() + btn('refresh-settings', '重新读取应用设置')
+    const wait = prefs.quota_policy === 'wait'
+    return `<article class="page"><h1>应用设置</h1>${alert()}${waiting()}
+      <section class="card"><h2>运行与交付</h2>
+        <div class="channel-row"><span>额度不足时<small>${wait ? '等待额度恢复' : '寻找可接手的员工'}</small></span>${btn(wait ? 'quota-find_employee' : 'quota-wait', wait ? '改为寻找员工' : '改为等待')}</div>
+        <div class="channel-row"><span>允许通过 Git 上传 .crew 项目资料<small>${prefs.allow_project_git_upload ? '已允许' : '已关闭'}</small></span>${btn(prefs.allow_project_git_upload ? 'upload-off' : 'upload-on', prefs.allow_project_git_upload ? '关闭上传许可' : '允许上传')}</div>
+      </section><section class="card"><h2>已接入渠道</h2>${ws.channels.map(c =>
+        `<div class="channel-row"><span>${escape(c.app_id)}<small>${escape(c.id)} · ${c.enabled ? '已启用' : '已停用'}</small></span>${btn((c.enabled ? 'disable-' : 'enable-') + c.id, c.enabled ? '停用渠道' : '启用渠道')}</div>`
+      ).join('') || '<p>尚无已接入渠道。</p>'}</section></article>`
+  }
   function connectSection() {
     return `<section class="card"><h2>接入渠道</h2><p>选择已有的本机登录，验证身份和可用模型。</p>
       ${btn('scan', apps.length ? '重新扫描' : '扫描本机应用')}
@@ -268,6 +280,27 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   }
   function action(key) {
     return busy(async () => {
+      if (key === 'refresh-settings') return refresh()
+      if (key.startsWith('quota-') || key.startsWith('upload-')) {
+        const expected = ws.settings
+        const next = { ...expected }
+        if (key.startsWith('quota-')) next.quota_policy = key.slice('quota-'.length)
+        else next.allow_project_git_upload = key === 'upload-on'
+        try {
+          await call(command('settings.update', { expected_settings: expected, settings: next }))
+        } finally {
+          await refresh()
+        }
+        return
+      }
+      if (key.startsWith('enable-') || key.startsWith('disable-')) {
+        const enabled = key.startsWith('enable-')
+        await call(command('channel.enable', {
+          channel_id: key.slice(enabled ? 7 : 8), enabled,
+        }))
+        await refresh()
+        return
+      }
       if (key === 'reload') {
         await initialize()
         return
@@ -467,6 +500,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         busy(() => readChat(controller().id))
     },
     setup,
+    settings,
     tree,
     chat: () => alert() + chat(),
     alert,
