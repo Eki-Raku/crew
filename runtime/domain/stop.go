@@ -3,7 +3,33 @@ package domain
 import (
 	"context"
 	"database/sql"
+	"errors"
 )
+
+// ErrStoppedBeforeLaunch identifies a user stop that prevented the native
+// launch. The host still records the terminal outcome for this execution.
+var ErrStoppedBeforeLaunch = errors.New("user stopped execution before launch")
+
+// Only the caller that just consumed the unique launch attempt knows its
+// callback has not run yet. A later observer must treat that attempt as unknown.
+func launchDenial(ctx context.Context, tx *sql.Tx, e execution, ownsUnusedAttempt bool, fallback error) error {
+	if e.State != "stop_requested" && e.State != "stopped" {
+		return fallback
+	}
+	var proven bool
+	err := tx.QueryRowContext(ctx, `SELECT (launch_attempted=0 OR ?) AND EXISTS
+		(SELECT 1 FROM events WHERE project_id=? AND json_extract(body,'$.event')='execution.state'
+		AND json_extract(body,'$.source.kind')='user' AND json_extract(body,'$.data.execution_id')=?
+		AND json_extract(body,'$.data.state')='stop_requested') FROM executions WHERE id=?`,
+		ownsUnusedAttempt, e.Project, e.ID, e.ID).Scan(&proven)
+	if err != nil {
+		return err
+	}
+	if proven {
+		return errors.Join(ErrStoppedBeforeLaunch, fallback)
+	}
+	return fallback
+}
 
 // A stop receipt acknowledges the user's request. Only the host can report
 // that the original process has exited. A completed run keeps its outcome.
