@@ -12,14 +12,21 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"time"
 )
 
 func ApplyBinding(r Request, b domain.ChannelBinding) (Request, error) {
-	if b.Revision < 1 || b.AppID != r.upstream() || r.ChannelID != b.ChannelID || b.Kind != "subscription" || !filepath.IsAbs(b.ExecutablePath) || len(b.Fingerprint) != 64 || b.ExecutableVersion == "" || b.ProviderScope == "" {
+	named := selectedProvider(b.AppID, b.Kind, b.CredentialRef)
+	if b.Revision < 1 || b.AppID != r.upstream() || r.ChannelID != b.ChannelID || (!named && b.Kind != "subscription") || !filepath.IsAbs(b.ExecutablePath) || len(b.Fingerprint) != 64 || b.ExecutableVersion == "" || b.ProviderScope == "" {
 		return r, failure("channel_reverification_required")
 	}
 	if r.Model != "" && !slices.Contains(b.Models, r.Model) {
 		return r, failure("channel_model_unverified")
+	}
+	if named {
+		r.ProviderRef = b.CredentialRef
+	} else {
+		r.ProviderRef = ""
 	}
 	r.ChannelRevision = b.Revision
 	r.QuotaGroupID = b.QuotaGroupID
@@ -78,7 +85,7 @@ func pinnedRequest(ctx context.Context, root string, s *domain.Store, r Request)
 	}
 	return ApplyBinding(r, binding)
 }
-func verifyInstallation(ctx context.Context, r Request) error {
+func verifyInstallation(ctx context.Context, r *Request) error {
 	if r.ChannelRevision < 1 || r.Fingerprint == "" || !filepath.IsAbs(r.Executable) {
 		return failure("channel_reverification_required")
 	}
@@ -97,6 +104,16 @@ func verifyInstallation(ctx context.Context, r Request) error {
 		return failure("channel_reverification_required")
 	}
 	proof, err := installation(ctx, r.Harness, r.Executable, r.ProviderScope)
+	if err == nil && r.ProviderRef != "" {
+		providerCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		p, e := readProvider(providerCtx, r.Executable, r.ProviderRef)
+		if e != nil {
+			return e
+		}
+		proof.ProviderScope = p.scope(proof.ProviderScope)
+		r.provider = p
+	}
 	if err != nil || proof.Fingerprint != r.Fingerprint || proof.Version != r.ExecutableVersion || proof.ProviderScope != r.ProviderScope {
 		return failure("channel_reverification_required")
 	}
@@ -106,6 +123,9 @@ func verifyInstallation(ctx context.Context, r Request) error {
 // Input replay ignores only machine-resolved fields omitted by the original caller.
 func sameRequest(submitted, stored Request) bool {
 	if submitted.Managed != nil {
+		if submitted.ProviderRef == "" {
+			submitted.ProviderRef = stored.ProviderRef
+		}
 		if submitted.QuotaGroupID == "" {
 			submitted.QuotaGroupID = stored.QuotaGroupID
 		}

@@ -21,14 +21,15 @@ type ChannelProbe struct {
 	Models       []string      `json:"models"`
 }
 
-// ProbeChannel checks only the resolved current native subscription profile.
+// ProbeChannel verifies an existing native subscription or named Codex provider.
 // No prompt is submitted; missing server evidence never upgrades a channel.
 func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unknown"}
-	if c.Kind != "subscription" || c.AppID == "grokbot" {
+	named := selectedProvider(c.AppID, c.Kind, c.CredentialRef)
+	if !named && c.Kind != "subscription" || c.AppID == "grokbot" {
 		return p, failure("unsupported_channel_probe")
 	}
-	if !c.usesNativeProfile() {
+	if !named && !c.usesNativeProfile() {
 		return p, failure("unsupported_credential_reference")
 	}
 	if !filepath.IsAbs(c.Executable) {
@@ -40,52 +41,66 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	if err != nil {
 		return p, err
 	}
-	switch c.AppID {
-	case "codex":
-		p, err = probeCodex(ctx, c.Executable)
+	var route providerRoute
+	if named {
+		route, err = readProvider(ctx, c.Executable, c.CredentialRef)
 		if err != nil {
 			return p, err
 		}
-	case "antigravity":
-		var usage struct {
-			Status  string
-			Command struct {
-				Name string
-				Data struct{ Groups []json.RawMessage }
+		p.Models, err = route.catalog(ctx)
+		if err != nil {
+			return p, err
+		}
+		p.AuthMethod = "provider_env"
+		p.Connection = "verified"
+	} else {
+		switch c.AppID {
+		case "codex":
+			p, err = probeCodex(ctx, c.Executable)
+			if err != nil {
+				return p, err
 			}
-		}
-		b, err := probeCommand(ctx, c.Executable, "usage", "--json").Output()
-		if err == nil && json.Unmarshal(b, &usage) == nil && usage.Status == "SUCCESS" && usage.Command.Name == "usage" && len(usage.Command.Data.Groups) > 0 {
-			p.Connection = "verified"
-			p.AuthMethod = "native_account"
-		} else {
-			p.Connection = "unavailable"
-		}
-		b, err = probeCommand(ctx, c.Executable, "models").Output()
-		if err == nil {
-			for _, line := range strings.Split(string(b), "\n") {
-				id, _, found := strings.Cut(line, "\t")
-				if found && id != "" {
-					p.Models = append(p.Models, id)
+		case "antigravity":
+			var usage struct {
+				Status  string
+				Command struct {
+					Name string
+					Data struct{ Groups []json.RawMessage }
 				}
 			}
-		}
-	case "claude":
-		var auth struct {
-			LoggedIn    bool
-			AuthMethod  string
-			APIProvider string
-		}
-		b, err := probeCommand(ctx, c.Executable, "auth", "status", "--json").Output()
-		if json.Unmarshal(b, &auth) == nil && auth.LoggedIn && err == nil {
-			if auth.APIProvider == "firstParty" && auth.AuthMethod == "oauth_token" {
-				p.AuthMethod = auth.AuthMethod
+			b, err := probeCommand(ctx, c.Executable, "usage", "--json").Output()
+			if err == nil && json.Unmarshal(b, &usage) == nil && usage.Status == "SUCCESS" && usage.Command.Name == "usage" && len(usage.Command.Data.Groups) > 0 {
+				p.Connection = "verified"
+				p.AuthMethod = "native_account"
+			} else {
+				p.Connection = "unavailable"
 			}
-			return p, failure("server_auth_unverified")
+			b, err = probeCommand(ctx, c.Executable, "models").Output()
+			if err == nil {
+				for _, line := range strings.Split(string(b), "\n") {
+					id, _, found := strings.Cut(line, "\t")
+					if found && id != "" {
+						p.Models = append(p.Models, id)
+					}
+				}
+			}
+		case "claude":
+			var auth struct {
+				LoggedIn    bool
+				AuthMethod  string
+				APIProvider string
+			}
+			b, err := probeCommand(ctx, c.Executable, "auth", "status", "--json").Output()
+			if json.Unmarshal(b, &auth) == nil && auth.LoggedIn && err == nil {
+				if auth.APIProvider == "firstParty" && auth.AuthMethod == "oauth_token" {
+					p.AuthMethod = auth.AuthMethod
+				}
+				return p, failure("server_auth_unverified")
+			}
+			p.Connection = "unavailable"
+		default:
+			return p, failure("unsupported_channel_probe")
 		}
-		p.Connection = "unavailable"
-	default:
-		return p, failure("unsupported_channel_probe")
 	}
 	if p.Connection != "verified" {
 		return p, failure("channel_unavailable")
@@ -94,6 +109,13 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	if err != nil || post != pre {
 		p.Connection = "unknown"
 		return p, failure("installation_changed")
+	}
+	if named {
+		again, err := readProvider(ctx, c.Executable, c.CredentialRef)
+		if err != nil || again != route {
+			return ChannelProbe{Connection: "unknown"}, failure("provider_route_changed")
+		}
+		post.ProviderScope = route.scope(post.ProviderScope)
 	}
 	p.Installation = &post
 	return p, nil

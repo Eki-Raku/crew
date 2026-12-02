@@ -41,6 +41,9 @@ func localCommand(r Request, program, output string) (*exec.Cmd, domain.DutyProm
 			sandbox = "workspace-write"
 		}
 		args = []string{"exec", "-s", sandbox}
+		if r.provider.ID != "" {
+			args = append(args, r.provider.args()...)
+		}
 		if r.ResumeSession != "" {
 			args = append(args, "resume")
 		}
