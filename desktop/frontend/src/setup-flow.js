@@ -81,6 +81,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       model_not_found: '服务未提供所选模型。可重新读取候选或稍后重验。',
       channel_model_unverified: '服务返回的模型与所选模型不符。',
       claude_verification_timeout: '等待模型回执超时，未确认结果。',
+      claude_route_recheck_unverified: '已收到模型回执，但未能复核本机渠道。本次验证未生效，请先重新读取候选。',
       server_auth_unverified: '服务未确认本次登录或模型响应，可稍后重验。',
       authentication_failed: '服务未接受本次身份验证。请检查登录后重试。',
       claude_verification_unavailable: '本次没有获得可核实的回复，可稍后重验。',
@@ -532,7 +533,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
           claudeReview.message = '所选模型验证成功。'
         } catch (err) {
           const reason = err.code === 'unavailable' ? err.reason : err.code
-          if (reason === 'candidate_changed') claudeReview.scope = ''
+          if (reason === 'candidate_changed' || reason === 'claude_route_recheck_unverified') claudeReview.scope = ''
           claudeReview.message = claudeError(reason, err.code === 'unavailable' ? '本次未完成模型验证，可稍后重验。' : String(err.message || err))
         }
       } else if (kind === 'named-channel') {

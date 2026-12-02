@@ -19,7 +19,16 @@ const claudeGatewayFixture = `#!/bin/sh
 case "$1 $2 $3" in
 "--version  ") echo fixture-1; exit;;
 "auth status --json") echo '{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","apiKeySource":"ANTHROPIC_API_KEY","configDirectory":"/fixture"}'; exit;;
-"auth status --text") echo "Anthropic base URL: $CREW_FIXTURE_ENDPOINT"; echo 'API key: ANTHROPIC_API_KEY'; exit;;
+"auth status --text")
+ if [ -n "$CREW_FIXTURE_REQUESTS" ] && [ -s "$CREW_FIXTURE_REQUESTS" ]; then
+   case "$CREW_FIXTURE_RECHECK" in
+     slow) sleep 0.7;;
+     failed) exit 1;;
+     changed) CREW_FIXTURE_ENDPOINT=https://changed.invalid/anthropic;;
+     blocked) touch "$CREW_FIXTURE_READY"; exec sleep 10;;
+   esac
+ fi
+ echo "Anthropic base URL: $CREW_FIXTURE_ENDPOINT"; echo 'API key: ANTHROPIC_API_KEY'; exit;;
 esac
 case " $* " in
 *" --input-format "*)
@@ -27,7 +36,11 @@ case " $* " in
  echo '{"type":"control_response","response":{"subtype":"success","request_id":"crew-init","response":{"account":{"apiProvider":"firstParty","tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY"},"models":[{"value":"alias","resolvedModel":"fixture-model","displayName":"Fixture"}]}}}'
  ;;
 *)
+ if [ -n "$CREW_FIXTURE_REQUESTS" ]; then
+   printf 'request\n' >> "$CREW_FIXTURE_REQUESTS"
+ fi
  case "$CREW_FIXTURE_REPLY" in
+   slow) sleep 0.6;;
    hang) touch "$CREW_FIXTURE_READY"; exec sleep 10;;
    empty) exit 0;;
    failed) exit 1;;
@@ -98,6 +111,74 @@ func TestClaudeGatewayOfflineBindingAndSelection(t *testing.T) {
 				if err = verifyInstallation(ctx, &r); err == nil {
 					t.Fatal("changed route admitted", resume)
 				}
+			}
+		})
+	}
+}
+
+func TestClaudeGatewayVerificationFinalRouteCheck(t *testing.T) {
+	dir := t.TempDir()
+	program := filepath.Join(dir, "claude-fixture")
+	if err := os.WriteFile(program, []byte(claudeGatewayFixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := Channel{ID: "local", AppID: "claude", Kind: "relay", CredentialRef: "claude-profile:relay", Executable: program}
+	t.Setenv("CREW_FIXTURE_ENDPOINT", "https://route.invalid/anthropic")
+	t.Setenv("CREW_FIXTURE_MODEL", "fixture-model")
+	cat, err := ClaudeCandidates(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, reply, recheck, want string
+		timeout                    time.Duration
+	}{
+		{"recheck outlives reply deadline", "slow", "slow", "", time.Second},
+		{"read fails", "", "failed", "claude_route_recheck_unverified", 3 * time.Second},
+		{"route changed", "", "changed", "candidate_changed", 3 * time.Second},
+		{"parent canceled", "", "blocked", "context canceled", 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			requests, ready := filepath.Join(dir, "requests"), filepath.Join(dir, "recheck-started")
+			t.Setenv("CREW_FIXTURE_REQUESTS", requests)
+			t.Setenv("CREW_FIXTURE_READY", ready)
+			t.Setenv("CREW_FIXTURE_REPLY", tc.reply)
+			t.Setenv("CREW_FIXTURE_RECHECK", tc.recheck)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			canceledInRecheck := make(chan bool, 1)
+			if tc.recheck == "blocked" {
+				go func() {
+					deadline := time.Now().Add(2 * time.Second)
+					for time.Now().Before(deadline) {
+						if _, err := os.Stat(ready); err == nil {
+							canceledInRecheck <- true
+							cancel()
+							return
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+					canceledInRecheck <- false
+					cancel()
+				}()
+			}
+			p, err := verifyClaudeSelectionWithin(ctx, c, cat.CandidateScope, "alias", anthropicAPI, tc.timeout)
+			if tc.recheck == "blocked" && !<-canceledInRecheck {
+				t.Fatal("verification never reached the final route check")
+			}
+			calls, readErr := os.ReadFile(requests)
+			if readErr != nil || string(calls) != "request\n" {
+				t.Fatalf("want exactly one simulated model request; log %q, error %v", calls, readErr)
+			}
+			if tc.want == "" {
+				if err != nil || p.Connection != "verified" || len(p.Models) != 1 || p.Models[0] != "fixture-model" {
+					t.Fatalf("valid reply and unchanged route failed verification: %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.want || p.Connection != "unknown" || len(p.Models) != 0 {
+				t.Fatalf("got %v, %v; want %s without a verified model", p, err, tc.want)
 			}
 		})
 	}

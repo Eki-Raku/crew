@@ -56,6 +56,8 @@ func claudeFailureDetail(err error) string {
 			return "channel_model_unverified"
 		case "claude_verification_timeout":
 			return "claude_verification_timeout"
+		case "claude_route_recheck_unverified":
+			return "claude_route_recheck_unverified"
 		}
 	}
 	return "claude_verification_unavailable"

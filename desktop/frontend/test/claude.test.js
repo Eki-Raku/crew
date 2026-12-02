@@ -65,6 +65,15 @@ test('only explicit Claude model verification sends a scoped request; failed rev
   await flow.submit('claude-model', { model: 'sonnet' })
   assert.equal(sent.length, attempts)
   assert.match(flow.claudePanel(), /已验证模型 · model-exact/)
+  await flow.action('claude-reread')
+  flow.change('claude-model', 'model', 'sonnet')
+  failure = 'claude_route_recheck_unverified'
+  await flow.submit('claude-model', { model: 'sonnet' })
+  assert.match(flow.claudePanel(), /已收到模型回执，但未能复核本机渠道/)
+  assert.doesNotMatch(flow.claudePanel(), /已变化|所选模型验证成功/)
+  assert.match(flow.claudePanel(), /已验证模型 · model-exact/)
+  await flow.submit('claude-model', { model: 'sonnet' })
+  assert.equal(sent.length, attempts + 1)
   failure = undefined
   for (const kind of ['relay', 'api']) {
     const id = 'work-' + kind

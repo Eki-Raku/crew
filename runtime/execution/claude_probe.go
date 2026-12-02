@@ -241,14 +241,14 @@ func verifyClaudeSelectionWithin(ctx context.Context, c Channel, scope, value, o
 		return p, failure("model_not_found")
 	}
 	replyTimeout := failure("claude_verification_timeout")
-	ctx, cancel := context.WithTimeoutCause(ctx, timeout, replyTimeout)
-	defer cancel()
+	replyCtx, cancelReply := context.WithTimeoutCause(ctx, timeout, replyTimeout)
+	defer cancelReply()
 	ws, err := os.MkdirTemp("", "crew-claude-check-")
 	if err != nil {
 		return p, err
 	}
 	defer os.RemoveAll(ws)
-	cmd := probeCommand(ctx, c.Executable, "--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--model", model, "--max-turns", "1", "--no-session-persistence")
+	cmd := probeCommand(replyCtx, c.Executable, "--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--model", model, "--max-turns", "1", "--no-session-persistence")
 	cmd.Dir = ws
 	cmd.Env = append(cmd.Env, "CLAUDE_CODE_MAX_RETRIES=0")
 	cmd.Stdin = strings.NewReader("Reply with OK.")
@@ -257,14 +257,14 @@ func verifyClaudeSelectionWithin(ctx context.Context, c Channel, scope, value, o
 		return p, err
 	}
 	if err = cmd.Start(); err != nil {
-		if ctx.Err() == context.Canceled {
-			return p, ctx.Err()
+		if replyCtx.Err() == context.Canceled {
+			return p, replyCtx.Err()
 		}
 		return p, failure("native_probe_failed")
 	}
 	defer func() {
 		if cmd.ProcessState == nil {
-			cancel()
+			cancelReply()
 			_ = cmd.Wait()
 		}
 	}()
@@ -284,11 +284,11 @@ func verifyClaudeSelectionWithin(ctx context.Context, c Channel, scope, value, o
 		}
 	}
 	if sc.Err() != nil || cmd.Wait() != nil {
-		if context.Cause(ctx) == replyTimeout {
+		if context.Cause(replyCtx) == replyTimeout {
 			return p, replyTimeout
 		}
-		if ctx.Err() != nil {
-			return p, ctx.Err()
+		if replyCtx.Err() != nil {
+			return p, replyCtx.Err()
 		}
 		return p, failure("server_auth_unverified")
 	}
@@ -298,11 +298,17 @@ func verifyClaudeSelectionWithin(ctx context.Context, c Channel, scope, value, o
 	if !claudeModelID.MatchString(stream.actualModel) || stream.actualModel != model || claudeProfile(c.AppID, c.Kind, c.CredentialRef) && !stream.serviceOnActualModel {
 		return p, failure("channel_model_unverified")
 	}
+	cancelReply()
+	// Discovery has its own deadline. A confirmed model reply no longer uses
+	// the reply budget, but cancellation of the verification still applies.
 	after, err := discoverClaude(ctx, c, origin, ws)
-	if ctx.Err() == context.Canceled {
+	if ctx.Err() != nil {
 		return p, ctx.Err()
 	}
-	if err != nil || after.catalog.CandidateScope != scope {
+	if err != nil || after.catalog.CandidateScope == "" {
+		return p, failure("claude_route_recheck_unverified")
+	}
+	if after.catalog.CandidateScope != scope {
 		return p, failure("candidate_changed")
 	}
 	after.install.ProviderScope = d.route

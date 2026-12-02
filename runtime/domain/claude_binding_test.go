@@ -131,6 +131,13 @@ func TestClaudeFailedAndSupersededVerification(t *testing.T) {
 		return p, errors.New("account or snapshot changed")
 	})
 	req(t, denied, "denied", "channel.reverify", claudeReverify(1, "old-list", "b"), "unavailable")
+	unverifiedRoute := openStore(t, dir, func(context.Context, ChannelProbeRequest) (ChannelProbeResult, error) {
+		return ChannelProbeResult{Connection: "unknown"}, errors.New("claude_route_recheck_unverified")
+	})
+	reply := req(t, unverifiedRoute, "route-recheck", "channel.reverify", claudeReverify(1, "list", "b"), "unavailable")
+	if reply.Error.Detail != "claude_route_recheck_unverified" {
+		t.Fatal(reply.Error)
+	}
 	assertClaudeCatalog(t, s, 1, "initial")
 
 	// A slower verification finishes after a different revision has committed.
