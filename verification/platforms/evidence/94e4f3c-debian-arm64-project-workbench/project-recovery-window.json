@@ -1,0 +1,245 @@
+{
+  "candidate": "94e4f3c6aacfef45caf07c9c78ed30f4160b1c3c",
+  "commercial_traffic": false,
+  "previously_unobserved_step": {
+    "execution": "run-ed6a1dfd-8324-4423-9ca3-0de072ce27a3",
+    "journal": [
+      {
+        "time": "2026-12-02T12:33:49.038978969Z",
+        "source": "host",
+        "type": "started",
+        "pid": 224
+      },
+      {
+        "time": "2026-12-02T12:33:49.057857844Z",
+        "source": "host",
+        "type": "upstream_started",
+        "pid": 234
+      },
+      {
+        "time": "2026-12-02T12:33:49.072011511Z",
+        "source": "codex.exec.json",
+        "type": "thread.started",
+        "id": "fixture-run-ed6a1dfd-8324-4423-9ca3-0de072ce27a3"
+      },
+      {
+        "time": "2026-12-02T12:33:49.082599719Z",
+        "source": "codex.exec.json",
+        "type": "item.completed"
+      },
+      {
+        "time": "2026-12-02T12:33:49.085157094Z",
+        "source": "codex.exec.json",
+        "type": "turn.completed"
+      },
+      {
+        "time": "2026-12-02T12:33:49.088244386Z",
+        "source": "host",
+        "type": "delivered"
+      }
+    ],
+    "observation": {
+      "data": {
+        "execution_id": "run-ed6a1dfd-8324-4423-9ca3-0de072ce27a3",
+        "connection": "connected",
+        "last_sync_at": "2026-12-02T12:33:49.379061677Z",
+        "gaps": [
+          {
+            "from": "2026-12-02T12:33:49.038978969Z",
+            "to": "2026-12-02T12:33:49.379061677Z",
+            "coverage": "partial",
+            "reason": "独立执行日志 · host / started、host / upstream_started、codex.exec.json / thread.started、codex.exec.json / item.completed、codex.exec.json / turn.completed、host / delivered"
+          }
+        ]
+      },
+      "event": "observation.changed",
+      "event_id": "desktop-observation-98f6bc0e7ed89fa31d43e20be7bc70877e82ad307550875686ae244b229c2005",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:33:49.379061677Z",
+      "project_id": "project-e2947871-8173-49ae-9c9f-5f074a843bfd",
+      "recorded_at": "2026-12-02T12:33:49.379173886Z",
+      "seq": 17,
+      "source": {
+        "kind": "aggregator",
+        "ref": "desktop-project-first-read"
+      },
+      "version": "crew.v1"
+    },
+    "counts": {
+      "executions": 2,
+      "native_launches": 1,
+      "outputs": 1,
+      "artifacts": 1,
+      "deliveries": 1
+    }
+  },
+  "result": "passed",
+  "task": "D035-task-A",
+  "run": "run-0cbf8926-0068-41d9-b612-3695b04964a4",
+  "native_session": "fixture-run-0cbf8926-0068-41d9-b612-3695b04964a4",
+  "desktop_pids": [
+    55,
+    239,
+    349,
+    467
+  ],
+  "workers": {
+    "host": 202,
+    "upstream": 211,
+    "child": 212
+  },
+  "old_cursor": {
+    "desktop_started_at": "2026-12-02T12:33:43.627269591Z",
+    "confirmed_at": "2026-12-02T12:33:48.44681451Z",
+    "events_read": 3,
+    "last_event": {
+      "time": "2026-12-02T12:33:46.803396259Z",
+      "source": "codex.exec.json",
+      "type": "thread.started",
+      "id": "fixture-run-0cbf8926-0068-41d9-b612-3695b04964a4"
+    }
+  },
+  "confirmed_desktop_exit": "2026-12-02T12:33:48.760100+00:00",
+  "next_launch_requested": "2026-12-02T12:33:49.142804+00:00",
+  "prior_events": [
+    {
+      "time": "2026-12-02T12:33:46.773817593Z",
+      "source": "host",
+      "type": "started",
+      "pid": 202
+    },
+    {
+      "time": "2026-12-02T12:33:46.791677634Z",
+      "source": "host",
+      "type": "upstream_started",
+      "pid": 211
+    },
+    {
+      "time": "2026-12-02T12:33:46.803396259Z",
+      "source": "codex.exec.json",
+      "type": "thread.started",
+      "id": "fixture-run-0cbf8926-0068-41d9-b612-3695b04964a4"
+    }
+  ],
+  "offline_events": [
+    {
+      "time": "2026-12-02T12:33:48.858373719Z",
+      "source": "codex.exec.json",
+      "type": "item.completed"
+    },
+    {
+      "time": "2026-12-02T12:33:48.972688302Z",
+      "source": "codex.exec.json",
+      "type": "turn.completed"
+    },
+    {
+      "time": "2026-12-02T12:33:48.981283885Z",
+      "source": "host",
+      "type": "delivered"
+    }
+  ],
+  "observation": {
+    "data": {
+      "execution_id": "run-0cbf8926-0068-41d9-b612-3695b04964a4",
+      "connection": "connected",
+      "last_sync_at": "2026-12-02T12:33:49.377320594Z",
+      "gaps": [
+        {
+          "from": "2026-12-02T12:33:48.44681451Z",
+          "to": "2026-12-02T12:33:49.377320594Z",
+          "coverage": "partial",
+          "reason": "独立执行日志 · codex.exec.json / item.completed、codex.exec.json / turn.completed、host / delivered"
+        }
+      ]
+    },
+    "event": "observation.changed",
+    "event_id": "desktop-observation-8aa755bc9219154620872939eb6bb69046acd9571b5918db26d9b19dc049e742",
+    "kind": "event",
+    "occurred_at": "2026-12-02T12:33:49.377320594Z",
+    "project_id": "project-e2947871-8173-49ae-9c9f-5f074a843bfd",
+    "recorded_at": "2026-12-02T12:33:49.377425802Z",
+    "seq": 16,
+    "source": {
+      "kind": "aggregator",
+      "ref": "desktop-project-observer"
+    },
+    "version": "crew.v1"
+  },
+  "after_second_reopen": {
+    "executions": 2,
+    "native_launches": 1,
+    "outputs": 1,
+    "artifacts": 1,
+    "deliveries": 1
+  },
+  "product": "D035-delivery-A",
+  "exited_before_first_read": {
+    "execution": "run-2fc8526e-5e8e-4ee9-b7d3-100ffc7e7f17",
+    "desktop_exit": "2026-12-02T12:33:57.072926+00:00",
+    "journal": [
+      {
+        "time": "2026-12-02T12:33:56.901109792Z",
+        "source": "host",
+        "type": "started",
+        "pid": 450
+      },
+      {
+        "time": "2026-12-02T12:33:56.91991675Z",
+        "source": "host",
+        "type": "upstream_started",
+        "pid": 459
+      },
+      {
+        "time": "2026-12-02T12:33:56.932780375Z",
+        "source": "codex.exec.json",
+        "type": "thread.started",
+        "id": "fixture-run-2fc8526e-5e8e-4ee9-b7d3-100ffc7e7f17"
+      },
+      {
+        "time": "2026-12-02T12:33:57.1544745Z",
+        "source": "codex.exec.json",
+        "type": "turn.completed"
+      },
+      {
+        "time": "2026-12-02T12:33:57.158868625Z",
+        "source": "host",
+        "type": "delivered"
+      }
+    ],
+    "cursor_at_exit": null,
+    "observation": {
+      "data": {
+        "execution_id": "run-2fc8526e-5e8e-4ee9-b7d3-100ffc7e7f17",
+        "connection": "connected",
+        "last_sync_at": "2026-12-02T12:33:57.388775459Z",
+        "gaps": [
+          {
+            "from": "2026-12-02T12:33:56.901109792Z",
+            "to": "2026-12-02T12:33:57.388775459Z",
+            "coverage": "partial",
+            "reason": "独立执行日志 · host / started、host / upstream_started、codex.exec.json / thread.started、codex.exec.json / turn.completed、host / delivered"
+          }
+        ]
+      },
+      "event": "observation.changed",
+      "event_id": "desktop-observation-82c678c572a796b663d29d992a336367e33b46ff7ddd8dcb60f40f7c13286136",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:33:57.388775459Z",
+      "project_id": "project-e2947871-8173-49ae-9c9f-5f074a843bfd",
+      "recorded_at": "2026-12-02T12:33:57.3888825Z",
+      "seq": 25,
+      "source": {
+        "kind": "aggregator",
+        "ref": "desktop-project-first-read"
+      },
+      "version": "crew.v1"
+    },
+    "counts": {
+      "executions": 3,
+      "native_launches": 1,
+      "outputs": 1,
+      "artifacts": 1,
+      "deliveries": 1
+    }
+  }
+}

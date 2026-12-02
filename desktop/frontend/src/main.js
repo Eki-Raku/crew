@@ -107,7 +107,7 @@ function workspace() {
     content = project.employeePanel(employee, state.tab)
   } else if (employee && state.tab === '时间线') {
     content = employee.project_id
-      ? project.timeRows(employee.id)
+      ? project.managerTimeline(employee)
       : project.controllerTimeline() + renderTimeline(taskTimeline(snap))
   } else if (local) {
     content = taskPanel(state, state.tab, escape)
