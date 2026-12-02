@@ -199,6 +199,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
           t,
         ) => `<div><small>你</small><p>${escape(t.user)}</p></div><div><small>${escape(active()?.name || '管理者')}</small>
       <p>${escape(t.reply ? parseReply(t.reply).message : t.state === 'failed' ? '回复失败 · ' + (t.detail || '上游未交付文本') : t.detail || '等待原生回复…')}</p>
+      ${t.handoff_run ? '<p>本轮已从原管理对话交接 · ' + escape(t.handoff_from || t.handoff_run) + ' → ' + escape(t.session || '等待新会话身份') + '</p>' : ''}
       <details><summary>执行记录</summary><small class="mono">${escape(t.run)}<br>${escape(t.session || '会话身份待确认')}</small></details></div>`,
       )
       .join('')}</div>`
@@ -366,6 +367,13 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       }
       if (key.startsWith('claude-list-')) {
         await readClaudeCandidates(key.slice('claude-list-'.length))
+        return
+      }
+      if (key === 'archive-selected') {
+        const emp = active()
+        if (!emp?.project_id || emp.archived) return
+        await call(command('employee.archive', { employee_id: emp.id, archived: true }))
+        await refresh()
         return
       }
       if (key === 'add-channel') {
@@ -625,10 +633,10 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         (v) => v.parent_id === p.id && v.project_id === selectedProject,
       )
       const employees = ws.employees.filter(
-        (e) => e.position_id === p.id && !e.archived,
+        (e) => e.position_id === p.id,
       )
       return `<div class="tree">${btn('position-' + p.id, p.name + (selectedRoles.has(p.id) ? ' ▾' : ' ▸'))}
-      ${selectedRoles.has(p.id) ? employees.map((e) => btn('employee-' + e.id, e.name + ' · ' + employeeStatus(e))).join('') + children.map(node).join('') : ''}</div>`
+      ${selectedRoles.has(p.id) ? employees.map((e) => btn('employee-' + e.id, e.name + (e.archived ? ' · 已归档 · ' : ' · ') + employeeStatus(e))).join('') + children.map(node).join('') : ''}</div>`
     }
     const c = controller()
     return (
@@ -662,7 +670,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     settings,
     claudePanel,
     tree,
-    chat: () => alert() + chat(),
+    chat: () => alert() + (active()?.archived ? history() : chat()),
     alert,
     active,
     action,

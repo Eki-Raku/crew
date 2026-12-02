@@ -10,6 +10,7 @@ import sys
 import time
 
 import pyatspi as at
+from gi.repository import GLib
 from window import data, evidence, launch, node_text, out, paste, program, quit_window, read_events, tree
 from processes import alive, linux_process, require, wait_for, write_json
 
@@ -26,10 +27,16 @@ def record(action, **detail):
 def item(label, roles, after=None):
     inside = after is None
     for node in tree():
-        role = node.getRoleName()
+        try:
+            role = node.getRoleName()
+            name = node.name
+        except GLib.Error as err:
+            if err.domain == "atspi_error" and ("No such interface" in err.message or "no longer exists" in err.message):
+                continue
+            raise
         if after and role == "heading":
-            inside = node.name == after
-        if inside and role in roles and node.name == label:
+            inside = name == after
+        if inside and role in roles and name == label:
             return node
 
 

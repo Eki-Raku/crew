@@ -11,6 +11,10 @@ import time
 
 evidence = Path("/evidence")
 scenario = "D036" if os.environ.get("CHECK_MODE") == "project-handoff" else "D037"
+if os.environ.get("CHECK_MODE") == "channel-disable":
+    scenario = "Channel"
+    sys.path.insert(0, "/checks")
+    import channel_providers
 model = "offline-" + scenario.lower()
 args = sys.argv[1:]
 
@@ -29,6 +33,8 @@ def probe():
                "account/read": {"account": {"type": "chatgpt"}},
                "account/rateLimits/read": {"rateLimits": {"planType": "fixture"}},
                "model/list": {"data": [{"id": model}], "nextCursor": None}}
+    if scenario == "Channel":
+        replies["modelProvider/list"] = {"data": json.loads(channel_providers.catalogs.read_text())}
     for line in sys.stdin:
         req = json.loads(line)
         if "id" in req:
@@ -58,9 +64,10 @@ def task():
         child = subprocess.Popen([sys.executable, __file__, "child", role])
         audit(dict(action="start", role=role, run=run, session=session, host=os.getppid(),
                    upstream=os.getpid(), child=child.pid, prompt=prompt))
+        result = (channel_providers.upstream_output(args, run, prompt) if scenario == "Channel"
+                  else scenario + "-delivery-" + role)
         if child.wait() != 0:
             sys.exit(1)
-        result = scenario + "-delivery-" + role
     else:
         roles = [dict(level=level, position=name, name=name, duty=scenario + " isolated check",
                       model=model, channel_id="channel-codex")
@@ -77,12 +84,13 @@ def task():
     emit({"type": "turn.completed"})
 
 
-if scenario == "D036":
+if scenario in ("D036", "Channel"):
     audit(dict(action="invoke", args=args, pid=os.getpid(), time_ns=time.time_ns()))
 
 if args == ["--version"]:
     print("codex " + model)
-elif args == ["app-server", "--listen", "stdio://"]:
+elif args in (["app-server", "--listen", "stdio://"],
+              ["app-server", "--listen", "stdio://", "-c", 'model_provider="openai"']):
     probe()
 elif len(args) == 2 and args[0] == "child" and args[1] in ("A", "B"):
     progress_sent = False
@@ -96,7 +104,7 @@ elif len(args) == 2 and args[0] == "child" and args[1] in ("A", "B"):
         time.sleep(.1)
     else:
         sys.exit(1)
-elif args[:1] == ["exec"] and args[-1:] == ["-"] and "-o" in args and model in args:
+elif args[:1] == ["exec"] and args[-1:] == ["-"] and "-o" in args and (model in args or scenario == "Channel"):
     task()
 else:
     sys.exit("Unsupported offline command: " + repr(args))

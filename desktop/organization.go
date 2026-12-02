@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"crew.local/runtime/domain"
@@ -92,6 +93,22 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 		return "", err
 	}
 	switch header.Op {
+	case "employee.archive":
+		var target struct {
+			Data struct {
+				ID string `json:"employee_id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(request), &target); err != nil {
+			return "", err
+		}
+		ws, err := d.workspace()
+		if err != nil {
+			return "", err
+		}
+		if !slices.ContainsFunc(ws.Employees, func(e orgEmployee) bool { return e.ID == target.Data.ID && e.Project != "" }) {
+			return "", errors.New("仅可归档项目员工")
+		}
 	case "settings.update", "channel.enable", "workspace.read", "channel.connect", "channel.reverify", "controller.create", "project.create", "project.delivery.configure", "employee.hire", "employee.configure", "project.read", "events.read", "goal.record", "task.plan", "loop.record", "goal.accept", "session.takeover", "session.handback":
 	default:
 		return "", errors.New("未知的组织操作")
