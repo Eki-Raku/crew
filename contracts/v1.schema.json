@@ -248,10 +248,16 @@
         }
       ]
     },
+    "ReworkRound": {
+      "type":"object","additionalProperties":false,
+      "properties":{"decision_event_id":{"$ref":"#/$defs/Id"},"objective":{"$ref":"#/$defs/VersionRef"},"work_step":{"$ref":"#/$defs/Step"},"acceptance_step":{"$ref":"#/$defs/Step"}},
+      "required":["decision_event_id","objective","work_step","acceptance_step"]
+    },
     "Task": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "rework_history":{"type":"array","items":{"$ref":"#/$defs/ReworkRound"}},
         "id": {"$ref":"#/$defs/Id"},
         "project_id": {"$ref":"#/$defs/Id"},
         "objective": {"$ref":"#/$defs/VersionRef"},
@@ -1132,7 +1138,7 @@
             "data": {
               "type": "object",
               "additionalProperties": false,
-              "properties": {"task_id":{"$ref":"#/$defs/Id"},"objective":{"$ref":"#/$defs/VersionRef"},"step":{"$ref":"#/$defs/Step"}},
+              "properties": {"candidate_execution_id":{"$ref":"#/$defs/Id"},"task_id":{"$ref":"#/$defs/Id"},"objective":{"$ref":"#/$defs/VersionRef"},"step":{"$ref":"#/$defs/Step"}},
               "required": ["task_id","objective","step"]
             }
           }

@@ -102,3 +102,11 @@ D-041 的发现记录保持 `id,name,kind,path,version,status,detail` 七个字�
 ### 机器渠道重验
 
 使用 `workspace.read` 中的 `binding_revision` 作为 `channel.reverify` 的 `expected_revision`。没有程序与原生配置核实记录的旧渠道用修订 0 补验。缺少证明或程序指纹改变时，工作区返回 `connection=unknown`、`binding_status=needs_verification` 和空模型目录（JSON null）。重验成功后读取新修订，继续沿用同一渠道和员工身份。核实路径、原生身份与程序指纹由本机适配器和控制库核对。已有执行的 `channel_revision` 表示预留时的版本。历史消息可缺省这些新增字段。
+
+### 用户退回已查看的候选
+
+运行端提交 `step.recorded` 时，`step.kind=acceptance`、`state=failed`，`input` 指向用户看到的产物位置和版本。`evidence` 中的用户决定带有来源引用、同一产物、`outcome=failed`、具体缺项和核对时间。可在事件的 `data.candidate_execution_id` 指明产生产物的原工作执行；多个直接依赖产出相同版本时必须指明。
+
+`project.read.tasks[].rework_history` 逐轮保留 `decision_event_id`、`objective`、`work_step` 和 `acceptance_step`。退回与任务重开一次提交，原工作及相关下游步骤递增修订、回到 `pending`，任务为 `running`。使用快照中的当前步骤修订和全新执行 ID 依次派发返工及复验。返工沿用同一目标、任务、工作区和原文，派发提示包含对应的缺项。修正后的产物须有新版本，目标签收所选任务的验收标准须包含对应条件。
+
+宿主用 `Store.StepReceipt(ctx, projectID, eventID) (Fact, bool, error)` 按项目回读原始决定。相同决定 ID 重试时应核对用户、时间、结论、缺项、执行和候选后重放原 Fact。若先前保存的新版任务仍停在相同的失败验收，重放会重开一次。后续复查使用不可变决定和当前任务快照。

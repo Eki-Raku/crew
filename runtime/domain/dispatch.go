@@ -127,7 +127,7 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	}
 	ob, _ := json.Marshal(g)
 	tb, _ := json.Marshal(t)
-	d := DispatchIntent{ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.Instructions, Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
+	d := DispatchIntent{ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.stepInstructions(*st), Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
 	run := execution{ID: a.Run, Project: p, Task: t.ID, Step: a.Step, Attempt: attempt, Employee: a.Employee, Config: c, ChannelRevision: binding.Revision, Objective: t.Objective, Cycle: t.Cycle, Stage: t.Stage, Workspace: t.Workspace.ID, State: "reserved", Previous: a.Previous}
 	intent, _ := json.Marshal(d)
 	body, _ := json.Marshal(run)

@@ -90,7 +90,7 @@ func (s *Store) recordGoal(ctx context.Context, tx *sql.Tx, r request) (string, 
 }
 
 func validatePlan(t task) error {
-	if t.State != "queued" || len(t.Steps) == 0 || len(t.Acceptance) == 0 || !filepath.IsAbs(t.Workspace.Root) {
+	if len(t.Rework) != 0 || t.State != "queued" || len(t.Steps) == 0 || len(t.Acceptance) == 0 || !filepath.IsAbs(t.Workspace.Root) {
 		return invalid("Tasks require a working directory, acceptance criteria and a queued plan.")
 	}
 	graph := map[string]step{}
@@ -233,6 +233,9 @@ func (s *Store) acceptGoal(ctx context.Context, tx *sql.Tx, r request) (string, 
 			return "", err
 		}
 		st := findStep(&t, item.Step.ID)
+		if !slices.Contains(t.Acceptance, item.Condition) {
+			return "", conflict("The selected task does not cover this acceptance condition.")
+		}
 		if t.Objective != a.Objective || t.State != "completed" || st == nil || st.Revision != item.Step.Revision || st.Kind != "acceptance" || st.State != "succeeded" || st.Execution == nil || *st.Execution != item.Execution || st.Input == nil || *st.Input != item.Artifact {
 			return "", conflict("The accepted task and versioned step must cover this condition.")
 		}
