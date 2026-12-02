@@ -103,10 +103,32 @@
       },
       "required": ["id","root","branch","target_branch"]
     },
+    "ProjectGitDelivery": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "revision": {"$ref":"#/$defs/Revision"},
+        "target_branch": {"$ref":"#/$defs/Id"},
+        "reviewer_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "acceptance": {"type":"array","items":{"$ref":"#/$defs/Id"}}
+      },
+      "required": ["revision","target_branch","reviewer_id","acceptance"]
+    },
+    "TaskGitDelivery": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "project_revision": {"$ref":"#/$defs/Sequence"},
+        "reviewer_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
+        "acceptor_id": {"$ref":"#/$defs/Id"},
+        "artifact_path": {"$ref":"#/$defs/Id"},
+        "repository_root": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["project_revision","reviewer_id","acceptor_id","artifact_path"]
+    },
     "Project": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "git_delivery": {"$ref":"#/$defs/ProjectGitDelivery"},
         "id": {"$ref":"#/$defs/Id"},
         "name": {"$ref":"#/$defs/Id"},
         "kind": {"enum":["project","daily","topic"]},
@@ -259,6 +281,7 @@
       "additionalProperties": false,
       "properties": {
         "rework_history":{"type":"array","items":{"$ref":"#/$defs/ReworkRound"}},
+        "git_delivery": {"$ref":"#/$defs/TaskGitDelivery"},
         "id": {"$ref":"#/$defs/Id"},
         "project_id": {"$ref":"#/$defs/Id"},
         "objective": {"$ref":"#/$defs/VersionRef"},
@@ -885,6 +908,16 @@
         },
         {
           "properties": {
+            "op": {"const":"project.delivery.configure"},
+            "data": {
+              "type":"object","additionalProperties":false,
+              "properties":{"project_id":{"$ref":"#/$defs/Id"},"expected_revision":{"$ref":"#/$defs/Sequence"},"delivery":{"$ref":"#/$defs/ProjectGitDelivery"}},
+              "required":["project_id","expected_revision","delivery"]
+            }
+          }
+        },
+        {
+          "properties": {
             "op": {"const":"project.create"},
             "data": {
               "type": "object",
@@ -994,6 +1027,7 @@
         {"properties":{"op":{"const":"channel.reverify"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"channel.connect"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"controller.create"},"data":{"$ref":"#/$defs/Receipt"}}},
+        {"properties":{"op":{"const":"project.delivery.configure"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"project.create"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"employee.hire"},"data":{"$ref":"#/$defs/Receipt"}}}
       ]
@@ -1033,6 +1067,7 @@
         {"properties":{"event":{"const":"goal.recorded"},"data":{"$ref":"#/$defs/Objective"}}},
         {"properties":{"event":{"const":"goal.sync"},"data":{"$ref":"#/$defs/GoalSync"}}},
         {"properties":{"event":{"const":"loop.recorded"},"data":{"$ref":"#/$defs/Loop"}}},
+        {"properties":{"event":{"const":"project.delivery.configured"},"data":{"$ref":"#/$defs/ProjectGitDelivery"}}},
         {"properties":{"event":{"const":"task.planned"},"data":{"$ref":"#/$defs/Task"}}},
         {
           "properties": {
@@ -1207,6 +1242,7 @@
         "channel.reverify",
         "controller.create",
         "project.create",
+        "project.delivery.configure",
         "employee.hire"
       ]
     },

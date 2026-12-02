@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"crew.local/runtime/control"
 	"crew.local/runtime/domain"
@@ -67,6 +68,12 @@ func stage(ctx context.Context, store *domain.Store, machine, worker, project, r
 		if s.Request.Managed == nil || s.Request.Managed.Project != project {
 			return errors.New("local intent conflict")
 		}
+		if s.State == "waiting_quota" {
+			if err = os.WriteFile(filepath.Join(root, run, "quota-refresh"), nil, 0600); err != nil {
+				return err
+			}
+			return execution.StartDetached(exec.Command(worker, "host", root, run))
+		}
 		if len(s.Events) > 0 {
 			return Sync(ctx, store, root, run)
 		}
@@ -78,6 +85,12 @@ func stage(ctx context.Context, store *domain.Store, machine, worker, project, r
 		Managed: &execution.ManagedRun{Project: project, Employee: in.EmployeeID, Session: "session-" + key(project+"/"+run), Intent: true}}
 	if r.ProviderScope == "" {
 		r.ProviderScope = "native-default"
+	}
+	if err = preparePlannedGit(ctx, store, machine, worker, in); err != nil {
+		return err
+	}
+	if err = continueGitPlan(ctx, store, machine, worker, in); err != nil {
+		return err
 	}
 	bound, err := execution.ApplyBinding(r, in.Binding)
 	if err != nil {
@@ -98,7 +111,13 @@ func Recover(ctx context.Context, store *domain.Store, machine, worker, project 
 		switch r.State {
 		case "exited", "failed", "stopped":
 			root := rootFor(machine, project)
-			if _, err := os.Stat(filepath.Join(root, r.ID, "request.json")); err == nil {
+			if observed, err := execution.Observe(root, r.ID, nil); err == nil {
+				if r.State == "exited" && observed.State == "waiting_quota" {
+					if err = stage(ctx, store, machine, worker, project, r.ID); err != nil {
+						issues = append(issues, err)
+					}
+					continue
+				}
 				if err = Sync(ctx, store, root, r.ID); err != nil {
 					issues = append(issues, err)
 				}
@@ -135,5 +154,21 @@ func Finish(ctx context.Context, root, run string) error {
 		return err
 	}
 	defer store.Close()
-	return Sync(ctx, store, root, run)
+	if err = Sync(ctx, store, root, run); err != nil {
+		return err
+	}
+	if s.State == "waiting_quota" {
+		worker, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return monitorQuota(ctx, store, string(b), worker, root, s)
+	}
+	if s.State == "delivered" && (s.Request.Harness == "codex" || s.Request.Harness == "antigravity") {
+		status, err := execution.QuotaStatus(ctx, s.Request)
+		if err == nil && (status == "available" || status == "exhausted") {
+			return quotaFact(ctx, store, s, status, time.Now().UTC())
+		}
+	}
+	return nil
 }

@@ -17,7 +17,7 @@ func completeTextWork(ctx context.Context, s *domain.Store, machine, project, ru
 		return err
 	}
 	if in.StepKind != "work" {
-		return nil
+		return completeGitStep(ctx, s, machine, in, run, runner, a, at)
 	}
 	var task struct {
 		ID        string

@@ -26,13 +26,17 @@ func records(ctx context.Context, tx *sql.Tx, query string, read func(*sql.Rows)
 
 type scanner interface{ Scan(...any) error }
 
-const projectFields = "id,kind,name,work_mode,roots,material_root"
+const projectFields = "id,kind,name,work_mode,roots,material_root," + deliveryProjection
 
 func projectRecord(row scanner) (object, error) {
 	var id, kind, name, mode, material string
-	var roots []byte
-	err := row.Scan(&id, &kind, &name, &mode, &roots, &material)
-	return object{"id": id, "kind": kind, "name": name, "work_mode": mode, "roots": json.RawMessage(roots), "material_root": material}, err
+	var roots, delivery []byte
+	err := row.Scan(&id, &kind, &name, &mode, &roots, &material, &delivery)
+	project := object{"id": id, "kind": kind, "name": name, "work_mode": mode, "roots": json.RawMessage(roots), "material_root": material}
+	if delivery != nil {
+		project["git_delivery"] = json.RawMessage(delivery)
+	}
+	return project, err
 }
 
 func inventory(ctx context.Context, tx *sql.Tx) (object, error) {

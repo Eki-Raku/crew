@@ -79,7 +79,7 @@ func ReadArtifact(ctx context.Context, s *domain.Store, project, run, id string)
 	if a.ProjectID != project || a.ExecutionID != run || a.ArtifactID != id {
 		return nil, errors.New("artifact binding mismatch")
 	}
-	if id == "candidate" {
+	if id == "candidate" || id == "target" {
 		return readCandidate(ctx, s, a)
 	}
 	if id != "reply" || a.Locator != "crew:reply:"+digest([]byte(run)) {
@@ -103,11 +103,23 @@ func readCandidate(ctx context.Context, s *domain.Store, a domain.ArtifactBindin
 	if err != nil {
 		return nil, err
 	}
-	var task struct{ Workspace struct{ Branch *string } }
+	var task struct {
+		Workspace struct {
+			Branch *string
+			Target *string `json:"target_branch"`
+		}
+	}
 	if json.Unmarshal(in.Task, &task) != nil || task.Workspace.Branch == nil {
 		return nil, errors.New("missing registered Git workspace")
 	}
-	prefix := "git:" + *task.Workspace.Branch + ":"
+	branch := task.Workspace.Branch
+	if a.ArtifactID == "target" {
+		branch = task.Workspace.Target
+		if branch == nil {
+			return nil, errors.New("missing registered target branch")
+		}
+	}
+	prefix := "git:" + *branch + ":"
 	name, ok := strings.CutPrefix(a.Locator, prefix)
 	_, hexErr := hex.DecodeString(a.Version)
 	if !ok || !filepath.IsLocal(name) || (len(a.Version) != 40 && len(a.Version) != 64) || hexErr != nil {

@@ -159,7 +159,7 @@ func (s *Store) prepareMaterials(root, id, kind string) error {
 	for _, file := range []struct {
 		name    string
 		content []byte
-	}{{".gitignore", []byte("*\n")}, {"identity.json", marker}} {
+	}{{".gitignore", []byte(closedMaterialRules)}, {"identity.json", marker}} {
 		if err := writeDurable(filepath.Join(temp, file.name), file.content); err != nil {
 			return err
 		}

@@ -22,6 +22,7 @@ func ApplyBinding(r Request, b domain.ChannelBinding) (Request, error) {
 		return r, failure("channel_model_unverified")
 	}
 	r.ChannelRevision = b.Revision
+	r.QuotaGroupID = b.QuotaGroupID
 	r.Executable = b.ExecutablePath
 	r.ExecutableVersion = b.ExecutableVersion
 	r.Fingerprint = b.Fingerprint
@@ -105,6 +106,9 @@ func verifyInstallation(ctx context.Context, r Request) error {
 // Input replay ignores only machine-resolved fields omitted by the original caller.
 func sameRequest(submitted, stored Request) bool {
 	if submitted.Managed != nil {
+		if submitted.QuotaGroupID == "" {
+			submitted.QuotaGroupID = stored.QuotaGroupID
+		}
 		if submitted.Executable == "" {
 			submitted.Executable = stored.Executable
 		}

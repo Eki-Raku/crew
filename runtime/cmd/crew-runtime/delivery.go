@@ -1,17 +1,14 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 
 	"crew.local/runtime/control"
 	"crew.local/runtime/delivery"
 	"crew.local/runtime/execution"
-	"crew.local/runtime/projectrun"
 )
 
 func readInput(v any) error {
@@ -51,13 +48,6 @@ func deliveryCommand(a []string) error {
 			return err
 		}
 		return launchDelivery(root, id)
-	case "delivery-host":
-		return control.WithTryLock(filepath.Join(root, id, "host"), func() error {
-			if err := control.Save(filepath.Join(root, id, "host", "pid.json"), os.Getpid()); err != nil {
-				return err
-			}
-			return projectrun.RunDelivery(context.Background(), root, id)
-		})
 	case "delivery-status":
 		s, err := delivery.Inspect(root, id)
 		if err != nil {
@@ -75,5 +65,3 @@ func launchDelivery(root, id string) error {
 	cmd := exec.Command(self, "delivery-host", root, id)
 	return execution.StartDetached(cmd)
 }
-
-func pinnedGit(a []string) error { return delivery.PinnedGit(a) }
