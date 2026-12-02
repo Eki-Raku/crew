@@ -54,3 +54,12 @@ test('employee native actions only navigate after a click and preserve the exact
   assert.match(linux.employeeCLI(staff[1]), /没有可核实的原生会话入口/)
   assert.deepEqual(reads, ['project.read', 'project.read'])
 })
+
+test('project employees hide the legacy task panel while other views keep it', async () => {
+  const { legacyNativePanel } = await import('../src/tasks.js')
+  const task = { nativeAvailable: true, snapshot: { session: 'local-session' } }
+  const button = (action, label) => `<button data-action="${action}">${label}</button>`
+  assert.equal(legacyNativePanel(true, false, task, String, button), '')
+  assert.match(legacyNativePanel(false, true, task, String, button), /local-session.*data-action="terminal"/)
+  assert.match(legacyNativePanel(false, false, task, String, button), /尚无已验证的会话入口/)
+})

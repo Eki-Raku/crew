@@ -48,3 +48,13 @@ export function taskPanel(state, tab, escape) {
       : ''
   return err + summary + form
 }
+
+export function legacyNativePanel(projectEmployee, local, task, escape, button) {
+  if (projectEmployee) return ''
+  const session = local && task?.snapshot?.session
+  return '<h3>原生会话</h3>' +
+    (session ? '<p class="mono">' + escape(session) + '</p>' : '') +
+    (local && task?.nativeAvailable
+      ? button('terminal', '打开原生终端')
+      : '<p>尚无已验证的会话入口。</p><button disabled>打开原生终端</button>')
+}

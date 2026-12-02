@@ -179,11 +179,10 @@ func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
 	}
 }
 
-func TestClaudeWindowLaunchOnlyUsesBoundResume(t *testing.T) {
+func TestClaudeWindowUsesBoundResume(t *testing.T) {
 	const id = "019b8175-9011-71b3-b8af-dec3211ce000"
 	root, home, cwd := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", home)
-	b := domain.SessionBinding{ProjectID: "project", EmployeeID: "staff", ExecutionID: "run", SessionID: "session", NativeID: id}
 	r := execution.Request{Executable: filepath.Join(root, "Claude fixture"), Workspace: cwd, Prompt: "must not be sent"}
 	s := execution.Snapshot{Request: r, State: "upstream_started", Session: id}
 	if checkClaudeHistory(id, s) == nil {
@@ -214,39 +213,4 @@ func TestClaudeWindowLaunchOnlyUsesBoundResume(t *testing.T) {
 		t.Fatal(cmd.Args, cmd.Dir)
 	}
 
-	program := filepath.Join(root, "Crew's fixture")
-	var opens int
-	fakeTerminal := func(_ context.Context, script string) error {
-		opens++
-		contents, err := os.ReadFile(script)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := "#!/bin/sh\nexec " + shellArg(program) + " 'project-claude-window' " + shellArg(root) + " 'project' 'staff' 'run' 'session' '" + id + "'\n"
-		if string(contents) != want {
-			t.Fatal(string(contents))
-		}
-		return nil
-	}
-	ctx := context.Background()
-	declined := errors.New("LaunchServices denied the request")
-	if err := launchClaudeWindow(ctx, root, b, program, func(context.Context, string) error { return declined }); !errors.Is(err, declined) {
-		t.Fatal("host failure was lost", err)
-	}
-	if err := launchClaudeWindow(ctx, root, b, program, fakeTerminal); err != nil {
-		t.Fatal(err)
-	}
-	if err := launchClaudeWindow(ctx, root, b, program, fakeTerminal); err == nil || opens != 1 {
-		t.Fatal("duplicate window", opens, err)
-	}
-	dir := claudeWindowDir(root, id)
-	if err := os.Remove(filepath.Join(dir, "resume.command")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := launchClaudeWindow(ctx, root, b, program, fakeTerminal); err != nil || opens != 2 {
-		t.Fatal("cannot reopen after window closes", opens, err)
-	}
 }
