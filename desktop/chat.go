@@ -44,12 +44,14 @@ type orgWorkspace struct {
 }
 
 type ChatTurn struct {
-	Run     string `json:"run"`
-	User    string `json:"user"`
-	Reply   string `json:"reply,omitempty"`
-	Session string `json:"session,omitempty"`
-	State   string `json:"state"`
-	Detail  string `json:"detail,omitempty"`
+	Run         string `json:"run"`
+	User        string `json:"user"`
+	Reply       string `json:"reply,omitempty"`
+	Session     string `json:"session,omitempty"`
+	State       string `json:"state"`
+	HandoffFrom string `json:"handoff_from,omitempty"`
+	HandoffRun  string `json:"handoff_run,omitempty"`
+	Detail      string `json:"detail,omitempty"`
 	// Keep the binding used for this native turn so configuration changes cannot
 	// accidentally resume an earlier conversation under another identity.
 	Config          employeeConfig `json:"config"`
@@ -232,20 +234,10 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 	if err != nil {
 		return nil, err
 	}
-	session := ""
 	if len(turns) > 0 {
 		previous := turns[len(turns)-1]
 		if previous.State != "failed" && previous.State != "delivered" {
 			return nil, errors.New("上一轮仍在等待原生回执")
-		}
-		for i := len(turns) - 1; i >= 0; i-- {
-			if turns[i].State == "delivered" && turns[i].Session != "" {
-				if turns[i].Config != c || turns[i].Binding != channel.ProviderScope {
-					return nil, errors.New("渠道或模型绑定已变化，原会话需交接")
-				}
-				session = turns[i].Session
-				break
-			}
 		}
 	}
 	id, err := uid()
@@ -261,6 +253,7 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 		channels, _ := json.Marshal(w.Channels)
 		prompt = guidance + "\n总控当前模型：" + c.Model + "，渠道：" + c.Channel + "。\n渠道目录：" + string(channels) + "\n用户：" + message
 	}
+	session, source, sourceRun, prompt := managementContinuation(turns, c, channel.ProviderScope, channel.Revision, employee, prompt)
 	req := managementRequest(employee, id, workspace, prompt, session, c)
 	req, err = execution.ApplyBinding(req, channel)
 	if err != nil {
@@ -270,7 +263,7 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 	if err != nil {
 		return nil, err
 	}
-	turns = append(turns, ChatTurn{Run: req.Run, User: message, State: "launch_unconfirmed", Config: c, Binding: channel.ProviderScope, ChannelRevision: channel.Revision})
+	turns = append(turns, ChatTurn{Run: req.Run, User: message, HandoffFrom: source, HandoffRun: sourceRun, State: "launch_unconfirmed", Config: c, Binding: channel.ProviderScope, ChannelRevision: channel.Revision})
 	path := filepath.Join(dir, "turns.json")
 	if err = writeJSON(path, turns); err != nil {
 		return nil, err
@@ -279,6 +272,38 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 		return turns, err
 	}
 	return turns, nil
+}
+
+// A changed binding starts a fresh native session with only this employee's
+// delivered user/assistant exchanges. The stored turn keeps the original message.
+func managementContinuation(turns []ChatTurn, cfg employeeConfig, binding string, revision int, employee, message string) (session, source, sourceRun, prompt string) {
+	for i := len(turns) - 1; i >= 0; i-- {
+		old := turns[i]
+		if old.State != "delivered" {
+			continue
+		}
+		if old.Session != "" && old.Config == cfg && old.Binding == binding && old.ChannelRevision == revision {
+			return old.Session, "", "", message
+		}
+		type exchange struct {
+			Run     string `json:"run"`
+			Session string `json:"session,omitempty"`
+			Channel string `json:"channel"`
+			Model   string `json:"model"`
+			User    string `json:"user"`
+			Reply   string `json:"assistant"`
+		}
+		entries := make([]exchange, 0, i+1)
+		for _, turn := range turns[:i+1] {
+			if turn.State == "delivered" {
+				entries = append(entries, exchange{turn.Run, turn.Session, turn.Config.Channel, turn.Config.Model, turn.User, turn.Reply})
+			}
+		}
+		history, _ := json.Marshal(entries)
+		prompt = "以下是员工 " + employee + " 在 Crew 中已完成的管理对话，供新会话衔接。每条记录标明原渠道、模型、用户发言和回复。\n" + string(history) + "\n本轮消息：\n" + message
+		return "", old.Session, old.Run, prompt
+	}
+	return "", "", "", message
 }
 
 // ChatID identifies the conversation across turns. Run identifies one delivery.
