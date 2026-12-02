@@ -8,6 +8,7 @@ import {
 } from './onboarding.js'
 
 export function createSetupFlow(api, escape, redraw, navigate) {
+  let channelDraft
   let configDraft
   let ws,
     apps = [],
@@ -57,7 +58,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     }
   }
   const btn = (action, label, disabled = false) =>
-    `<button type="button" data-flow="${action}" ${pending || disabled ? 'disabled' : ''}>${escape(label)}</button>`
+    `<button type="button" data-flow="${escape(action)}" ${pending || disabled ? 'disabled' : ''}>${escape(label)}</button>`
   const select = (name, opts, placeholder, chosen = '') =>
     `<select required name="${name}"><option value="">${escape(placeholder)}</option>${opts.map(([v, l]) => `<option value="${escape(v)}" ${v === chosen ? 'selected' : ''}>${escape(l)}</option>`).join('')}</select>`
   const field = (name, label, value = '') =>
@@ -76,8 +77,16 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         <div class="channel-row"><span>额度不足时<small>${wait ? '等待额度恢复' : '寻找可接手的员工'}</small></span>${btn(wait ? 'quota-find_employee' : 'quota-wait', wait ? '改为寻找员工' : '改为等待')}</div>
         <div class="channel-row"><span>允许通过 Git 上传 .crew 项目资料<small>${prefs.allow_project_git_upload ? '已允许' : '已关闭'}</small></span>${btn(prefs.allow_project_git_upload ? 'upload-off' : 'upload-on', prefs.allow_project_git_upload ? '关闭上传许可' : '允许上传')}</div>
       </section><section class="card"><h2>已接入渠道</h2>${ws.channels.map(c =>
-        `<div class="channel-row"><span>${escape(c.app_id)}<small>${escape(c.id)} · ${c.enabled ? '已启用' : '已停用'}</small></span>${btn((c.enabled ? 'disable-' : 'enable-') + c.id, c.enabled ? '停用渠道' : '启用渠道')}</div>`
-      ).join('') || '<p>尚无已接入渠道。</p>'}</section>${employeeSettings()}</article>`
+        `<div class="channel-row"><span>${escape(c.id)}<small>${escape(c.app_id)} · ${escape(({ subscription: '订阅', relay: '中转', api: 'API' })[c.kind])} · ${c.enabled ? '已启用' : '已停用'}</small>
+        <small>计费来源 · ${escape(c.billing_source || '未知')}</small><small>已核验模型 · ${escape(c.models?.join('、') || '未知')}</small></span>
+        ${btn('reverify-' + c.id, '重新验证')}${btn((c.enabled ? 'disable-' : 'enable-') + c.id, c.enabled ? '停用渠道' : '启用渠道')}</div>`
+      ).join('') || '<p>尚无已接入渠道。</p>'}${channelDraft ? namedChannelForm() : btn('add-channel', '添加渠道')}</section>${employeeSettings()}</article>`
+  }
+  function namedChannelForm() {
+    const options = apps.filter(a => a.kind === 'local_cli' && a.status === 'detected')
+    return `<form data-flow-form="named-channel">${field('name', '渠道名称', channelDraft.name)}
+      <label>本机配置${select('app', options.map(a => [a.id, a.name + ' · 默认订阅登录']), '选择已有配置', channelDraft.app)}</label>
+      <button ${pending || !options.length ? 'disabled' : ''}>验证并添加</button>${btn('cancel-channel', '取消')}</form>`
   }
   function employeeSettings() {
     const employees = ws.employees.filter(e => e.project_id && !e.archived)
@@ -120,7 +129,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     return `<form class="card" data-flow-form="controller"><h2>创建总控</h2>
       <label>已验证渠道${select(
         'channel',
-        channels().map((c) => [c.id, c.app_id]),
+        channels().map((c) => [c.id, c.app_id + ' · ' + c.id]),
         '选择渠道',
         draft.channel,
       )}</label>
@@ -162,7 +171,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
           ) => `<fieldset><legend>${i === 0 ? '顶层协调员' : '执行者'}</legend>${i > 1 ? '<label>所属岗位' + select('samePosition' + i, [['new', '新建岗位'], ...draft.roles.slice(1, i).flatMap((other, j) => !other.samePosition || other.samePosition === 'new' ? [[String(j + 1), other.position + '（' + other.name + '）']] : [])], '选择岗位', r.samePosition || 'new') + '</label>' : ''}${!r.samePosition || r.samePosition === 'new' ? field('position' + i, '岗位', r.position) : ''}${field('name' + i, '员工名称', r.name)}${field('duty' + i, '职责', r.duty)}
       <label>渠道${select(
         'channel' + i,
-        channels().map((c) => [c.id, c.app_id]),
+        channels().map((c) => [c.id, c.app_id + ' · ' + c.id]),
         '选择已接入渠道',
         r.channel_id,
       )}</label>
@@ -308,6 +317,12 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         configDraft = { ...emp.config, id: emp.id, name: emp.name, originalModel: emp.config.model, originalChannel: emp.config.channel_id }
         return
       }
+      if (key === 'add-channel') {
+        apps = await api().ScanApplications()
+        channelDraft = { name: '', app: '' }
+        return
+      }
+      if (key === 'cancel-channel') { channelDraft = null; return }
       if (key === 'refresh-settings') return refresh()
       if (key.startsWith('quota-') || key.startsWith('upload-')) {
         const expected = ws.settings
@@ -419,7 +434,15 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   }
   function submit(kind, data) {
     return busy(async () => {
-      if (kind === 'configure') {
+      if (kind === 'named-channel') {
+        const id = data.name.trim()
+        const app = apps.find(a => a.kind === 'local_cli' && a.status === 'detected' && a.id === data.app)
+        if (!app || !id) throw Error('请选择已有配置并填写渠道名称。')
+        if (ws.channels.some(c => c.id === id)) throw Error('已有同名渠道，请使用可区分的名称。')
+        await call(command('channel.connect', { channel_id: id, app_id: app.id, kind: 'subscription', credential_ref: 'os-profile:' + app.id + '-default', enabled: true }))
+        channelDraft = null
+        await refresh()
+      } else if (kind === 'configure') {
         const d = configDraft
         const ch = ws.channels.find(c => c.id === data.channel_id)
         if (!d || !ch || !data.model || !data.duty_prompt.trim()) throw Error('请选择渠道与模型并填写职责。')
@@ -477,7 +500,9 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     })
   }
   function change(form, name, value) {
-    if (form === 'configure' && configDraft) {
+    if (form === 'named-channel' && channelDraft) {
+      channelDraft[name] = value
+    } else if (form === 'configure' && configDraft) {
       configDraft[name] = value
       if (name === 'channel_id') { configDraft.model = ''; redraw() }
     } else if (form === 'guide' || form === 'chat') {
