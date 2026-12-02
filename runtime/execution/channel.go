@@ -13,6 +13,10 @@ type Channel struct {
 	RoutineID     string `json:"routine_id,omitempty"`
 }
 
+func (c Channel) usesNativeProfile() bool {
+	return c.CredentialRef == "" || c.CredentialRef == "os-profile:native-default" || c.CredentialRef == "os-profile:"+c.AppID+"-default"
+}
+
 // BindChannel freezes the matching channel's nonsecret routing data on the execution.
 // Native CLI channels use the current native login on this runner.
 func (r Request) BindChannel(c Channel) (Request, error) {
@@ -24,6 +28,12 @@ func (r Request) BindChannel(c Channel) (Request, error) {
 	}
 	switch c.AppID {
 	case "codex", "antigravity", "claude":
+		if c.Kind != "" && c.Kind != "subscription" {
+			return r, failure("unsupported_channel_kind")
+		}
+		if !c.usesNativeProfile() {
+			return r, failure("unsupported_credential_reference")
+		}
 		if c.RoutineID != "" {
 			return r, failure("unsupported_local_option")
 		}

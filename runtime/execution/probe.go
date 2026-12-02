@@ -25,7 +25,7 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	if c.Kind != "subscription" || c.AppID == "grokbot" {
 		return p, failure("unsupported_channel_probe")
 	}
-	if c.CredentialRef != "" && c.CredentialRef != "os-profile:native-default" && c.CredentialRef != "os-profile:"+c.AppID+"-default" {
+	if !c.usesNativeProfile() {
 		return p, failure("unsupported_credential_reference")
 	}
 	if !filepath.IsAbs(c.Executable) {
