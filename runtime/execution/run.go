@@ -165,11 +165,10 @@ func Start(root, worker string, r Request) error {
 		return err
 	}
 	cmd := exec.Command(worker, "host", root, r.Run)
-	detach(cmd)
-	if err = cmd.Start(); err != nil {
+	if err = StartDetached(cmd); err != nil {
 		return fmt.Errorf("dispatch reserved, host launch unconfirmed: %w", err)
 	}
-	return cmd.Process.Release()
+	return nil
 }
 func readRequest(dir string) (Request, error) {
 	var r Request
@@ -464,5 +463,8 @@ func StartDetached(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	return cmd.Process.Release()
+	// Reap our child while the caller lives. The independent session outlives
+	// the caller if it exits before this goroutine returns.
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
