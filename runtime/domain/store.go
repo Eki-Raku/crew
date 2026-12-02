@@ -1,0 +1,277 @@
+// Package domain owns the device-local Crew control database and project registry.
+package domain
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+const applicationID = 0x43525731 // CRW1
+const contractVersion = "crew.v1"
+
+type ChannelProbeRequest struct {
+	ChannelID     string `json:"channel_id"`
+	AppID         string `json:"app_id"`
+	Kind          string `json:"kind"`
+	CredentialRef string `json:"credential_ref"`
+}
+
+// Models is nil when the adapter verified authentication but could not enumerate models.
+type ChannelProbeResult struct {
+	Connection string
+	AuthMethod string
+	Models     []string
+}
+
+// ChannelVerifier inspects the effective native identity. The request carries a reference, never a credential.
+type ChannelVerifier func(context.Context, ChannelProbeRequest) (ChannelProbeResult, error)
+
+type Store struct {
+	db     *sql.DB
+	dir    string
+	verify ChannelVerifier
+}
+
+func Open(machineDir string) (*Store, error) { return OpenWithVerifier(machineDir, nil) }
+
+func OpenWithVerifier(machineDir string, verify ChannelVerifier) (*Store, error) {
+	if machineDir == "" {
+		return nil, errors.New("machine directory is required")
+	}
+	machine, err := filepath.Abs(machineDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(machine, 0700); err != nil {
+		return nil, err
+	}
+	machine, err = filepath.EvalSymlinks(machine)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(machine, "crew-v1")
+	if err := privateDir(dir); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, "control.sqlite3")
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, errors.New("control database must be a regular file")
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	dbPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(dbPath, "/") {
+		dbPath = "/" + dbPath
+	}
+	u := url.URL{Scheme: "file", Path: dbPath}
+	q := u.Query()
+	q.Add("_pragma", "busy_timeout(8000)")
+	q.Add("_pragma", "foreign_keys(1)")
+	q.Set("_txlock", "immediate")
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, err
+	}
+	store := &Store{db: db, dir: dir, verify: verify}
+	if err := store.initialize(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) initialize() error {
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id, version int
+	if err := tx.QueryRow("PRAGMA application_id").Scan(&id); err != nil {
+		return err
+	}
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if id == applicationID && version == 1 {
+		return tx.Commit()
+	}
+	var count int
+	if err := tx.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&count); err != nil {
+		return err
+	}
+	if id != 0 || version != 0 || count != 0 {
+		return errors.New("unrecognized Crew database identity or format")
+	}
+	if _, err := tx.Exec(schemaSQL); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("PRAGMA user_version = 1"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type request struct {
+	Version string          `json:"version"`
+	Kind    string          `json:"kind"`
+	ID      string          `json:"request_id"`
+	Op      string          `json:"op"`
+	Data    json.RawMessage `json:"data"`
+}
+
+type failure struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
+}
+
+func (f *failure) Error() string       { return f.Detail }
+func reject(code, detail string) error { return &failure{code, detail} }
+func invalid(detail string) error      { return reject("invalid_request", detail) }
+
+func response(r request, data any, problem *failure) (json.RawMessage, error) {
+	out := object{"version": contractVersion, "kind": "response", "request_id": r.ID, "op": r.Op, "ok": problem == nil}
+	if problem != nil {
+		out["error"] = problem
+	} else {
+		out["data"] = data
+	}
+	return json.Marshal(out)
+}
+
+func lookupReceipt(ctx context.Context, q queryer, key string, digest []byte) (json.RawMessage, error) {
+	var saved, result []byte
+	err := q.QueryRowContext(ctx, "SELECT digest,response FROM receipts WHERE request_id=?", key).Scan(&saved, &result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(saved, digest) {
+		return nil, reject("idempotency_conflict", "Request ID already identifies different parameters.")
+	}
+	return result, nil
+}
+
+func finish(r request, err error) (json.RawMessage, error) {
+	var problem *failure
+	if errors.As(err, &problem) {
+		return response(r, nil, problem)
+	}
+	var constraint *sqlite.Error
+	if errors.As(err, &constraint) && constraint.Code()&255 == 19 {
+		return response(r, nil, &failure{"revision_conflict", "Identity, project root or unique role is already in use."})
+	}
+	return nil, err
+}
+
+func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var r request
+	if err := json.Unmarshal(raw, &r); err != nil || r.ID == "" || r.Op == "" {
+		return nil, errors.New("request must identify an operation and request_id")
+	}
+	if r.Version != contractVersion {
+		return finish(r, reject("unsupported_version", "Expected crew.v1."))
+	}
+	if err := decode(raw, &r); err != nil {
+		return finish(r, err)
+	}
+	if r.Kind != "request" {
+		return finish(r, invalid("Expected a request envelope."))
+	}
+	readOnly := r.Op == "workspace.read" || r.Op == "project.read" || r.Op == "events.read"
+	var normalized any
+	reader := json.NewDecoder(bytes.NewReader(raw))
+	reader.UseNumber()
+	if err := reader.Decode(&normalized); err != nil {
+		return nil, err
+	}
+	canonical, err := json.Marshal(normalized)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(canonical)
+	// An already committed connect must also replay when its adapter is now offline.
+	var probe ChannelProbeResult
+	var probeErr error
+	if r.Op == "channel.connect" {
+		seen, err := lookupReceipt(ctx, s.db, r.ID, digest[:])
+		if err != nil {
+			return finish(r, err)
+		}
+		if seen != nil {
+			return seen, nil
+		}
+		probe, probeErr = s.probe(ctx, r.Data)
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if !readOnly {
+		seen, err := lookupReceipt(ctx, tx, r.ID, digest[:])
+		if err != nil {
+			return finish(r, err)
+		}
+		if seen != nil {
+			return seen, nil
+		}
+	}
+	if probeErr != nil {
+		return finish(r, probeErr)
+	}
+	if readOnly {
+		data, err := s.read(ctx, tx, r)
+		if err != nil {
+			return finish(r, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return response(r, data, nil)
+	}
+	target, err := s.write(ctx, tx, r, probe)
+	if err != nil {
+		return finish(r, err)
+	}
+	out, err := response(r, object{"target_id": target, "recorded_at": time.Now().UTC().Format(time.RFC3339Nano)}, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO receipts VALUES(?,?,?)", r.ID, digest[:], []byte(out)); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return finish(r, err)
+	}
+	return out, nil
+}
+
+type queryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
