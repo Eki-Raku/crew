@@ -310,6 +310,25 @@ export function timelineEvents(snapshot, events, employee) {
   })
 }
 
+// Resolve within this project snapshot. A receipt links to an artifact only
+// when its own recorded ID or version identifies that exact product.
+export function timelineTarget(snapshot, event) {
+  if (!snapshot || snapshot.project.id !== event.project_id) return null
+  const d = event.data
+  const runID = d.execution_id || d.execution?.id || d.step?.execution_id
+  const run = snapshot.executions.find(r => r.id === runID)
+  const taskID = run?.task_id || d.task_id || (event.event === 'task.planned' && d.id)
+  const task = snapshot.tasks.find(t => t.id === taskID)
+  if (!task) return null
+  const products = (snapshot.artifacts || []).filter(a => a.project_id === event.project_id &&
+    a.execution_id === (d.candidate_execution_id || runID))
+  const refs = [d.step?.output, d.step?.input, ...(d.evidence || []).map(p => p.artifact)].filter(Boolean)
+  const artifact = event.event === 'artifact.registered'
+    ? products.find(a => a.artifact_id === d.artifact_id && a.locator === d.locator && a.version === d.version)
+    : products.find(a => refs.some(ref => ref.locator === a.locator && ref.version === a.version))
+  return { task, run, artifact }
+}
+
 export function gitPlanRequest(project, objective, cycle, values, workspace) {
   const rule = project.git_delivery || { revision: 0, target_branch: values.target, reviewer_id: null, acceptance: [] }
   const members = workspace.employees.filter(emp => emp.project_id === project.id && !emp.archived)

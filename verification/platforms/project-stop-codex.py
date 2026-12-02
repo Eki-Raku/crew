@@ -10,7 +10,7 @@ import sys
 import time
 
 evidence = Path("/evidence")
-scenario = {"project-recovery": "D035", "project-handoff": "D036"}.get(os.environ.get("CHECK_MODE"), "D037")
+scenario = {"project-timeline": "D030", "project-recovery": "D035", "project-handoff": "D036"}.get(os.environ.get("CHECK_MODE"), "D037")
 model = "offline-" + scenario.lower()
 args = sys.argv[1:]
 

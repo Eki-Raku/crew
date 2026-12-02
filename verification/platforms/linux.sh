@@ -7,7 +7,7 @@ ref=HEAD
 mode=m0
 scenario=m0
 case "${1:-}" in
-  --project-stop|--project-handoff|--project-recovery)
+  --project-stop|--project-handoff|--project-recovery|--project-timeline)
     scenario=${1#--}
     mode=project-stop
     ref=${2:?specify a candidate and a new evidence directory}
@@ -48,6 +48,9 @@ if [ "$scenario" = project-recovery ]; then
     cp "$here/project-recovery-window.py" "$ctx/checks/"
     arch=$(docker image inspect --format '{{.Architecture}}' "$tag")
     (cd "$ctx/runtime" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=vendor -trimpath -o "$ctx/checks/offline-project-step" "$here/offline-project-step.go")
+fi
+if [ "$scenario" = project-timeline ]; then
+    cp "$here/project-timeline-window.py" "$ctx/checks/"
 fi
 if [ "$scenario" = project-handoff ]; then
     cp "$here/project-handoff-window.py" "$ctx/checks/"

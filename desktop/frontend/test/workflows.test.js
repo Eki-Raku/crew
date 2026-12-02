@@ -264,3 +264,58 @@ test('handback uses only the receipt of this session, request, epoch and origina
   assert.equal(handbackProgress(before, session, 'another-run').confirmed, undefined)
   assert.equal(handbackProgress(events, { ...session, owner: 'automation', owner_epoch: 4 }, 'run-work').complete, true)
 })
+
+test('a timeline receipt opens only its recorded product in the same project and execution', async () => {
+  const { timelineTarget } = await import('../src/workflow-model.js')
+  const task = { id: 't' }
+  const run = { id: 'r', task_id: 't' }
+  const product = { project_id: 'p', execution_id: 'r', artifact_id: 'a', locator: 'output', version: '2' }
+  const snapshot = { project: { id: 'p' }, tasks: [task], executions: [run], artifacts: [
+    { ...product, project_id: 'q' }, { ...product, execution_id: 'other' }, { ...product, version: '1' }, product,
+  ] }
+  const event = { event: 'step.recorded', project_id: 'p', data: { task_id: 't', step: {
+    execution_id: 'r', output: { locator: 'output', version: '2' },
+  } } }
+  assert.deepEqual(timelineTarget(snapshot, event), { task, run, artifact: product })
+  assert.equal(timelineTarget(snapshot, { ...event, project_id: 'q' }), null)
+  event.data.step.output.version = 'absent'
+  assert.equal(timelineTarget(snapshot, event).artifact, undefined)
+  const dispatch = { project_id: 'p', event: 'execution.reserved', data: { execution: run } }
+  assert.deepEqual(timelineTarget(snapshot, dispatch), { task, run, artifact: undefined })
+})
+
+test('coordinators see only their open project, and personal and executor scopes stay separate', async () => {
+  const { projectWorkbench } = await import('../src/project-workbench.js')
+  const projects = ['p','q'].map(id => ({ id }))
+  const reads = []
+  const panel = projectWorkbench({
+    api: () => ({}), escape: String, redraw() {}, visible: () => false,
+    workspace: () => ({ projects: [], employees: [] }),
+    call: async req => {
+      const id = req.data.project_id
+      reads.push(id)
+      const task = { id: id + '-task', instructions: id + '-private-work', employee_id: id + '-worker' }
+      const run = { id: id + '-run', task_id: task.id, employee_id: task.employee_id }
+      const event = { seq: 1, project_id: id, event: 'execution.reserved', source: { kind: 'coordinator' }, data: { execution: run } }
+      if (req.op === 'events.read') return { events: [event] }
+      return { project: projects.find(p => p.id === id), tasks: [task], executions: [run], objectives: [], through_seq: 1 }
+    },
+  })
+  const manager = { id: 'manager', project_id: 'p' }
+  try {
+    await panel.open('q')
+    await panel.open('p')
+    assert.match(panel.managerTimeline(manager), /p-private-work/)
+    assert.doesNotMatch(panel.managerTimeline(manager), /q-private-work/)
+    panel.action('timeline-scope', JSON.stringify(['manager', 'self']))
+    assert.doesNotMatch(panel.managerTimeline(manager), /private-work/)
+    assert.match(panel.timeRows('p-worker'), /p-private-work/)
+    assert.doesNotMatch(panel.timeRows('q-worker'), /private-work/)
+    await panel.open('q')
+    assert.doesNotMatch(panel.managerTimeline(manager), /private-work/)
+    assert.match(panel.managerTimeline({ id: 'another', project_id: 'q' }), /q-private-work/)
+    assert.deepEqual(reads, ['q','q','p','p','q','q'])
+  } finally {
+    await panel.open('')
+  }
+})
