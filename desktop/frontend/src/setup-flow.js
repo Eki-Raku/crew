@@ -1,0 +1,453 @@
+import {
+  command,
+  controllerOf,
+  verifiedChannels,
+  controllerCommand,
+  teamCommands,
+  parseReply,
+} from './onboarding.js'
+
+export function createSetupFlow(api, escape, redraw, navigate) {
+  let ws,
+    apps = [],
+    draft = {},
+    turns = [],
+    employeeID = '',
+    pending = false,
+    error = '',
+    timer,
+    selectedProject = '',
+    selectedPosition = '',
+    loaded = false
+  const selectedRoles = new Set()
+  const messages = new Map()
+  const active = () => ws?.employees.find((e) => e.id === employeeID)
+  const controller = () => controllerOf(ws)
+  const channels = () => verifiedChannels(ws)
+  const call = async (req) => {
+    if (!api()?.CallOrganization) throw Error('桌面组织服务尚未连接。')
+    const response = JSON.parse(
+      await api().CallOrganization(JSON.stringify(req)),
+    )
+    if (!response.ok) {
+      const failure = Error(
+        response.error?.detail || response.error?.code || '组织操作失败',
+      )
+      failure.rejected = true
+      throw failure
+    }
+    return response.data
+  }
+  const refresh = async () => {
+    ws = await call(command('workspace.read', {}))
+  }
+  const save = () => api().SaveSetupDraft(JSON.stringify(draft))
+  const busy = async (fn) => {
+    if (pending) return
+    pending = true
+    error = ''
+    redraw()
+    try {
+      await fn()
+    } catch (e) {
+      error = String(e.message || e)
+    } finally {
+      pending = false
+      redraw()
+    }
+  }
+  const btn = (action, label, disabled = false) =>
+    `<button type="button" data-flow="${action}" ${pending || disabled ? 'disabled' : ''}>${escape(label)}</button>`
+  const select = (name, opts, placeholder, chosen = '') =>
+    `<select required name="${name}"><option value="">${escape(placeholder)}</option>${opts.map(([v, l]) => `<option value="${escape(v)}" ${v === chosen ? 'selected' : ''}>${escape(l)}</option>`).join('')}</select>`
+  const field = (name, label, value = '') =>
+    `<label>${escape(label)}<input name="${name}" value="${escape(value)}" required></label>`
+  const alert = () => (error ? `<p role="alert">${escape(error)}</p>` : '')
+  const waiting = () => (pending ? '<p role="status">正在处理…</p>' : '')
+  const last = () => turns.at(-1)
+  const running = () =>
+    last() && !['delivered', 'failed'].includes(last().state)
+  function connectSection() {
+    return `<section class="card"><h2>接入渠道</h2><p>选择已有的本机登录，验证身份和可用模型。</p>
+      ${btn('scan', apps.length ? '重新扫描' : '扫描本机应用')}
+      ${apps
+        .map((a) => {
+          const linked = channels().find((c) => c.app_id === a.id)
+          const status = linked
+            ? '已验证'
+            : a.kind === 'hosted'
+              ? '托管服务 · 尚无渠道验证入口'
+              : a.status === 'detected'
+                ? '已发现 · 尚未验证'
+                : '当前不可用'
+          return `<div class="channel-row"><span>${escape(a.name)}<small>${escape(status)}</small></span>${a.kind === 'local_cli' && !linked ? btn('connect-' + a.id, '验证并接入', a.status !== 'detected') : ''}</div>`
+        })
+        .join('')}</section>`
+  }
+  function controllerForm() {
+    const channel = channels().find((c) => c.id === draft.channel)
+    return `<form class="card" data-flow-form="controller"><h2>创建总控</h2>
+      <label>已验证渠道${select(
+        'channel',
+        channels().map((c) => [c.id, c.app_id]),
+        '选择渠道',
+        draft.channel,
+      )}</label>
+      <label>总控模型${
+        channel?.models === null
+          ? '<input required name="model" placeholder="输入可核验模型标识">'
+          : select(
+              'model',
+              (channel?.models || []).map((m) => [m, m]),
+              '手动选择模型',
+              draft.model,
+            )
+      }</label>
+      ${field('name', '总控名称', draft.name || '总控')}<button class="primary" ${pending || !channel ? 'disabled' : ''}>确认模型并创建总控</button></form>`
+  }
+  function history() {
+    return `<div role="log" class="chat-log">${turns
+      .map(
+        (
+          t,
+        ) => `<div><small>你</small><p>${escape(t.user)}</p></div><div><small>${escape(active()?.name || '管理者')}</small>
+      <p>${escape(t.reply ? parseReply(t.reply).message : t.state === 'failed' ? '回复失败 · ' + (t.detail || '上游未交付文本') : t.detail || '等待原生回复…')}</p>
+      <details><summary>执行记录</summary><small class="mono">${escape(t.run)}<br>${escape(t.session || '会话身份待确认')}</small></details></div>`,
+      )
+      .join('')}</div>`
+  }
+  function chat(setup = false) {
+    return `${history()}<form class="card" data-flow-form="${setup ? 'guide' : 'chat'}"><label>消息<textarea name="message" rows="2" required>${escape(messages.get(employeeID) || '')}</textarea></label>
+       <button class="primary" ${pending || running() ? 'disabled' : ''}>发送</button>${setup && !turns.length ? btn('introduce', '开始配置对话') : ''}</form>`
+  }
+  function recommendation() {
+    if (!draft.roles?.length) return ''
+    return `<form class="card" data-flow-form="roles"><h2>确认员工配置</h2>${field('mode', '工作模式', draft.mode)}
+      ${draft.roles
+        .map(
+          (
+            r,
+            i,
+          ) => `<fieldset><legend>${i === 0 ? '顶层协调员' : '执行者'}</legend>${field('position' + i, '岗位', r.position)}${field('name' + i, '员工名称', r.name)}${field('duty' + i, '职责', r.duty)}
+      <label>渠道${select(
+        'channel' + i,
+        channels().map((c) => [c.id, c.app_id]),
+        '选择已接入渠道',
+        r.channel_id,
+      )}</label>
+      <label>模型<input required name="model${i}" list="models${i}" value="${escape(r.model)}"><datalist id="models${i}">${(channels().find((c) => c.id === r.channel_id)?.models || []).map((m) => `<option value="${escape(m)}"></option>`).join('')}</datalist></label></fieldset>`,
+        )
+        .join('')}
+      <button class="primary" ${pending ? 'disabled' : ''}>确认配置并选择场景</button></form>`
+  }
+  function scene() {
+    return `<form class="card" data-flow-form="scene"><h2>选择运行场景</h2><label>场景${select(
+      'kind',
+      [
+        ['daily', '日常项目'],
+        ['project', '项目文件夹'],
+        ['topic', '虚拟专题'],
+      ],
+      '选择场景',
+      draft.kind,
+    )}</label>
+      ${field('projectName', '名称', draft.projectName || '')}${draft.kind === 'project' ? `<p>${escape(draft.folder || '尚未选择文件夹')}</p>${btn('folder', '选择项目文件夹')}` : ''}
+      <button class="primary" ${pending ? 'disabled' : ''}>创建项目和员工</button>${btn('edit', '返回编辑配置')}</form>`
+  }
+  function team(p) {
+    return `<section class="card"><h2>${escape(p.name)}</h2><p>${escape(p.work_mode)} · ${escape({ daily: '日常项目', project: '项目文件夹', topic: '虚拟专题' }[p.kind] || p.kind)}</p>
+    ${ws.positions
+      .filter((r) => r.project_id === p.id)
+      .map(
+        (r) =>
+          `<div class="channel-row"><strong>${escape(r.name)}</strong><span>${
+            ws.employees
+              .filter((e) => e.position_id === r.id && !e.archived)
+              .map((e) => escape(e.name) + ' · ' + escape(e.config.model))
+              .join('、') || '空缺'
+          }</span></div>`,
+      )
+      .join('')}
+    </section>`
+  }
+  function setup() {
+    let body
+    if (!loaded) body = btn('reload', '读取组织')
+    else if (draft.queue?.length)
+      body = `<section class="card"><h2>继续保存组织</h2><p>还有 ${draft.queue.length} 项待确认回执。</p>${btn('continue', '继续保存')}</section>`
+    else if (!controller())
+      body = connectSection() + (channels().length ? controllerForm() : '')
+    else if (ws.projects.length)
+      body = ws.projects.map(team).join('') + btn('goal', '与总控讨论工作目标')
+    else if (draft.confirmed) body = scene()
+    else
+      body = `<h2>与${escape(controller().name)}配置团队</h2>${chat(true)}${connectSection()}${recommendation()}`
+    return `<article class="page setup"><div class="intro"><h1>${ws?.projects.length ? '项目与团队' : '首次使用'}</h1></div>${alert()}${waiting()}${body}</article>`
+  }
+  async function readChat(id) {
+    clearTimeout(timer)
+    employeeID = id
+    const data = await api().ManagementChat(id)
+    if (employeeID !== id) return
+    turns = data || []
+    const t = last()
+    if (
+      id === controller()?.id &&
+      t?.state === 'delivered' &&
+      t.run !== draft.lastPlanTurn
+    ) {
+      const parsed = parseReply(t.reply)
+      if (
+        parsed.roles &&
+        !draft.queue?.length &&
+        !draft.confirmed &&
+        !ws.projects.length
+      ) {
+        draft.roles = parsed.roles
+        draft.mode = parsed.mode
+      }
+      draft.lastPlanTurn = t.run
+      await save()
+    }
+    redraw()
+    if (running())
+      timer = setTimeout(
+        () =>
+          readChat(id).catch((e) => {
+            error = String(e)
+            redraw()
+          }),
+        1200,
+      )
+  }
+  async function initialize() {
+    await refresh()
+    draft = JSON.parse(await api().ReadSetupDraft())
+    loaded = true
+    if (controller()) await readChat(controller().id)
+  }
+  async function dispatch(message, guide) {
+    const id = guide ? controller().id : active()?.id
+    if (!id) throw Error('尚未选择管理者。')
+    await api().SendManagement(id, message, guide)
+    messages.delete(id)
+    await readChat(id)
+  }
+  async function flush() {
+    while (draft.queue?.length) {
+      try {
+        await call(draft.queue[0])
+      } catch (e) {
+        if (
+          e.rejected &&
+          ['controller.create', 'project.create'].includes(draft.queue[0].op)
+        ) {
+          draft.queue = []
+          await save()
+          await refresh()
+        }
+        throw e
+      }
+      draft.queue.shift()
+      await save()
+    }
+    await refresh()
+    if (controller()) await readChat(controller().id)
+  }
+  async function queue(commands) {
+    draft.queue = commands
+    await save()
+    await flush()
+  }
+  function action(key) {
+    return busy(async () => {
+      if (key === 'reload') {
+        await initialize()
+        return
+      }
+      if (key === 'scan') {
+        apps = await api().ScanApplications()
+        return
+      }
+      if (key.startsWith('connect-')) {
+        const app = key.slice(8)
+        const req = command('channel.connect', {
+          channel_id: 'channel-' + app,
+          app_id: app,
+          kind: 'subscription',
+          credential_ref: 'os-profile:' + app + '-default',
+          enabled: true,
+        })
+        await call(req)
+        await refresh()
+        return
+      }
+      if (key === 'introduce') {
+        await dispatch('请开始团队配置对话，先询问我的工作模式。', true)
+        return
+      }
+      if (key === 'goal') {
+        await readChat(controller().id)
+        navigate('employee')
+        await dispatch('请询问我接下来希望团队达成的目标。', false)
+        return
+      }
+      if (key === 'folder') {
+        const path = await api().PickProjectDirectory()
+        if (path) draft.folder = path
+        await save()
+        return
+      }
+      if (key === 'edit') {
+        draft.confirmed = false
+        await save()
+        return
+      }
+      if (key === 'continue') return flush()
+      if (key.startsWith('project-')) {
+        selectedProject = key.slice(8)
+        selectedRoles.clear()
+        selectedPosition = ''
+        return
+      }
+      if (key.startsWith('position-')) {
+        const id = key.slice(9)
+        selectedPosition = id
+        if (selectedRoles.has(id)) selectedRoles.delete(id)
+        else selectedRoles.add(id)
+        return
+      }
+      if (key.startsWith('employee-')) {
+        await readChat(key.slice(9))
+        navigate('employee')
+      }
+    })
+  }
+  function submit(kind, data) {
+    return busy(async () => {
+      if (kind === 'controller') {
+        await queue([
+          controllerCommand(
+            channels().find((c) => c.id === data.channel),
+            data.model,
+            data.name,
+          ),
+        ])
+      } else if (kind === 'guide' || kind === 'chat') {
+        await dispatch(data.message, kind === 'guide')
+      } else if (kind === 'roles') {
+        const roles = draft.roles.map((r, i) => ({
+          ...r,
+          position: data['position' + i],
+          name: data['name' + i],
+          duty: data['duty' + i],
+          channel_id: data['channel' + i],
+          model: data['model' + i],
+        }))
+        teamCommands(
+          {
+            kind: 'daily',
+            name: '日常项目',
+            folder: '',
+            mode: data.mode,
+            roles,
+          },
+          ws,
+        )
+        Object.assign(draft, { roles, mode: data.mode, confirmed: true })
+        await save()
+      } else if (kind === 'scene') {
+        await queue(
+          teamCommands(
+            {
+              kind: data.kind,
+              name: data.projectName,
+              folder: draft.folder,
+              mode: draft.mode,
+              roles: draft.roles,
+            },
+            ws,
+          ),
+        )
+      }
+    })
+  }
+  function change(form, name, value) {
+    if (form === 'guide' || form === 'chat') {
+      messages.set(employeeID, value)
+    } else if (form === 'roles') {
+      const parts = name.match(/^(position|name|duty|channel|model)([0-9]+)$/)
+      if (parts)
+        draft.roles[Number(parts[2])][
+          parts[1] === 'channel' ? 'channel_id' : parts[1]
+        ] = value
+      if (name === 'mode') draft.mode = value
+    } else if (form === 'controller') {
+      draft[name] = value
+      if (name === 'channel') {
+        draft.model = ''
+        redraw()
+      }
+    } else if (form === 'scene') {
+      draft[name] = value
+      if (name === 'kind') redraw()
+    }
+  }
+  function tree() {
+    if (!controller()) return ''
+    function node(p) {
+      const children = ws.positions.filter(
+        (v) => v.parent_id === p.id && v.project_id === selectedProject,
+      )
+      const employees = ws.employees.filter(
+        (e) => e.position_id === p.id && !e.archived,
+      )
+      return `<div class="tree">${btn('position-' + p.id, p.name + (selectedRoles.has(p.id) ? ' ▾' : ' ▸'))}
+      ${selectedRoles.has(p.id) ? employees.map((e) => btn('employee-' + e.id, e.name + ' · ' + (e.work_summary || '暂无工作摘要'))).join('') + children.map(node).join('') : ''}</div>`
+    }
+    const c = controller()
+    return (
+      btn(
+        'employee-' + c.id,
+        c.name + ' · ' + (c.work_summary || '暂无工作摘要'),
+      ) +
+      '<h3>项目目录</h3>' +
+      (!ws.projects.length ? '<p>尚无项目</p>' : '') +
+      ws.projects
+        .map(
+          (p) =>
+            btn('project-' + p.id, p.name) +
+            (p.id === selectedProject
+              ? ws.positions
+                  .filter(
+                    (pos) =>
+                      pos.project_id === p.id &&
+                      pos.parent_id === c.position_id,
+                  )
+                  .map(node)
+                  .join('')
+              : ''),
+        )
+        .join('')
+    )
+  }
+  return {
+    selectController: () => {
+      if (controller() && employeeID !== controller().id)
+        busy(() => readChat(controller().id))
+    },
+    setup,
+    tree,
+    chat: () => alert() + chat(),
+    alert,
+    active,
+    action,
+    submit,
+    change,
+    init: () => busy(initialize),
+    workspace: () => ws,
+    manager: () =>
+      ws?.positions.find((p) => p.id === active()?.position_id)?.level !==
+      'executor',
+  }
+}

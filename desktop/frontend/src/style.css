@@ -355,3 +355,51 @@ pre {
 .timeline button {
   margin-top: 10px;
 }
+.setup form label,
+.workspace form label {
+  display: block;
+  margin: 10px 0;
+}
+.setup input,
+.setup select,
+.setup textarea,
+.workspace form textarea {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+}
+.setup fieldset {
+  margin: 16px 0;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.chat-log {
+  max-height: 48vh;
+  overflow: auto;
+}
+.chat-log > div {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.chat-log p {
+  white-space: pre-wrap;
+}
+.left [data-flow] {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  text-align: left;
+}
