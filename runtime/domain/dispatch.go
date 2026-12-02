@@ -228,10 +228,13 @@ func (s *Store) ClaimExecution(ctx context.Context, projectID, executionID, runn
 		claim.State = e.State
 		if e.Runner != nil {
 			claim.RunnerID = *e.Runner
+			if claim.RunnerID == runnerID {
+				return launchDenial(ctx, tx, e, false, nil)
+			}
 			return nil
 		}
 		if e.State != "reserved" {
-			return reject("reconcile_required", "Run was already handled.")
+			return launchDenial(ctx, tx, e, false, reject("reconcile_required", "Run was already handled."))
 		}
 		if err = canStart(ctx, tx, e); err != nil {
 			return err
@@ -252,13 +255,23 @@ func (s *Store) WithExecutionAdmission(ctx context.Context, p, id, runner string
 	if runner == "" || start == nil {
 		return invalid("Missing runner or launch callback.")
 	}
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	if err := s.consumeLaunchAttempt(ctx, p, id, runner); err != nil {
+		return err
+	}
+	return s.startAfterClaim(ctx, p, id, runner, start)
+}
+
+func (s *Store) consumeLaunchAttempt(ctx context.Context, p, id, runner string) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		e, err := runByID(ctx, tx, p, id)
 		if err != nil {
 			return err
 		}
-		if e.State != "reserved" || e.Runner == nil || *e.Runner != runner {
+		if e.Runner == nil || *e.Runner != runner {
 			return reject("reconcile_required", "No fresh claim for this runner.")
+		}
+		if e.State != "reserved" {
+			return launchDenial(ctx, tx, e, false, reject("reconcile_required", "Execution is no longer reserved."))
 		}
 		if err = canStart(ctx, tx, e); err != nil {
 			return err
@@ -276,16 +289,19 @@ func (s *Store) WithExecutionAdmission(ctx context.Context, p, id, runner string
 		}
 		return appendLocal(ctx, tx, p, eventKey("launch", id), "execution.state", "runner", runner, object{"execution_id": id, "state": "starting", "detail": "Launch intent consumed.", "evidence": []evidence{}})
 	})
-	if err != nil {
-		return err
-	}
+}
+
+func (s *Store) startAfterClaim(ctx context.Context, p, id, runner string, start func() error) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		e, err := runByID(ctx, tx, p, id)
 		if err != nil {
 			return err
 		}
-		if e.State != "starting" || e.Runner == nil || *e.Runner != runner {
+		if e.Runner == nil || *e.Runner != runner {
 			return conflict("Execution changed before launch.")
+		}
+		if e.State != "starting" {
+			return launchDenial(ctx, tx, e, true, conflict("Execution changed before launch."))
 		}
 		if err = canStart(ctx, tx, e); err != nil {
 			return err
