@@ -10,7 +10,7 @@ Go module for local application discovery, detached execution and observation. B
 | --- | --- | --- |
 | codex | Codex CLI exec --json, -o and explicit resume subcommand | Version, fresh native thread, structured events, final text and detached delivery on macOS |
 | antigravity | agy --print, --output-format stream-json, --conversation | Fresh execution, scoped workspace, final result, explicit model, same-session native resume and Crew reconciliation exercised on macOS. Cancellation pending. [Headless CLI](https://antigravity.google/docs/cli/headless/) |
-| claude | claude --print, --output-format stream-json, --session-id, --resume | Native session and workspace bound on macOS. OAuth reported logged in. Default model returned HTTP 429; sonnet and haiku reported model_not_found. Same-session resume returned the original ID and a model error. Successful inference and cancellation pending. [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) |
+| claude | claude --print, --output-format stream-json, --session-id, --resume | Historical macOS account check: OAuth reported logged in, the default model returned HTTP 429, and sonnet and haiku returned model_not_found. Separately, installed Claude Code completed a model turn and resumed the same session against an isolated loopback service. Live cancellation remains unverified. [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) |
 | grokbot | Hosted Bot, optionally triggered by a configured routine webhook | Local desktop client detection on macOS. Dedicated routine acceptance path tested against local TLS fixtures only. Live routine credentials, completion, result retrieval and cancellation unverified. Grok Build is a separate coding product. [Bot](https://docs.x.ai/grok-bot/overview) · [Routine webhook](https://docs.x.ai/grok-bot/skills-routines-and-automations) |
 
 ## Execution and recovery
@@ -25,7 +25,7 @@ The command line exposes scan, start (request JSON on stdin), watch, observe and
 
 ## Upstream selection
 
-A fixed employee supplies `harness`, `channel_id`, `model` and `duty_prompt` in its run request. Bind its channel's nonsecret parameters with `Request.BindChannel(Channel)` before calling Start. `runner_id` and `provider_scope` scope the native identity returned in the snapshot. Use the same native login/profile that was verified for the selected local channel. The runtime consumes the native CLI's configured credentials; configuring multiple accounts or switching native profiles per run is outside this implementation. Model selection is explicit when supplied, and native model errors are surfaced. CLI discovery does not verify model entitlement.
+A fixed employee supplies `harness`, `channel_id`, `model` and `duty_prompt` in its run request. Bind its channel's nonsecret parameters with `Request.BindChannel(Channel)` before calling Start. `runner_id` and `provider_scope` scope the native identity returned in the snapshot. Use the same native login/profile that was verified for the selected local channel. Codex can also bind an existing named API or relay provider. Each execution uses the verified channel revision and provider identity. Credentials stay in the native configuration and its environment. Model selection is explicit when supplied, and native model errors are surfaced. CLI discovery does not verify model entitlement.
 
 Antigravity uses plan mode, sandbox and stream-json. Claude uses print mode with no built-in tools, strict MCP selection, and stream-json. Known terminal events must match the native session initialized in the selected workspace. A Claude result with is_error=true is a failure even when its subtype says success. Under either protocol, final text is committed only after native success and a clean process exit. `snapshot.failure.code` is a safe machine-readable cause. Examples include model_not_found, rate_limited, workspace_mismatch and upstream_launch_failed. Aggregate recovery reads recorded events. Native conversational resume, when inspected separately, uses an explicit ID from the new test session.
 
@@ -66,16 +66,21 @@ The supported subscription profile reference is `os-profile:native-default`
 (or `os-profile:<app_id>-default`). Codex reads the native account and authenticated
 rate-limit endpoint via its stdio app server; Antigravity reads account usage.
 Both query their native model catalog separately. Unknown catalogs return nil.
-Claude local login status alone yields unknown. Credential references for other
-profiles, relay and API channels, and hosted routine access require a distinct
-verifier. Probing never runs an inference request.
+For a configured Codex API or relay channel, use `codex-provider:<id>`. The
+verifier checks the provider's authenticated model catalog. For Claude,
+`ClaudeCandidates` reads the CLI catalog without sending a model request. The
+user selects a candidate and clicks the verification button before
+`VerifyClaudeModel` sends one potentially billable request. Connect or reverify
+with the returned `candidate_scope` and selected `model_value`. Only a successful
+response for the resolved model establishes access. A failed recheck preserves
+the preceding verified revision.
 
 Use chat_id and omit task for daily chat. Each submitted turn has an immutable
 run and prompt; its response is the text artifact. For a subsequent turn use a
 new run ID and the original native ID in resume_session. The worker verifies a
 previously delivered binding in the same chat/workspace, native profile, channel,
-model and duty configuration before sending input. Only Codex and Antigravity
-have verified native continuation here. A failed binding or unsupported harness
+model and duty configuration before sending input. Codex and Antigravity have native continuation evidence on macOS. Installed
+Claude Code also passed continuation against an isolated service. A failed binding or unsupported harness
 ends the new run with an explicit failure code. Concurrent input is rejected.
 A surviving resume claim following worker death requires manual reconciliation.
 
