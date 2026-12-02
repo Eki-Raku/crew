@@ -121,7 +121,7 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 5 {
+	if id == applicationID && version == 6 {
 		return tx.Commit()
 	}
 	if id == 0 && version == 0 {
@@ -138,7 +138,7 @@ func (s *Store) initialize() error {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return err
 		}
-	} else if id != applicationID || (version < 1 || version > 4) {
+	} else if id != applicationID || (version < 1 || version > 5) {
 		return errors.New("unrecognized Crew database identity or format")
 	}
 	if version < 2 {
@@ -162,7 +162,11 @@ func (s *Store) initialize() error {
 	CREATE TABLE IF NOT EXISTS quota_exits(execution_id TEXT PRIMARY KEY REFERENCES executions(id),exit_time TEXT NOT NULL,successor TEXT UNIQUE REFERENCES executions(id));`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 5"); err != nil {
+	if _, err := tx.Exec(`ALTER TABLE executions ADD COLUMN duty_prompt_mode TEXT NOT NULL DEFAULT 'unknown'
+		CHECK(duty_prompt_mode IN ('unknown','at_launch','live'))`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("PRAGMA user_version = 6"); err != nil {
 		return err
 	}
 	return tx.Commit()

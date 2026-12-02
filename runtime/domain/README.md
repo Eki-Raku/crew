@@ -38,7 +38,11 @@ Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`�
 
 `loop.record` 用上一修订号作条件更新，保留旧周期与证据。完成当前周期可等待下一触发或在有新事实时继续；暂停和停止分别控制后续开工。已停止使命终结。同源的同一版本观察，即使改名也不能唤醒等待中的使命。测试使用独立临时项目和虚构的玩家观察。
 
-`employee.configure` 保留初始员工快照。职责或目标变更进入持久待投递队列。已连接的独立执行端在事件到达或观察循环中调用 `DeliverPendingUpdates(ctx, projectID, executionID, sessionID, epoch, send)`，窗口关闭后仍能消费。回调收到稳定投递 ID 和实际内容，成功只记录已投递。上游确认后调用 `RecordUpdateReceipt(ctx, kind, fact)`。原生能力未知或人工持有期间保留待生效；模型、渠道和 CLI 变更仅在下一执行交接时使用。
+独立执行端确定实际启动方式后，调用 `ClaimExecutionWithDutyMode(ctx, projectID, executionID, runnerID, mode)` 认领执行。现有的 Codex `exec`、Antigravity `--print` 和 Claude `--print` 传 `DutyPromptAtLaunch`。有运行中输入通道的启动方式传 `DutyPromptLive`。原入口 `ClaimExecution` 对应 `DutyPromptUnknown`。首次成功认领在同一事务中固定模式。
+
+`employee.configure` 保存新职责并保留执行的初始快照。`project.read.execution_updates[].data` 用 `execution_id`、`field=duty_prompt`、`revision` 和 `value` 定位此次修改。只在启动时接收职责的执行记为 `next_execution`，下次新执行读取最新配置。能力未知或支持运行中输入的执行记为 `pending`。旧数据库中的职责更新保留原状态。
+
+独立执行端有可用的输入通道时，调用 `DeliverPendingUpdates(ctx, projectID, executionID, sessionID, epoch, send)` 投递待处理的职责和目标变更。回调收到稳定的投递 ID 和实际内容。人工接管期间暂停自动投递。职责送出成功记为 `submitted`，收到与该版本相符的原生证据后通过 `RecordUpdateReceipt(ctx, kind, fact)` 确认为 `effective`。模型、渠道和 CLI 变更用于下一次执行。
 
 ## 执行交接、额度和停止
 

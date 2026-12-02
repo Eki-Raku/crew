@@ -21,6 +21,16 @@ type ExecutionClaim struct {
 	Fresh           bool
 	State, RunnerID string
 }
+
+// DutyPromptMode describes the input channel of this launch, not the CLI brand.
+type DutyPromptMode string
+
+const (
+	DutyPromptUnknown  DutyPromptMode = "unknown"
+	DutyPromptAtLaunch DutyPromptMode = "at_launch"
+	DutyPromptLive     DutyPromptMode = "live"
+)
+
 type ArtifactBinding struct{ ProjectID, ExecutionID, ArtifactID, Locator, Version string }
 
 func (s *Store) ExecutionIntent(ctx context.Context, projectID, executionID string) (DispatchIntent, error) {
@@ -216,9 +226,18 @@ func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
 	return nil
 }
 func (s *Store) ClaimExecution(ctx context.Context, projectID, executionID, runnerID string) (ExecutionClaim, error) {
+	return s.ClaimExecutionWithDutyMode(ctx, projectID, executionID, runnerID, DutyPromptUnknown)
+}
+
+// ClaimExecutionWithDutyMode pins the actual adapter mode only on the first
+// successful claim. Replaying a claim never changes how future edits are routed.
+func (s *Store) ClaimExecutionWithDutyMode(ctx context.Context, projectID, executionID, runnerID string, mode DutyPromptMode) (ExecutionClaim, error) {
 	var claim ExecutionClaim
 	if runnerID == "" {
 		return claim, invalid("Runner identity is required.")
+	}
+	if mode != DutyPromptUnknown && mode != DutyPromptAtLaunch && mode != DutyPromptLive {
+		return claim, invalid("Unknown duty prompt delivery mode.")
 	}
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		e, err := runByID(ctx, tx, projectID, executionID)
@@ -241,7 +260,7 @@ func (s *Store) ClaimExecution(ctx context.Context, projectID, executionID, runn
 		}
 		e.Runner = &runnerID
 		claim = ExecutionClaim{true, e.State, runnerID}
-		if _, err = tx.ExecContext(ctx, "UPDATE executions SET claimed_by=? WHERE id=? AND claimed_by IS NULL", runnerID, e.ID); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE executions SET claimed_by=?,duty_prompt_mode=? WHERE id=? AND claimed_by IS NULL", runnerID, mode, e.ID); err != nil {
 			return err
 		}
 		return saveRun(ctx, tx, e)
