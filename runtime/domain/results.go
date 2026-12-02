@@ -69,11 +69,14 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 		}
 		// A trusted host may close an unclaimed reservation without a native
 		// receipt. The store itself knows its launch boundary was never entered.
-		unstartedClose := e.State == "reserved" && e.Runner == nil && f.SourceKind == "runner" && (a.State == "failed" || a.State == "stopped")
+		unstartedClose := (e.State == "reserved" || e.State == "stop_requested") && e.Runner == nil && f.SourceKind == "runner" && (a.State == "failed" || a.State == "stopped")
 		if !unstartedClose {
 			if err = verifyRunSource(ctx, tx, e, f); err != nil {
 				return err
 			}
+		}
+		if e.State == "stop_requested" && !terminal(a.State) {
+			return conflict("A pending stop can only be settled with a terminal receipt.")
 		}
 		if terminal(e.State) || !slices.Contains([]string{"running", "waiting_input", "waiting_quota", "stop_requested", "exited", "failed", "stopped", "unknown"}, a.State) {
 			return conflict("Unexpected run state transition.")
