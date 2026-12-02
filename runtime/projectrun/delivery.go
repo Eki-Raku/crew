@@ -219,3 +219,61 @@ func gitWork(ctx context.Context, s *domain.Store, machine string, in domain.Dis
 	}
 	return ReceiveDomainStep(ctx, s, machine, in.ProjectID, in.ExecutionID, event)
 }
+
+// A replacement may write only in the previously authorized linked worktree.
+// The new plan carries the original target and signer policy, with fresh receipts.
+func continueGitPlan(ctx context.Context, s *domain.Store, machine, worker string, in domain.DispatchIntent) error {
+	if in.StepKind != "work" || len(in.Handoff) == 0 || string(in.Handoff) == "null" {
+		return nil
+	}
+	var task struct{ Workspace struct{ Branch *string } }
+	if err := json.Unmarshal(in.Task, &task); err != nil {
+		return err
+	}
+	if task.Workspace.Branch == nil {
+		return nil
+	}
+	var packet struct {
+		From      string `json:"from_execution_id"`
+		Workspace string `json:"workspace_id"`
+	}
+	if err := json.Unmarshal(in.Handoff, &packet); err != nil {
+		return err
+	}
+	if packet.From == in.ExecutionID || packet.Workspace != in.WorkspaceID {
+		return errors.New("worktree handoff mismatch")
+	}
+	root := deliveryRoot(machine, in.ProjectID)
+	if _, err := delivery.Worktree(root, in.ExecutionID); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	source, err := execution.Observe(rootFor(machine, in.ProjectID), packet.From, nil)
+	if err != nil || source.State != "waiting_quota" {
+		return errors.New("new Git execution needs its own approved worktree plan")
+	}
+	receipt, err := quotaExitTicket(source)
+	if err != nil {
+		return err
+	}
+	successor, err := s.ReserveQuotaContinuation(ctx, receipt)
+	if err != nil {
+		return err
+	}
+	if successor != in.ExecutionID {
+		return errors.New("Git execution is not the reserved quota successor")
+	}
+	old, err := delivery.Worktree(root, packet.From)
+	if err != nil {
+		return err
+	}
+	if old.Project != in.ProjectID || old.Task != in.TaskID || old.Workspace != in.WorkspaceRoot || old.Branch != *task.Workspace.Branch {
+		return errors.New("original Git plan does not bind this workspace")
+	}
+	old.ID = in.ExecutionID
+	old.Run = in.ExecutionID
+	old.Developer = in.EmployeeID
+	old.DeveloperChannel = in.ChannelID
+	return PrepareDelivery(machine, worker, old)
+}

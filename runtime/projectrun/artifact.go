@@ -38,6 +38,28 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) error {
 		product = a
 		evidence = append(evidence, map[string]any{"id": "output-" + key(run), "source": map[string]string{"kind": "artifact", "ref": a.Locator}, "artifact": map[string]string{"locator": a.Locator, "version": a.Version}, "outcome": "observed", "summary": "Native final output recorded.", "checked_at": last.Time})
 		state = "exited"
+	case "waiting_quota":
+		if last.Type != "waiting_quota" || last.ID != "source_exit_observed" || s.Session == "" {
+			return nil
+		}
+		v, e := projectdata.View(ctx, store, m.Project)
+		if e != nil {
+			return e
+		}
+		for _, src := range v.Executions {
+			if src.ID == run {
+				switch src.State {
+				case "stop_requested":
+					return settleQuotaStop(ctx, store, s)
+				case "exited", "stopped", "failed":
+					return nil
+				}
+			}
+		}
+		if err := quotaFact(ctx, store, s, "exhausted", last.Time); err != nil {
+			return err
+		}
+		state = "waiting_quota"
 	case "failed":
 		state = "failed"
 		if s.FailureCode == "launch_outcome_uncertain" || s.FailureCode == "claim_not_fresh" {

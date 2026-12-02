@@ -120,7 +120,7 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom st
 	if err != nil {
 		return "", err
 	}
-	packet, auto, err := dispatchHandoff(ctx, tx, t, &a, c, binding)
+	packet, auto, err := dispatchHandoff(ctx, tx, t, &a, c, binding, quotaFrom)
 	if err != nil {
 		return "", err
 	}

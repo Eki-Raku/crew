@@ -13,6 +13,8 @@ import (
 )
 
 type ChannelProbe struct {
+	QuotaGroupID string        `json:"quota_group_id,omitempty"`
+	Quota        string        `json:"quota_status,omitempty"`
 	Installation *Installation `json:"installation,omitempty"`
 	Connection   string        `json:"connection"`
 	AuthMethod   string        `json:"auth_method"`
@@ -104,6 +106,9 @@ func probeCommand(ctx context.Context, program string, args ...string) *exec.Cmd
 }
 
 func probeCodex(ctx context.Context, program string) (ChannelProbe, error) {
+	return codexAccount(ctx, program, true)
+}
+func codexAccount(ctx context.Context, program string, catalog bool) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unavailable"}
 	cmd := probeCommand(ctx, program, "app-server", "--listen", "stdio://")
 	in, err := cmd.StdinPipe()
@@ -147,17 +152,17 @@ func probeCodex(ctx context.Context, program string) (ChannelProbe, error) {
 		return p, failure("native_probe_failed")
 	}
 	var account struct{ Account struct{ Type string } }
-	var limits struct {
-		RateLimits struct {
-			Primary  json.RawMessage
-			PlanType string
-		}
-	}
+	var limits codexLimits
 	if call("account/read", struct{}{}, &account) && account.Account.Type == "chatgpt" {
 		p.AuthMethod = "chatgpt"
 		if call("account/rateLimits/read", struct{}{}, &limits) && limits.RateLimits.PlanType != "" {
 			p.Connection = "verified"
+			p.Quota = limits.status()
+			p.QuotaGroupID = limits.group()
 		}
+	}
+	if !catalog {
+		return p, nil
 	}
 	var cursor *string
 	var models []string

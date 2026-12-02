@@ -22,6 +22,7 @@ import (
 )
 
 type Request struct {
+	QuotaGroupID      string      `json:"quota_group_id,omitempty"`
 	WorktreeWrite     bool        `json:"worktree_write,omitempty"`
 	ChannelRevision   int         `json:"channel_revision,omitempty"`
 	ExecutableVersion string      `json:"executable_version,omitempty"`
@@ -192,6 +193,11 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		return err
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) && r.Managed != nil && r.Managed.Intent {
+		if snap, e := Observe(root, run, nil); e == nil && snap.State == "waiting_quota" {
+			return nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -348,6 +354,12 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	if stoppedBy != "" && tree.confirmed() {
 		return emit("host", "stopped", stoppedBy, tree.pid())
 	}
+	if stream.problem == "quota_denial" && r.Managed != nil && r.Managed.Intent && stream.session != "" {
+		status, _ := QuotaStatus(ctx, r)
+		if status == "exhausted" && tree.quotaExitObserved() {
+			return emit("host", "waiting_quota", "source_exit_observed", tree.pid())
+		}
+	}
 	if stream.problem != "" {
 		return failure(stream.problem)
 	}
@@ -429,6 +441,8 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 			s.FailureCode = "upstream_failed"
 		case harness == "codex" && e.Source == "codex.exec.json" && e.Type == "turn.completed" && s.Session == "":
 			s.FailureCode = "missing_native_session"
+		case e.Source == "host" && e.Type == "waiting_quota" && e.ID == "source_exit_observed":
+			s.State = "waiting_quota"
 		case e.Source == "host" && e.Type == "failed":
 			if s.FailureCode == "" {
 				s.FailureCode = e.ID
