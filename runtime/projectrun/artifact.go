@@ -24,7 +24,9 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) (result er
 		return nil
 	}
 	if s.Session != "" {
-		defer func() { result = errors.Join(result, consumeSessionHandback(ctx, store, root, m.Project, m.Session)) }()
+		defer func() {
+			result = errors.Join(result, consumeSessionHandback(ctx, store, root, m.Project, m.Session, run, ""))
+		}()
 	}
 	var product domain.ArtifactBinding
 	state := ""

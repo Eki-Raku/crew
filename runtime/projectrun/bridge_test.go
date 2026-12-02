@@ -664,6 +664,23 @@ printf '%s\n' '{"type":"turn.completed"}'
 			t.Fatal(err)
 		}
 		verify("automation", 4, 2)
+		for _, command := range []json.RawMessage{cmd("take-again", "session.takeover", 4), cmd("new-return", "session.handback", 5)} {
+			out, e := s.Call(ctx, command)
+			if e != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+				t.Fatal(string(out), e)
+			}
+		}
+		if _, e := Handback(ctx, s, machine, request); e != nil {
+			t.Fatal(e)
+		}
+		if e := consumeSessionHandback(ctx, s, rootFor(machine, project), project, session, "different-execution", ""); e != nil {
+			t.Fatal(e)
+		}
+		verify("reconciling", 6, 2)
+		if e := Recover(ctx, s, machine, worker, project); e != nil {
+			t.Fatal(e)
+		}
+		verify("automation", 7, 3)
 		return
 	}
 	if _, err = Dispatch(ctx, s, machine, worker, dispatch); err != nil {
