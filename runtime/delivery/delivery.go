@@ -23,6 +23,7 @@ import (
 )
 
 type Plan struct {
+	TargetCheckout   string `json:"target_checkout,omitempty"`
 	Daily            bool   `json:"daily,omitempty"`
 	DeveloperChannel string `json:"developer_channel,omitempty"`
 	ReviewerChannel  string `json:"reviewer_channel,omitempty"`
@@ -227,6 +228,9 @@ func step(s *State, dir string, store *domain.Store, mergeExecution bool) string
 	key := sha256.Sum256(material)
 	marker := fmt.Sprintf("refs/crew/deliveries/%x", key)
 	previous, _ := git(p.Workspace, "", "rev-parse", "--verify", marker)
+	if p.TargetCheckout != "" {
+		previous = s.Merged
+	}
 	if previous != "" {
 		if err := verifySignoffs(dir, s); err != nil {
 			return "evidence_unverified"
@@ -276,6 +280,25 @@ func step(s *State, dir string, store *domain.Store, mergeExecution bool) string
 	if !s.Receipts["acceptance"].Passed || !s.Receipts["review"].Passed {
 		return "waiting_signoffs"
 	}
+	if err := claim(s, dir, "merge", p.Developer, p.DeveloperChannel, store); err != nil {
+		return "waiting_eligibility"
+	}
+	if p.Daily && !mergeExecution {
+		switch s.Phase {
+		case "target_changed", "target_conflicted", "target_dirty", "target_operation_in_progress", "target_merge_pending", "target_checkout_changed", "target_checkout_unavailable", "non_fast_forward":
+			return s.Phase
+		}
+		return "waiting_merge"
+	}
+	if p.TargetCheckout != "" {
+		unmerged, err := gitOutput(p.TargetCheckout, "", "ls-files", "-u", "-z")
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		if len(unmerged) > 0 {
+			return "target_conflicted"
+		}
+	}
 	before, err := git(p.Workspace, "", "rev-parse", "--verify", target)
 	if err != nil || before != p.Before {
 		return "target_changed"
@@ -286,30 +309,30 @@ func step(s *State, dir string, store *domain.Store, mergeExecution bool) string
 	if _, err = git(p.Workspace, "", "merge-base", "--is-ancestor", before, c); err != nil {
 		return "non_fast_forward"
 	}
-	trees, err := git(p.Workspace, "", "worktree", "list", "--porcelain")
-	if err != nil {
-		return "uncertain"
-	}
-	for _, line := range strings.Split(trees, "\n") {
-		if line == "branch "+target {
-			return "target_checked_out"
+	if p.TargetCheckout == "" {
+		trees, err := git(p.Workspace, "", "worktree", "list", "--porcelain")
+		if err != nil {
+			return "uncertain"
+		}
+		for _, line := range strings.Split(trees, "\n") {
+			if line == "branch "+target {
+				return "target_checked_out"
+			}
 		}
 	}
 	// Git commits candidate verification, target CAS and the plan marker together.
 	tx := fmt.Sprintf("start\nverify %s %s\nupdate %s %s %s\ncreate %s %s\nprepare\ncommit\n", branch, c, target, c, before, marker, c)
-	if err := claim(s, dir, "merge", p.Developer, p.DeveloperChannel, store); err != nil {
-		return "waiting_eligibility"
-	}
-	if p.Daily && !mergeExecution {
-		return "waiting_merge"
-	}
 	reason := "reconcile_required"
 	apply := func(allow bool) error {
 		if err := allowedMaterials(p, c, allow); err != nil {
 			reason = "project_material_blocked"
 			return err
 		}
-		reason = guardedUpdate(dir, s, tx)
+		if p.TargetCheckout != "" {
+			reason = mergeCheckout(dir, s)
+		} else {
+			reason = guardedUpdate(dir, s, tx)
+		}
 		if reason != "" {
 			return errors.New(reason)
 		}

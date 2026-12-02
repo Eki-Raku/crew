@@ -21,6 +21,7 @@ type GitBranch struct {
 	Name       string `json:"name"`
 	Commit     string `json:"commit"`
 	CheckedOut bool   `json:"checked_out"`
+	Selectable bool   `json:"selectable"`
 }
 type GitProjectInfo struct {
 	RepoRoot string      `json:"repo_root"`
@@ -41,9 +42,10 @@ type taskGitPolicy struct {
 	RepositoryRoot  string  `json:"repository_root,omitempty"`
 }
 type gitAssignment struct {
-	Options GitTaskOptions
-	Before  string
-	Request json.RawMessage
+	Checkout string `json:"target_checkout,omitempty"`
+	Options  GitTaskOptions
+	Before   string
+	Request  json.RawMessage
 }
 
 func gitLocal(ctx context.Context, root string, args ...string) (string, error) {
@@ -84,7 +86,7 @@ func GitProject(ctx context.Context, s *domain.Store, projectID, repoRoot string
 	for _, line := range strings.Split(refs, "\n") {
 		f := strings.SplitN(line, "\x00", 3)
 		if len(f) == 3 {
-			out.Branches = append(out.Branches, GitBranch{f[0], f[1], f[2] != ""})
+			out.Branches = append(out.Branches, GitBranch{Name: f[0], Commit: f[1], CheckedOut: f[2] != "", Selectable: f[2] == "" || filepath.Clean(f[2]) == actual})
 		}
 	}
 	return out, nil
@@ -171,8 +173,11 @@ func PlanGitTask(ctx context.Context, s *domain.Store, machine string, request j
 				return err
 			}
 			for _, b := range info.Branches {
-				if b.Name == o.TargetBranch && !b.CheckedOut {
+				if b.Name == o.TargetBranch && b.Selectable {
 					a.Before = b.Commit
+					if b.CheckedOut {
+						a.Checkout = o.RepoRoot
+					}
 				}
 			}
 			if a.Before == "" {
@@ -261,7 +266,7 @@ func preparePlannedGit(ctx context.Context, s *domain.Store, machine, worker str
 	if reviewer != o.ReviewerID {
 		return errors.New("reviewer differs from frozen Git assignment")
 	}
-	p := delivery.Plan{Daily: true, Project: in.ProjectID, Task: in.TaskID, Run: in.ExecutionID, ID: in.ExecutionID, Revision: 1, Objective: fmt.Sprintf("%s@%d", t.Objective.ID, t.Objective.Revision), Criteria: strings.Join(t.Acceptance, "\n"), Developer: in.EmployeeID, DeveloperChannel: in.ChannelID, Reviewer: o.ReviewerID, Acceptor: o.AcceptorID, Workspace: in.WorkspaceRoot, Branch: t.Workspace.Branch, Target: o.TargetBranch, Before: a.Before, Artifact: o.ArtifactPath}
+	p := delivery.Plan{Daily: true, TargetCheckout: a.Checkout, Project: in.ProjectID, Task: in.TaskID, Run: in.ExecutionID, ID: in.ExecutionID, Revision: 1, Objective: fmt.Sprintf("%s@%d", t.Objective.ID, t.Objective.Revision), Criteria: strings.Join(t.Acceptance, "\n"), Developer: in.EmployeeID, DeveloperChannel: in.ChannelID, Reviewer: o.ReviewerID, Acceptor: o.AcceptorID, Workspace: in.WorkspaceRoot, Branch: t.Workspace.Branch, Target: o.TargetBranch, Before: a.Before, Artifact: o.ArtifactPath}
 	if p.Reviewer != "" {
 		cfg, err := gitEmployee(ctx, s, p.Project, p.Reviewer)
 		if err != nil {

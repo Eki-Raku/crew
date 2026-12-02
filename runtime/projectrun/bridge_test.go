@@ -290,10 +290,14 @@ case "$run" in`, 1)
 				if _, err = gitLocal(ctx, repo, "-c", "user.name=Cafe", "-c", "user.email=cafe@local.invalid", "commit", "--allow-empty", "-qm", "Initial menu"); err != nil {
 					t.Fatal(err)
 				}
-				if _, err = gitLocal(ctx, repo, "branch", "delivery"); err != nil {
-					t.Fatal(err)
+				targetBranch := "main"
+				if !strings.HasPrefix(outcome, "daily_git_main") {
+					targetBranch = "delivery"
+					if _, err = gitLocal(ctx, repo, "branch", "delivery"); err != nil {
+						t.Fatal(err)
+					}
 				}
-				opts := GitTaskOptions{RepoRoot: repo, TargetBranch: "delivery", ArtifactPath: "welcome.txt", AcceptorID: "employee-coordinator"}
+				opts := GitTaskOptions{RepoRoot: repo, TargetBranch: targetBranch, ArtifactPath: "welcome.txt", AcceptorID: "employee-coordinator"}
 				if outcome == "daily_git_review" {
 					opts.ReviewerID = "employee-coordinator"
 				}
@@ -301,8 +305,8 @@ case "$run" in`, 1)
 				if opts.ReviewerID != "" {
 					reviewer = opts.ReviewerID
 				}
-				call(obj{"version": "crew.v1", "kind": "request", "request_id": "configure-git", "op": "project.delivery.configure", "data": obj{"project_id": "project-daily", "expected_revision": 0, "delivery": obj{"revision": 1, "target_branch": "delivery", "reviewer_id": reviewer, "acceptance": []string{"welcome.txt contains exactly Welcome to our local cafe."}}}})
-				w["target_branch"] = "delivery"
+				call(obj{"version": "crew.v1", "kind": "request", "request_id": "configure-git", "op": "project.delivery.configure", "data": obj{"project_id": "project-daily", "expected_revision": 0, "delivery": obj{"revision": 1, "target_branch": targetBranch, "reviewer_id": reviewer, "acceptance": []string{"welcome.txt contains exactly Welcome to our local cafe."}}}})
+				w["target_branch"] = targetBranch
 				task["git_delivery"] = obj{"project_revision": 1, "reviewer_id": reviewer, "acceptor_id": opts.AcceptorID, "artifact_path": opts.ArtifactPath, "repository_root": opts.RepoRoot}
 
 				raw, _ := json.Marshal(m)

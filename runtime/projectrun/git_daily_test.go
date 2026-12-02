@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 `
 
 func TestDailyGitDelivery(t *testing.T) {
-	for _, mode := range []string{"daily_git_review", "daily_git_self"} {
+	for _, mode := range []string{"daily_git_review", "daily_git_self", "daily_git_main", "daily_git_main_dirty", "daily_git_main_moved", "daily_git_main_conflicted"} {
 		t.Run(mode, func(t *testing.T) { t.Parallel(); testProjectRun(t, true, mode, false) })
 	}
 }
@@ -59,6 +60,7 @@ func verifyDailyGit(t *testing.T, ctx context.Context, s *domain.Store, machine,
 	}
 	var cur acceptanceTask
 	var candidate domain.ArtifactBinding
+	var pending, gitState string
 	for {
 		var v struct{ Tasks []acceptanceTask }
 		if err := projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": p}, &v); err != nil {
@@ -87,6 +89,9 @@ func verifyDailyGit(t *testing.T, ctx context.Context, s *domain.Store, machine,
 				t.Fatal(string(body), err)
 			}
 			d := AcceptanceDecision{DecisionID: "sign-git-work", ProjectID: p, ExecutionID: accept, ObjectiveID: cur.Objective.ID, ObjectiveRevision: cur.Objective.Revision, StepID: "step-acceptance", StepRevision: 1, CandidateExecutionID: "run-work", ArtifactID: "candidate", Locator: candidate.Locator, Version: candidate.Version, Outcome: "passed", UserRef: "local-product-check", Evidence: "Read the entire candidate and confirmed the exact cafe welcome.", CheckedAt: time.Now().UTC()}
+			if mode == "daily_git_main_dirty" || mode == "daily_git_main_moved" || mode == "daily_git_main_conflicted" {
+				pending, gitState = prepareTargetChange(t, ctx, repo, mode)
+			}
 			if err = RecordAcceptance(ctx, s, machine, d); err != nil {
 				t.Fatal(err)
 			}
@@ -106,6 +111,33 @@ func verifyDailyGit(t *testing.T, ctx context.Context, s *domain.Store, machine,
 	}
 	for {
 		st, _ := delivery.Inspect(root, "run-work")
+		if pending != "" && st.Phase == pending {
+			if after := targetState(t, ctx, repo); after != gitState {
+				t.Fatalf("target changed while blocked: %q / %q", gitState, after)
+			}
+			store, err := domain.Open(machine)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var view struct {
+				Tasks []struct {
+					State string
+					Steps []acceptanceStep
+				}
+			}
+			err = projectdata.Read(ctx, store, "project.read", map[string]string{"project_id": p}, &view)
+			store.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(view.Tasks) == 1 && view.Tasks[0].State == "blocked" {
+				for _, step := range view.Tasks[0].Steps {
+					if step.Kind == "merge" && step.State == "failed" && bytes.Contains(step.Evidence, []byte(pending)) {
+						return
+					}
+				}
+			}
+		}
 		if st.Phase == "completed" {
 			break
 		}
@@ -154,18 +186,28 @@ func verifyDailyGit(t *testing.T, ctx context.Context, s *domain.Store, machine,
 			}
 		}
 	}
-	got, err := gitLocal(ctx, repo, "show", "delivery:welcome.txt")
+	targetBranch := "delivery"
+	if mode == "daily_git_main" {
+		targetBranch = "main"
+	}
+	got, err := gitLocal(ctx, repo, "show", targetBranch+":welcome.txt")
 	if err != nil || got != "Welcome to our local cafe." {
 		t.Fatal(got, err)
 	}
-	target, _ := gitLocal(ctx, repo, "rev-parse", "delivery")
+	target, _ := gitLocal(ctx, repo, "rev-parse", targetBranch)
 	if target != candidate.Version {
 		t.Fatal("different target version")
 	}
-	if _, err = os.Stat(filepath.Join(repo, "welcome.txt")); !os.IsNotExist(err) {
+	if mode == "daily_git_main" {
+		body, e := os.ReadFile(filepath.Join(repo, "welcome.txt"))
+		status, err := gitLocal(ctx, repo, "status", "--porcelain")
+		if e != nil || string(bytes.TrimSpace(body)) != got || err != nil || status != "" {
+			t.Fatal("primary checkout not clean", status, e, err)
+		}
+	} else if _, err = os.Stat(filepath.Join(repo, "welcome.txt")); !os.IsNotExist(err) {
 		t.Fatal("primary checkout changed")
 	}
-	t.Logf("mode=%s target=delivery commit=%s signed work, acceptance, review, merge and verify_target", mode, target)
+	t.Logf("mode=%s target=%s commit=%s signed work, acceptance, review, merge and verify_target", mode, targetBranch, target)
 }
 
 // The subprocess owns the desktop-side store and launches the delivery host.
@@ -226,4 +268,59 @@ func TestGitDeliveryAfterParentExit(t *testing.T) {
 			t.Fatal(r, n)
 		}
 	}
+}
+
+func targetState(t *testing.T, ctx context.Context, repo string) string {
+	t.Helper()
+	var all []string
+	for _, args := range [][]string{{"rev-parse", "HEAD"}, {"ls-files", "--stage"}, {"status", "--porcelain"}, {"diff"}, {"diff", "--cached"}} {
+		body, err := gitLocal(ctx, repo, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, body)
+	}
+	b, _ := os.ReadFile(filepath.Join(repo, "notes.txt"))
+	return strings.Join(all, "\n") + string(b)
+}
+func prepareTargetChange(t *testing.T, ctx context.Context, repo, mode string) (string, string) {
+	t.Helper()
+	git := func(args ...string) {
+		if _, err := gitLocal(ctx, repo, append([]string{"-c", "user.name=Tester", "-c", "user.email=tester@localhost"}, args...)...); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(repo, "notes.txt"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phase := "target_dirty"
+	if mode == "daily_git_main_conflicted" {
+		git("checkout", "-qb", "other")
+		write("other text")
+		git("add", "notes.txt")
+		git("commit", "-qm", "Other edit")
+		git("checkout", "-q", "main")
+	}
+	write("original staged text")
+	git("add", "notes.txt")
+	switch mode {
+	case "daily_git_main_dirty":
+		write("unstaged text")
+	case "daily_git_main_moved":
+		git("commit", "-qm", "Independent target edit")
+		phase = "target_changed"
+	case "daily_git_main_conflicted":
+		git("commit", "-qm", "Independent target edit")
+		if _, err := gitLocal(ctx, repo, "-c", "user.name=Tester", "-c", "user.email=tester@localhost", "merge", "other"); err == nil {
+			t.Fatal("expected a real Git conflict")
+		}
+		entries, _ := gitLocal(ctx, repo, "ls-files", "-u")
+		if entries == "" {
+			t.Fatal("missing conflict entries")
+		}
+		phase = "target_conflicted"
+	}
+	return phase, targetState(t, ctx, repo)
 }

@@ -291,3 +291,73 @@ func CommitProduct(root, id string) error {
 	_, err = git(p.Workspace, "", "-c", "user.name="+p.Developer, "-c", "user.email=crew@localhost", "--literal-pathspecs", "commit", "--only", "-m", "Deliver "+p.Artifact, "--", p.Artifact)
 	return err
 }
+
+// mergeCheckout uses the registered project's checked-out branch. Normal Git
+// updates HEAD, the index and tracked files together. Nothing is stashed or reset.
+func mergeCheckout(dir string, s *State) string {
+	p := s.Plan
+	b, err := verifyRepo(dir, p)
+	if err != nil {
+		return "repository_identity_changed"
+	}
+	if !p.Daily || !filepath.IsAbs(p.TargetCheckout) {
+		return "target_checkout_unavailable"
+	}
+	check := func(ref string) string {
+		top, err := git(p.TargetCheckout, "", "rev-parse", "--show-toplevel")
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		expected, err := physical(p.TargetCheckout)
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		root, err := physical(top)
+		if err != nil || root != expected {
+			return "target_checkout_unavailable"
+		}
+		common, err := git(p.TargetCheckout, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return "repository_identity_changed"
+		}
+		id, err := physical(common)
+		if err != nil || id != b.Common {
+			return "repository_identity_changed"
+		}
+		head, err := git(p.TargetCheckout, "", "symbolic-ref", "HEAD")
+		if err != nil || head != "refs/heads/"+p.Target {
+			return "target_checkout_changed"
+		}
+		sha, err := git(p.TargetCheckout, "", "rev-parse", "HEAD")
+		if err != nil || sha != ref {
+			return "target_changed"
+		}
+		admin, err := git(p.TargetCheckout, "", "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		for _, name := range []string{"MERGE_HEAD", "rebase-apply", "rebase-merge", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_START"} {
+			if _, err := os.Lstat(filepath.Join(admin, name)); !errors.Is(err, os.ErrNotExist) {
+				return "target_operation_in_progress"
+			}
+		}
+		status, err := gitOutput(p.TargetCheckout, "", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		if len(status) != 0 {
+			return "target_dirty"
+		}
+		return ""
+	}
+	if reason := check(p.Before); reason != "" {
+		return reason
+	}
+	if err := verifySignoffs(dir, s); err != nil {
+		return "evidence_unverified"
+	}
+	if _, err := git(p.TargetCheckout, "", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", s.Candidate); err != nil {
+		return "target_merge_pending"
+	}
+	return check(s.Candidate)
+}

@@ -157,7 +157,10 @@ func completeGitStep(ctx context.Context, s *domain.Store, machine string, in do
 				return err
 			}
 			if g.Merged != src.Version {
-				return fmt.Errorf("Git merge: %s", g.Phase)
+				st.State = "failed"
+				outcome = "failed"
+				summary = "Local Git merge requires attention: " + g.Phase
+				break
 			}
 			st.Target = &acceptedArtifact{"git:" + p.Target, p.Before}
 			st.Output = &target
