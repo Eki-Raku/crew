@@ -14,7 +14,8 @@ COPY runtime runtime
 COPY desktop desktop
 COPY verification/platforms/fixture.go /src/fixture.go
 COPY verification/platforms/package.sh /src/package.sh
-RUN sh /src/package.sh
+ARG CHECK_MODE=m0
+RUN sh /src/package.sh "$CHECK_MODE"
 
 FROM session
 COPY --from=builder /out /out

@@ -3,11 +3,11 @@ set -eu
 pkg=/tmp/crew-check-pkg
 mkdir -p "$pkg/usr/bin" "$pkg/usr/share/applications" "$pkg/DEBIAN" /out
 cd /src/runtime
-go test ./...
+if [ "${1:-m0}" = m0 ]; then go test ./...; fi
 go build -trimpath -o "$pkg/usr/bin/crew-runtime" ./cmd/crew-runtime
 cd /src/desktop
-(cd frontend && npm run build && npm test)
-go test -tags webkit2_41 ./...
+(cd frontend && npm run build && if [ "${1:-m0}" = m0 ]; then npm test; fi)
+if [ "${1:-m0}" = m0 ]; then go test -tags webkit2_41 ./...; fi
 go build -trimpath -tags desktop,production,webkit2_41 -o "$pkg/usr/bin/crew-workbench" .
 go build -trimpath -o /out/fixture /src/fixture.go
 cat > "$pkg/usr/share/applications/crew-platform-check.desktop" <<'DESKTOP'

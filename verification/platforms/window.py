@@ -214,19 +214,20 @@ def read_events(path):
     return [json.loads(line) for line in path.read_bytes().splitlines(keepends=True) if line.endswith(b"\n")]
 
 
-try:
-    window, pid = launch()
-    find("首次使用")
-    evidence("first-launch")
-    scan()
-    click("工作台")
-    click("本机任务")
-    for mode in ("close", "crash"):
-        window, pid = perform(window, pid, mode)
-    quit_window(window, pid, False)
-    print("PASS installed window, GUI discovery/rescan, close/crash and offline recovery", flush=True)
-except Exception:
-    evidence("last-window")
-    raise
-finally:
-    write_json(out / "window.json", report)
+if __name__ == "__main__":
+    try:
+        window, pid = launch()
+        find("首次使用")
+        evidence("first-launch")
+        scan()
+        click("工作台")
+        click("本机任务")
+        for mode in ("close", "crash"):
+            window, pid = perform(window, pid, mode)
+        quit_window(window, pid, False)
+        print("PASS installed window, GUI discovery/rescan, close/crash and offline recovery", flush=True)
+    except Exception:
+        evidence("last-window")
+        raise
+    finally:
+        write_json(out / "window.json", report)

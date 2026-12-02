@@ -19,6 +19,19 @@ verification/platforms/linux.sh verification/platforms/.artifacts/linux-run
 
 查看 system.txt、engine.txt、build.txt 核对环境与包。window.json 记录每次关窗或强退前后的进程、会话、原始事件和空窗；processes/result.json 保存双任务记录。PNG 和同名文本对应实际窗口及其无障碍控件树。若图形断言失败，保留现场和已完成的记录。验证包、夹具、截图和原始记录保存在忽略目录，可以从新目录重跑。
 
+## Linux 实装桌面的双任务停止复验
+
+在 platforms 工作树的仓库根目录指定完整的桌面候选 SHA 和未使用的输出目录。先在 Debian arm64 原生构建并安装该版本的验证包，再用独立普通用户和断网容器从桌面入口打开应用。
+
+~~~sh
+mkdir -p verification/platforms/.artifacts
+verification/platforms/linux.sh --project-stop ffcf7f801b103f0586ddff7d86680c0c90f6f484 verification/platforms/.artifacts/d037-rerun
+~~~
+
+脚本通过 GTK/WebKit 的可访问性接口操作真实窗口，从首次使用页接入离线 Codex 协议夹具、建团队和日常项目。它在同一固定目标下规划两项普通任务，分别派给两名员工，两项都启动后只点击 A 行的「停止执行」。待 A 已停止且 B 仍在运行，才放行 B 的夹具完成交付。重开桌面后核对两行终态、时间线和 B 的产物正文。
+
+项目回执与运行日志均以只读方式核对。每项分别记录宿主、上游、子进程的 PID、父 PID、进程组和状态。退出码 0 表示业务核对和窗口打开期间的回收均通过。退出码 2 表示业务核对通过，但在桌面保持打开的 20 秒观察期结束时仍有 PID 残留。其他失败会保存最后窗口和已完成的操作。结果目录内的 project-stop-window.json、窗口截图及同名控件树、revision.txt 和 system.txt 可相互核对。上游生成的模型、账号响应、会话和文本都来自离线测试夹具。
+
 ## 精确运行候选的停止复验
 
 在仓库根目录指定运行端提交与全新的输出目录。该入口使用当前工作树的验证程序，从 Git 导出指定提交的 runtime 源码，在 Linux 内构建。运行时容器使用独立测试用户、进程命名空间及 init，关闭网络。桌面程序不参与此项检查。

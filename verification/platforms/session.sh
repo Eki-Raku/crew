@@ -11,10 +11,11 @@ cp /out/build.txt /evidence
 } > /evidence/system.txt
 chown verifier:verifier /evidence /evidence/system.txt
 install -d -m 700 -o verifier -g verifier /tmp/crew-xdg
-runuser -u verifier -- env HOME=/home/verifier LANG=C.UTF-8 XDG_RUNTIME_DIR=/tmp/crew-xdg \
+runuser -u verifier -- env HOME=/home/verifier LANG=C.UTF-8 CHECK_MODE="${1:-m0}" XDG_RUNTIME_DIR=/tmp/crew-xdg \
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' sh -ec '
     id >> /evidence/system.txt
     openbox >/evidence/openbox.log 2>&1 &
+    if [ "$CHECK_MODE" = project-stop ]; then exec /usr/bin/python3 /checks/project-stop-window.py; fi
     /usr/bin/python3 /checks/processes.py /usr/bin/crew-runtime /out/fixture /evidence/processes
     /usr/bin/python3 /checks/window.py
 '
