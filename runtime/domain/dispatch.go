@@ -10,6 +10,8 @@ import (
 )
 
 type DispatchIntent struct {
+	AutomaticQuotaHandoff                                                                                                                                        bool
+	Handoff                                                                                                                                                      json.RawMessage
 	ProjectID, ExecutionID, EmployeeID, TaskID, StepID, StepKind, WorkspaceID, WorkspaceRoot, Instructions, Model, Harness, ChannelID, CredentialRef, DutyPrompt string
 	ConfigRevision, ChannelRevision                                                                                                                              int
 	Binding                                                                                                                                                      ChannelBinding
@@ -48,6 +50,13 @@ func eligibility(ctx context.Context, tx *sql.Tx, project, employee string) (con
 		return c, b, err
 	}
 	b, err = bindingForModel(ctx, tx, c)
+	if err != nil {
+		return c, b, err
+	}
+	_, status, err := quotaAt(ctx, tx, b)
+	if err == nil && status == "exhausted" {
+		err = reject("ineligible", "Channel quota is exhausted. Wait for a verified recovery or use a recorded handoff.")
+	}
 	return c, b, err
 }
 func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, error) {
@@ -79,9 +88,6 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	if (st.State != "pending" && st.State != "failed") || (st.State == "pending" && st.Execution != nil) {
 		return "", reject("reconcile_required", "Step already has a receipt or unresolved execution.")
 	}
-	if st.Kind != "review" && st.Kind != "acceptance" && a.Employee != t.Employee {
-		return "", reject("ineligible", "Task belongs to another employee.")
-	}
 	for _, id := range st.Depends {
 		if dep := findStep(&t, id); dep == nil || dep.State != "succeeded" {
 			return "", reject("ineligible", "Prerequisite is unfinished.")
@@ -106,14 +112,15 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	if err != nil {
 		return "", err
 	}
-	if a.Previous != nil {
-		prev, err := runByID(ctx, tx, p, *a.Previous)
-		if err != nil {
-			return "", err
+	packet, auto, err := dispatchHandoff(ctx, tx, t, &a, c, binding)
+	if err != nil {
+		return "", err
+	}
+	if st.Kind != "review" && st.Kind != "acceptance" && a.Employee != t.Employee {
+		if packet == nil || a.Previous == nil || st.Execution == nil || *st.Execution != *a.Previous {
+			return "", reject("ineligible", "Replacing the task owner requires its latest execution handoff.")
 		}
-		if prev.Task != t.ID || !terminal(prev.State) {
-			return "", conflict("Previous execution is unrelated or still active.")
-		}
+		t.Employee = a.Employee
 	}
 	if attempt > 1 {
 		var prev string
@@ -127,7 +134,10 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	}
 	ob, _ := json.Marshal(g)
 	tb, _ := json.Marshal(t)
-	d := DispatchIntent{ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.stepInstructions(*st), Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
+	d := DispatchIntent{AutomaticQuotaHandoff: auto, Handoff: packet, ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.stepInstructions(*st), Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
+	if packet != nil {
+		d.Instructions += "\n\n任务交接记录：\n" + string(packet) + "\n目标与约束：\n" + string(ob)
+	}
 	run := execution{ID: a.Run, Project: p, Task: t.ID, Step: a.Step, Attempt: attempt, Employee: a.Employee, Config: c, ChannelRevision: binding.Revision, Objective: t.Objective, Cycle: t.Cycle, Stage: t.Stage, Workspace: t.Workspace.ID, State: "reserved", Previous: a.Previous}
 	intent, _ := json.Marshal(d)
 	body, _ := json.Marshal(run)
@@ -174,6 +184,20 @@ func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
 	st := findStep(&t, e.Step.ID)
 	if st == nil || st.Revision != e.Step.Revision || st.Execution == nil || *st.Execution != e.ID {
 		return conflict("Step is no longer owned by this execution.")
+	}
+	if e.Previous != nil {
+		if err = checkContinuationStart(ctx, tx, e, binding); err != nil {
+			return err
+		}
+		d, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
+		if err != nil {
+			return err
+		}
+		if d.AutomaticQuotaHandoff {
+			if err = allowQuotaHandoff(ctx, tx, *e.Previous, binding); err != nil {
+				return err
+			}
+		}
 	}
 	if g.Mode == "loop" {
 		return loopAllows(ctx, tx, t)

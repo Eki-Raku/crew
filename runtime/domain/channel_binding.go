@@ -25,6 +25,7 @@ type VerifiedRoute struct {
 // ChannelBinding is one immutable machine-local verification. Its revision is
 // independent of the employee configuration revision.
 type ChannelBinding struct {
+	BillingSource, QuotaGroupID                                  string
 	ChannelID, AppID, Kind, CredentialRef, ProviderScope         string
 	ExecutablePath, ResolvedPath, ExecutableVersion, Fingerprint string
 	AuthMethod, VerifiedAt                                       string
@@ -147,7 +148,7 @@ func saveBinding(ctx context.Context, tx *sql.Tx, a channelArgs, p ChannelProbeR
 	if err != nil {
 		return err
 	}
-	b := ChannelBinding{ChannelID: a.ID, AppID: a.App, Kind: a.Kind, CredentialRef: a.Ref, ProviderScope: route.ProviderScope, ExecutablePath: route.ExecutablePath, ResolvedPath: resolved, ExecutableVersion: route.ExecutableVersion, Fingerprint: route.Fingerprint, AuthMethod: p.AuthMethod, Models: p.Models, Revision: revision, VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	b := ChannelBinding{BillingSource: p.BillingSource, QuotaGroupID: p.QuotaGroupID, ChannelID: a.ID, AppID: a.App, Kind: a.Kind, CredentialRef: a.Ref, ProviderScope: route.ProviderScope, ExecutablePath: route.ExecutablePath, ResolvedPath: resolved, ExecutableVersion: route.ExecutableVersion, Fingerprint: route.Fingerprint, AuthMethod: p.AuthMethod, Models: p.Models, Revision: revision, VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	body, err := json.Marshal(b)
 	if err != nil {
 		return err

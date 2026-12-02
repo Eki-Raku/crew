@@ -42,6 +42,8 @@ func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelP
 		return s.planTask(ctx, tx, r)
 	case "loop.record":
 		return s.recordLoop(ctx, tx, r)
+	case "execution.handoff":
+		return recordHandoff(ctx, tx, r)
 	case "execution.dispatch":
 		return s.dispatch(ctx, tx, r)
 	case "goal.accept":

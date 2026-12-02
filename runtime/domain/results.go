@@ -90,6 +90,28 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 				return conflict("Run has not entered the launch boundary.")
 			}
 		}
+		if a.State == "waiting_quota" || e.State == "waiting_quota" && a.State == "running" {
+			if a.State == "running" {
+				var exited bool
+				if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM quota_exits WHERE execution_id=?)", e.ID).Scan(&exited); err != nil {
+					return err
+				}
+				if exited {
+					return conflict("The confirmed native exit requires a new execution.")
+				}
+			}
+			intent, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
+			if err != nil {
+				return err
+			}
+			_, quota, err := quotaAt(ctx, tx, intent.Binding)
+			if err != nil {
+				return err
+			}
+			if (a.State == "waiting_quota" && quota != "exhausted") || (a.State == "running" && quota != "available") {
+				return conflict("Quota transition needs a matching confirmed resource observation.")
+			}
+		}
 		if err = registerEvidence(ctx, tx, e.Project, a.Evidence); err != nil {
 			return err
 		}
@@ -117,6 +139,11 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 			t.State = "awaiting_acceptance"
 		case "running":
 			t.State = "running"
+		}
+		if e.State == "waiting_quota" {
+			if _, err = chooseQuotaHandoff(ctx, tx, e, nil); err != nil {
+				return err
+			}
 		}
 		return saveTask(ctx, tx, t)
 	})

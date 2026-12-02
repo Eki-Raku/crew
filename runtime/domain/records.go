@@ -224,7 +224,7 @@ func saveTask(ctx context.Context, tx *sql.Tx, t task) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE tasks SET body=? WHERE project_id=? AND id=?", string(b), t.Project, t.ID)
+	_, err = tx.ExecContext(ctx, "UPDATE tasks SET body=?,employee_id=? WHERE project_id=? AND id=?", string(b), t.Employee, t.Project, t.ID)
 	return err
 }
 func runByID(ctx context.Context, tx *sql.Tx, project, id string) (execution, error) {
