@@ -12,13 +12,13 @@ import (
 	"crew.local/runtime/domain"
 )
 
-func openLinuxClaudeTerminal(ctx context.Context, root string, b domain.SessionBinding, program string) error {
+func openLinuxNativeTerminal(ctx context.Context, root string, b domain.SessionBinding, program string) error {
 	terminal, err := linuxTerminal(os.Getenv("DISPLAY"), "/usr/bin")
 	if err != nil {
 		return err
 	}
-	return launchClaudeWindow(ctx, root, b, "", func(ctx context.Context, _ string, ticket claudeWindowTicket) error {
-		return startLinuxTerminal(ctx, terminal, claudeWindowArgs(program, root, ticket))
+	return launchNativeWindow(ctx, root, b, "", func(ctx context.Context, _ string, ticket nativeWindowTicket) error {
+		return startLinuxTerminal(ctx, terminal, nativeWindowArgs(program, root, ticket))
 	})
 }
 

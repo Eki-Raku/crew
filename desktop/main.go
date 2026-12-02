@@ -38,8 +38,12 @@ func (d *Desktop) ScanApplications() []discovery.Application {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == claudeWindowCommand {
-		if err := runClaudeWindow(os.Args[2:]); err != nil {
+	if len(os.Args) > 1 && (os.Args[1] == claudeWindowCommand || os.Args[1] == codexWindowCommand) {
+		harness := "claude"
+		if os.Args[1] == codexWindowCommand {
+			harness = "codex"
+		}
+		if err := runNativeWindow(harness, os.Args[2:]); err != nil {
 			log.Fatal(err)
 		}
 		return

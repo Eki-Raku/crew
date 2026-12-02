@@ -28,10 +28,10 @@ var (
 
 // OpenProjectNativeSession opens only the native identity bound to the requested run.
 func (d *Desktop) OpenProjectNativeSession(project, employee, run, session string, confirmClosed bool) error {
-	return d.openProjectNativeSession(project, employee, run, session, confirmClosed, runtime.GOOS, openCodexThread, openClaudeTerminal)
+	return d.openProjectNativeSession(project, employee, run, session, confirmClosed, runtime.GOOS, openCodexThread, openNativeTerminal)
 }
 
-func (d *Desktop) openProjectNativeSession(project, employee, run, session string, confirmClosed bool, platform string, openCodex func(context.Context, string) error, openClaude func(context.Context, string, domain.SessionBinding) error) error {
+func (d *Desktop) openProjectNativeSession(project, employee, run, session string, confirmClosed bool, platform string, openCodex func(context.Context, string) error, openTerminal func(context.Context, string, domain.SessionBinding) error) error {
 	if platform != "darwin" && platform != "linux" {
 		return nativeUnsupported
 	}
@@ -54,10 +54,16 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 		if err := checkClaudeHistory(b.NativeID, snap); err != nil {
 			return err
 		}
-		return openClaude(d.ctx, d.org.root, b)
+		return openTerminal(d.ctx, d.org.root, b)
 	case "codex":
-		if platform != "darwin" {
-			return nativeUnsupported
+		if platform == "linux" {
+			if !confirmClosed {
+				return errors.New("请确认 Codex 原窗口已关闭")
+			}
+			if err := checkLinuxCodexHistory(b.NativeID, snap); err != nil {
+				return err
+			}
+			return openTerminal(d.ctx, d.org.root, b)
 		}
 		if r.ProviderRef != "" {
 			return errors.New("ChatGPT 桌面应用入口仅支持默认本机订阅的 Codex 会话")

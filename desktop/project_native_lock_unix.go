@@ -11,7 +11,7 @@ import (
 
 // Keep the lock inode for subsequent requests. Only a process holding its open file
 // description owns the window, including a CLI that inherited the descriptor.
-func lockClaudeWindow(dir string) (*os.File, error) {
+func lockNativeWindow(dir string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func lockClaudeWindow(dir string) (*os.File, error) {
 	if err != nil {
 		_ = lock.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			err = claudeWindowBusy
+			err = nativeWindowBusy
 		}
 		return nil, err
 	}

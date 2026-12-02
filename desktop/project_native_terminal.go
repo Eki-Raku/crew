@@ -21,7 +21,10 @@ import (
 	"crew.local/runtime/execution"
 )
 
-const claudeWindowCommand = "project-claude-window"
+const (
+	claudeWindowCommand = "project-claude-window"
+	codexWindowCommand  = "project-codex-window"
+)
 
 func checkClaudeHistory(id string, snap execution.Snapshot) error {
 	var exited bool
@@ -88,19 +91,19 @@ func claudeTranscriptMatches(home, id, workspace string) bool {
 	return false
 }
 
-func claudeWindowDir(root, id string) string {
-	return filepath.Join(root, "crew-v1", "native-windows", "claude-"+id)
+func nativeWindowDir(root, harness, id string) string {
+	return filepath.Join(root, "crew-v1", "native-windows", harness+"-"+id)
 }
 
-func openClaudeTerminal(ctx context.Context, root string, b domain.SessionBinding) error {
+func openNativeTerminal(ctx context.Context, root string, b domain.SessionBinding) error {
 	program, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	if runtime.GOOS == "linux" {
-		return openLinuxClaudeTerminal(ctx, root, b, program)
+		return openLinuxNativeTerminal(ctx, root, b, program)
 	}
-	return launchClaudeWindow(ctx, root, b, program, func(ctx context.Context, script string, _ claudeWindowTicket) error {
+	return launchNativeWindow(ctx, root, b, program, func(ctx context.Context, script string, _ nativeWindowTicket) error {
 		out, err := exec.CommandContext(ctx, "/usr/bin/open", "-b", "com.apple.Terminal", script).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("macOS Terminal 未接受打开请求 (%w) %s", err, strings.TrimSpace(string(out)))
@@ -109,21 +112,21 @@ func openClaudeTerminal(ctx context.Context, root string, b domain.SessionBindin
 	})
 }
 
-const claudeWindowStartTimeout = 20 * time.Second
+const nativeWindowStartTimeout = 20 * time.Second
 
-type claudeWindowTicket struct {
+type nativeWindowTicket struct {
 	Nonce   string
 	Until   time.Time
 	Binding domain.SessionBinding
 }
 
-var claudeWindowBusy = errors.New("Crew 已为此 Claude 会话打开终端或正在打开，请查看该窗口")
-var claudeWindowExpired = errors.New("此打开请求已失效，请从 Crew 重新打开原会话")
+var nativeWindowBusy = errors.New("Crew 已为此会话打开终端或正在打开，请查看该窗口")
+var nativeWindowExpired = errors.New("此打开请求已失效，请从 Crew 重新打开原会话")
 
-func launchClaudeWindow(ctx context.Context, root string, b domain.SessionBinding, program string, open func(context.Context, string, claudeWindowTicket) error) error {
+func launchNativeWindow(ctx context.Context, root string, b domain.SessionBinding, program string, open func(context.Context, string, nativeWindowTicket) error) error {
 	now := time.Now()
-	ticket := claudeWindowTicket{Nonce: rand.Text(), Until: now.Add(claudeWindowStartTimeout), Binding: b}
-	script, err := prepareClaudeWindow(root, ticket, program, now)
+	ticket := nativeWindowTicket{Nonce: rand.Text(), Until: now.Add(nativeWindowStartTimeout), Binding: b}
+	script, err := prepareNativeWindow(root, ticket, program, now)
 	if err != nil {
 		return err
 	}
@@ -133,29 +136,29 @@ func launchClaudeWindow(ctx context.Context, root string, b domain.SessionBindin
 		// The terminal may have received a request despite timing out. The
 		// pending ticket remains usable until its deadline in that case.
 		if ctx.Err() == nil {
-			cancelClaudeWindow(root, ticket)
+			cancelNativeWindow(root, ticket)
 		}
 		return err
 	}
 	return nil
 }
 
-func prepareClaudeWindow(root string, ticket claudeWindowTicket, program string, now time.Time) (string, error) {
-	dir := claudeWindowDir(root, ticket.Binding.NativeID)
-	lock, err := lockClaudeWindow(dir)
+func prepareNativeWindow(root string, ticket nativeWindowTicket, program string, now time.Time) (string, error) {
+	dir := nativeWindowDir(root, ticket.Binding.Harness, ticket.Binding.NativeID)
+	lock, err := lockNativeWindow(dir)
 	if err != nil {
 		return "", err
 	}
 	defer lock.Close()
 	path := filepath.Join(dir, "pending.json")
-	var pending claudeWindowTicket
+	var pending nativeWindowTicket
 	switch err := control.Read(path, &pending); {
 	case err == nil:
 		if now.Before(pending.Until) {
-			return "", claudeWindowBusy
+			return "", nativeWindowBusy
 		}
 		if control.ValidID(pending.Nonce) {
-			_ = os.Remove(claudeWindowScript(dir, pending.Nonce))
+			_ = os.Remove(nativeWindowScript(dir, pending.Nonce))
 		}
 	case !errors.Is(err, os.ErrNotExist):
 		return "", err
@@ -163,8 +166,8 @@ func prepareClaudeWindow(root string, ticket claudeWindowTicket, program string,
 	var script string
 	if program != "" {
 		// macOS Terminal opens a command file. Linux terminals receive argv directly.
-		script = claudeWindowScript(dir, ticket.Nonce)
-		args := claudeWindowArgs(program, root, ticket)
+		script = nativeWindowScript(dir, ticket.Nonce)
+		args := nativeWindowArgs(program, root, ticket)
 		for i, arg := range args {
 			args[i] = shellArg(arg)
 		}
@@ -179,65 +182,69 @@ func prepareClaudeWindow(root string, ticket claudeWindowTicket, program string,
 	return script, nil
 }
 
-func claudeWindowArgs(program, root string, ticket claudeWindowTicket) []string {
-	return []string{program, claudeWindowCommand, root, ticket.Binding.NativeID, ticket.Nonce}
+func nativeWindowArgs(program, root string, ticket nativeWindowTicket) []string {
+	command := claudeWindowCommand
+	if ticket.Binding.Harness == "codex" {
+		command = codexWindowCommand
+	}
+	return []string{program, command, root, ticket.Binding.NativeID, ticket.Nonce}
 }
 
-func claudeWindowScript(dir, nonce string) string {
+func nativeWindowScript(dir, nonce string) string {
 	return filepath.Join(dir, "resume-"+nonce+".command")
 }
 
-func cancelClaudeWindow(root string, ticket claudeWindowTicket) {
-	dir := claudeWindowDir(root, ticket.Binding.NativeID)
-	lock, err := lockClaudeWindow(dir)
+func cancelNativeWindow(root string, ticket nativeWindowTicket) {
+	dir := nativeWindowDir(root, ticket.Binding.Harness, ticket.Binding.NativeID)
+	lock, err := lockNativeWindow(dir)
 	if err != nil {
 		return
 	}
 	defer lock.Close()
 	path := filepath.Join(dir, "pending.json")
-	var pending claudeWindowTicket
+	var pending nativeWindowTicket
 	if control.Read(path, &pending) == nil && pending.Nonce == ticket.Nonce {
 		_ = os.Remove(path)
-		_ = os.Remove(claudeWindowScript(dir, ticket.Nonce))
+		_ = os.Remove(nativeWindowScript(dir, ticket.Nonce))
 	}
 }
 
-// claimClaudeWindow consumes exactly one ticket and retains the kernel lock for
+// claimNativeWindow consumes exactly one ticket and retains the kernel lock for
 // the window's lifetime. An expired script cannot adopt a later ticket.
-func claimClaudeWindow(root, native, nonce string, now time.Time) (claudeWindowTicket, *os.File, error) {
-	dir := claudeWindowDir(root, native)
-	lock, err := lockClaudeWindow(dir)
+func claimNativeWindow(root, harness, native, nonce string, now time.Time) (nativeWindowTicket, *os.File, error) {
+	dir := nativeWindowDir(root, harness, native)
+	lock, err := lockNativeWindow(dir)
 	if err != nil {
-		return claudeWindowTicket{}, nil, err
+		return nativeWindowTicket{}, nil, err
 	}
 	path := filepath.Join(dir, "pending.json")
-	var ticket claudeWindowTicket
+	var ticket nativeWindowTicket
 	if err := control.Read(path, &ticket); err != nil || ticket.Nonce != nonce ||
-		ticket.Binding.NativeID != native || !now.Before(ticket.Until) {
+		ticket.Binding.Harness != harness || ticket.Binding.NativeID != native || !now.Before(ticket.Until) {
 		_ = lock.Close()
-		return claudeWindowTicket{}, nil, claudeWindowExpired
+		return nativeWindowTicket{}, nil, nativeWindowExpired
 	}
 	if err := os.Remove(path); err != nil {
 		_ = lock.Close()
-		return claudeWindowTicket{}, nil, err
+		return nativeWindowTicket{}, nil, err
 	}
-	_ = os.Remove(claudeWindowScript(dir, nonce))
+	_ = os.Remove(nativeWindowScript(dir, nonce))
 	return ticket, lock, nil
 }
 
-func runClaudeWindow(args []string) error {
-	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || len(args) != 3 || !filepath.IsAbs(args[0]) ||
+func runNativeWindow(harness string, args []string) error {
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || (harness == "codex" && runtime.GOOS != "linux") || len(args) != 3 || !filepath.IsAbs(args[0]) ||
 		!nativeThreadID.MatchString(args[1]) || !control.ValidID(args[2]) {
 		return nativeUnsupported
 	}
 	ctx := context.Background()
 	root, native, nonce := args[0], args[1], args[2]
-	ticket, lock, err := claimClaudeWindow(root, native, nonce, time.Now())
+	ticket, lock, err := claimNativeWindow(root, harness, native, nonce, time.Now())
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	// Terminal sends these signals to the foreground group. Let Claude receive
+	// Terminal sends these signals to the foreground group. Let the CLI receive
 	// them while the wrapper keeps the claim until the child has exited.
 	notifications := make(chan os.Signal, 1)
 	signal.Notify(notifications, syscall.SIGHUP, os.Interrupt, syscall.SIGTERM)
@@ -249,27 +256,41 @@ func runClaudeWindow(args []string) error {
 	target := ticket.Binding
 	b, snap, err := projectNativeTarget(ctx, s, root, target.ProjectID, target.EmployeeID, target.ExecutionID, target.SessionID)
 	_ = s.Close()
-	if err != nil || b.Harness != "claude" || b != target {
+	if err != nil || b != target {
 		return nativeUnbound
 	}
-	if err := checkClaudeHistory(native, snap); err != nil {
+	cmd, err := nativeResumeCommand(ctx, b, snap)
+	if err != nil {
 		return err
 	}
-	r := snap.Request
-	// Terminal inherits its own environment. Verify there, immediately before
-	// launch, so a different account or gateway is never silently substituted.
-	if err := execution.CheckClaudeResumeRoute(ctx, r); err != nil {
-		return errors.New("此终端的 Claude Code 安装或配置与原会话不符")
-	}
-	cmd := claudeResumeCommand(r, native)
-	// Inherit the same lock so a surviving Claude process still excludes a
-	// second resume if the terminal helper dies before it can reap Claude.
+	// Inherit the same lock so a surviving CLI process still excludes a
+	// second resume if the terminal helper dies before it can reap it.
 	cmd.ExtraFiles = []*os.File{lock}
 	return cmd.Run()
 }
 
-func claudeResumeCommand(r execution.Request, id string) *exec.Cmd {
-	cmd := exec.Command(r.Executable, "--resume", id)
+func nativeResumeCommand(ctx context.Context, b domain.SessionBinding, snap execution.Snapshot) (*exec.Cmd, error) {
+	r := snap.Request
+	if b.Harness == "codex" {
+		if err := checkLinuxCodexHistory(b.NativeID, snap); err != nil {
+			return nil, err
+		}
+		// Keep the original subscription provider and prevent resume hooks or
+		// ongoing goals from initiating work before the user enters a message.
+		return interactiveResume(r, "resume", "-c", `model_provider="openai"`, "--disable", "hooks", "--disable", "goals", b.NativeID), nil
+	}
+	if err := checkClaudeHistory(b.NativeID, snap); err != nil {
+		return nil, err
+	}
+	// Terminal inherits its own environment. Verify the historical route there.
+	if err := execution.CheckClaudeResumeRoute(ctx, r); err != nil {
+		return nil, errors.New("此终端的 Claude Code 安装或配置与原会话不符")
+	}
+	return interactiveResume(r, "--resume", b.NativeID), nil
+}
+
+func interactiveResume(r execution.Request, args ...string) *exec.Cmd {
+	cmd := exec.Command(r.Executable, args...)
 	cmd.Dir = r.Workspace
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd

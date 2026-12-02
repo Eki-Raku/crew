@@ -219,7 +219,7 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 		{"darwin", "other-project", employee, run, session, nativeUnbound},
 		{"darwin", project, employee, "other-run", session, nativeUnbound},
 		{"darwin", project, employee, run, "other-session", nativeUnbound},
-		{"linux", project, employee, run, session, nativeUnsupported},
+		{"windows", project, employee, run, session, nativeUnsupported},
 		{"darwin", project, employee, run, session, nil},
 		{"darwin", project, employee, run, session, nil},
 	} {
@@ -227,10 +227,50 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 			t.Fatalf("%+v: %v", test, err)
 		}
 	}
+	var linuxOpened []domain.SessionBinding
+	openTerminal := func(_ context.Context, root string, b domain.SessionBinding) error {
+		if root != d.org.root {
+			t.Fatal("organization changed", root)
+		}
+		linuxOpened = append(linuxOpened, b)
+		return nil
+	}
+	reopen := func(employee, run, session string, confirmClosed bool) error {
+		return d.openProjectNativeSession(project, employee, run, session, confirmClosed, "linux", open, openTerminal)
+	}
+	if err := reopen(employee, run, session, true); err == nil {
+		t.Fatal("running Codex execution could be reopened")
+	}
+	eventLog := filepath.Join(root, "events.jsonl")
+	f, err := os.OpenFile(eventLog, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = json.NewEncoder(f).Encode(execution.Event{Source: "host", Type: "delivered"})
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	write(filepath.Join(root, "delivery.txt"), "fixture result")
+	if err := reopen(employee, run, session, false); err == nil || len(linuxOpened) != 0 {
+		t.Fatal("Codex opened without user confirming the original window is closed", err)
+	}
+	if err := reopen("employee-coordinator", run, session, true); !errors.Is(err, nativeUnbound) {
+		t.Fatal("wrong employee was not rejected", err)
+	}
+	if err := reopen(employee, run, session, true); err != nil {
+		t.Fatal("failed to open closed Codex session", err)
+	}
+	if len(linuxOpened) != 1 || linuxOpened[0].NativeID != thread || linuxOpened[0].EmployeeID != employee {
+		t.Fatal("wrong Linux session", linuxOpened)
+	}
+
 	meta["cwd"] = t.TempDir()
 	write(history, obj{"type": "session_meta", "payload": meta})
 	if err := d.openProjectNativeSession(project, employee, run, session, false, "darwin", open, nil); !errors.Is(err, nativeHistoryUnavailable) {
 		t.Fatal(err)
+	}
+	if err := reopen(employee, run, session, true); !errors.Is(err, nativeHistoryUnavailable) {
+		t.Fatal("Linux accepted wrong history directory", err)
 	}
 	if !slices.Equal(opened, []string{thread, thread}) || !bytes.Equal(before, read()) {
 		t.Fatalf("targets %v, project or ownership changed", opened)
@@ -266,9 +306,55 @@ func TestClaudeWindowUsesBoundResume(t *testing.T) {
 	if checkClaudeHistory(id, s) == nil {
 		t.Fatal("session opened for a different workspace")
 	}
-	cmd := claudeResumeCommand(r, id)
+	cmd := interactiveResume(r, "--resume", id)
 	if !slices.Equal(cmd.Args, []string{r.Executable, "--resume", id}) || cmd.Dir != cwd || cmd.Stdin != os.Stdin {
 		t.Fatal(cmd.Args, cmd.Dir)
 	}
 
+}
+
+func TestCodexResumeCommandKeepsHistoryAndOmitsPrompt(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("Linux resume command requires Unix executable permissions")
+	}
+	const id = "019b8175-9011-71b3-b8af-dec3211ce000"
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	program := filepath.Join(home, "fixture codex")
+	data := []byte("versioned Codex fixture")
+	if err := os.WriteFile(program, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	scope, err := execution.NativeProfileScope("codex", program, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "sessions", "2026", "12", "02", "rollout-test-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := json.Marshal(map[string]any{"type": "session_meta", "payload": map[string]string{"id": id, "cwd": cwd, "model_provider": "openai", "source": "exec"}})
+	if err := os.WriteFile(path, append(line, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := domain.SessionBinding{Harness: "codex", NativeID: id}
+	r := execution.Request{Executable: program, Workspace: cwd, Prompt: "do not submit this", ProviderScope: scope, Fingerprint: digest}
+	snap := execution.Snapshot{Request: r, State: "delivered", Events: []execution.Event{{Source: "host", Type: "delivered"}}}
+	cmd, err := nativeResumeCommand(context.Background(), b, snap)
+	want := []string{program, "resume", "-c", `model_provider="openai"`, "--disable", "hooks", "--disable", "goals", id}
+	if err != nil || !slices.Equal(cmd.Args, want) || cmd.Dir != cwd || cmd.Stdin != os.Stdin {
+		t.Fatal(cmd, err)
+	}
+	snap.Request.ProviderRef = "codex-provider:relay"
+	if _, err := nativeResumeCommand(context.Background(), b, snap); err == nil {
+		t.Fatal("named provider could be opened")
+	}
+	snap.Request = r
+	if err := os.WriteFile(program, []byte("replaced executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nativeResumeCommand(context.Background(), b, snap); err == nil {
+		t.Fatal("changed executable could be opened")
+	}
 }

@@ -491,13 +491,17 @@ export function projectWorkbench({
     if (!s?.native_id) return '<p>最近执行尚未确认原生会话。</p>'
     const mac = platform.startsWith('Mac')
     const linux = platform.startsWith('Linux')
-    if (!(s.harness === 'claude' ? mac || linux : s.harness === 'codex' && mac))
+    if (!(mac || linux) || !['claude', 'codex'].includes(s.harness))
       return '<p>当前平台或上游没有可核实的原生会话入口。</p>'
     const target = JSON.stringify([emp.id, run.id, s.id])
     if (s.harness === 'claude') {
       if (run.state !== 'exited') return '<p>Claude 后台执行尚未确认成功退出，暂不能重开终端会话。</p>'
       const label = mac ? '原窗口已关闭，在 macOS Terminal 重开 Claude Code 会话' : '原窗口已关闭，在 Linux 图形终端重开 Claude Code 会话'
       return button('reopen-claude-session', label, target)
+    }
+    if (linux) {
+      if (run.state !== 'exited') return '<p>Codex 后台执行尚未确认成功退出，暂不能重开终端会话。</p>'
+      return button('reopen-codex-session', '原窗口已关闭，在 Linux 图形终端重开 Codex 会话', target)
     }
     return button('open-native-session', '在 ChatGPT 桌面应用中打开 Codex 会话', target)
   }
@@ -779,12 +783,12 @@ export function projectWorkbench({
         preview = await api().ProjectArtifact(projectID, execution, artifact)
         return
       }
-      if (key === 'open-native-session' || key === 'reopen-claude-session') {
+      if (['open-native-session', 'reopen-claude-session', 'reopen-codex-session'].includes(key)) {
         const [employee, execution, session] = JSON.parse(id)
         const latest = data?.snap.executions.filter(r => r.employee_id === employee).at(-1)
         if (!latest || latest.id !== execution || latest.session_id !== session)
           throw Error('员工的最近执行已变化，请刷新后再打开。')
-        await api().OpenProjectNativeSession(projectID, employee, execution, session, key === 'reopen-claude-session')
+        await api().OpenProjectNativeSession(projectID, employee, execution, session, key !== 'open-native-session')
         return
       }
       if (key === 'stop') {
