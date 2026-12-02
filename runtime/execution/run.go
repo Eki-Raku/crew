@@ -43,16 +43,17 @@ type Event struct {
 	PID    int       `json:"pid,omitempty"`
 }
 type Snapshot struct {
-	Request     Request    `json:"request"`
-	Events      []Event    `json:"events"`
-	ObservedAt  time.Time  `json:"observed_at"`
-	Gaps        []Gap      `json:"gaps,omitempty"`
-	GapFrom     *time.Time `json:"gap_from,omitempty"`
-	Session     string     `json:"session,omitempty"`
-	State       string     `json:"last_confirmed_state"`
-	FailureCode string     `json:"failure_code,omitempty"`
-	Failure     *Failure   `json:"failure,omitempty"`
-	Artifact    string     `json:"artifact,omitempty"`
+	Request     Request      `json:"request"`
+	Events      []Event      `json:"events"`
+	ObservedAt  time.Time    `json:"observed_at"`
+	Gaps        []Gap        `json:"gaps,omitempty"`
+	GapFrom     *time.Time   `json:"gap_from,omitempty"`
+	Session     string       `json:"session,omitempty"`
+	State       string       `json:"last_confirmed_state"`
+	Stop        *StopRequest `json:"stop_request,omitempty"`
+	FailureCode string       `json:"failure_code,omitempty"`
+	Failure     *Failure     `json:"failure,omitempty"`
+	Artifact    string       `json:"artifact,omitempty"`
 }
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -186,6 +187,13 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	if err = emit("host", "started", "", os.Getpid()); err != nil {
 		return err
 	}
+	stop, err := stopAt(dir)
+	if err != nil {
+		return err
+	}
+	if stop != nil {
+		return emit("host", "stopped_before_launch", stop.Command, 0)
+	}
 	release, err := claimResume(root, r)
 	if err != nil {
 		return err
@@ -219,6 +227,7 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		return err
 	}
 	defer pipe.Close()
+	detach(cmd)
 	if err = cmd.Start(); err != nil {
 		return failure("upstream_launch_failed")
 	}
@@ -228,6 +237,8 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			_ = cmd.Wait()
 		}
 	}()
+	finishStop := watchStop(dir, cmd)
+	defer finishStop()
 	if err = emit("host", "upstream_started", "", cmd.Process.Pid); err != nil {
 		return err
 	}
@@ -258,7 +269,11 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	if scanner.Err() != nil {
 		return failure("native_stream_read_failed")
 	}
+	stoppedBy := finishStop()
 	waitErr := cmd.Wait()
+	if stoppedBy != "" && cmd.ProcessState != nil && confirmedStop(cmd) {
+		return emit("host", "stopped", stoppedBy, cmd.Process.Pid)
+	}
 	if stream.problem != "" {
 		return failure(stream.problem)
 	}
@@ -288,6 +303,10 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 	if err != nil {
 		return s, err
 	}
+	s.Stop, err = stopAt(dir)
+	if err != nil {
+		return s, err
+	}
 	s.Request, err = readRequest(dir)
 	if err != nil {
 		return s, err
@@ -304,6 +323,12 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 	for {
 		line, err := reader.ReadBytes('\n')
 		if err == io.EOF {
+			if len(line) > 0 {
+				s.State = "unknown"
+				s.FailureCode = "partial_journal"
+				s.Failure = &Failure{s.FailureCode}
+				return s, nil
+			}
 			break
 		}
 		if err != nil {
@@ -337,6 +362,8 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 					s.FailureCode = "host_failed"
 				}
 			}
+		case e.Source == "host" && s.Stop != nil && s.Stop.Command == e.ID && (e.Type == "stopped_before_launch" || e.Type == "stopped"):
+			s.State = e.Type
 		case e.Source == "host" && (e.Type == "started" || e.Type == "upstream_started"):
 			s.State = e.Type
 		case harness == "grokbot" && e.Source == "grokbot.webhook" && e.ID == s.Request.RoutineID && (e.Type == "accepted" || e.Type == "acceptance_unknown"):

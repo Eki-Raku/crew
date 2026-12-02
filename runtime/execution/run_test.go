@@ -132,3 +132,28 @@ func TestReadHistoricalSuccessfulDeliveryAfterCodexDiagnostic(t *testing.T) {
 		t.Fatal(s, err)
 	}
 }
+
+func TestReconnectIsolatesDamagedRun(t *testing.T) {
+	root := t.TempDir()
+	for name, events := range map[string]string{"broken": "BAD\n", "partial": "{", "healthy": "{\"source\":\"host\",\"type\":\"started\"}\n"} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := publish(filepath.Join(dir, "request.json"), []byte(`{"run":"`+name+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := publish(filepath.Join(dir, "events.jsonl"), []byte(events)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	views, err := Reconnect(root, t.TempDir())
+	if err != nil || len(views) != 3 {
+		t.Fatal(views, err)
+	}
+	for _, s := range views {
+		if (s.Request.Run == "healthy") != (s.State == "started") || s.Request.Run != "healthy" && s.State != "unknown" {
+			t.Fatal(s)
+		}
+	}
+}

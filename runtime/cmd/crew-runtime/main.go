@@ -22,6 +22,13 @@ func run(a []string) error {
 	if len(a) > 0 && strings.HasPrefix(a[0], "delivery-") {
 		return deliveryCommand(a)
 	}
+	if len(a) == 2 && a[0] == "stop" {
+		var r execution.StopRequest
+		if err := readInput(&r); err != nil {
+			return err
+		}
+		return execution.Stop(a[1], r)
+	}
 	if len(a) == 1 && a[0] == "probe" {
 		var c execution.Channel
 		decoder := json.NewDecoder(os.Stdin)
@@ -70,7 +77,7 @@ func run(a []string) error {
 			if err = json.NewEncoder(os.Stdout).Encode(s); err != nil {
 				return err
 			}
-			if s.State == "delivered" || s.State == "failed" || s.State == "accepted" || s.State == "acceptance_unknown" {
+			if s.State == "delivered" || s.State == "failed" || s.State == "accepted" || s.State == "acceptance_unknown" || s.State == "stopped" || s.State == "stopped_before_launch" {
 				return nil
 			}
 			time.Sleep(100 * time.Millisecond)
