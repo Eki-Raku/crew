@@ -217,6 +217,21 @@ func TestMissionWaitNewFactPauseStop(t *testing.T) {
 	fresh := makeProof("new-information", artifactFile(t, root, "synthetic observation B"), "observed")
 	l.Cycles[1].Observations = []evidence{fresh}
 	save("wake", "")
+	// Starting a third cycle in the same change that closes the second must
+	// not turn repeated observations into a new trigger.
+	l.Cycles[1].Revision++
+	l.Cycles[1].State = "completed"
+	l.Cycles[1].Feedback = []evidence{fresh}
+	next.ID = "cycle-3"
+	next.Stage = versionRef{"improve", 1}
+	next.StageGoal = "Recheck a newly reported player path"
+	next.Observations = []evidence{fresh}
+	l.Cycles = append(l.Cycles, next)
+	l.Revision++
+	save("rotate-without-fact", "revision_conflict")
+	next.Observations = []evidence{makeProof("third-observation", artifactFile(t, root, "synthetic observation C"), "observed")}
+	l.Cycles[2] = next
+	save("continue-after-feedback", "")
 	l.State = "paused"
 	l.Revision++
 	save("pause", "")
@@ -361,5 +376,64 @@ func TestLiveGoalAndEmployeeConfigurationReceipts(t *testing.T) {
 	}
 	if next != 1 || effective != 2 {
 		t.Fatal(v["execution_updates"])
+	}
+}
+
+func TestOnlyBoundRunCanRecordStateOrSuccessfulStep(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, dir, fixtureVerifier)
+	ctx := context.Background()
+	initializeTeam(t, s)
+	g := makeGoal("g", "fixed", "Verify the signed work.")
+	putGoal(t, s, "goal", g, 0, "")
+	task := makeTask("t", g, dir)
+	req(t, s, "plan", "task.plan", object{"project_id": proj, "task": task}, "")
+	req(t, s, "dispatch", "execution.dispatch", dispatchRequest(task, 0, "r"), "")
+	claim, err := s.ClaimExecution(ctx, proj, "r", "host")
+	if err != nil || !claim.Fresh {
+		t.Fatal(claim, err)
+	}
+	state := func(id, kind, who, status string) error {
+		f := fact(t, id, who, object{"execution_id": "r", "state": status, "detail": "test observation", "evidence": []evidence{}})
+		f.SourceKind = kind
+		return s.RecordExecutionState(ctx, f)
+	}
+	assertCode(t, state("no-launch", "runner", "host", "exited"), "revision_conflict")
+	if err = s.WithExecutionAdmission(ctx, proj, "r", "host", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	b := SessionBinding{ProjectID: proj, ExecutionID: "r", EmployeeID: worker, SessionID: "crew-session", RunnerID: "host", Harness: "codex", ProviderScope: "fixture-profile", NativeID: "provider-session", UpstreamRef: "job"}
+	if err = s.BindSession(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	assertCode(t, state("other-runner", "runner", "someone-else", "stopped"), "revision_conflict")
+	assertCode(t, state("other-native", "native", "different-session", "exited"), "revision_conflict")
+	if err = state("actual-native", "native", "provider-session", "waiting_input"); err != nil {
+		t.Fatal(err)
+	}
+	product := artifactFile(t, dir, "signed")
+	if err = s.RegisterArtifact(ctx, ArtifactBinding{proj, "r", "result", product.Locator, product.Version}); err != nil {
+		t.Fatal(err)
+	}
+	step := task.Steps[0]
+	step.Actor, step.Execution, step.Output = ptr(worker), ptr("r"), &product
+	step.State = "succeeded"
+	step.Evidence = []evidence{makeProof("candidate", product, "observed")}
+	stepFact := fact(t, "step", "someone-else", object{"task_id": task.ID, "objective": task.Objective, "step": step})
+	assertCode(t, s.RecordStep(ctx, stepFact), "revision_conflict")
+	if err = state("failed", "runner", "host", "failed"); err != nil {
+		t.Fatal(err)
+	}
+	stepFact.SourceRef = "host"
+	assertCode(t, s.RecordStep(ctx, stepFact), "revision_conflict")
+	if got := view(t, s)["tasks"].([]any)[0].(object)["state"]; got != "blocked" {
+		t.Fatal(got)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openStore(t, dir, nil)
+	if err = state("failed", "runner", "host", "failed"); err != nil {
+		t.Fatal("replay after reopen", err)
 	}
 }

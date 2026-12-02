@@ -63,6 +63,7 @@ func (s *Store) recordLoop(ctx context.Context, tx *sql.Tx, r request) (string, 
 	previousEvidence := loopEvidence(old)
 	ids := map[string]bool{}
 	active := 0
+	newStage := false
 	fresh := false
 	for i, c := range l.Cycles {
 		if ids[c.ID] || c.Stage.Revision < 1 || c.Mission.ID != g.ID || c.Revision < 1 || !slices.Contains([]string{"planned", "running", "waiting", "completed", "stopped"}, c.State) {
@@ -71,6 +72,9 @@ func (s *Store) recordLoop(ctx context.Context, tx *sql.Tx, r request) (string, 
 		ids[c.ID] = true
 		if c.State == "running" {
 			active++
+			// A newly opened cycle or revised stage must have a factual trigger,
+			// even when the mission continues without an intermediate wait.
+			newStage = newStage || i >= len(old.Cycles) || old.Cycles[i].Stage != c.Stage || old.Cycles[i].State != "running"
 		}
 		if i < len(old.Cycles) {
 			prev := old.Cycles[i]
@@ -118,8 +122,8 @@ func (s *Store) recordLoop(ctx context.Context, tx *sql.Tx, r request) (string, 
 	if l.State == "running" && active == 0 {
 		l.State = "waiting"
 	}
-	if old.State == "waiting" && l.State == "running" && !fresh {
-		return "", conflict("Waiting mission requires a new sourced observation to wake.")
+	if old.Revision > 0 && l.State == "running" && !fresh && (old.State == "waiting" || newStage) {
+		return "", conflict("The next cycle or stage needs new observed facts or feedback. Record a waiting trigger if none is available.")
 	}
 	if l.State == "waiting" && len(l.Cycles) > 0 && l.Cycles[len(l.Cycles)-1].Next == nil {
 		return "", invalid("Waiting mission needs a next trigger.")

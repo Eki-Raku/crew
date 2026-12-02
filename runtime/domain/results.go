@@ -23,6 +23,29 @@ func (s *Store) recordWorkFact(ctx context.Context, kind string, f Fact, apply f
 		return apply(tx)
 	})
 }
+
+// The start event preserves the original native identity even if its session
+// was later reused for another run. A runner fact must match this run's claim.
+func verifyRunSource(ctx context.Context, tx *sql.Tx, e execution, f Fact) error {
+	if f.SourceKind == "runner" && e.Runner != nil && *e.Runner == f.SourceRef {
+		return nil
+	}
+	if f.SourceKind == "native" && e.Session != nil {
+		var n int
+		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE project_id=? AND event_id=?
+		  AND json_extract(body,'$.event')='execution.started'
+		  AND ? IN (json_extract(body,'$.data.session.native_id'),json_extract(body,'$.data.upstream_ref'),json_extract(body,'$.data.session.id'))`,
+			e.Project, "bind:"+e.ID, f.SourceRef).Scan(&n)
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			return nil
+		}
+	}
+	return conflict("Receipt source does not match the bound runner or native execution.")
+}
+
 func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 	var a struct {
 		Run      string     `json:"execution_id"`
@@ -38,14 +61,25 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 		if err != nil {
 			return err
 		}
+		// A trusted host may close an unclaimed reservation without a native
+		// receipt. The store itself knows its launch boundary was never entered.
+		unstartedClose := e.State == "reserved" && e.Runner == nil && f.SourceKind == "runner" && (a.State == "failed" || a.State == "stopped")
+		if !unstartedClose {
+			if err = verifyRunSource(ctx, tx, e, f); err != nil {
+				return err
+			}
+		}
 		if terminal(e.State) || !slices.Contains([]string{"running", "waiting_input", "waiting_quota", "stop_requested", "exited", "failed", "stopped", "unknown"}, a.State) {
 			return conflict("Unexpected run state transition.")
 		}
-		if e.State == "reserved" && a.State != "failed" && a.State != "stopped" && a.State != "unknown" {
-			return conflict("Run has not entered the launch boundary.")
-		}
-		if a.State == "running" && e.Runner == nil {
-			return conflict("No actual runner claim.")
+		if a.State != "failed" && a.State != "stopped" && a.State != "unknown" {
+			var attempted bool
+			if err = tx.QueryRowContext(ctx, "SELECT launch_attempted FROM executions WHERE id=?", e.ID).Scan(&attempted); err != nil {
+				return err
+			}
+			if !attempted {
+				return conflict("Run has not entered the launch boundary.")
+			}
 		}
 		if err = registerEvidence(ctx, tx, e.Project, a.Evidence); err != nil {
 			return err
@@ -61,7 +95,7 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 			return err
 		}
 		st := findStep(&t, e.Step.ID)
-		if st == nil || st.Execution == nil || *st.Execution != e.ID || st.State != "claimed" {
+		if st == nil || st.Execution == nil || *st.Execution != e.ID || (st.State != "claimed" && !(st.Kind == "merge" && st.State == "pending")) {
 			return nil
 		}
 		switch e.State {
@@ -161,6 +195,12 @@ func (s *Store) RecordStep(ctx context.Context, f Fact) error {
 		if e.Task != a.Task || e.Step != (versionRef{st.ID, st.Revision}) || e.Employee != *st.Actor || e.Objective.ID != a.Objective.ID || e.Runner == nil || e.State == "reserved" {
 			return conflict("Delivery does not belong to this run and employee.")
 		}
+		if err = verifyRunSource(ctx, tx, e, f); err != nil {
+			return err
+		}
+		if st.State == "succeeded" && e.State != "exited" && (e.Session == nil || !slices.Contains([]string{"running", "waiting_input", "waiting_quota"}, e.State)) {
+			return conflict("Successful delivery requires a confirmed active or exited execution.")
+		}
 		var effective int
 		if err = tx.QueryRowContext(ctx, "SELECT effective_revision FROM executions WHERE id=?", e.ID).Scan(&effective); err != nil {
 			return err
@@ -182,7 +222,7 @@ func (s *Store) RecordStep(ctx context.Context, f Fact) error {
 		if t.Objective != a.Objective || planned.Revision != st.Revision {
 			// Evidence against a superseded goal stays in the journal; release only this
 			// old claim, so the new version can be planned without inheriting its outcome.
-			if planned.Execution != nil && *planned.Execution == e.ID && planned.State == "claimed" {
+			if planned.Execution != nil && *planned.Execution == e.ID && (planned.State == "claimed" || planned.Kind == "merge" && planned.State == "pending") {
 				*planned = step{ID: planned.ID, Kind: planned.Kind, Revision: planned.Revision + 1, Depends: planned.Depends, State: "pending", Evidence: []evidence{}}
 				t.State = "queued"
 				return saveTask(ctx, tx, t)
@@ -224,7 +264,7 @@ func (s *Store) RecordStep(ctx context.Context, f Fact) error {
 				}
 			}
 		}
-		return appendLocal(ctx, tx, t.Project, eventKey("task-state", f.EventID), "task.state", "runner", f.SourceRef, object{"task_id": t.ID, "objective": t.Objective, "state": t.State, "evidence": evidenceForTask})
+		return appendLocal(ctx, tx, t.Project, eventKey("task-state", f.EventID), "task.state", f.SourceKind, f.SourceRef, object{"task_id": t.ID, "objective": t.Objective, "state": t.State, "evidence": evidenceForTask})
 	})
 }
 
