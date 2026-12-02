@@ -10,6 +10,7 @@ import (
 
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
+	"crew.local/runtime/projectrun"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -94,6 +95,10 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 	s, err := d.domainStore()
 	if err != nil {
 		return "", err
+	}
+	if header.Op == "session.handback" {
+		response, err := projectrun.Handback(d.ctx, s, d.org.root, json.RawMessage(request))
+		return string(response), err
 	}
 	response, err := s.Call(d.ctx, json.RawMessage(request))
 	return string(response), err

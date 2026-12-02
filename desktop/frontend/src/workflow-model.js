@@ -397,6 +397,6 @@ export function handbackProgress(events, session, run) {
     data.execution_id === run && data.session_id === session.id && data.request_id === request.data.request_id && data.owner_epoch === epoch)
   const scopes = { messages: '原生消息', workspace: '工作区', artifacts: '产物', task: '任务' }
   const missing = Object.entries(scopes).filter(([key]) => report?.data[key] !== 'verified').map(([, name]) => name)
-  const complete = session.owner === 'automation' && report?.data.decision === 'continue_original' && !missing.length
+  const complete = session.owner === 'automation' && ['continue_original', 'already_done'].includes(report?.data.decision) && !missing.length
   return { request: request.data.request_id, complete, missing, confirmed: report?.occurred_at, detail: report?.data.summary }
 }
