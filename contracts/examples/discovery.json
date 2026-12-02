@@ -1,0 +1,38 @@
+[
+  {
+    "id": "codex",
+    "name": "Codex CLI",
+    "kind": "local_cli",
+    "path": "/example/bin/codex",
+    "version": "fixture-1.0",
+    "status": "detected",
+    "detail": "PATH"
+  },
+  {
+    "id": "antigravity",
+    "name": "Antigravity CLI",
+    "kind": "local_cli",
+    "path": "",
+    "version": "",
+    "status": "not_found",
+    "detail": "No match in the searched locations."
+  },
+  {
+    "id": "claude",
+    "name": "Claude Code",
+    "kind": "local_cli",
+    "path": "/example/bin/claude",
+    "version": "",
+    "status": "unavailable",
+    "detail": "Version check timed out."
+  },
+  {
+    "id": "grokbot",
+    "name": "Grok Bot",
+    "kind": "hosted",
+    "path": "",
+    "version": "",
+    "status": "not_applicable",
+    "detail": "Hosted service."
+  }
+]
