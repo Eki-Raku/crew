@@ -51,6 +51,7 @@ const eventsZh = {
   'task.planned': '任务已规划',
   'execution.dispatched': '派发已记录',
   'execution.started': '执行已启动',
+  'config.sync': '员工配置变更',
   'artifact.registered': '产物已登记',
   'execution.state': '执行进展',
   'step.recorded': '步骤回执',
@@ -332,6 +333,12 @@ export function projectWorkbench({
     const stopState =
       x.event === 'execution.state' &&
       ['stop_requested', 'stopped'].includes(x.data.state)
+    if (x.event === 'config.sync') {
+      const fields = { duty_prompt: '职责', model: '模型', harness: 'CLI', channel_id: '渠道' }
+      const statuses = { saved: '已保存', pending: '待应用', submitted: '已提交，待确认', effective: '已应用', failed: '应用失败', next_execution: '下次执行生效' }
+      const d = x.data
+      return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>员工配置变更 · ${e(fields[d.field] || d.field)} · ${e(statuses[d.status] || d.status)}</strong><small>${project ? e(project) + ' · ' : ''}执行 ${e(d.execution_id)} · 配置 v${e(d.revision)} · #${e(x.seq)}</small><p>${e(d.value)}</p></li>`
+    }
     const detail = stopState
       ? title(x.data.state) + ' · ' + x.data.execution_id
       : x.data.detail || title(x.data.step?.kind || x.data.state || '')
