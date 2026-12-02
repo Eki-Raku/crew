@@ -158,6 +158,11 @@ printf '%s\n' '{"type":"turn.completed"}'
 	if err := os.WriteFile(native, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	providerKind, providerProgram := "", ""
+	if strings.HasPrefix(outcome, "quota_provider_") {
+		providerKind = strings.TrimPrefix(outcome, "quota_provider_")
+		providerProgram = providerQuotaFixture(t, providerKind)
+	}
 	route := domain.VerifiedRoute{ProviderScope: "os-profile:native-default", ExecutablePath: native, ExecutableVersion: "fixture-1", Fingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(script)))}
 	scope, err := execution.NativeProfileScope("codex", native, route.Fingerprint)
 	if err != nil {
@@ -173,7 +178,8 @@ printf '%s\n' '{"type":"turn.completed"}'
 		model = "gpt-6.2-astra"
 	}
 	verify := func(ctx context.Context, q domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
-		if !live {
+		isProvider := providerKind != "" && q.ChannelID == "channel-alternate"
+		if !live && !isProvider {
 			verified := route
 			if q.ChannelID == "channel-alternate" {
 				verified.ExecutablePath = filepath.Join(dir, "fixture-alt")
@@ -185,7 +191,11 @@ printf '%s\n' '{"type":"turn.completed"}'
 			}
 			return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{model}, Route: &verified}, nil
 		}
-		out, err := execution.ProbeChannel(ctx, execution.Channel{ID: q.ChannelID, AppID: q.AppID, Kind: q.Kind, CredentialRef: q.CredentialRef, Executable: native})
+		program := native
+		if isProvider {
+			program = providerProgram
+		}
+		out, err := execution.ProbeChannel(ctx, execution.Channel{ID: q.ChannelID, AppID: q.AppID, Kind: q.Kind, CredentialRef: q.CredentialRef, Executable: program})
 		if err != nil {
 			return domain.ChannelProbeResult{}, err
 		}
@@ -379,7 +389,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 		exerciseStopPair(t, ctx, s, machine, worker, ws, dispatch)
 		return
 	}
-	if outcome == "quota_auto" || outcome == "quota_return" {
+	if outcome == "quota_auto" || outcome == "quota_return" || providerKind != "" {
 		if err := os.WriteFile(filepath.Join(dir, "fixture-alt"), []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -388,6 +398,10 @@ printf '%s\n' '{"type":"turn.completed"}'
 		cd := channel["data"].(obj)
 		cd["channel_id"] = "channel-alternate"
 		cd["credential_ref"] = "os-profile:native-default"
+		if providerKind != "" {
+			cd["kind"] = providerKind
+			cd["credential_ref"] = "codex-provider:" + providerKind
+		}
 		call(channel)
 		hire := fixture("onboarding", "hire-coordinator")
 		hire["request_id"] = "hire-alt"
@@ -445,7 +459,9 @@ printf '%s\n' '{"type":"turn.completed"}'
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatal("alternate has no native quota measurement")
+				snap, readErr := execution.Observe(rootFor(machine, "project-daily"), "warmup", nil)
+				observation, probeErr := execution.ObserveQuota(ctx, snap)
+				t.Fatalf("alternate quota absent: state=%s failure=%s observation=%+v read=%v probe=%v", snap.State, snap.FailureCode, observation, readErr, probeErr)
 			}
 			time.Sleep(40 * time.Millisecond)
 		}
@@ -1083,6 +1099,12 @@ func exerciseQuotaWait(t *testing.T, ctx context.Context, s *domain.Store, machi
 					}
 					resumed, err := execution.Observe(root, next.ID, nil)
 					want := snap.Request.Managed.Employee
+					if strings.HasPrefix(mode, "quota_provider_") {
+						want = "employee-alternate"
+						if resumed.Request.ChannelID != "channel-alternate" || resumed.Request.ProviderRef != "codex-provider:"+strings.TrimPrefix(mode, "quota_provider_") {
+							t.Fatal("replacement route changed")
+						}
+					}
 					if mode == "quota_auto" {
 						want = "employee-alternate"
 						body, e := os.ReadFile(filepath.Join(root, next.ID, "received-prompt"))
