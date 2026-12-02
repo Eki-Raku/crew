@@ -1,0 +1,550 @@
+{
+  "candidate": "519da3231d9484b1e440ffd8d7c7989e7e65a314",
+  "runtime_tree": "dddc58791c7c7c748133b834956164161c8a6979",
+  "desktop_tree": "3a18d7ea6be3a34cecc3daf4a715ad5dd3298ab4",
+  "harness_commit": "7eeab5d2d22ce6fe1912e059f09f6b791fdc47cd",
+  "platform": {
+    "os": "Debian 13.8 arm64",
+    "display": "Xvfb/X11, Openbox, GTK 3.24.49, WebKitGTK 2.54.3",
+    "engine": "linux arm64 29.8.2",
+    "run_user": "verifier (uid 1000)",
+    "runtime_network": "loopback only, no host mounts",
+    "program_sha256": {
+      "/usr/bin/crew-runtime": "c5d7e356c71ae73ad3750ce39208426b7b1ebc96b5ee93210ea86e1fe89efa00",
+      "/usr/bin/crew-workbench": "28073ccfa3535fbf9d111f3489b2e6d2dcac9f57494b4829d0ef9ee41472a342",
+      "/out/crew-platform-check.deb": "fa94076c8ac230a2afcfad539df2c482255a6b662f7218858794cc259098dfb5"
+    }
+  },
+  "channel_disable": {
+    "actions": [
+      {
+        "action": "click",
+        "time_ns": 1796213760482532835,
+        "label": "验证并添加",
+        "task": null
+      },
+      {
+        "action": "click",
+        "time_ns": 1796213761847002252,
+        "label": "验证并添加",
+        "task": null
+      },
+      {
+        "action": "click",
+        "time_ns": 1796213763625680878,
+        "label": "派发",
+        "task": "Channel-task-A"
+      },
+      {
+        "action": "click",
+        "time_ns": 1796213763779765378,
+        "label": "派发",
+        "task": "Channel-task-B"
+      },
+      {
+        "action": "click",
+        "time_ns": 1796213763944750128,
+        "label": "停用渠道",
+        "channel": "qa-direct"
+      },
+      {
+        "action": "click",
+        "time_ns": 1796213767925805297,
+        "label": "派发",
+        "task": "Channel-task-A-new"
+      },
+      {
+        "action": "click",
+        "time_ns": 1796213768114840464,
+        "label": "派发",
+        "task": "Channel-task-B-new"
+      }
+    ],
+    "provider_events": [
+      {
+        "provider": "direct",
+        "path": "/v1/models",
+        "status": 401,
+        "time_ns": 1796213760561261793
+      },
+      {
+        "provider": "direct",
+        "path": "/v1/models",
+        "status": 200,
+        "time_ns": 1796213760564944460
+      },
+      {
+        "provider": "gateway",
+        "path": "/v1/models",
+        "status": 401,
+        "time_ns": 1796213761934518336
+      },
+      {
+        "provider": "gateway",
+        "path": "/v1/models",
+        "status": 200,
+        "time_ns": 1796213761939059336
+      },
+      {
+        "provider": "direct",
+        "path": "/v1/responses",
+        "status": "started",
+        "time_ns": 1796213763730570420,
+        "model": "fixture-direct",
+        "run": "run-55bfabc6-d326-4cc1-a761-6472feae6e8b",
+        "prompt_sha256": "8dd0b7c934148b51eda797a45055f37912852e3fb76f5e1ec0132e33df61479e"
+      },
+      {
+        "provider": "gateway",
+        "path": "/v1/responses",
+        "status": "started",
+        "time_ns": 1796213763886956420,
+        "model": "fixture-gateway",
+        "run": "run-88e33c3f-c8bb-44b6-aa8d-bf0142fa7164",
+        "prompt_sha256": "86dc79a5dd1d424986559c09e3f352e2b7a48ac3e2084ce85565ea1088a7e087"
+      },
+      {
+        "provider": "direct",
+        "path": "/v1/responses",
+        "status": "delivered",
+        "time_ns": 1796213764439936045,
+        "run": "run-55bfabc6-d326-4cc1-a761-6472feae6e8b"
+      },
+      {
+        "provider": "gateway",
+        "path": "/v1/responses",
+        "status": "delivered",
+        "time_ns": 1796213764601060962,
+        "run": "run-88e33c3f-c8bb-44b6-aa8d-bf0142fa7164"
+      },
+      {
+        "provider": "gateway",
+        "path": "/v1/responses",
+        "status": "started",
+        "time_ns": 1796213768243947547,
+        "model": "fixture-gateway",
+        "run": "run-aa320519-f364-44a5-ba17-d2053804be61",
+        "prompt_sha256": "8899b07a087dcf71165ca7ca285522dc27216a14cdf82302e83cf607519cb4b8"
+      },
+      {
+        "provider": "gateway",
+        "path": "/v1/responses",
+        "status": "delivered",
+        "time_ns": 1796213768244749672,
+        "run": "run-aa320519-f364-44a5-ba17-d2053804be61"
+      }
+    ],
+    "channels_when_disabled": {
+      "channel-codex": {
+        "kind": "subscription",
+        "enabled": true,
+        "models": [
+          "offline-channel"
+        ],
+        "provider_ref": "os-profile:codex-default"
+      },
+      "qa-direct": {
+        "kind": "api",
+        "enabled": false,
+        "models": [
+          "fixture-direct"
+        ],
+        "provider_ref": "codex-provider:direct"
+      },
+      "qa-gateway": {
+        "kind": "relay",
+        "enabled": true,
+        "models": [
+          "fixture-gateway"
+        ],
+        "provider_ref": "codex-provider:gateway"
+      }
+    },
+    "runs_when_disabled": {
+      "run-55bfabc6-d326-4cc1-a761-6472feae6e8b": "running",
+      "run-88e33c3f-c8bb-44b6-aa8d-bf0142fa7164": "running"
+    },
+    "receipt_for_new_A": {
+      "window": [
+        "notification Employee or channel is not eligible in this project."
+      ],
+      "new_upstream_requests": 0,
+      "new_execution_rows": 0
+    },
+    "channel_picker": [
+      "menu item 选择渠道",
+      "menu item codex · channel-codex",
+      "menu item codex · qa-gateway",
+      "menu item 选择模型",
+      "menu item fixture-gateway"
+    ],
+    "application_pids": [
+      57,
+      310
+    ],
+    "final_channel_and_run_state": {
+      "channels": {
+        "channel-codex": {
+          "kind": "subscription",
+          "enabled": true,
+          "models": [
+            "offline-channel"
+          ],
+          "provider_ref": "os-profile:codex-default"
+        },
+        "qa-direct": {
+          "kind": "api",
+          "enabled": false,
+          "models": [
+            "fixture-direct"
+          ],
+          "provider_ref": "codex-provider:direct"
+        },
+        "qa-gateway": {
+          "kind": "relay",
+          "enabled": true,
+          "models": [
+            "fixture-gateway"
+          ],
+          "provider_ref": "codex-provider:gateway"
+        }
+      },
+      "executions": {
+        "run-55bfabc6-d326-4cc1-a761-6472feae6e8b": "exited",
+        "run-88e33c3f-c8bb-44b6-aa8d-bf0142fa7164": "exited",
+        "run-aa320519-f364-44a5-ba17-d2053804be61": "exited"
+      },
+      "event_cursor": 26,
+      "inputs": 0,
+      "http_runs": [
+        [
+          "direct",
+          "run-55bfabc6-d326-4cc1-a761-6472feae6e8b"
+        ],
+        [
+          "gateway",
+          "run-88e33c3f-c8bb-44b6-aa8d-bf0142fa7164"
+        ],
+        [
+          "gateway",
+          "run-aa320519-f364-44a5-ba17-d2053804be61"
+        ]
+      ]
+    },
+    "snapshot_same_before_and_after_reopen": true,
+    "deliveries": {
+      "A": {
+        "execution": "run-55bfabc6-d326-4cc1-a761-6472feae6e8b",
+        "artifact": [
+          "reply",
+          "crew:reply:5b4db90ba5d33ac20f70ddf8716f6763fcca8bf6795ff840d33b176e7cf60766",
+          "7c627b2b85cf91e39079541384dcb411fcaa025fb4b2a362cb5f191e5b0e45f6"
+        ],
+        "runtime_events": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "turn.completed",
+          "delivered"
+        ]
+      },
+      "B": {
+        "execution": "run-88e33c3f-c8bb-44b6-aa8d-bf0142fa7164",
+        "artifact": [
+          "reply",
+          "crew:reply:2ec89b636506e6816900c968d7053564e1dfcb828475c36f357ca519556a6d4d",
+          "8efb35bd6def47520ea2b8c7826dc4810768180d54c709b08d3861eb07e4556d"
+        ],
+        "runtime_events": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "turn.completed",
+          "delivered"
+        ]
+      },
+      "B-new": {
+        "execution": "run-aa320519-f364-44a5-ba17-d2053804be61",
+        "artifact": [
+          "reply",
+          "crew:reply:fa4618b295969bb7aeb7d57c2f4432d00e6e548bf033969757085ef750222520",
+          "74756675c34b470b3fe78b22da64ddaa3c256bd6e7952b0b1dd82b146f84a52b"
+        ],
+        "runtime_events": [
+          "started",
+          "upstream_started",
+          "thread.started",
+          "turn.completed",
+          "delivered"
+        ]
+      }
+    }
+  },
+  "workbench_handoff": {
+    "command_receipts": [
+      {
+        "run": "run-2d5e8835-da93-4266-8d25-b77ea442092f",
+        "session": "session-c82bb2e47831684f029e7dd63967cc2bfc8c28f9fb7d58b18665bb06c644839e",
+        "epoch": 1,
+        "op": "session.takeover",
+        "request": "a77b9a3f-c5fa-44aa-941f-c59d3acf8788",
+        "response": {
+          "data": {
+            "recorded_at": "2026-12-02T12:14:00.950277294Z",
+            "target_id": "session-c82bb2e47831684f029e7dd63967cc2bfc8c28f9fb7d58b18665bb06c644839e"
+          },
+          "kind": "response",
+          "ok": true,
+          "op": "session.takeover",
+          "request_id": "a77b9a3f-c5fa-44aa-941f-c59d3acf8788",
+          "version": "crew.v1"
+        }
+      },
+      {
+        "run": "run-2d5e8835-da93-4266-8d25-b77ea442092f",
+        "session": "session-c82bb2e47831684f029e7dd63967cc2bfc8c28f9fb7d58b18665bb06c644839e",
+        "epoch": 2,
+        "op": "session.handback",
+        "request": "23451cd0-6dcb-4d28-9516-34c0293d93f5",
+        "response": {
+          "data": {
+            "recorded_at": "2026-12-02T12:14:07.35976563Z",
+            "target_id": "session-c82bb2e47831684f029e7dd63967cc2bfc8c28f9fb7d58b18665bb06c644839e"
+          },
+          "kind": "response",
+          "ok": true,
+          "op": "session.handback",
+          "request_id": "23451cd0-6dcb-4d28-9516-34c0293d93f5",
+          "version": "crew.v1"
+        }
+      }
+    ],
+    "runner_receipt": {
+      "data": {
+        "artifacts": "verified",
+        "decision": "already_done",
+        "evidence": [
+          {
+            "artifact": {
+              "locator": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/0b2bcf56cf43f4b218704f72ffc14191a64a19949f27fb85869efce54f40884b/run-2d5e8835-da93-4266-8d25-b77ea442092f/delivery.txt",
+              "version": "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+            },
+            "checked_at": "2026-12-02T12:14:07.361913463Z",
+            "id": "handback-acac29d9bb9b89a341373e5e3c1a796dad5875084762df39da6491034f4b93f9-0",
+            "outcome": "observed",
+            "source": {
+              "kind": "artifact",
+              "ref": "/home/verifier/工作台 数据/organization/crew-v1/project-runs/0b2bcf56cf43f4b218704f72ffc14191a64a19949f27fb85869efce54f40884b/run-2d5e8835-da93-4266-8d25-b77ea442092f/delivery.txt"
+            },
+            "summary": "Runner checked bound artifact evidence."
+          },
+          {
+            "artifact": {
+              "locator": "fixture-run-2d5e8835-da93-4266-8d25-b77ea442092f",
+              "version": "d88bdb17041e4bb9fc05d9c54c7b54f1a6577d03925f79da5e580e001636e262"
+            },
+            "checked_at": "2026-12-02T12:14:07.361913463Z",
+            "id": "handback-acac29d9bb9b89a341373e5e3c1a796dad5875084762df39da6491034f4b93f9-1",
+            "outcome": "observed",
+            "source": {
+              "kind": "native",
+              "ref": "fixture-run-2d5e8835-da93-4266-8d25-b77ea442092f"
+            },
+            "summary": "Runner checked bound native evidence."
+          },
+          {
+            "artifact": {
+              "locator": "/home/verifier/工作台 数据/organization/crew-v1/projects/0b2bcf56cf43f4b218704f72ffc14191a64a19949f27fb85869efce54f40884b",
+              "version": "63db07e1db62dc1159601d79e5f807e56a4859b3"
+            },
+            "checked_at": "2026-12-02T12:14:07.361913463Z",
+            "id": "handback-acac29d9bb9b89a341373e5e3c1a796dad5875084762df39da6491034f4b93f9-2",
+            "outcome": "observed",
+            "source": {
+              "kind": "runner",
+              "ref": "/home/verifier/工作台 数据/organization/crew-v1/projects/0b2bcf56cf43f4b218704f72ffc14191a64a19949f27fb85869efce54f40884b"
+            },
+            "summary": "Runner checked bound runner evidence."
+          }
+        ],
+        "execution_id": "run-2d5e8835-da93-4266-8d25-b77ea442092f",
+        "messages": "verified",
+        "owner_epoch": 3,
+        "request_id": "23451cd0-6dcb-4d28-9516-34c0293d93f5",
+        "session_id": "session-c82bb2e47831684f029e7dd63967cc2bfc8c28f9fb7d58b18665bb06c644839e",
+        "summary": "Reconciled persisted execution, native history, workspace and delivered output.",
+        "task": "verified",
+        "workspace": "verified"
+      },
+      "event": "execution.reconciled",
+      "event_id": "handback-acac29d9bb9b89a341373e5e3c1a796dad5875084762df39da6491034f4b93f9",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:14:07.361913463Z",
+      "project_id": "project-3303c176-f35f-4088-bcd5-9f84de89fd17",
+      "recorded_at": "2026-12-02T12:14:07.363844213Z",
+      "seq": 20,
+      "source": {
+        "kind": "runner",
+        "ref": "local-project-runner"
+      },
+      "version": "crew.v1"
+    },
+    "owner_events": [
+      {
+        "data": {
+          "owner": "human",
+          "owner_epoch": 2,
+          "request_id": "a77b9a3f-c5fa-44aa-941f-c59d3acf8788",
+          "session_id": "session-c82bb2e47831684f029e7dd63967cc2bfc8c28f9fb7d58b18665bb06c644839e"
+        },
+        "event": "session.owner",
+        "event_id": "owner:a77b9a3f-c5fa-44aa-941f-c59d3acf8788:2",
+        "kind": "event",
+        "occurred_at": "2026-12-02T12:14:00.950209627Z",
+        "project_id": "project-3303c176-f35f-4088-bcd5-9f84de89fd17",
+        "recorded_at": "2026-12-02T12:14:00.950237085Z",
+        "seq": 10,
+        "source": {
+          "kind": "user",
+          "ref": "a77b9a3f-c5fa-44aa-941f-c59d3acf8788"
+        },
+        "version": "crew.v1"
+      },
+      {
+        "data": {
+          "owner": "reconciling",
+          "owner_epoch": 3,
+          "request_id": "23451cd0-6dcb-4d28-9516-34c0293d93f5",
+          "session_id": "session-c82bb2e47831684f029e7dd63967cc2bfc8c28f9fb7d58b18665bb06c644839e"
+        },
+        "event": "session.owner",
+        "event_id": "owner:23451cd0-6dcb-4d28-9516-34c0293d93f5:3",
+        "kind": "event",
+        "occurred_at": "2026-12-02T12:14:07.359695172Z",
+        "project_id": "project-3303c176-f35f-4088-bcd5-9f84de89fd17",
+        "recorded_at": "2026-12-02T12:14:07.359726713Z",
+        "seq": 19,
+        "source": {
+          "kind": "user",
+          "ref": "23451cd0-6dcb-4d28-9516-34c0293d93f5"
+        },
+        "version": "crew.v1"
+      },
+      {
+        "data": {
+          "owner": "automation",
+          "owner_epoch": 4,
+          "request_id": "23451cd0-6dcb-4d28-9516-34c0293d93f5",
+          "session_id": "session-c82bb2e47831684f029e7dd63967cc2bfc8c28f9fb7d58b18665bb06c644839e"
+        },
+        "event": "session.owner",
+        "event_id": "owner:23451cd0-6dcb-4d28-9516-34c0293d93f5:4",
+        "kind": "event",
+        "occurred_at": "2026-12-02T12:14:07.363959588Z",
+        "project_id": "project-3303c176-f35f-4088-bcd5-9f84de89fd17",
+        "recorded_at": "2026-12-02T12:14:07.363978297Z",
+        "seq": 21,
+        "source": {
+          "kind": "runner",
+          "ref": "23451cd0-6dcb-4d28-9516-34c0293d93f5"
+        },
+        "version": "crew.v1"
+      }
+    ],
+    "application_pids": [
+      55,
+      240,
+      357
+    ],
+    "stable_observation_seconds": 15.01,
+    "stable_snapshots": [
+      {
+        "phase": "07-after-wait",
+        "event_cursor": 21,
+        "owner_A": "automation",
+        "epoch_A": 4,
+        "owner_B": "automation",
+        "epoch_B": 1
+      },
+      {
+        "phase": "08-reopened-after-handback",
+        "event_cursor": 21,
+        "owner_A": "automation",
+        "epoch_A": 4,
+        "owner_B": "automation",
+        "epoch_B": 1
+      },
+      {
+        "phase": "09-employee-progress",
+        "event_cursor": 21,
+        "owner_A": "automation",
+        "epoch_A": 4,
+        "owner_B": "automation",
+        "epoch_B": 1
+      },
+      {
+        "phase": "10-project-timeline",
+        "event_cursor": 21,
+        "owner_A": "automation",
+        "epoch_A": 4,
+        "owner_B": "automation",
+        "epoch_B": 1
+      }
+    ],
+    "native_history": [
+      {
+        "action": "native_history",
+        "run": "run-2d5e8835-da93-4266-8d25-b77ea442092f",
+        "session": "fixture-run-2d5e8835-da93-4266-8d25-b77ea442092f",
+        "workspace": "/home/verifier/工作台 数据/organization/crew-v1/projects/0b2bcf56cf43f4b218704f72ffc14191a64a19949f27fb85869efce54f40884b",
+        "sha256": "d88bdb17041e4bb9fc05d9c54c7b54f1a6577d03925f79da5e580e001636e262"
+      }
+    ],
+    "git_workspace": {
+      "root": "/home/verifier/工作台 数据/organization/crew-v1/projects/0b2bcf56cf43f4b218704f72ffc14191a64a19949f27fb85869efce54f40884b",
+      "head": "63db07e1db62dc1159601d79e5f807e56a4859b3"
+    },
+    "artifact_A": [
+      "reply",
+      "crew:reply:235ef2e3ce6aa48c9e5357cd8e341f067a21a316df94f2831f7a30a344553c8e",
+      "dc10e4190d48d505aefbd85b97557b608e45cf9ad905c2294a993534dcef703a"
+    ],
+    "artifact_B": [
+      "reply",
+      "crew:reply:e80d12ed326ad3af4ad243552cdb832667f32fa20f183782ca5580142e1159f9",
+      "9d93946b0d4b82288519cd0d855d35c5163b76ddf9ba52b46dcd3f4145ccea8a"
+    ],
+    "runtime_events": {
+      "A": [
+        "started",
+        "upstream_started",
+        "thread.started",
+        "item.completed",
+        "turn.completed",
+        "delivered"
+      ],
+      "B": [
+        "started",
+        "upstream_started",
+        "thread.started",
+        "turn.completed",
+        "delivered"
+      ]
+    },
+    "new_inputs": [],
+    "new_upstream_tasks_after_takeover": [],
+    "window_after_reopen": [
+      "paragraph 自动 · 属主代数 4",
+      "status bar 已交回自动执行 · 申请 23451cd0-6dcb-4d28-9516-34c0293d93f5",
+      "paragraph 最近对账确认 · 12/2/2026, 12:14:07 PM"
+    ]
+  },
+  "screenshots_sha256": {
+    "channels-after-reopen.png": "044ad989640cd39457a3de703d5187080e59f0d64ea00c77604acd59a2f0a364",
+    "handoff-after-reopen.png": "7cd1699cfa5104794c85825b10ab2e5add578ef71e098f201cc3e1556750f0cf"
+  },
+  "full_local_report_sha256": {
+    "519da32-channels-final": "ce9548eed8a7dcd011e1755257c2ba2e848e78a5292e6b67a6eacbe543bc6691",
+    "519da32-handoff-final": "b5b668326643898cc277aa4632ee7aa7051092ef85e27f9d0745aae3f71671ae"
+  }
+}
