@@ -95,7 +95,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       )}</label>
       <label>总控模型${
         channel?.models === null
-          ? '<input required name="model" placeholder="输入可核验模型标识">'
+          ? '<span>当前渠道尚无可核验的模型目录。</span>'
           : select(
               'model',
               (channel?.models || []).map((m) => [m, m]),
@@ -103,7 +103,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
               draft.model,
             )
       }</label>
-      ${field('name', '总控名称', draft.name || '总控')}<button class="primary" ${pending || !channel ? 'disabled' : ''}>确认模型并创建总控</button></form>`
+      ${field('name', '总控名称', draft.name || '总控')}<button class="primary" ${pending || !channel?.models?.length ? 'disabled' : ''}>确认模型并创建总控</button></form>`
   }
   function history() {
     return `<div role="log" class="chat-log">${turns
@@ -186,9 +186,12 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   }
   async function readChat(id) {
     clearTimeout(timer)
+    const changedEmployee = employeeID !== id
     employeeID = id
     const data = await api().ManagementChat(id)
     if (employeeID !== id) return
+    const changed =
+      changedEmployee || JSON.stringify(turns) !== JSON.stringify(data || [])
     turns = data || []
     const t = last()
     if (
@@ -209,7 +212,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       draft.lastPlanTurn = t.run
       await save()
     }
-    redraw()
+    if (changed) redraw()
     if (running())
       timer = setTimeout(
         () =>

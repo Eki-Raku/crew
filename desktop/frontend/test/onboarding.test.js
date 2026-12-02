@@ -69,3 +69,33 @@ test('only validated native replies become editable recommendations', () => {
     '员工',
   )
 })
+
+test('workspace and explicit user confirmation follow the shared onboarding example', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const lines = (
+    await readFile(
+      new URL('../../../contracts/examples/onboarding.jsonl', import.meta.url),
+      'utf8',
+    )
+  )
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+  const before = lines.find(
+    (x) => x.request_id === 'choose-model' && x.kind === 'response',
+  ).data
+  const input = lines.find(
+    (x) => x.op === 'controller.create' && x.kind === 'request',
+  ).data
+  const ch = before.channels.find((c) => c.id === input.config.channel_id)
+  const actual = controllerCommand(ch, input.config.model, input.name)
+  assert.deepEqual(Object.keys(actual.data).sort(), Object.keys(input).sort())
+  assert.deepEqual(
+    Object.keys(actual.data.config).sort(),
+    Object.keys(input.config).sort(),
+  )
+  const after = lines.findLast(
+    (x) => x.op === 'workspace.read' && x.kind === 'response',
+  ).data
+  assert.equal(controllerOf(after).config.model, input.config.model)
+})

@@ -231,7 +231,7 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 			return nil, errors.New("上一轮仍在等待原生回执")
 		}
 		for i := len(turns) - 1; i >= 0; i-- {
-			if turns[i].Session != "" {
+			if turns[i].State == "delivered" && turns[i].Session != "" {
 				if turns[i].Config != c {
 					return nil, errors.New("渠道或模型绑定已变化，原会话需交接")
 				}
@@ -255,9 +255,9 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 	prompt := message
 	if onboarding {
 		channels, _ := json.Marshal(w.Channels)
-		prompt = guidance + "\n可用渠道目录：" + string(channels) + "\n用户：" + message
+		prompt = guidance + "\n总控当前模型：" + c.Model + "，渠道：" + c.Channel + "。\n渠道目录：" + string(channels) + "\n用户：" + message
 	}
-	req := execution.Request{ChatID: employee, Run: "turn-" + id, Workspace: workspace, Prompt: prompt, DutyPrompt: c.Duty, Model: c.Model, ChannelID: c.Channel, Harness: c.Harness, RunnerID: "desktop-local", ResumeSession: session}
+	req := managementRequest(employee, id, workspace, prompt, session, c)
 	req, err = req.BindChannel(channel)
 	if err != nil {
 		return nil, err
@@ -275,4 +275,13 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 		return turns, err
 	}
 	return turns, nil
+}
+
+// ChatID identifies the conversation across turns. Run identifies one delivery.
+func managementRequest(employee, id, workspace, prompt, session string, c employeeConfig) execution.Request {
+	return execution.Request{
+		ChatID: employee, Run: "turn-" + id, Workspace: workspace, Prompt: prompt,
+		DutyPrompt: c.Duty, Model: c.Model, ChannelID: c.Channel, Harness: c.Harness,
+		RunnerID: "desktop-local", ResumeSession: session,
+	}
 }
