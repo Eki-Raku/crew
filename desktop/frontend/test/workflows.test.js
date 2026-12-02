@@ -98,3 +98,40 @@ test('returns one snapshot watermark, deduplicates overlap and excludes newer fa
     /不连续/,
   )
 })
+
+test('signoff binds each condition to a completed acceptance step under the effective revision', async () => {
+  const { signoffChoices, signoffRequest } = await import(
+    '../src/workflow-model.js'
+  )
+  const goal = { id: 'g', revision: 2, acceptance: ['核对正文'] }
+  const artifact = { locator: 'result', version: '7' }
+  const proof = { id: 'p', outcome: 'passed', summary: '已核对', artifact }
+  const step = {
+    id: 'a',
+    kind: 'acceptance',
+    revision: 3,
+    state: 'succeeded',
+    input: artifact,
+    execution_id: 'run',
+    evidence: [proof],
+  }
+  const task = {
+    id: 't',
+    objective: { id: 'g', revision: 2 },
+    state: 'completed',
+    acceptance: goal.acceptance,
+    steps: [step],
+  }
+  const old = { ...task, objective: { id: 'g', revision: 1 } }
+  const choices = signoffChoices([old, task], goal, '核对正文')
+  assert.equal(choices.length, 1)
+  const fields = { proof0: JSON.stringify(choices[0].item) }
+  assert.deepEqual(signoffRequest('project', goal, [task], fields).data.items, [
+    choices[0].item,
+  ])
+  assert.throws(() => signoffRequest('project', goal, [old], fields))
+  assert.equal(
+    signoffChoices([{ ...task, state: 'running' }], goal, '核对正文').length,
+    0,
+  )
+})

@@ -1,12 +1,12 @@
-import { command } from "./onboarding.js";
+import { command } from './onboarding.js'
 
-const ref = (o) => ({ id: o.id, revision: o.revision });
-const key = (prefix) => prefix + "-" + crypto.randomUUID();
+const ref = (o) => ({ id: o.id, revision: o.revision })
+const key = (prefix) => prefix + '-' + crypto.randomUUID()
 const lines = (s) =>
   s
-    .split("\n")
+    .split('\n')
     .map((x) => x.trim())
-    .filter(Boolean);
+    .filter(Boolean)
 
 export function objectiveRequest(
   project,
@@ -17,26 +17,26 @@ export function objectiveRequest(
   prior,
 ) {
   if (
-    !["fixed", "loop"].includes(mode) ||
+    !['fixed', 'loop'].includes(mode) ||
     !original.trim() ||
     !lines(acceptance).length
   )
-    throw Error("请填写目标原文与验收条件。");
+    throw Error('请填写目标原文与验收条件。')
   const objective = {
-    id: prior?.id || key("objective"),
+    id: prior?.id || key('objective'),
     revision: (prior?.revision || 0) + 1,
     mode,
     original,
     acceptance: lines(acceptance),
     constraints: lines(constraints),
-    source: { kind: "user", ref: key("confirmation") },
+    source: { kind: 'user', ref: key('confirmation') },
     recorded_at: new Date().toISOString(),
-  };
-  return command("goal.record", {
+  }
+  return command('goal.record', {
     project_id: project,
     expected_revision: objective.revision - 1,
     objective,
-  });
+  })
 }
 
 export function cycleRequest(
@@ -46,56 +46,56 @@ export function cycleRequest(
   { stage, trigger, evidence, feedback },
 ) {
   if (!stage.trim() || !trigger.trim() || !evidence)
-    throw Error("请填写触发原因、阶段目标并选择观察证据。");
+    throw Error('请填写触发原因、阶段目标并选择观察证据。')
   const cycle = {
-    id: key("cycle"),
+    id: key('cycle'),
     revision: 1,
     mission: ref(mission),
-    stage: { id: key("stage"), revision: 1 },
+    stage: { id: key('stage'), revision: 1 },
     stage_goal: stage,
-    state: "running",
+    state: 'running',
     observations: [evidence],
     feedback: [],
     next_trigger: null,
-  };
-  const cycles = [...(previous?.cycles || []), cycle];
-  const revision = previous?.revision || 0;
-  return command("loop.record", {
+  }
+  const cycles = [...(previous?.cycles || []), cycle]
+  const revision = previous?.revision || 0
+  return command('loop.record', {
     project_id: project,
     expected_revision: revision,
     loop: {
       mission: ref(mission),
       revision: revision + 1,
-      state: "running",
+      state: 'running',
       cycles,
     },
-  });
+  })
 }
 
 export function waitRequest(project, loop, evidence, condition) {
   if (
     !condition.trim() ||
     !evidence ||
-    loop.state !== "running" ||
+    loop.state !== 'running' ||
     !loop.cycles.length
   )
-    throw Error("请填写下次唤醒条件并选择本轮反馈证据。");
+    throw Error('请填写下次唤醒条件并选择本轮反馈证据。')
   const cycles = loop.cycles.map((c, i) =>
     i === loop.cycles.length - 1
       ? {
           ...c,
           revision: c.revision + 1,
-          state: "completed",
+          state: 'completed',
           feedback: [...c.feedback, evidence],
           next_trigger: condition,
         }
       : c,
-  );
-  return command("loop.record", {
+  )
+  return command('loop.record', {
     project_id: project,
     expected_revision: loop.revision,
-    loop: { ...loop, revision: loop.revision + 1, state: "waiting", cycles },
-  });
+    loop: { ...loop, revision: loop.revision + 1, state: 'waiting', cycles },
+  })
 }
 export function planRequest(
   project,
@@ -106,24 +106,24 @@ export function planRequest(
   acceptance,
 ) {
   if (!employee || !instructions.trim() || !lines(acceptance).length)
-    throw Error("请选择执行员工，填写工作说明和验收条件。");
-  if (objective.mode === "loop" && (!cycle || cycle.state !== "running"))
-    throw Error("请先启动本轮周期。");
-  const id = key("task");
+    throw Error('请选择执行员工，填写工作说明和验收条件。')
+  if (objective.mode === 'loop' && (!cycle || cycle.state !== 'running'))
+    throw Error('请先启动本轮周期。')
+  const id = key('task')
   const step = {
-    id: key("work"),
+    id: key('work'),
     revision: 1,
-    kind: "work",
+    kind: 'work',
     depends_on: [],
-    state: "pending",
+    state: 'pending',
     actor_id: null,
     input: null,
     output: null,
     evidence: [],
     execution_id: null,
     target_before: null,
-  };
-  return command("task.plan", {
+  }
+  return command('task.plan', {
     project_id: project.id,
     task: {
       id,
@@ -132,9 +132,9 @@ export function planRequest(
       objective: ref(objective),
       cycle_id: cycle?.id ?? null,
       stage: cycle?.stage ?? null,
-      state: "queued",
+      state: 'queued',
       workspace: {
-        id: key("workspace"),
+        id: key('workspace'),
         root: project.roots[0],
         branch: null,
         target_branch: null,
@@ -143,8 +143,8 @@ export function planRequest(
         step,
         {
           ...step,
-          id: key("acceptance"),
-          kind: "acceptance",
+          id: key('acceptance'),
+          kind: 'acceptance',
           depends_on: [step.id],
         },
       ],
@@ -152,34 +152,34 @@ export function planRequest(
       acceptance: lines(acceptance),
       inputs: [],
     },
-  });
+  })
 }
 
 export function signoffChoices(tasks, goal, condition) {
-  const choices = [];
+  const choices = []
   for (const task of tasks) {
     if (
       task.objective.id !== goal.id ||
       task.objective.revision !== goal.revision ||
-      task.state !== "completed" ||
+      task.state !== 'completed' ||
       !task.acceptance.includes(condition)
     )
-      continue;
+      continue
     for (const step of task.steps) {
       if (
-        step.kind !== "acceptance" ||
-        step.state !== "succeeded" ||
+        step.kind !== 'acceptance' ||
+        step.state !== 'succeeded' ||
         !step.execution_id ||
         !step.input
       )
-        continue;
+        continue
       for (const proof of step.evidence) {
         if (
-          proof.outcome !== "passed" ||
+          proof.outcome !== 'passed' ||
           proof.artifact.locator !== step.input.locator ||
           proof.artifact.version !== step.input.version
         )
-          continue;
+          continue
         choices.push({
           label: proof.summary,
           item: {
@@ -190,68 +190,68 @@ export function signoffChoices(tasks, goal, condition) {
             artifact: proof.artifact,
             evidence_id: proof.id,
           },
-        });
+        })
       }
     }
   }
-  return choices;
+  return choices
 }
 
 export function signoffRequest(project, goal, tasks, selected) {
   const items = goal.acceptance.map((condition, i) => {
     const choice = signoffChoices(tasks, goal, condition).find(
-      (c) => JSON.stringify(c.item) === selected["proof" + i],
-    );
-    if (!choice) throw Error("每项条件均需选择当前版本的通过回执。");
-    return choice.item;
-  });
-  return command("goal.accept", {
+      (c) => JSON.stringify(c.item) === selected['proof' + i],
+    )
+    if (!choice) throw Error('每项条件均需选择当前版本的通过回执。')
+    return choice.item
+  })
+  return command('goal.accept', {
     project_id: project,
     objective: ref(goal),
-    source: { kind: "user", ref: key("signoff") },
+    source: { kind: 'user', ref: key('signoff') },
     items,
-  });
+  })
 }
 
 export function latestObjectives(snapshot) {
-  const result = new Map();
+  const result = new Map()
   for (const o of snapshot.objectives) {
     if (!result.has(o.id) || o.revision > result.get(o.id).revision)
-      result.set(o.id, o);
+      result.set(o.id, o)
   }
-  return [...result.values()];
+  return [...result.values()]
 }
 
 export async function loadProject(project, call) {
-  const snap = await call(command("project.read", { project_id: project }));
-  const events = [];
-  let cursor = 0;
+  const snap = await call(command('project.read', { project_id: project }))
+  const events = []
+  let cursor = 0
   while (cursor < snap.through_seq) {
-    const before = cursor;
+    const before = cursor
     const page = await call(
-      command("events.read", {
+      command('events.read', {
         project_id: project,
         after_seq: cursor,
         limit: 100,
       }),
-    );
+    )
     for (const event of page.events) {
       if (
         event.project_id !== project ||
         event.seq <= cursor ||
         event.seq > snap.through_seq
       )
-        continue;
+        continue
       if (event.seq !== cursor + 1)
-        throw Error("项目事件页不连续，请重新读取。");
-      events.push(event);
-      cursor = event.seq;
+        throw Error('项目事件页不连续，请重新读取。')
+      events.push(event)
+      cursor = event.seq
     }
     if (
       cursor < snap.through_seq &&
       (cursor === before || !page.has_more || page.next_seq !== cursor)
     )
-      throw Error("事件水位未对齐，请重新读取。");
+      throw Error('事件水位未对齐，请重新读取。')
   }
-  return { snap, events };
+  return { snap, events }
 }
