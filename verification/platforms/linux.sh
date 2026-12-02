@@ -32,7 +32,12 @@ git -C "$repo" rev-parse "$rev:runtime" "$rev:desktop" "$rev" > "$out/revision.t
 docker version --format '{{.Server.Os}} {{.Server.Arch}} {{.Server.Version}}' > "$out/engine.txt"
 tag=crew-platform-check:$(git -C "$repo" rev-parse --short "$rev")
 if [ "$mode" = project-stop ]; then tag=$tag-project-stop; fi
-docker build --build-arg "CHECK_MODE=$mode" -f "$here/Dockerfile" -t "$tag" "$ctx"
+target=standard
+if [ "$scenario" = project-handoff ] && [ "${HANDOFF_WORKSPACE:-daily}" = git ]; then
+    target=handoff-git
+    tag=$tag-git
+fi
+docker build --target "$target" --build-arg "CHECK_MODE=$mode" -f "$here/Dockerfile" -t "$tag" "$ctx"
 docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$tag" >> "$out/engine.txt"
 mkdir "$ctx/checks"
 cp "$here/session.sh" "$here/processes.py" "$here/window.py" "$ctx/checks/"
@@ -42,7 +47,9 @@ fi
 if [ "$scenario" = project-handoff ]; then
     cp "$here/project-handoff-window.py" "$ctx/checks/"
 fi
-cid=$(docker create --env "CREW_VERIFIED_REV=$rev" --env "HANDOFF_AT=${HANDOFF_AT:-running}" --network none --shm-size=512m --init "$tag" sh /checks/session.sh "$scenario")
+cid=$(docker create --env "CREW_VERIFIED_REV=$rev" --env "HANDOFF_AT=${HANDOFF_AT:-running}" \
+    --env "HANDOFF_HISTORY=${HANDOFF_HISTORY:-absent}" --env "HANDOFF_WORKSPACE=${HANDOFF_WORKSPACE:-daily}" \
+    --network none --shm-size=512m --init "$tag" sh /checks/session.sh "$scenario")
 trap 'docker rm -f "$cid" >/dev/null; rm -rf "$ctx"' EXIT
 docker cp "$ctx/checks" "$cid:/checks"
 status=0

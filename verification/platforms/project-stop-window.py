@@ -66,7 +66,11 @@ def field(label, value):
 
 
 def choose(label, index):
-    n = lookup(label, ("combo box",))
+    def populated():
+        combo = item(label, ("combo box",))
+        if combo and any(menu.getRoleName() == "menu" and menu.childCount > index for menu in combo if menu):
+            return combo
+    n = wait_for(populated, f"{label} with option {index}")
     scroll(n)
     n.queryComponent().grabFocus()
     subprocess.run(["xdotool", "key", "space", "Home", *(["Down"] * index), "Return"], check=True)

@@ -1,5 +1,7 @@
 #!/usr/bin/python3
 """Controlled upstream processes for the installed project workbench."""
+from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -39,6 +41,18 @@ def task():
     run = dest.parent.name
     role = next((k for k in ("A", "B") if scenario + "-task-" + k in prompt), None)
     session = "fixture-" + run
+    history = None
+    if role == "A" and scenario == "D036" and os.environ.get("HANDOFF_HISTORY") == "present":
+        # The isolated upstream records its own session before and after the actual task.
+        now = datetime.now(timezone.utc)
+        folder = Path.home() / ".codex/sessions" / now.strftime("%Y/%m/%d")
+        folder.mkdir(parents=True, exist_ok=True)
+        history = folder / (now.strftime("rollout-%Y-%m-%dT%H-%M-%S-") + session + ".jsonl")
+        with history.open("x") as log:
+            for kind, payload in (("session_meta", {"id": session, "cwd": os.getcwd()}),
+                                  ("event_msg", {"type": "user_message", "message": prompt}),
+                                  ("event_msg", {"type": "task_started"})):
+                log.write(json.dumps({"type": kind, "payload": payload}) + "\n")
     emit({"type": "thread.started", "thread_id": session})
     if role:
         child = subprocess.Popen([sys.executable, __file__, "child", role])
@@ -53,6 +67,12 @@ def task():
                  for level, name in [("coordinator", "Coordinator"), ("executor", "Worker A"), ("executor", "Worker B")]]
         result = json.dumps(dict(message=scenario + " team ready", work_mode=scenario, roles=roles))
     dest.write_text(result)
+    if history:
+        with history.open("a") as log:
+            log.write(json.dumps({"type": "event_msg", "payload":
+                                  {"type": "task_complete", "last_agent_message": result}}) + "\n")
+        audit(dict(action="native_history", run=run, session=session, workspace=os.getcwd(),
+                   sha256=hashlib.sha256(history.read_bytes()).hexdigest()))
     audit(dict(action="output", role=role, run=run))
     emit({"type": "turn.completed"})
 

@@ -48,7 +48,8 @@ def node_text(node):
             text += " " + interface.getText(0, min(interface.characterCount, 4096))
     except GLib.Error as error:
         # WebKit can replace an accessible between querying its length and reading it.
-        if error.domain == "atspi_error" and "no longer exists" in error.message:
+        missing_text = "No such interface" in error.message and "org.a11y.atspi.Text" in error.message
+        if error.domain == "atspi_error" and ("no longer exists" in error.message or missing_text):
             return ""
         raise
     return text.strip()

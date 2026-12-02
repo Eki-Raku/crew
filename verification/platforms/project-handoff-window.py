@@ -2,7 +2,9 @@
 import importlib
 import json
 import os
+from pathlib import Path
 import shutil
+import subprocess
 import time
 
 from processes import alive, require, wait_for, write_json
@@ -43,11 +45,16 @@ def project_events():
 
 
 def owner_ui(entry):
-    current = owner(entry)
     ui.contains(entry["session"])
     labels = {"automation": "自动", "human": "人工", "reconciling": "正在对账"}
-    ui.contains(f"{labels[current['owner']]} · 属主代数 {current['epoch']}")
-    return current
+
+    def matched():
+        current = owner(entry)
+        text = f"{labels[current['owner']]} · 属主代数 {current['epoch']}"
+        if any(text in ui.node_text(n) for n in ui.tree()):
+            return current
+
+    return wait_for(matched, "current owner and epoch in the employee window")
 
 
 def capture(name, a, b):
@@ -77,15 +84,39 @@ def reopen(win, pid):
     return new_win, new_pid
 
 
+def prepare_git_workspace():
+    rows = ui.db_read("SELECT roots FROM projects WHERE name=?", (ui.project,))
+    require(len(rows) == 1, rows)
+    [root] = json.loads(rows[0][0])
+    folder = Path(root).resolve()
+    require(folder.is_relative_to(data.resolve()) and not (folder / ".git").exists(), folder)
+    subprocess.run(["git", "init", "--quiet", folder], check=True)
+    with (folder / ".git/info/exclude").open("a") as exclusions:
+        exclusions.write("\n/.crew/\n")
+    subprocess.run(["git", "-C", folder, "-c", "user.name=Fixture", "-c", "user.email=test@invalid",
+                    "commit", "--quiet", "--allow-empty", "-m", "Start isolated D036 project"], check=True)
+    require(not subprocess.check_output(["git", "-C", folder, "status", "--porcelain", "--untracked-files=all"]),
+            "expected clean fixture project")
+    return dict(root=str(folder), head=subprocess.check_output(["git", "-C", folder, "rev-parse", "HEAD"],
+                                                               text=True).strip())
+
+
 def check():
     require(at_submit in ("running", "delivered"), at_submit)
+    history_mode = os.environ.get("HANDOFF_HISTORY", "absent")
+    require(history_mode in ("absent", "present"), history_mode)
+    workspace_mode = os.environ.get("HANDOFF_WORKSPACE", "daily")
+    require(workspace_mode in ("daily", "git"), workspace_mode)
     require(not data.exists(), "expected fresh workbench data")
-    report.update(at_submit=at_submit, empty_home_data=True, observation_seconds=15)
+    report.update(at_submit=at_submit, upstream_history=history_mode, workspace_mode=workspace_mode,
+                  empty_home_data=True, observation_seconds=15)
     shutil.copyfile("/checks/project-stop-codex.py", program)
     program.chmod(0o755)
     win, pid = launch()
     ui.setup()
     ui.open_project()
+    if workspace_mode == "git":
+        report["git_workspace"] = prepare_git_workspace()
     ui.plan("D036 单项接管与交回", "Only the selected employee changes owner. Both runs remain observable.")
     a, b = ui.start("A"), ui.start("B")
     for entry in (a, b):
@@ -141,6 +172,8 @@ def check():
     capture("07-after-wait", a, b)
     win, final_pid = reopen(win, reopened)
     final_owner = owner_ui(a)
+    if history_mode == "present" and final_owner["owner"] == "automation":
+        ui.contains("已交回自动执行")
     capture("08-reopened-after-handback", a, b)
     ui.click("进度")
     owner_ui(a)
@@ -184,6 +217,19 @@ def check():
                   input_receipts=inputs, owner_commands=commands, project_events=events,
                   independent_receipts=receipts, runtime_journals={k: ui.journal(e["run"]) for k, e in (("A", a), ("B", b))},
                   final_owner=final_owner, result="pending" if pending else "automated")
+    if history_mode == "present":
+        history = [e for e in ui.fixture_events() if e["action"] == "native_history"]
+        report["native_history"] = history
+        require(len(history) == 1 and history[0]["session"] == a["session"], history)
+        receipt = receipts[-1]["data"]
+        require(receipt["messages"] == "verified" and receipt["artifacts"] == "verified", receipt)
+        require(any(e["source"] == {"kind": "native", "ref": a["session"]}
+                    and e["artifact"]["version"] == history[0]["sha256"] for e in receipt["evidence"]), receipt)
+        if workspace_mode == "git":
+            require(not pending and final_owner["epoch"] == 4 and final_owner["pending"] is None, final_owner)
+            require(receipt["decision"] == "already_done" and receipt["workspace"] == receipt["task"] == "verified", receipt)
+            require(any(e["source"] == {"kind": "runner", "ref": report["git_workspace"]["root"]} and
+                        e["artifact"]["version"] == report["git_workspace"]["head"] for e in receipt["evidence"]), receipt)
     quit_window(win, final_pid, False)
 
 
