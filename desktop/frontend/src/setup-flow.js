@@ -106,7 +106,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     const { channelID, models, selected, message } = claudeReview
     const linked = ws?.channels.find(c => c.id === channelID && c.app_id === 'claude')
     const verified = linked?.models || []
-    return `<section class="card"><h2>Claude 模型验证</h2><p>渠道 · ${escape(channelID)}</p>
+    return `<section class="card" data-claude-review tabindex="-1"><h2>Claude 模型验证</h2><p>渠道 · ${escape(channelID)}</p>
       <p>${linked?.binding_status === 'needs_verification' ? '历史已验证模型（渠道待复核）' : '已验证模型'} · ${escape(verified.join('、') || '暂无')}</p>
       <form data-flow-form="claude-model"><label>CLI 候选模型（待验证）${select('model', models.map(m => [m.value, m.resolved_model && m.resolved_model !== m.value ? m.value + ' · ' + m.resolved_model : m.value]), '选择要验证的模型', selected)}</label>
       <p>点击验证会向所选模型发送一次请求，可能消耗配额。</p>

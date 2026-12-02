@@ -182,7 +182,10 @@ document.addEventListener('click', (event) => {
     return
   }
   if (el.dataset.flow) {
-    flow.action(el.dataset.flow)
+    const action = el.dataset.flow
+    flow.action(action).then(() => {
+      if (action.startsWith('claude-list-')) document.querySelector('[data-claude-review]')?.focus()
+    })
     return
   }
   if (el.closest('form')) return
@@ -282,7 +285,10 @@ document.addEventListener('submit', (e) => {
   const form = e.target.dataset.flowForm
   if (!form) return
   e.preventDefault()
-  flow.submit(form, Object.fromEntries(new FormData(e.target)))
+  const values = Object.fromEntries(new FormData(e.target))
+  flow.submit(form, values).then(() => {
+    if (form === 'named-channel' && values.app === 'claude') document.querySelector('[data-claude-review]')?.focus()
+  })
 })
 document.addEventListener('input', (e) => {
   const form = e.target.closest('form')?.dataset.flowForm
