@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crew.local/runtime/execution"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,11 +36,12 @@ func TestReopenedManagementRejectsUnverifiedProgram(t *testing.T) {
 	first := &Desktop{ctx: context.Background()}
 	if !live {
 		mock := func(ctx context.Context, req domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
-			identity, err := identifyNative(req.AppID, path)
+			digest := fmt.Sprintf("%x", sha256.Sum256([]byte("identity fixture")))
+			scope, err := execution.NativeProfileScope(req.AppID, path, digest)
 			if err != nil {
 				return domain.ChannelProbeResult{}, err
 			}
-			return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"model"}, Route: identity.route("fixture")}, nil
+			return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"model"}, Route: &domain.VerifiedRoute{ExecutablePath: path, ProviderScope: scope, Fingerprint: digest, ExecutableVersion: "fixture"}}, nil
 		}
 		var err error
 		first.org.store, err = domain.OpenWithVerifier(filepath.Join(root, "organization"), mock)

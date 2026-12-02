@@ -47,13 +47,13 @@ func (d *Desktop) domainStore() (*domain.Store, error) {
 	return st, err
 }
 
-func (d *Desktop) route(id, app string) (execution.Channel, string, error) {
+func (d *Desktop) route(id, app string) (execution.Channel, error) {
 	for _, a := range d.ScanApplications() {
 		if a.ID == app && a.Kind == "local_cli" && a.Status == "detected" {
-			return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: "os-profile:" + app + "-default", Kind: "subscription", CredentialRef: "os-profile:" + app + "-default", Executable: a.Path}, a.Version, nil
+			return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: "os-profile:" + app + "-default", Kind: "subscription", CredentialRef: "os-profile:" + app + "-default", Executable: a.Path}, nil
 		}
 	}
-	return execution.Channel{}, "", errors.New("未发现可核验的本机渠道")
+	return execution.Channel{}, errors.New("未发现可核验的本机渠道")
 }
 
 func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
@@ -61,11 +61,7 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if req.CredentialRef != "os-profile:"+req.AppID+"-default" || req.Kind != "subscription" {
 		return result, errors.New("当前仅支持核验本机订阅登录")
 	}
-	channel, version, err := d.route(req.ChannelID, req.AppID)
-	if err != nil {
-		return result, err
-	}
-	before, err := identifyNative(req.AppID, channel.Executable)
+	channel, err := d.route(req.ChannelID, req.AppID)
 	if err != nil {
 		return result, err
 	}
@@ -73,12 +69,11 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if err != nil {
 		return result, err
 	}
-	after, err := identifyNative(req.AppID, channel.Executable)
-	if err != nil || before != after {
+	i := probe.Installation
+	if i == nil {
 		return result, verifyAgain
 	}
-	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models,
-		Route: before.route(version)}, nil
+	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models, Route: &domain.VerifiedRoute{ProviderScope: i.ProviderScope, ExecutablePath: i.Path, ExecutableVersion: i.Version, Fingerprint: i.Fingerprint}}, nil
 }
 
 // CallOrganization forwards only the organization commands offered by this UI.

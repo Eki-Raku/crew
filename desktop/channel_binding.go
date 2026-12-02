@@ -2,55 +2,13 @@ package main
 
 import (
 	"crew.local/runtime/domain"
-	"crypto/sha256"
-	"encoding/hex"
+	"crew.local/runtime/execution"
 	"errors"
-	"fmt"
-	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 )
 
 var verifyAgain = errors.New("渠道的程序、配置或模型缺少匹配的核验记录，请在「接入渠道」重新验证")
-
-type nativeIdentity struct{ Path, Resolved, Digest, Profile string }
-
-func (identity nativeIdentity) route(version string) *domain.VerifiedRoute {
-	return &domain.VerifiedRoute{ProviderScope: fmt.Sprintf("native:%x", sha256.Sum256([]byte(fmt.Sprintf("%q", identity)))), ExecutablePath: identity.Path, ExecutableVersion: version, Fingerprint: identity.Digest}
-}
-
-func identifyNative(app, path string) (nativeIdentity, error) {
-	var result nativeIdentity
-	if !filepath.IsAbs(path) {
-		return result, verifyAgain
-	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return result, err
-	}
-	file, err := os.Open(resolved)
-	if err != nil {
-		return result, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return result, verifyAgain
-	}
-	h := sha256.New()
-	if _, err = io.Copy(h, file); err != nil {
-		return result, err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return result, err
-	}
-	// Persist only a digest of profile locations. Never read account credentials.
-	profile := fmt.Sprintf("%q", []string{app, home, os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_DATA_HOME"), os.Getenv("CODEX_HOME"), os.Getenv("ANTIGRAVITY_HOME"), os.Getenv("USERPROFILE"), os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA")})
-	return nativeIdentity{filepath.Clean(path), resolved, hex.EncodeToString(h.Sum(nil)), fmt.Sprintf("%x", sha256.Sum256([]byte(profile)))}, nil
-}
 
 func (d *Desktop) boundRoute(id, app, model string) (domain.ChannelBinding, error) {
 	var ch domain.ChannelBinding
@@ -76,8 +34,8 @@ func (d *Desktop) boundRoute(id, app, model string) (domain.ChannelBinding, erro
 			candidate = found
 		}
 	}
-	identity, err := identifyNative(app, candidate)
-	if err != nil || identity.Path != b.ExecutablePath || identity.Resolved != b.ResolvedPath || identity.route(b.ExecutableVersion).ProviderScope != b.ProviderScope {
+	scope, err := execution.NativeProfileScope(app, candidate, b.Fingerprint)
+	if err != nil || candidate != b.ExecutablePath || scope != b.ProviderScope {
 		return ch, verifyAgain
 	}
 	return b, nil
