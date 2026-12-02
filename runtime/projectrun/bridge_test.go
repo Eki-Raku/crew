@@ -81,6 +81,9 @@ printf '%s\n' '{"type":"turn.completed"}'
 	if gitWork {
 		script = strings.Replace(script, "while [", "printf 'committed output' > product.txt && git add product.txt && git -c user.name=Fixture -c user.email=fixture@invalid commit -qm candidate || exit 1\nwhile [", 1)
 	}
+	if outcome == "stop_pair" {
+		script = stopPairCLI
+	}
 	if err := os.WriteFile(native, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +230,26 @@ printf '%s\n' '{"type":"turn.completed"}'
 		if len(dispatch) > 0 {
 			break
 		}
+	}
+	if outcome == "stop_pair" {
+		hire := fixture("onboarding", "hire-developer")
+		cfg := hire["data"].(obj)["config"].(obj)
+		cfg["channel_id"] = "channel-local"
+		cfg["harness"] = "codex"
+		cfg["model"] = model
+		call(hire)
+		plan := fixture("fixed", "plan")
+		plan["request_id"] = "plan-b"
+		data := plan["data"].(obj)
+		data["project_id"] = "project-daily"
+		task := data["task"].(obj)
+		task["id"] = "task-b"
+		task["project_id"] = "project-daily"
+		task["employee_id"] = "employee-dev"
+		task["workspace"] = obj{"id": "ws-b", "root": ws, "branch": nil, "target_branch": nil}
+		call(plan)
+		exerciseStopPair(t, ctx, s, machine, worker, ws, dispatch)
+		return
 	}
 	out, err := Dispatch(ctx, s, machine, worker, dispatch)
 	if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
