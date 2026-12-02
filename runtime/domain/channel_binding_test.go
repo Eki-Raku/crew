@@ -58,7 +58,7 @@ func TestBindingMigrationRepairAndFileReplacement(t *testing.T) {
 	r := *first.Route
 	r.Fingerprint = hash([]byte("not this executable"))
 	bad.Route = &r
-	reverify := payload(t, "verify-channel", "channel.reverify", reverifyArgs{"channel-local", 0})
+	reverify := payload(t, "verify-channel", "channel.reverify", reverifyArgs{ID: "channel-local", Expected: 0})
 	call(t, openStore(t, dir, constantProbe(bad)), reverify, "unavailable")
 	r.Fingerprint = first.Route.Fingerprint
 	r.ProviderScope = ""
@@ -90,7 +90,7 @@ func TestBindingMigrationRepairAndFileReplacement(t *testing.T) {
 	if err != nil || !bytes.Equal(old, replay) {
 		t.Fatal("offline replay changed", err)
 	}
-	call(t, good, payload(t, "stale", "channel.reverify", reverifyArgs{"channel-local", 0}), "revision_conflict")
+	call(t, good, payload(t, "stale", "channel.reverify", reverifyArgs{ID: "channel-local", Expected: 0}), "revision_conflict")
 	call(t, good, payload(t, "fake-route", "channel.reverify", object{"channel_id": "channel-local", "expected_revision": 1, "provider_scope": "wire-claim"}), "invalid_request")
 }
 func TestReverifyPinsActiveExecutionAndFencesReservedLaunch(t *testing.T) {
@@ -112,7 +112,7 @@ func TestReverifyPinsActiveExecutionAndFencesReservedLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated := openStore(t, dir, constantProbe(second))
-	req(t, updated, "change", "channel.reverify", reverifyArgs{"channel-local", 1}, "")
+	req(t, updated, "change", "channel.reverify", reverifyArgs{ID: "channel-local", Expected: 1}, "")
 	b := SessionBinding{ProjectID: proj, ExecutionID: "r1", EmployeeID: worker, SessionID: "s1", RunnerID: "host", Harness: "codex", ProviderScope: second.Route.ProviderScope, NativeID: "job", UpstreamRef: "real:job"}
 	assertCode(t, s.BindSession(ctx, b), "revision_conflict")
 	b.ProviderScope = first.Route.ProviderScope
@@ -132,7 +132,7 @@ func TestReverifyPinsActiveExecutionAndFencesReservedLaunch(t *testing.T) {
 			t.Fatal(d, err)
 		}
 	}
-	req(t, updated, "change-again", "channel.reverify", reverifyArgs{"channel-local", 2}, "")
+	req(t, updated, "change-again", "channel.reverify", reverifyArgs{ID: "channel-local", Expected: 2}, "")
 	_, err = s.ClaimExecution(ctx, proj, "r2", "later")
 	assertCode(t, err, "revision_conflict")
 }
@@ -144,7 +144,7 @@ func TestConcurrentChannelReverification(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make(chan message, 2)
 	for i, s := range []*Store{s1, s2} {
-		raw := payload(t, []string{"a", "b"}[i], "channel.reverify", reverifyArgs{"channel-local", 1})
+		raw := payload(t, []string{"a", "b"}[i], "channel.reverify", reverifyArgs{ID: "channel-local", Expected: 1})
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
