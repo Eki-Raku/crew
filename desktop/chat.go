@@ -261,7 +261,7 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 		prompt = guidance + "\n总控当前模型：" + c.Model + "，渠道：" + c.Channel + "。\n渠道目录：" + string(channels) + "\n用户：" + message
 	}
 	req := managementRequest(employee, id, workspace, prompt, session, c)
-	req, err = req.BindChannel(channel.Channel)
+	req, err = execution.ApplyBinding(req, channel)
 	if err != nil {
 		return nil, err
 	}

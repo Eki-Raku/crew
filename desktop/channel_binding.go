@@ -11,8 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-
-	"crew.local/runtime/execution"
 )
 
 var verifyAgain = errors.New("渠道的程序、配置或模型缺少匹配的核验记录，请在「接入渠道」重新验证")
@@ -21,11 +19,6 @@ type nativeIdentity struct{ Path, Resolved, Digest, Profile string }
 
 func (identity nativeIdentity) route(version string) *domain.VerifiedRoute {
 	return &domain.VerifiedRoute{ProviderScope: fmt.Sprintf("native:%x", sha256.Sum256([]byte(fmt.Sprintf("%q", identity)))), ExecutablePath: identity.Path, ExecutableVersion: version, Fingerprint: identity.Digest}
-}
-
-type managementRoute struct {
-	execution.Channel
-	Revision int
 }
 
 func identifyNative(app, path string) (nativeIdentity, error) {
@@ -59,8 +52,8 @@ func identifyNative(app, path string) (nativeIdentity, error) {
 	return nativeIdentity{filepath.Clean(path), resolved, hex.EncodeToString(h.Sum(nil)), fmt.Sprintf("%x", sha256.Sum256([]byte(profile)))}, nil
 }
 
-func (d *Desktop) boundRoute(id, app, model string) (managementRoute, error) {
-	var ch managementRoute
+func (d *Desktop) boundRoute(id, app, model string) (domain.ChannelBinding, error) {
+	var ch domain.ChannelBinding
 	d.org.mu.Lock()
 	defer d.org.mu.Unlock()
 	store, err := d.domainStore()
@@ -87,5 +80,5 @@ func (d *Desktop) boundRoute(id, app, model string) (managementRoute, error) {
 	if err != nil || identity.Path != b.ExecutablePath || identity.Resolved != b.ResolvedPath || identity.route(b.ExecutableVersion).ProviderScope != b.ProviderScope {
 		return ch, verifyAgain
 	}
-	return managementRoute{Channel: execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: b.ProviderScope, Kind: b.Kind, CredentialRef: b.CredentialRef, Executable: b.ResolvedPath}, Revision: b.Revision}, nil
+	return b, nil
 }
