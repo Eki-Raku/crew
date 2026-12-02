@@ -295,8 +295,10 @@ export function projectWorkbench({
     }
     const issue = records.find(s => s.kind === 'merge' && s.state === 'failed')?.evidence
       .find(p => p.summary.startsWith('Local Git merge requires attention: '))?.summary
+    const material = records.some(step => step.state === 'failed' && step.evidence.some(proof =>
+      proof.summary.startsWith('project_material_blocked:') || proof.summary === 'Local Git merge requires attention: project_material_blocked'))
     const reason = issue && (blocked[issue.split(': ').at(-1)] || issue)
-    return `<section><h4>Git 交付</h4><p>工作分支 ${e(task.workspace.branch)} · 目标分支 ${e(task.workspace.target_branch)}</p>${reason ? '<p role="status">合入受阻 · ' + e(reason) + '</p>' : ''}${records.map(s => {
+    return `<section><h4>Git 交付</h4><p>工作分支 ${e(task.workspace.branch)} · 目标分支 ${e(task.workspace.target_branch)}</p>${material ? '<p role="status">Git 交付受阻。本次候选包含未获上传许可的项目资料。请将资料保留在本地，调整候选，使其仅包含获准交付的更改，再提交验收。</p>' : reason ? '<p role="status">合入受阻 · ' + e(reason) + '</p>' : ''}${records.map(s => {
       const actor = person(workspace(), s.actor_id)
       return `<details><summary>${e(title(s.kind))} · ${e(title(s.state))}${actor ? ' · ' + e(actor) : ''}</summary>
         ${s.input ? '<p>输入版本 ' + e(s.input.version) + '</p>' : ''}
