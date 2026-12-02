@@ -18,6 +18,9 @@ marker = "CREW_" + secrets.token_hex(5)
 base = dict(chat_id="daily-chat", harness=args.harness, channel_id="native",
             provider_scope="native-default", runner_id="reference",
             duty_prompt="Follow the task. Use no tools.", workspace=str(workspace))
+if args.harness == "codex":
+    base["model"] = "gpt-6.2-sol"
+
 def turn(run_id, prompt, previous=""):
     request = dict(base, run=run_id, prompt=prompt, resume_session=previous)
     for _ in range(2):
