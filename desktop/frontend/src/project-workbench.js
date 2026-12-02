@@ -17,6 +17,11 @@ const labels = {
   running: '运行中',
   waiting: '等待',
   queued: '已排队',
+  reserved: '已登记，等待启动',
+  starting: '启动中',
+  awaiting_acceptance: '待验收',
+  waiting_input: '等待输入',
+  waiting_quota: '等待额度',
   planned: '已规划',
   pending: '待执行',
   claimed: '已领取',
@@ -42,6 +47,8 @@ const eventsZh = {
   'loop.recorded': '周期变更',
   'task.planned': '任务已规划',
   'execution.dispatched': '派发已记录',
+  'execution.started': '执行已启动',
+  'artifact.registered': '产物已登记',
   'execution.state': '执行进展',
   'step.recorded': '步骤回执',
   'task.state': '任务状态',
@@ -51,8 +58,6 @@ const eventsZh = {
 }
 const loc = (t) => (t ? new Date(t).toLocaleString() : '未知')
 const title = (s) => labels[s] || s
-const complete = (t) =>
-  ['succeeded', 'completed', 'failed', 'stopped', 'superseded'].includes(t)
 const person = (ws, id) => ws?.employees.find((e) => e.id === id)?.name || id
 
 export function projectWorkbench({
@@ -281,7 +286,7 @@ export function projectWorkbench({
     )
   }
   function eventRow(x, project) {
-    return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>${e(eventsZh[x.event] || x.event)}</strong><small>${project ? e(project) + ' · ' : ''}${e(x.data.detail || x.data.step?.kind || x.data.state || '')} · ${e(x.source.kind)} · #${x.seq}</small></li>`
+    return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>${e(eventsZh[x.event] || x.event)}</strong><small>${project ? e(project) + ' · ' : ''}${e(x.data.detail || title(x.data.step?.kind || x.data.state || ''))} · ${e(x.source.kind)} · #${x.seq}</small></li>`
   }
   function timeRows(employee) {
     if (!data)
