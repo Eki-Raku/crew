@@ -3,7 +3,11 @@ package main
 import (
 	"context"
 	"crew.local/runtime/execution"
+	"crew.local/runtime/projectrun"
+	"crypto/sha256"
 	"embed"
+	"errors"
+	"fmt"
 	"log"
 	"os"
 	"sync"
@@ -19,12 +23,12 @@ var assets embed.FS
 
 type Desktop struct {
 	ctx     context.Context
+	org     organization
+	chats   sync.Mutex
 	tasks   taskStore
 	pathsMu sync.Mutex
 	paths   map[string]string
 }
-
-func (d *Desktop) startup(ctx context.Context) { d.ctx = ctx }
 
 func (d *Desktop) ScanApplications() []discovery.Application {
 	d.pathsMu.Lock()
@@ -37,17 +41,23 @@ func (d *Desktop) ScanApplications() []discovery.Application {
 
 func main() {
 	if len(os.Args) == 4 && os.Args[1] == "host" {
-		if err := execution.Host(os.Args[2], os.Args[3]); err != nil {
+		hostErr := execution.Host(os.Args[2], os.Args[3])
+		if err := errors.Join(hostErr, projectrun.Finish(context.Background(), os.Args[2], os.Args[3])); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
 	desktop := &Desktop{}
-	err := wails.Run(&options.App{
+	root, err := machineRoot()
+	if err != nil {
+		log.Fatal(err)
+	}
+	lockID := fmt.Sprintf("org.crew.workbench.desktop.%x", sha256.Sum256([]byte(root)))
+	err = wails.Run(&options.App{
 		Title: "Crew 工作台", Width: 1240, Height: 810, MinWidth: 820, MinHeight: 540,
-		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "org.crew.workbench.desktop"},
+		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID},
 		AssetServer:        &assetserver.Options{Assets: assets},
-		OnStartup:          desktop.startup, Bind: []interface{}{desktop},
+		OnStartup:          desktop.startup, OnShutdown: desktop.shutdown, Bind: []interface{}{desktop},
 	})
 	if err != nil {
 		log.Fatal(err)

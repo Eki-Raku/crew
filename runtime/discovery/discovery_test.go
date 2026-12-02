@@ -25,11 +25,11 @@ func TestPathPrecedenceAndFailures(t *testing.T) {
 	fake(second, "agy", "exit 2")
 	ctx := context.Background()
 	apps := scan(ctx, nil, []string{second})
-	if len(apps) != 4 || apps[0].Path != installed || apps[0].Version != "v1" || apps[1].Status != "unavailable" || !strings.Contains(apps[1].Detail, "known location") || apps[2].Status != "not_found" || apps[3].Kind != "hosted" {
+	if len(apps) != 4 || apps[0].Path != installed || apps[0].Version != "v1" || !strings.Contains(apps[0].Detail, alternate) || apps[1].Status != "unavailable" || !strings.Contains(apps[1].Detail, "known location") || apps[2].Status != "not_found" || apps[3].Kind != "hosted" {
 		t.Fatalf("%+v", apps)
 	}
 	apps = scan(ctx, map[string]string{"codex": alternate, "claude": filepath.Join(first, "missing")}, nil)
-	if apps[0].Version != "v2" || apps[2].Status != "unavailable" {
+	if apps[0].Version != "v2" || !strings.Contains(apps[0].Detail, installed) || apps[2].Status != "unavailable" {
 		t.Fatalf("%+v", apps)
 	}
 }

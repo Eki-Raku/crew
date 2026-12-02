@@ -6,6 +6,19 @@ function instant(iso) {
   return BigInt(millis) * 1000000n + BigInt(fraction.slice(3, 9) || 0)
 }
 
+const clock = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  fractionalSecondDigits: 3,
+  hourCycle: 'h23',
+  timeZoneName: 'short',
+})
+const localTime = (iso) => clock.format(new Date(iso))
+
 export function taskTimeline(snap) {
   if (!snap) return []
   const kinds = {
@@ -24,7 +37,8 @@ export function taskTimeline(snap) {
     at: from,
     type: '观测空窗',
     source: '来源：桌面观察者检查点',
-    time: '起 ' + gap.from + ' · 止 ' + gap.to,
+    time: '起 ' + localTime(gap.from) + ' · 止 ' + localTime(gap.to),
+    rawTimes: [gap.from, gap.to],
     task: snap.request.task,
     run: snap.request.run,
   }))
@@ -37,7 +51,8 @@ export function taskTimeline(snap) {
     )
     rows.push({
       at,
-      time: new Date(event.time).toLocaleString(),
+      time: localTime(event.time),
+      rawTimes: [event.time],
       type: kinds[event.type],
       source: recovered
         ? '来源：独立宿主日志 · 重连回补'
@@ -70,6 +85,17 @@ export function renderTimeline(events) {
       line.textContent = value
       item.append(line)
     }
+    const evidence = document.createElement('details')
+    const label = document.createElement('summary')
+    label.textContent = '原始时间（UTC）'
+    evidence.append(label)
+    for (const timestamp of event.rawTimes) {
+      const stamp = document.createElement('time')
+      stamp.dateTime = timestamp
+      stamp.textContent = timestamp
+      evidence.append(stamp)
+    }
+    item.append(evidence)
     const link = document.createElement('button')
     link.dataset.role = '本机任务'
     link.dataset.tab = event.artifact ? '产物' : '进度'

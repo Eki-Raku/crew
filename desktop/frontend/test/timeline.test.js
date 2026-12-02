@@ -40,7 +40,11 @@ test('reconnection shows a distinct observation interval, recovered receipt and 
     rows.map((r) => r.type),
     ['派发已启动', '观测空窗', '交付回执'],
   )
-  assert.ok(rows[1].time.includes(from) && rows[1].time.includes(to))
+  assert.deepEqual(rows[1].rawTimes, [from, to])
+  assert.deepEqual(rows[2].rawTimes, [data.events[1].time])
+  assert.ok(
+    !rows[1].time.includes(from) && !rows[2].time.includes(data.events[1].time),
+  )
   assert.match(rows[1].source, /检查点/)
   assert.match(rows[2].source, /回补/)
   assert.deepEqual(taskTimeline(data), rows)

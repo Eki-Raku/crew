@@ -1,0 +1,537 @@
+//go:build linux || darwin
+
+package projectrun
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crew.local/runtime/internal/projectdata"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"crew.local/runtime/delivery"
+	"crew.local/runtime/domain"
+	"crew.local/runtime/execution"
+)
+
+func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
+	testProjectRun(t, false, "", false)
+}
+func TestGitWorkBindsCommittedCandidate(t *testing.T) { testProjectRun(t, true, "", false) }
+func TestUserAcceptance(t *testing.T) {
+	for _, outcome := range []string{"passed", "failed"} {
+		t.Run(outcome, func(t *testing.T) { testProjectRun(t, false, outcome, false) })
+	}
+}
+func TestLiveControllerTurns(t *testing.T) {
+	if os.Getenv("CREW_VERIFY_CONTROLLER_TURNS") != "1" {
+		t.Skip("opt-in live Codex management conversation")
+	}
+	testProjectRun(t, false, "", true)
+}
+func testProjectRun(t *testing.T, gitWork bool, outcome string, controllerOnly bool) {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	live := controllerOnly || outcome == "" && !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
+	if live {
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, err = os.MkdirTemp(filepath.Join(filepath.Dir(cwd), ".local"), "live-project-")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	machine := filepath.Join(dir, "machine")
+	worker := filepath.Join(dir, "crew-runtime")
+	build := exec.Command("go", "build", "-o", worker, "../cmd/crew-runtime")
+	if b, err := build.CombinedOutput(); err != nil {
+		t.Fatal(string(b), err)
+	}
+	native := filepath.Join(dir, "fixture-cli")
+	model := "fixture-model"
+	script := `#!/bin/sh
+if [ "$1" = --version ]; then echo fixture-1; exit; fi
+while [ "$1" != -o ]; do shift; done
+run=$(basename "$(dirname "$2")")
+cat > "$(dirname "$2")/received-prompt"
+case "$run" in
+  revised-work)
+    grep -Fq '"content":"PROJECT_RUN_OK"' "$(dirname "$2")/received-prompt" &&
+    grep -Fq 'Include the missing review date' "$(dirname "$2")/received-prompt" || exit 1
+    printf 'CORRECTED_WITH_DATE' > "$2";;
+  revised-check)
+    grep -Fq '"content":"CORRECTED_WITH_DATE"' "$(dirname "$2")/received-prompt" || exit 1
+    printf 'candidate inspected' > "$2";;
+  *) printf PROJECT_RUN_OK > "$2";;
+esac
+printf '{"type":"thread.started","thread_id":"native-%s"}\n' "$run"
+printf '%s\n' '{"type":"turn.completed"}'
+`
+	if gitWork {
+		script = strings.Replace(script, "while [", "printf 'committed output' > product.txt && git add product.txt && git -c user.name=Fixture -c user.email=fixture@invalid commit -qm candidate || exit 1\nwhile [", 1)
+	}
+	if err := os.WriteFile(native, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	route := domain.VerifiedRoute{ProviderScope: "os-profile:native-default", ExecutablePath: native, ExecutableVersion: "fixture-1", Fingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(script)))}
+	scope, err := execution.NativeProfileScope("codex", native, route.Fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route.ProviderScope = scope
+	if live {
+		var err error
+		native, err = exec.LookPath("codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		model = "gpt-6.2-astra"
+	}
+	verify := func(ctx context.Context, q domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
+		if !live {
+			return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{model}, Route: &route}, nil
+		}
+		out, err := execution.ProbeChannel(ctx, execution.Channel{ID: q.ChannelID, AppID: q.AppID, Kind: q.Kind, CredentialRef: q.CredentialRef, Executable: native})
+		if err != nil {
+			return domain.ChannelProbeResult{}, err
+		}
+		p := out.Installation
+		if p == nil {
+			return domain.ChannelProbeResult{}, fmt.Errorf("missing verified installation")
+		}
+		return domain.ChannelProbeResult{Connection: out.Connection, AuthMethod: out.AuthMethod, Models: out.Models, Route: &domain.VerifiedRoute{ProviderScope: p.ProviderScope, ExecutablePath: p.Path, ExecutableVersion: p.Version, Fingerprint: p.Fingerprint}}, nil
+	}
+	s, err := domain.OpenWithVerifier(machine, verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	type obj = map[string]any
+	fixture := func(file, id string) obj {
+		b, err := os.ReadFile("../../contracts/examples/" + file + ".jsonl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		scan := bufio.NewScanner(bytes.NewReader(b))
+		for scan.Scan() {
+			var m obj
+			if json.Unmarshal(scan.Bytes(), &m) == nil && m["kind"] == "request" && m["request_id"] == id {
+				return m
+			}
+		}
+		t.Fatalf("no request %s", id)
+		return nil
+	}
+	call := func(m obj) {
+		t.Helper()
+		raw, _ := json.Marshal(m)
+		out, err := s.Call(ctx, raw)
+		if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), err)
+		}
+	}
+	for _, id := range []string{"connect-main", "make-controller", "create-daily", "hire-coordinator"} {
+		m := fixture("onboarding", id)
+		data := m["data"].(obj)
+		if id == "connect-main" {
+			data["credential_ref"] = "os-profile:native-default"
+		}
+		if c, ok := data["config"].(obj); ok {
+			c["model"] = model
+			c["duty_prompt"] = "Return only the requested marker."
+		}
+		call(m)
+	}
+	if controllerOnly {
+		verifyControllerTurns(t, ctx, s, dir, worker)
+		t.Log(dir)
+		return
+	}
+	v, err := projectdata.View(ctx, s, "project-daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(filepath.Dir(v.Project.Material), "中文 工作区")
+	if err := os.Mkdir(ws, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if gitWork {
+		repo := filepath.Join(dir, "source")
+		git := func(args ...string) string {
+			t.Helper()
+			c := exec.Command("git", args...)
+			o, err := c.CombinedOutput()
+			if err != nil {
+				t.Fatal(string(o), err)
+			}
+			return strings.TrimSpace(string(o))
+		}
+		git("init", "-q", "-b", "main", repo)
+		git("-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "base", "--allow-empty")
+		before := git("-C", repo, "rev-parse", "HEAD")
+		git("-C", repo, "worktree", "add", "-qb", "work", ws)
+		p := delivery.Plan{ID: "run-work", Run: "run-work", Project: "project-daily", Task: "task-doc", Objective: "goal-doc@1", Revision: 1, Criteria: "inspect committed output", Developer: "employee-coordinator", DeveloperChannel: "channel-local", Acceptor: "employee-controller", Workspace: ws, Branch: "work", Target: "main", Before: before, Artifact: "product.txt"}
+		if err := PrepareDelivery(machine, worker, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dispatch json.RawMessage
+	b, err := os.ReadFile("../../contracts/examples/fixed.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		var m obj
+		if json.Unmarshal(line, &m) != nil || m["kind"] != "request" {
+			continue
+		}
+		data := m["data"].(obj)
+		data["project_id"] = "project-daily"
+		switch m["op"] {
+		case "goal.record":
+			call(m)
+		case "task.plan":
+			task := data["task"].(obj)
+			if outcome != "" {
+				task["steps"] = task["steps"].([]any)[:2]
+			}
+			task["project_id"] = "project-daily"
+			task["employee_id"] = "employee-coordinator"
+			task["instructions"] = "Reply exactly PROJECT_RUN_OK. Do not use tools."
+			w := task["workspace"].(obj)
+			w["root"] = ws
+			w["branch"] = nil
+			w["target_branch"] = nil
+			if gitWork {
+				w["branch"] = "work"
+				w["target_branch"] = "main"
+			}
+			call(m)
+		case "execution.dispatch":
+			if data["step"].(obj)["id"] == "step-work" {
+				data["employee_id"] = "employee-coordinator"
+				dispatch, _ = json.Marshal(m)
+			}
+		}
+		if len(dispatch) > 0 {
+			break
+		}
+	}
+	out, err := Dispatch(ctx, s, machine, worker, dispatch)
+	if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+		t.Fatal(string(out), err)
+	}
+	_ = s.Close()
+	time.Sleep(200 * time.Millisecond)
+	s, err = domain.Open(machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := "run-work"
+	deadline := time.Now().Add(4 * time.Minute)
+	var answer []byte
+	for time.Now().Before(deadline) {
+		answer, err = ReadArtifact(ctx, s, "project-daily", run, "reply")
+		if err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if strings.TrimSpace(string(answer)) != "PROJECT_RUN_OK" {
+		snap, _ := execution.Observe(rootFor(machine, "project-daily"), run, nil)
+		t.Fatalf("read %q err=%v state=%+v", answer, err, snap)
+	}
+	// Read the committed work fact before any GUI recovery or duplicate dispatch.
+	var vAfter struct {
+		Tasks      []struct{ Steps []struct{ ID, State string } }
+		Executions []struct{ ID, State string }
+	}
+	for {
+		if err = projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": "project-daily"}, &vAfter); err != nil {
+			t.Fatal(err)
+		}
+		if len(vAfter.Tasks) == 1 && vAfter.Tasks[0].Steps[0].State == "succeeded" && len(vAfter.Executions) == 1 && vAfter.Executions[0].State == "exited" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("detached facts missing: %+v", vAfter)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err = Dispatch(ctx, s, machine, worker, dispatch); err != nil {
+		t.Fatal(err)
+	}
+	if err = Recover(ctx, s, machine, worker, "project-daily"); err != nil {
+		t.Fatal(err)
+	}
+	if gitWork {
+		product, err := ReadArtifact(ctx, s, "project-daily", run, "candidate")
+		if err != nil || string(product) != "committed output" {
+			t.Fatal(string(product), err)
+		}
+		ledger, err := delivery.Inspect(deliveryRoot(machine, "project-daily"), run)
+		if err != nil || !ledger.Receipts["work"].Passed {
+			t.Fatal(ledger, err)
+		}
+	}
+	if _, err = ReadArtifact(ctx, s, "project-daily", run, "../../outside"); err == nil {
+		t.Fatal("unregistered artifact read")
+	}
+	snap, err := execution.Observe(rootFor(machine, "project-daily"), run, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	for _, e := range snap.Events {
+		if e.Type == "upstream_started" && e.Source == "host" {
+			starts++
+		}
+	}
+	if starts != 1 {
+		t.Fatal("native starts", starts)
+	}
+	if outcome != "" {
+		m := fixture("fixed", "start-acceptance")
+		d := m["data"].(obj)
+		d["project_id"] = "project-daily"
+		d["employee_id"] = "employee-coordinator"
+		d["execution_id"] = "accept-run"
+		raw, _ := json.Marshal(m)
+		reply, err := Dispatch(ctx, s, machine, worker, raw)
+		if err != nil || !bytes.Contains(reply, []byte(`"ok":true`)) {
+			t.Fatal(string(reply), err)
+		}
+		var accept execution.Snapshot
+		for limit := time.Now().Add(8 * time.Second); time.Now().Before(limit); time.Sleep(40 * time.Millisecond) {
+			accept, err = execution.Observe(rootFor(machine, "project-daily"), "accept-run", nil)
+			if err == nil && accept.State == "delivered" {
+				if err = Sync(ctx, s, rootFor(machine, "project-daily"), "accept-run"); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+		}
+		if accept.State != "delivered" {
+			t.Fatal(accept.State, accept.FailureCode, err)
+		}
+		a, err := s.Artifact(ctx, "project-daily", run, "reply")
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision := AcceptanceDecision{DecisionID: "sign-example", ProjectID: "project-daily", ExecutionID: "accept-run", ObjectiveID: "goal-doc", ObjectiveRevision: 1, StepID: "step-acceptance", StepRevision: 1, CandidateExecutionID: run, ArtifactID: "reply", Locator: a.Locator, Version: a.Version, Outcome: outcome, UserRef: "desktop:manual-check", Evidence: "User inspected the displayed candidate against the agreed marker.", CheckedAt: time.Now().UTC()}
+		st, err := currentAcceptance(ctx, s, decision, "task-doc")
+		if err != nil || st.State != "claimed" {
+			t.Fatalf("model reply signed an acceptance: %s %v", st.State, err)
+		}
+		for _, mutate := range []func(*AcceptanceDecision){func(d *AcceptanceDecision) { d.Version = "wrong" }, func(d *AcceptanceDecision) { d.StepRevision++ }, func(d *AcceptanceDecision) { d.ObjectiveRevision++ }, func(d *AcceptanceDecision) { d.Evidence = "" }, func(d *AcceptanceDecision) { d.ExecutionID = run }} {
+			bad := decision
+			mutate(&bad)
+			if RecordAcceptance(ctx, s, machine, bad) == nil {
+				t.Fatal("invalid user decision was admitted")
+			}
+		}
+		if outcome == "failed" {
+			decision.Evidence = "Include the missing review date"
+		}
+		for i := 0; i < 2; i++ {
+			if err = RecordAcceptance(ctx, s, machine, decision); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var v struct{ Tasks []struct{ State string } }
+		if err = projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": "project-daily"}, &v); err != nil {
+			t.Fatal(err)
+		}
+		want := "completed"
+		if outcome == "failed" {
+			want = "running"
+		}
+		if len(v.Tasks) != 1 || v.Tasks[0].State != want {
+			t.Fatal(v)
+		}
+		if outcome == "failed" {
+			verifyRework(t, ctx, s, machine, worker, dispatch, decision)
+		}
+		decision.Outcome = map[string]string{"failed": "passed", "passed": "failed"}[outcome]
+		if RecordAcceptance(ctx, s, machine, decision) == nil {
+			t.Fatal("conflicting replay accepted")
+		}
+	}
+	if live {
+		receipt, _ := json.MarshalIndent(snap, "", "  ")
+		path := filepath.Join(dir, "receipt.json")
+		if err := os.WriteFile(path, receipt, 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(path)
+	}
+}
+
+// Run the configured controller through the same detached ChatID/ResumeSession interface
+// used for a management conversation, using only its stored employee and native route.
+func verifyControllerTurns(t *testing.T, ctx context.Context, s *domain.Store, dir, worker string) {
+	t.Helper()
+	var view struct {
+		Employees []struct {
+			ID     string
+			Config struct {
+				Model, Harness string
+				Channel        string `json:"channel_id"`
+				Duty           string `json:"duty_prompt"`
+			}
+		}
+	}
+	if err := projectdata.Read(ctx, s, "workspace.read", map[string]any{}, &view); err != nil {
+		t.Fatal(err)
+	}
+	var r execution.Request
+	for _, employee := range view.Employees {
+		if employee.ID == "employee-controller" {
+			c := employee.Config
+			r = execution.Request{ChatID: employee.ID, Model: c.Model, Harness: c.Harness, ChannelID: c.Channel, DutyPrompt: c.Duty, RunnerID: "desktop-local", Workspace: filepath.Join(dir, "controller-workspace")}
+		}
+	}
+	if r.ChatID == "" || r.Model != "gpt-6.2-astra" {
+		t.Fatal("controller configuration not resolved")
+	}
+	if err := os.Mkdir(r.Workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.ChannelBinding(ctx, r.ChannelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = execution.ApplyBinding(r, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "controller-runs")
+	for i, prompt := range []string{"Remember the token CAFE_PLANET_42. Reply exactly READY.", "Reply only with the token I asked you to remember in the previous turn."} {
+		r.Run = fmt.Sprintf("turn-%d", i+1)
+		r.Prompt = prompt
+		if err = execution.Start(root, worker, r); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(4 * time.Minute)
+		for {
+			snap, err := execution.Observe(root, r.Run, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.State == "delivered" {
+				body, err := os.ReadFile(snap.Artifact)
+				want := []string{"READY", "CAFE_PLANET_42"}[i]
+				if err != nil || strings.TrimSpace(string(body)) != want || snap.Session == "" || (i > 0 && snap.Session != r.ResumeSession) {
+					t.Fatalf("controller turn %d: session or reply mismatch, response=%q err=%v", i+1, body, err)
+				}
+				r.ResumeSession = snap.Session
+				break
+			}
+			if snap.State == "failed" || time.Now().After(deadline) {
+				t.Fatalf("controller turn %d: %s %s", i+1, snap.State, snap.FailureCode)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	t.Logf("controller=%s model=%s channel_revision=%d native_session=%s", r.ChatID, r.Model, r.ChannelRevision, r.ResumeSession)
+}
+
+func verifyRework(t *testing.T, ctx context.Context, s *domain.Store, machine, worker string, original json.RawMessage, returned AcceptanceDecision) {
+	t.Helper()
+	project := returned.ProjectID
+	launch := func(run, step, previous string) {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(original, &m); err != nil {
+			t.Fatal(err)
+		}
+		m["request_id"] = "dispatch-" + run
+		d := m["data"].(map[string]any)
+		d["execution_id"] = run
+		d["step"] = map[string]any{"id": step, "revision": 2}
+		d["previous_execution_id"] = previous
+		raw, _ := json.Marshal(m)
+		for i := 0; i < 2; i++ {
+			out, err := Dispatch(ctx, s, machine, worker, raw)
+			if err != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+				t.Fatal(string(out), err)
+			}
+		}
+		until := time.Now().Add(10 * time.Second)
+		root := rootFor(machine, project)
+		for {
+			snap, err := execution.Observe(root, run, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.State == "delivered" {
+				if err = Sync(ctx, s, root, run); err != nil {
+					t.Fatal(err)
+				}
+				n := 0
+				for _, e := range snap.Events {
+					if e.Type == "upstream_started" {
+						n++
+					}
+				}
+				if n != 1 {
+					t.Fatal("duplicate launch", run, n)
+				}
+				return
+			}
+			if snap.State == "failed" || time.Now().After(until) {
+				t.Fatalf("%s: %s %s", run, snap.State, snap.FailureCode)
+			}
+			time.Sleep(40 * time.Millisecond)
+		}
+	}
+	launch("revised-work", "step-work", "run-work")
+	launch("revised-check", "step-acceptance", "accept-run")
+	a, err := s.Artifact(ctx, project, "revised-work", "reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := returned
+	d.ExecutionID = "revised-check"
+	d.StepRevision++
+	d.DecisionID = "approve-revised"
+	d.Outcome = "passed"
+	d.Evidence = "Verified the revised candidate includes the review date."
+	d.CheckedAt = time.Now().UTC()
+	if RecordAcceptance(ctx, s, machine, d) == nil {
+		t.Fatal("old candidate accepted for revised work")
+	}
+	d.CandidateExecutionID = a.ExecutionID
+	d.ArtifactID = a.ArtifactID
+	d.Locator = a.Locator
+	d.Version = a.Version
+	if err := RecordAcceptance(ctx, s, machine, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordAcceptance(ctx, s, machine, returned); err != nil {
+		t.Fatal("replayed old decision", err)
+	}
+	var v struct {
+		Tasks []struct {
+			State   string
+			History []struct {
+				Decision string `json:"decision_event_id"`
+			} `json:"rework_history"`
+		}
+	}
+	if err := projectdata.Read(ctx, s, "project.read", map[string]string{"project_id": project}, &v); err != nil || len(v.Tasks) != 1 || v.Tasks[0].State != "completed" || len(v.Tasks[0].History) != 1 || v.Tasks[0].History[0].Decision != "user-accept-"+key(returned.DecisionID) {
+		t.Fatal(v, err)
+	}
+}

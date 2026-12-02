@@ -3,6 +3,7 @@ package discovery
 
 import (
 	"context"
+	"crew.local/runtime/internal/nativeenv"
 	"errors"
 	"io/fs"
 	"os"
@@ -57,7 +58,7 @@ func scan(ctx context.Context, selected map[string]string, dirs []string) []Appl
 			}
 			if path == "" {
 				if runtime.GOOS == "windows" {
-					bin += ".exe"
+					bin = strings.TrimSuffix(bin, ".exe") + ".exe"
 				}
 				for _, dir := range dirs {
 					p := filepath.Join(dir, bin)
@@ -76,6 +77,7 @@ func scan(ctx context.Context, selected map[string]string, dirs []string) []Appl
 			if filepath.IsAbs(path) {
 				ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 				cmd := exec.CommandContext(ctx, path, "--version")
+				cmd.Env = nativeenv.ForCLI()
 				cmd.WaitDelay = 250 * time.Millisecond
 				out, err := cmd.Output()
 				cancel()
@@ -87,6 +89,9 @@ func scan(ctx context.Context, selected map[string]string, dirs []string) []Appl
 					app.Detail = source + ": version probe failed"
 				}
 			}
+		}
+		for _, alt := range otherPaths(bin, path, dirs) {
+			app.Detail += "; " + alt
 		}
 		apps = append(apps, app)
 	}
@@ -103,4 +108,34 @@ func scan(ctx context.Context, selected map[string]string, dirs []string) []Appl
 		}
 	}
 	return append(apps, Application{ID: "grokbot", Name: "Grok Bot", Kind: "hosted", Status: "not_applicable", Detail: detail})
+}
+
+func otherPaths(bin, selected string, known []string) []string {
+	// LookPath on an absolute basename respects execute permission and PATHEXT.
+	if runtime.GOOS == "windows" {
+		bin = strings.TrimSuffix(bin, ".exe")
+	}
+	seen := map[string]bool{filepath.Clean(selected): true}
+	selectedInfo, _ := os.Stat(selected)
+	var found []string
+	search := func(dirs []string, source string) {
+		for _, dir := range dirs {
+			if !filepath.IsAbs(dir) {
+				continue
+			}
+			path, err := exec.LookPath(filepath.Join(dir, bin))
+			if err != nil || seen[path] {
+				continue
+			}
+			seen[path] = true
+			label := "also found"
+			if st, err := os.Stat(path); err == nil && selectedInfo != nil && os.SameFile(st, selectedInfo) {
+				label = "same installation alias"
+			}
+			found = append(found, label+" ("+source+"): "+path)
+		}
+	}
+	search(filepath.SplitList(os.Getenv("PATH")), "PATH")
+	search(known, "known location")
+	return found
 }

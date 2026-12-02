@@ -5,6 +5,9 @@ package execution
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"crew.local/runtime/discovery"
+	"crew.local/runtime/internal/projectdata"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,11 +21,25 @@ import (
 )
 
 type Request struct {
-	Task       string `json:"task"`
-	Run        string `json:"run"`
-	Workspace  string `json:"workspace"`
-	Prompt     string `json:"prompt"`
-	Executable string `json:"executable,omitempty"`
+	WorktreeWrite     bool        `json:"worktree_write,omitempty"`
+	ChannelRevision   int         `json:"channel_revision,omitempty"`
+	ExecutableVersion string      `json:"executable_version,omitempty"`
+	Fingerprint       string      `json:"executable_fingerprint,omitempty"`
+	Managed           *ManagedRun `json:"managed,omitempty"`
+	Task              string      `json:"task,omitempty"`
+	ChatID            string      `json:"chat_id,omitempty"`
+	ResumeSession     string      `json:"resume_session,omitempty"`
+	Run               string      `json:"run"`
+	Workspace         string      `json:"workspace"`
+	Prompt            string      `json:"prompt"`
+	Harness           string      `json:"harness,omitempty"`
+	Model             string      `json:"model,omitempty"`
+	RoutineID         string      `json:"routine_id,omitempty"`
+	DutyPrompt        string      `json:"duty_prompt,omitempty"`
+	ChannelID         string      `json:"channel_id,omitempty"`
+	RunnerID          string      `json:"runner_id,omitempty"`
+	ProviderScope     string      `json:"provider_scope,omitempty"`
+	Executable        string      `json:"executable,omitempty"`
 }
 type Event struct {
 	Time   time.Time `json:"time"`
@@ -32,15 +49,17 @@ type Event struct {
 	PID    int       `json:"pid,omitempty"`
 }
 type Snapshot struct {
-	Request     Request    `json:"request"`
-	Events      []Event    `json:"events"`
-	ObservedAt  time.Time  `json:"observed_at"`
-	Gaps        []Gap      `json:"gaps,omitempty"`
-	GapFrom     *time.Time `json:"gap_from,omitempty"`
-	Session     string     `json:"session,omitempty"`
-	State       string     `json:"last_confirmed_state"`
-	FailureCode string     `json:"failure_code,omitempty"`
-	Artifact    string     `json:"artifact,omitempty"`
+	Request     Request      `json:"request"`
+	Events      []Event      `json:"events"`
+	ObservedAt  time.Time    `json:"observed_at"`
+	Gaps        []Gap        `json:"gaps,omitempty"`
+	GapFrom     *time.Time   `json:"gap_from,omitempty"`
+	Session     string       `json:"session,omitempty"`
+	State       string       `json:"last_confirmed_state"`
+	Stop        *StopRequest `json:"stop_request,omitempty"`
+	FailureCode string       `json:"failure_code,omitempty"`
+	Failure     *Failure     `json:"failure,omitempty"`
+	Artifact    string       `json:"artifact,omitempty"`
 }
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -76,11 +95,51 @@ func Start(root, worker string, r Request) error {
 	if err != nil {
 		return err
 	}
-	if !filepath.IsAbs(worker) || !filepath.IsAbs(r.Workspace) || r.Task == "" || strings.TrimSpace(r.Prompt) == "" {
-		return errors.New("absolute worker/workspace, task and prompt required")
+	if old, err := readRequest(dir); err == nil {
+		if sameRequest(r, old) {
+			return nil
+		}
+		return failure("idempotency_conflict")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if r.Managed != nil {
+		store, err := authority(root, r)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		r, err = pinnedRequest(context.Background(), root, store, r)
+		if err != nil {
+			return err
+		}
+	}
+	if r.ChannelID != "" && r.Harness == "" {
+		return failure("channel_mismatch")
+	}
+	if strings.HasPrefix(r.Model, "-") {
+		return failure("invalid_model")
+	}
+	switch r.upstream() {
+	case "codex", "claude", "antigravity":
+		if r.RoutineID != "" {
+			return failure("unsupported_local_option")
+		}
+	case "grokbot":
+		if !validID.MatchString(r.RoutineID) {
+			return failure("routine_identity_required")
+		}
+		if r.Model != "" || r.Executable != "" {
+			return failure("unsupported_routine_option")
+		}
+	default:
+		return failure("unsupported_upstream")
+	}
+	if !filepath.IsAbs(worker) || !filepath.IsAbs(r.Workspace) || (r.Task == "") == (r.ChatID == "") || strings.TrimSpace(r.Prompt) == "" {
+		return errors.New("absolute worker/workspace, one task or chat ID, and prompt required")
 	}
 	if r.Executable != "" && !filepath.IsAbs(r.Executable) {
-		return errors.New("selected Codex executable must be absolute")
+		return errors.New("selected upstream executable must be absolute")
 	}
 	if fi, err := os.Stat(r.Workspace); err != nil || !fi.IsDir() {
 		return errors.New("workspace unavailable")
@@ -121,7 +180,9 @@ func readRequest(dir string) (Request, error) {
 	return r, err
 }
 
-func Host(root, run string) (result error) {
+func Host(root, run string) error { return host(root, run, triggerRoutine) }
+
+func host(root, run string, trigger func(Request, func(string, string, string, int) error) error) (result error) {
 	dir, err := directory(root, run)
 	if err != nil {
 		return err
@@ -138,97 +199,161 @@ func Host(root, run string) (result error) {
 	emit := func(source, kind, id string, pid int) error {
 		return json.NewEncoder(f).Encode(Event{time.Now().UTC(), source, kind, id, pid})
 	}
-	failureCode := ""
 	defer func() {
 		if result != nil {
-			_ = emit("host", "failed", failureCode, 0)
+			code := "host_io_error"
+			var f *Failure
+			if errors.As(result, &f) {
+				code = f.Code
+			}
+			_ = emit("host", "failed", code, 0)
 		}
 	}()
 	if err = emit("host", "started", "", os.Getpid()); err != nil {
 		return err
 	}
+	stop, err := stopAt(dir)
+	if err != nil {
+		return err
+	}
+	if stop != nil {
+		return emit("host", "stopped_before_launch", stop.Command, 0)
+	}
+	release, err := claimResume(root, r)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx := context.Background()
+	store, err := authority(root, r)
+	if err != nil {
+		return err
+	}
+	if store != nil {
+		defer store.Close()
+	}
+	if r.upstream() == "grokbot" {
+		if store != nil {
+			return failure("managed_hosted_admission_unsupported")
+		}
+		return trigger(r, emit)
+	}
+	if store != nil {
+		frozen, err := pinnedRequest(ctx, root, store, r)
+		if err != nil {
+			return err
+		}
+		if !sameRequest(r, frozen) || r.ChannelRevision != frozen.ChannelRevision {
+			return failure("channel_reverification_required")
+		}
+	}
+	if store != nil || r.ChannelRevision != 0 {
+		if err := verifyInstallation(ctx, r); err != nil {
+			return err
+		}
+	}
 	program := r.Executable
 	if program == "" {
-		program, err = exec.LookPath("codex")
+		for _, a := range discovery.Scan(context.Background()) {
+			if a.ID == r.upstream() && a.Status == "detected" {
+				program = a.Path
+				break
+			}
+		}
+		if program == "" {
+			return failure("executable_unavailable")
+		}
+	}
+	output := filepath.Join(dir, "final.txt")
+	if r.Managed != nil && r.Managed.Intent {
+		intent, err := store.ExecutionIntent(ctx, r.Managed.Project, r.Run)
+		if err != nil {
+			return err
+		}
+		r.Prompt, err = projectdata.NativePrompt(ctx, store, intent)
 		if err != nil {
 			return err
 		}
 	}
-	output := filepath.Join(dir, "final.txt")
-	cmd := exec.Command(program, "exec", "--skip-git-repo-check", "--json", "-s", "read-only", "-o", output, "-")
-	cmd.Dir = r.Workspace
-	cmd.Stdin = strings.NewReader(r.Prompt)
+	cmd := localCommand(r, program, output)
 	diagnostics, err := os.OpenFile(filepath.Join(dir, "stderr"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
 	defer diagnostics.Close()
 	cmd.Stderr = diagnostics
-	pipe, err := cmd.StdoutPipe()
+	tree := newUpstreamTree(cmd)
+	defer tree.close()
+	pipe, err := tree.stdoutPipe()
 	if err != nil {
 		return err
 	}
 	defer pipe.Close()
-	if err = cmd.Start(); err != nil {
-		return err
-	}
-	defer func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+	if err = admitted(ctx, store, r, tree.start); err != nil {
+		if tree.pid() != 0 {
+			_ = tree.stop()
+			return failure("launch_outcome_uncertain")
 		}
-	}()
-	if err = emit("host", "upstream_started", "", cmd.Process.Pid); err != nil {
+		var problem *Failure
+		if errors.As(err, &problem) {
+			return err
+		}
+		return failure("upstream_launch_failed")
+	}
+	finishStop := watchStop(dir, tree.stop)
+	defer finishStop()
+	if err = emit("host", "upstream_started", "", tree.pid()); err != nil {
 		return err
 	}
 	scanner := bufio.NewScanner(pipe)
 	scanner.Buffer(make([]byte, 8192), 16<<20)
-	session := ""
-	completed := false
+	stream := nativeStream{provider: r.upstream(), workspace: r.Workspace}
+	source := r.upstream() + ".stream_json"
+	if r.upstream() == "codex" {
+		source = "codex.exec.json"
+	}
 	for scanner.Scan() {
-		var e struct {
-			Type   string `json:"type"`
-			Thread string `json:"thread_id"`
-		}
-		if err = json.Unmarshal(scanner.Bytes(), &e); err != nil {
+		kind, id, err := stream.read(scanner.Bytes())
+		if err != nil {
 			return err
 		}
-		switch e.Type {
-		case "thread.started":
-			if e.Thread == "" {
-				failureCode = "missing_native_session"
-			} else if session != "" && e.Thread != session {
-				failureCode = "session_mismatch"
-			} else {
-				session = e.Thread
-			}
-		case "turn.failed":
-			failureCode = "upstream_failed"
-		case "turn.completed":
-			if session == "" {
-				failureCode = "missing_native_session"
-			} else {
-				completed = true
-			}
+		if id != "" && r.ResumeSession != "" && id != r.ResumeSession {
+			return failure("resume_identity_mismatch")
 		}
-		if failureCode != "" {
-			if err = emit("codex.exec.json", e.Type, e.Thread, 0); err != nil {
+		if id != "" {
+			if err = bindNative(ctx, store, r, id, tree.pid()); err != nil {
 				return err
 			}
-			return errors.New(failureCode)
 		}
-		if err = emit("codex.exec.json", e.Type, e.Thread, 0); err != nil {
+		if id != "" && kind != "thread.started" {
+			if err = emit(r.upstream()+".binding", "session.bound", id, 0); err != nil {
+				return err
+			}
+		}
+		if err = emit(source, kind, id, 0); err != nil {
 			return err
 		}
 	}
-	if err = scanner.Err(); err != nil {
-		return err
+	if scanner.Err() != nil {
+		return failure("native_stream_read_failed")
 	}
-	if err = cmd.Wait(); err != nil {
-		return err
+	stoppedBy, waitErr := tree.wait(finishStop)
+	if stoppedBy != "" && tree.confirmed() {
+		return emit("host", "stopped", stoppedBy, tree.pid())
 	}
-	if session == "" || !completed {
-		return errors.New("missing Codex completion or session")
+	if stream.problem != "" {
+		return failure(stream.problem)
+	}
+	if waitErr != nil {
+		return failure("upstream_exit_failed")
+	}
+	if stream.session == "" || !stream.complete {
+		return failure("native_completion_unverified")
+	}
+	if r.upstream() != "codex" {
+		if err = publish(output, []byte(stream.answer)); err != nil {
+			return err
+		}
 	}
 	// Commit a single local inbox item. Reconciliation only reads it.
 	if err = os.Link(output, filepath.Join(dir, "delivery.txt")); err != nil {
@@ -242,6 +367,10 @@ func Host(root, run string) (result error) {
 func Observe(root, run string, last *time.Time) (Snapshot, error) {
 	s := Snapshot{ObservedAt: time.Now().UTC(), GapFrom: last, State: "launch_unconfirmed", Events: []Event{}}
 	dir, err := directory(root, run)
+	if err != nil {
+		return s, err
+	}
+	s.Stop, err = stopAt(dir)
 	if err != nil {
 		return s, err
 	}
@@ -261,6 +390,12 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 	for {
 		line, err := reader.ReadBytes('\n')
 		if err == io.EOF {
+			if len(line) > 0 {
+				s.State = "unknown"
+				s.FailureCode = "partial_journal"
+				s.Failure = &Failure{s.FailureCode}
+				return s, nil
+			}
 			break
 		}
 		if err != nil {
@@ -271,8 +406,11 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 			return s, err
 		}
 		s.Events = append(s.Events, e)
+		harness := s.Request.upstream()
+		codexBinding := harness == "codex" && e.Source == "codex.exec.json" && e.Type == "thread.started"
+		localBinding := (harness == "antigravity" || harness == "claude") && e.Source == harness+".binding" && e.Type == "session.bound"
 		switch {
-		case e.Source == "codex.exec.json" && e.Type == "thread.started":
+		case codexBinding || localBinding:
 			if e.ID == "" {
 				s.FailureCode = "missing_native_session"
 			} else if s.Session != "" && s.Session != e.ID {
@@ -280,9 +418,9 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 			} else {
 				s.Session = e.ID
 			}
-		case e.Source == "codex.exec.json" && e.Type == "turn.failed":
+		case harness == "codex" && e.Source == "codex.exec.json" && e.Type == "turn.failed":
 			s.FailureCode = "upstream_failed"
-		case e.Source == "codex.exec.json" && e.Type == "turn.completed" && s.Session == "":
+		case harness == "codex" && e.Source == "codex.exec.json" && e.Type == "turn.completed" && s.Session == "":
 			s.FailureCode = "missing_native_session"
 		case e.Source == "host" && e.Type == "failed":
 			if s.FailureCode == "" {
@@ -291,12 +429,20 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 					s.FailureCode = "host_failed"
 				}
 			}
+		case e.Source == "host" && s.Stop != nil && s.Stop.Command == e.ID && (e.Type == "stopped_before_launch" || e.Type == "stopped"):
+			s.State = e.Type
 		case e.Source == "host" && (e.Type == "started" || e.Type == "upstream_started"):
+			s.State = e.Type
+		case harness == "grokbot" && e.Source == "grokbot.webhook" && e.ID == s.Request.RoutineID && (e.Type == "accepted" || e.Type == "acceptance_unknown"):
 			s.State = e.Type
 		}
 	}
 	if s.FailureCode != "" {
 		s.State = "failed"
+		s.Failure = &Failure{s.FailureCode}
+		return s, nil
+	}
+	if s.Request.upstream() == "grokbot" {
 		return s, nil
 	}
 	path := filepath.Join(dir, "delivery.txt")
@@ -310,4 +456,13 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 		return s, statErr
 	}
 	return s, nil
+}
+
+// StartDetached launches an independently owned runtime worker.
+func StartDetached(cmd *exec.Cmd) error {
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }

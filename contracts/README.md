@@ -98,3 +98,17 @@ D-041 的发现记录保持 `id,name,kind,path,version,status,detail` 七个字�
 **待真实适配验证。** 能力按系统、架构、Harness 版本、有效认证方式和执行位置分别登记为 `supported / experimental / unknown / unsupported`。工程契约没有为任何上游预置“支持”。Codex、Antigravity、Claude Code 分别测试真实启动、绑定、退出全部 Crew 后继续交付、原生恢复、补取、人工输入归属、热注入、取消及结果定位。GrokBot 的托管触发回执还需分别验证双向通道、取消、固定配置、产物取回及本地版本关联。Windows、Linux、macOS 逐项验证；时间或来源不可得时保留未知。聚合退出、独立端崩溃与整机断电是三类不同验收条件。
 
 设计依据采用 2026-12-02 版本的 [02 核心概念 v0.17](https://docs.google.com/document/d/13eRQeI6fXm2ga__L7tPQK4F-2G7E3dkT6byk4whRTj4/edit)、[03 上游接入 v0.17](https://docs.google.com/document/d/1kKjxcKW4Ax-WT7dlXpv3XIZjZcduMJMAZOxJBFmrbKc/edit)、[07 首版范围 v0.20](https://docs.google.com/document/d/1QObQ4auUr93VQvmNYxdcCi342bOfqJQVwJGUhOkQAWo/edit) 和 [05 决策 D-021—041 v0.24](https://docs.google.com/document/d/1EXYNAS00fQOpnfD_VTx1gjKhwQiGKF47814lMAwFitE/edit)。
+
+固定目标的整体签收使用 `goal.accept`，请求和 `goal.accepted` 事件均使用 `GoalAcceptance`。每条原验收条件须映射到具体任务、已签收步骤、实际执行、产物版本和通过证据。项目快照可返回 `goal_acceptances` 历史记录，只有匹配当前目标修订的签收有效。Loop 的子任务签收与使命生命周期独立。见 [签收样例](examples/signoff.jsonl)，接在固定目标流程之后。尚未领取的执行允许 `runner_id=null`。登记的产物用 `artifact.registered` 通知，同时可在项目快照的 `artifacts` 读取项目、执行及产物 ID。
+
+### 机器渠道重验
+
+使用 `workspace.read` 中的 `binding_revision` 作为 `channel.reverify` 的 `expected_revision`。没有程序与原生配置核实记录的旧渠道用修订 0 补验。缺少证明或程序指纹改变时，工作区返回 `connection=unknown`、`binding_status=needs_verification` 和空模型目录（JSON null）。重验成功后读取新修订，继续沿用同一渠道和员工身份。核实路径、原生身份与程序指纹由本机适配器和控制库核对。已有执行的 `channel_revision` 表示预留时的版本。历史消息可缺省这些新增字段。
+
+### 用户退回已查看的候选
+
+运行端提交 `step.recorded` 时，`step.kind=acceptance`、`state=failed`，`input` 指向用户看到的产物位置和版本。`evidence` 中的用户决定带有来源引用、同一产物、`outcome=failed`、具体缺项和核对时间。可在事件的 `data.candidate_execution_id` 指明产生产物的原工作执行；多个直接依赖产出相同版本时必须指明。
+
+`project.read.tasks[].rework_history` 逐轮保留 `decision_event_id`、`objective`、`work_step` 和 `acceptance_step`。退回与任务重开一次提交，原工作及相关下游步骤递增修订、回到 `pending`，任务为 `running`。使用快照中的当前步骤修订和全新执行 ID 依次派发返工及复验。返工沿用同一目标、任务、工作区和原文，派发提示包含对应的缺项。修正后的产物须有新版本，目标签收所选任务的验收标准须包含对应条件。
+
+宿主用 `Store.StepReceipt(ctx, projectID, eventID) (Fact, bool, error)` 按项目回读原始决定。相同决定 ID 重试时应核对用户、时间、结论、缺项、执行和候选后重放原 Fact。若先前保存的新版任务仍停在相同的失败验收，重放会重开一次。后续复查使用不可变决定和当前任务快照。

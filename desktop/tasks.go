@@ -36,18 +36,11 @@ func (s *taskStore) paths() (runs, observer string) {
 // Reconnect enumerates the durable dispatches and records the observation gap.
 func (s *taskStore) reconnect() (*execution.Snapshot, error) {
 	if s.root == "" {
-		if override := os.Getenv("CREW_DESKTOP_DATA_DIR"); override != "" {
-			if !filepath.IsAbs(override) {
-				return nil, errors.New("CREW_DESKTOP_DATA_DIR 必须为绝对路径")
-			}
-			s.root = override
-		} else {
-			base, err := os.UserConfigDir()
-			if err != nil {
-				return nil, err
-			}
-			s.root = filepath.Join(base, "Crew", "workbench")
+		root, err := machineRoot()
+		if err != nil {
+			return nil, err
 		}
+		s.root = root
 	}
 	runs, observer := s.paths()
 	snapshots, err := execution.Reconnect(runs, observer)
