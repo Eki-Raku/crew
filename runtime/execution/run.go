@@ -271,17 +271,16 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	}
 	defer diagnostics.Close()
 	cmd.Stderr = diagnostics
-	pipe, err := cmd.StdoutPipe()
+	tree := newUpstreamTree(cmd)
+	defer tree.close()
+	pipe, err := tree.stdoutPipe()
 	if err != nil {
 		return err
 	}
 	defer pipe.Close()
-	detach(cmd)
-	if err = admitted(ctx, store, r, cmd.Start); err != nil {
-		if cmd.Process != nil {
-			_ = stopGroup(cmd)
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+	if err = admitted(ctx, store, r, tree.start); err != nil {
+		if tree.pid() != 0 {
+			_ = tree.stop()
 			return failure("launch_outcome_uncertain")
 		}
 		var problem *Failure
@@ -290,15 +289,9 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		}
 		return failure("upstream_launch_failed")
 	}
-	defer func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	}()
-	finishStop := watchStop(dir, cmd)
+	finishStop := watchStop(dir, tree.stop)
 	defer finishStop()
-	if err = emit("host", "upstream_started", "", cmd.Process.Pid); err != nil {
+	if err = emit("host", "upstream_started", "", tree.pid()); err != nil {
 		return err
 	}
 	scanner := bufio.NewScanner(pipe)
@@ -317,7 +310,7 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			return failure("resume_identity_mismatch")
 		}
 		if id != "" {
-			if err = bindNative(ctx, store, r, id, cmd.Process.Pid); err != nil {
+			if err = bindNative(ctx, store, r, id, tree.pid()); err != nil {
 				return err
 			}
 		}
@@ -333,10 +326,9 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	if scanner.Err() != nil {
 		return failure("native_stream_read_failed")
 	}
-	stoppedBy := finishStop()
-	waitErr := cmd.Wait()
-	if stoppedBy != "" && cmd.ProcessState != nil && confirmedStop(cmd) {
-		return emit("host", "stopped", stoppedBy, cmd.Process.Pid)
+	stoppedBy, waitErr := tree.wait(finishStop)
+	if stoppedBy != "" && tree.confirmed() {
+		return emit("host", "stopped", stoppedBy, tree.pid())
 	}
 	if stream.problem != "" {
 		return failure(stream.problem)
