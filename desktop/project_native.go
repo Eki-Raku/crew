@@ -32,7 +32,7 @@ func (d *Desktop) OpenProjectNativeSession(project, employee, run, session strin
 }
 
 func (d *Desktop) openProjectNativeSession(project, employee, run, session string, confirmClosed bool, platform string, openCodex func(context.Context, string) error, openClaude func(context.Context, string, domain.SessionBinding) error) error {
-	if platform != "darwin" {
+	if platform != "darwin" && platform != "linux" {
 		return nativeUnsupported
 	}
 	d.org.mu.Lock()
@@ -56,6 +56,9 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 		}
 		return openClaude(d.ctx, d.org.root, b)
 	case "codex":
+		if platform != "darwin" {
+			return nativeUnsupported
+		}
 		if r.ProviderRef != "" {
 			return errors.New("ChatGPT 桌面应用入口仅支持默认本机订阅的 Codex 会话")
 		}

@@ -80,12 +80,12 @@ func TestClaudeWindowHostFailureRecovery(t *testing.T) {
 	program := filepath.Join(root, "Crew fixture")
 	b := testClaudeTicket("unused", time.Now()).Binding
 	declined := errors.New("LaunchServices denied the request")
-	if err := launchClaudeWindow(context.Background(), root, b, program, func(context.Context, string) error { return declined }); !errors.Is(err, declined) {
+	if err := launchClaudeWindow(context.Background(), root, b, program, func(context.Context, string, claudeWindowTicket) error { return declined }); !errors.Is(err, declined) {
 		t.Fatal("host failure was lost", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := launchClaudeWindow(ctx, root, b, program, func(context.Context, string) error { cancel(); return context.Canceled })
+	err := launchClaudeWindow(ctx, root, b, program, func(context.Context, string, claudeWindowTicket) error { cancel(); return context.Canceled })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal("cancellation was lost", err)
 	}

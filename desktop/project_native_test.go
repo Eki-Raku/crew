@@ -17,6 +17,11 @@ import (
 )
 
 func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
+	t.Run("codex", func(t *testing.T) { verifyProjectNativeSession(t, "codex") })
+	t.Run("claude", func(t *testing.T) { verifyProjectNativeSession(t, "claude") })
+}
+
+func verifyProjectNativeSession(t *testing.T, harness string) {
 	const project, employee, runner = "project-daily", "employee-dev", "local-project-runner"
 	const run, session, thread = "run-work", "crew-session", "019b8175-9011-71b3-b8af-dec3211ce000"
 	type obj = map[string]any
@@ -24,6 +29,7 @@ func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
 	d := Desktop{ctx: context.Background()}
 	d.org.root = t.TempDir()
 	executable := filepath.Join(home, "cli-fixture")
@@ -31,12 +37,16 @@ func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("local stand-in")))
-	scope, err := execution.NativeProfileScope("codex", executable, digest)
+	scope, err := execution.NativeProfileScope(harness, executable, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.org.store, err = domain.OpenWithVerifier(d.org.root, func(_ context.Context, _ domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
-		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-model", "fixture-model-alt"}, Route: &domain.VerifiedRoute{ProviderScope: scope, ExecutablePath: executable, ExecutableVersion: "fixture", Fingerprint: digest}}, nil
+	d.org.store, err = domain.OpenWithVerifier(d.org.root, func(_ context.Context, q domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
+		auth, models := "fixture", []string{"fixture-model", "fixture-model-alt"}
+		if q.AppID == "claude" {
+			auth, models = "native_gateway", []string{"fixture-editor"}
+		}
+		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: auth, Models: models, Route: &domain.VerifiedRoute{ProviderScope: scope, ExecutablePath: executable, ExecutableVersion: "fixture", Fingerprint: digest}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +94,14 @@ func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
 		switch id {
 		case "connect-main":
 			a["credential_ref"] = "os-profile:codex-default"
+		case "connect-extra":
+			if harness != "claude" {
+				continue
+			}
 		case "hire-developer":
+			if harness == "claude" {
+				break
+			}
 			config := a["config"].(map[string]any)
 			config["model"], config["harness"], config["channel_id"] = "fixture-model", "codex", "channel-local"
 		case "make-controller", "create-daily", "hire-coordinator":
@@ -120,7 +137,7 @@ func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
 	if err := s.WithExecutionAdmission(d.ctx, project, run, runner, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.BindSession(d.ctx, domain.SessionBinding{ProjectID: project, EmployeeID: employee, ExecutionID: run, SessionID: session, RunnerID: runner, Harness: "codex", ProviderScope: scope, NativeID: thread, UpstreamRef: "pid:1"}); err != nil {
+	if err := s.BindSession(d.ctx, domain.SessionBinding{ProjectID: project, EmployeeID: employee, ExecutionID: run, SessionID: session, RunnerID: runner, Harness: harness, ProviderScope: scope, NativeID: thread, UpstreamRef: "pid:1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,19 +155,60 @@ func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
 		}
 	}
 	root := filepath.Join(d.org.root, "crew-v1", "project-runs", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), run)
-	request, err := execution.ApplyBinding(execution.Request{Run: run, Harness: "codex", Workspace: intent.WorkspaceRoot, ChannelID: intent.ChannelID, Task: intent.TaskID, RunnerID: runner, Managed: &execution.ManagedRun{Intent: true, Project: project, Employee: employee, Session: session}}, intent.Binding)
+	request, err := execution.ApplyBinding(execution.Request{Run: run, Harness: harness, Workspace: intent.WorkspaceRoot, ChannelID: intent.ChannelID, Task: intent.TaskID, RunnerID: runner, Managed: &execution.ManagedRun{Intent: true, Project: project, Employee: employee, Session: session}}, intent.Binding)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Model = intent.Model
 	write(filepath.Join(root, "request.json"), request)
+	read := func() []byte { return send("native-read", "project.read", obj{"project_id": project}) }
+	before := read()
+	if harness == "claude" {
+		events := []execution.Event{{Source: "claude.binding", Type: "session.bound", ID: thread}, {Source: "host", Type: "delivered"}}
+		var lines []byte
+		for _, event := range events {
+			line, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines = append(append(lines, line...), '\n')
+		}
+		if err := os.WriteFile(filepath.Join(root, "events.jsonl"), lines, 0600); err != nil {
+			t.Fatal(err)
+		}
+		write(filepath.Join(root, "delivery.txt"), "fixture result")
+		write(filepath.Join(home, "projects", "fixture", thread+".jsonl"), obj{"cwd": intent.WorkspaceRoot, "sessionId": thread})
+		var opened []domain.SessionBinding
+		open := func(_ context.Context, root string, binding domain.SessionBinding) error {
+			if root != d.org.root {
+				t.Fatal("organization changed", root)
+			}
+			opened = append(opened, binding)
+			return nil
+		}
+		if err := d.openProjectNativeSession(project, employee, run, session, false, "linux", nil, open); err == nil || len(opened) != 0 {
+			t.Fatal("opened without user confirming the original window is closed", err)
+		}
+		for _, platform := range []string{"linux", "darwin"} {
+			if err := d.openProjectNativeSession(project, employee, run, session, true, platform, nil, open); err != nil {
+				t.Fatal(platform, err)
+			}
+		}
+		if err := d.openProjectNativeSession(project, employee, run, session, true, "windows", nil, open); !errors.Is(err, nativeUnsupported) {
+			t.Fatal(err)
+		}
+		if len(opened) != 2 || opened[0] != opened[1] || opened[0].EmployeeID != employee ||
+			opened[0].ExecutionID != run || opened[0].NativeID != thread || !bytes.Equal(before, read()) {
+			t.Fatal("binding or project changed", opened)
+		}
+		return
+	}
+
 	write(filepath.Join(root, "events.jsonl"), execution.Event{Source: "codex.exec.json", Type: "thread.started", ID: thread})
 	history := filepath.Join(home, ".codex", "sessions", "2026", "12", "02", "rollout-fixture-"+thread+".jsonl")
 	meta := obj{"id": thread, "cwd": intent.WorkspaceRoot, "model_provider": "openai"}
 	write(history, obj{"type": "session_meta", "payload": meta})
 
-	read := func() []byte { return send("native-read", "project.read", obj{"project_id": project}) }
-	before := read()
 	var opened []string
 	open := func(_ context.Context, id string) error { opened = append(opened, id); return nil }
 	for _, test := range []struct {

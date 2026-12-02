@@ -51,8 +51,16 @@ test('employee native actions only navigate after a click and preserve the exact
   ])
   const linux = view('Linux x86_64')
   await linux.open('project')
-  assert.match(linux.employeeCLI(staff[1]), /没有可核实的原生会话入口/)
-  assert.deepEqual(reads, ['project.read', 'project.read'])
+  assert.match(linux.employeeCLI(staff[0]), /没有可核实的原生会话入口/)
+  assert.match(linux.employeeCLI(staff[1]), /<button[^>]+data-proj="reopen-claude-session"[^>]*>原窗口已关闭，在 Linux 图形终端重开 Claude Code 会话<\/button>/)
+  assert.match(linux.employeeCLI(staff[2]), /暂不能重开终端会话/)
+  assert.equal(opens.length, 2)
+  await linux.action('reopen-claude-session', JSON.stringify(['b', 'run-b', 'session-b']))
+  assert.deepEqual(opens.at(-1), ['project', 'b', 'run-b', 'session-b', true])
+  const windows = view('Win32')
+  await windows.open('project')
+  assert.match(windows.employeeCLI(staff[1]), /没有可核实的原生会话入口/)
+  assert.deepEqual(reads, ['project.read', 'project.read', 'project.read'])
 })
 
 test('project employees hide the legacy task panel while other views keep it', async () => {

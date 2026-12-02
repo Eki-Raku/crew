@@ -97,7 +97,10 @@ func openClaudeTerminal(ctx context.Context, root string, b domain.SessionBindin
 	if err != nil {
 		return err
 	}
-	return launchClaudeWindow(ctx, root, b, program, func(ctx context.Context, script string) error {
+	if runtime.GOOS == "linux" {
+		return openLinuxClaudeTerminal(ctx, root, b, program)
+	}
+	return launchClaudeWindow(ctx, root, b, program, func(ctx context.Context, script string, _ claudeWindowTicket) error {
 		out, err := exec.CommandContext(ctx, "/usr/bin/open", "-b", "com.apple.Terminal", script).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("macOS Terminal 未接受打开请求 (%w) %s", err, strings.TrimSpace(string(out)))
@@ -117,7 +120,7 @@ type claudeWindowTicket struct {
 var claudeWindowBusy = errors.New("Crew 已为此 Claude 会话打开终端或正在打开，请查看该窗口")
 var claudeWindowExpired = errors.New("此打开请求已失效，请从 Crew 重新打开原会话")
 
-func launchClaudeWindow(ctx context.Context, root string, b domain.SessionBinding, program string, open func(context.Context, string) error) error {
+func launchClaudeWindow(ctx context.Context, root string, b domain.SessionBinding, program string, open func(context.Context, string, claudeWindowTicket) error) error {
 	now := time.Now()
 	ticket := claudeWindowTicket{Nonce: rand.Text(), Until: now.Add(claudeWindowStartTimeout), Binding: b}
 	script, err := prepareClaudeWindow(root, ticket, program, now)
@@ -126,8 +129,8 @@ func launchClaudeWindow(ctx context.Context, root string, b domain.SessionBindin
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := open(ctx, script); err != nil {
-		// LaunchServices may have delivered a request despite timing out. The
+	if err := open(ctx, script, ticket); err != nil {
+		// The terminal may have received a request despite timing out. The
 		// pending ticket remains usable until its deadline in that case.
 		if ctx.Err() == nil {
 			cancelClaudeWindow(root, ticket)
@@ -157,19 +160,27 @@ func prepareClaudeWindow(root string, ticket claudeWindowTicket, program string,
 	case !errors.Is(err, os.ErrNotExist):
 		return "", err
 	}
-	script := claudeWindowScript(dir, ticket.Nonce)
-	args := []string{program, claudeWindowCommand, root, ticket.Binding.NativeID, ticket.Nonce}
-	for i, arg := range args {
-		args[i] = shellArg(arg)
-	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec "+strings.Join(args, " ")+"\n"), 0700); err != nil {
-		return "", err
+	var script string
+	if program != "" {
+		// macOS Terminal opens a command file. Linux terminals receive argv directly.
+		script = claudeWindowScript(dir, ticket.Nonce)
+		args := claudeWindowArgs(program, root, ticket)
+		for i, arg := range args {
+			args[i] = shellArg(arg)
+		}
+		if err := os.WriteFile(script, []byte("#!/bin/sh\nexec "+strings.Join(args, " ")+"\n"), 0700); err != nil {
+			return "", err
+		}
 	}
 	if err := control.Save(path, ticket); err != nil {
 		_ = os.Remove(script)
 		return "", err
 	}
 	return script, nil
+}
+
+func claudeWindowArgs(program, root string, ticket claudeWindowTicket) []string {
+	return []string{program, claudeWindowCommand, root, ticket.Binding.NativeID, ticket.Nonce}
 }
 
 func claudeWindowScript(dir, nonce string) string {
@@ -215,7 +226,7 @@ func claimClaudeWindow(root, native, nonce string, now time.Time) (claudeWindowT
 }
 
 func runClaudeWindow(args []string) error {
-	if runtime.GOOS != "darwin" || len(args) != 3 || !filepath.IsAbs(args[0]) ||
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || len(args) != 3 || !filepath.IsAbs(args[0]) ||
 		!nativeThreadID.MatchString(args[1]) || !control.ValidID(args[2]) {
 		return nativeUnsupported
 	}
