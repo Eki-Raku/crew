@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"crew.local/runtime/execution"
 	"crew.local/runtime/projectrun"
 	"crypto/sha256"
 	"embed"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -40,9 +38,8 @@ func (d *Desktop) ScanApplications() []discovery.Application {
 }
 
 func main() {
-	if len(os.Args) == 4 && os.Args[1] == "host" {
-		hostErr := execution.Host(os.Args[2], os.Args[3])
-		if err := errors.Join(hostErr, projectrun.Finish(context.Background(), os.Args[2], os.Args[3])); err != nil {
+	if handled, err := projectrun.WorkerCommand(context.Background(), os.Args[1:]); handled {
+		if err != nil {
 			log.Fatal(err)
 		}
 		return

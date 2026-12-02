@@ -12,6 +12,7 @@ import {
   loadProject,
   planRequest,
   timelineEvents,
+  gitPlanRequest,
 } from './workflow-model.js'
 
 const labels = {
@@ -82,6 +83,7 @@ export function projectWorkbench({
     timer,
     form = '',
     draft = {},
+    gitBranches = [],
     preview = null,
     review = null
   let cache = new Map(),
@@ -278,6 +280,19 @@ export function projectWorkbench({
           '</ol></details>'
       : ''
   }
+  function gitReceipts(task) {
+    if (!task.workspace.target_branch) return ''
+    const records = task.steps.filter(s => ['succeeded', 'failed'].includes(s.state))
+    return `<section><h4>Git 交付</h4><p>工作分支 ${e(task.workspace.branch)} · 目标分支 ${e(task.workspace.target_branch)}</p>${records.map(s => {
+      const actor = person(workspace(), s.actor_id)
+      return `<details><summary>${e(title(s.kind))} · ${e(title(s.state))}${actor ? ' · ' + e(actor) : ''}</summary>
+        ${s.input ? '<p>输入版本 ' + e(s.input.version) + '</p>' : ''}
+        ${s.output ? '<p>输出版本 ' + e(s.output.version) + '</p>' : ''}
+        ${s.target_before ? '<p>合入前版本 ' + e(s.target_before.version) + '</p>' : ''}
+        ${s.evidence.map(p => '<p>' + e(p.summary) + ' · ' + e(loc(p.checked_at)) + '</p>').join('')}
+      </details>`
+    }).join('')}</section>`
+  }
   function taskCards(tasks) {
     return (
       tasks
@@ -294,6 +309,7 @@ export function projectWorkbench({
                   )
                   .at(-1)
                 const ready =
+                  (!t.git_delivery || s.kind === 'work') &&
                   s.state === 'pending' &&
                   !r &&
                   s.depends_on.every((id) =>
@@ -307,7 +323,7 @@ export function projectWorkbench({
                   r?.state === 'exited'
                 return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${canStopExecution(r) ? button('stop', '停止执行', r.id) : ''}${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
               })
-              .join('')}${decisionHistory(t)}</section>`,
+              .join('')}${gitReceipts(t)}${decisionHistory(t)}</section>`,
         )
         .join('') || '<p>暂无已规划任务。</p>'
     )
@@ -429,6 +445,28 @@ export function projectWorkbench({
         ) +
         field('acceptance', '验收条件（每行一项）', true) +
         field('constraints', '约束（每行一项）', true)
+    } else if (form === 'git-policy' || form === 'git-plan') {
+      const project = data.snap.project
+      const staff = members().map(x => [x.id, x.name])
+      inputs = select('root', '项目目录', project.roots.map(path => [path, path]))
+      const occupied = gitBranches.filter(b => b.checked_out)
+      const occupiedNote = occupied.length ? '<p>已被工作树检出，无法自动合入：' + occupied.map(b => e(b.name)).join('、') + '</p>' : ''
+      if (form === 'git-policy') {
+        const available = gitBranches.filter(b => !b.checked_out)
+        inputs += select('target', '目标分支', available.map(b => [b.name, b.name])) +
+          occupiedNote + (available.length ? '' : '<p>请选择有可用目标分支的目录。已在工作树中检出的分支无法接收此次自动合入。</p>') +
+          select('reviewer', '审查安排', [['self', '开发员工自审'], ...staff]) +
+          field('acceptance', '工程验收规则（每行一项）', true)
+      } else {
+        const rule = project.git_delivery
+        const developers = members().filter(emp =>
+          workspace().positions.some(p => p.id === emp.position_id && p.level === 'executor'))
+        inputs += (rule ? `<p>工程约定 v${e(rule.revision)} · 目标分支 ${e(rule.target_branch)} · ${rule.reviewer_id ? '审查员工 ' + e(person(workspace(), rule.reviewer_id)) : '开发员工自审'}</p>` : select('target', '目标分支', gitBranches.filter(b => !b.checked_out).map(b => [b.name, b.name])) + occupiedNote + '<p>审查安排 · 开发员工自审</p>') +
+          select('employee', '开发员工', developers.map(x => [x.id, x.name])) +
+          select('acceptor', '验收员工', staff) +
+          field('instructions', '本次改动说明', true) + field('artifact', '候选文件（相对项目目录）') +
+          field('acceptance', '本次验收条件（每行一项）', true)
+      }
     } else if (form === 'plan') {
       inputs =
         select(
@@ -519,14 +557,14 @@ export function projectWorkbench({
       )
       .join('')
     const objectives = latestObjectives(data.snap)
-    return `${notice}<div class="project-actions">${button('fixed', '新建固定目标')}${button('loop', '新建 Loop 使命')}${button('refresh', '刷新')}</div>
+    return `${notice}<div class="project-actions">${button('fixed', '新建固定目标')}${button('loop', '新建 Loop 使命')}${data.snap.project.kind === 'project' ? button('git-policy', 'Git 工程约定') : ''}${button('refresh', '刷新')}</div>
       ${objectives.length ? `<nav class="objectives" aria-label="目标">${objectives.map((o) => button('select', title(o.mode) + ' · ' + o.original.slice(0, 32), o.id)).join('')}</nav>` : ''}
       ${bodyForm()}${
         goal
           ? `<section class="card"><h2>${e(title(goal.mode))} · v${goal.revision}</h2><h3>当前生效原文</h3><p class="verbatim">${e(goal.original)}</p>
       ${revisions.length > 1 ? '<details><summary>历次确认原文</summary>' + revisions.map((r) => '<p class="verbatim">v' + e(r.revision) + ' · ' + e(r.original) + '</p>').join('') + '</details>' : ''}
       <h3>验收条件</h3><ul>${goal.acceptance.map((a) => `<li>${e(a)}</li>`).join('')}</ul>${goal.constraints.length ? '<h3>约束</h3><p>' + e(goal.constraints.join(' · ')) + '</p>' : ''}
-      ${button('revise', '修订目标')}${goal.mode === 'fixed' ? (signed ? '<p>本版本已逐项签收</p>' : '<p>本版本待签收</p>' + button('plan', '规划任务') + button('accept', '逐项签收')) : l?.state === 'stopped' ? '' : !l || l.state === 'waiting' ? button('cycle', l ? '唤醒新周期' : '开始首个周期') : button('plan', '规划本轮任务') + button('wait', '记录反馈并等待')}${signoffHistory}</section>`
+      ${button('revise', '修订目标')}${goal.mode === 'fixed' ? (signed ? '<p>本版本已逐项签收</p>' : '<p>本版本待签收</p>' + button('plan', '规划任务') + button('accept', '逐项签收')) : l?.state === 'stopped' ? '' : !l || l.state === 'waiting' ? button('cycle', l ? '唤醒新周期' : '开始首个周期') : button('plan', '规划本轮任务') + button('wait', '记录反馈并等待')}${data.snap.project.kind === 'project' && !signed && (goal.mode === 'fixed' || l?.state === 'running') ? button('git-plan','规划 Git 交付') : ''}${signoffHistory}</section>`
           : ''
       }
       ${l ? `<section class="card"><h2>Loop · ${e(title(l.state))}</h2>${l.cycles.map((c) => `<h3>${e(c.stage_goal)} · ${e(title(c.state))}</h3>${[...c.observations, ...c.feedback].map((v) => '<p>' + e(v.summary) + ' · ' + e(v.source.kind) + '</p>').join('')}${c.next_trigger ? '<p>唤醒条件 · ' + e(c.next_trigger) + '</p>' : ''}`).join('')}</section>` : ''}
@@ -534,7 +572,7 @@ export function projectWorkbench({
   }
   async function write(req) {
     if (outbox && req !== outbox) throw Error('请先核对或重试上一请求。')
-    const hostMethod = {
+    const hostMethod = req.op === 'task.plan' && req.data.task.git_delivery ? 'PlanProjectGit' : {
       'execution.dispatch': 'DispatchProject',
       'execution.stop': 'StopProject',
     }[req.op]
@@ -687,6 +725,17 @@ export function projectWorkbench({
         await refresh()
         return
       }
+      if (key === 'git-policy' || key === 'git-plan') {
+        const project = data.snap.project
+        const rule = project.git_delivery
+        const root = project.roots[0]
+        gitBranches = []
+        draft = { root, target: rule?.target_branch || '', reviewer: rule?.reviewer_id || 'self',
+          acceptance: [...new Set([...(rule?.acceptance || []), ...(key === 'git-plan' ? current().acceptance : [])])].join('\n') }
+        form = key
+        gitBranches = (await api().ProjectGitBranches(projectID, root)) || []
+        return
+      }
       form = key
       draft = {}
       if (key === 'plan') draft.acceptance = current().acceptance.join('\n')
@@ -705,6 +754,19 @@ export function projectWorkbench({
       const g = current(),
         l = loop()
       let req
+      if (form === 'git-policy') {
+        const expected = data.snap.project.git_delivery?.revision || 0
+        const acceptance = values.acceptance.split('\n').map(x => x.trim()).filter(Boolean)
+        if (!gitBranches.some(b => b.name === values.target && !b.checked_out) || !acceptance.length) throw Error('请选择本地目标分支并填写工程验收规则。')
+        await write(command('project.delivery.configure', {
+          project_id: projectID, expected_revision: expected,
+          delivery: { revision: expected + 1, target_branch: values.target,
+            reviewer_id: values.reviewer === 'self' ? null : values.reviewer, acceptance },
+        }))
+        form = ''
+        await refresh()
+        return
+      }
       if (form === 'decision' && review) {
         if (
           !values.evidence?.trim() ||
@@ -754,6 +816,8 @@ export function projectWorkbench({
           feedbackProof(values, values.feedback, '用户反馈'),
           values.condition,
         )
+      else if (form === 'git-plan')
+        req = gitPlanRequest(data.snap.project, g, l?.cycles.at(-1), values, workspace())
       else if (form === 'plan')
         req = planRequest(
           data.snap.project,
@@ -786,6 +850,13 @@ export function projectWorkbench({
     submit,
     change: (k, v) => {
       draft[k] = v
+      if (k === 'root' && (form === 'git-plan' || form === 'git-policy')) {
+        gitBranches = []
+        draft.target = ''
+        return run(async () => {
+          gitBranches = (await api().ProjectGitBranches(projectID, v)) || []
+        })
+      }
     },
     name: () => data?.snap.project.name || '项目',
     id: () => projectID,

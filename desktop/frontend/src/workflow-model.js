@@ -309,3 +309,30 @@ export function timelineEvents(snapshot, events, employee) {
     return assigned.has(data.task_id || data.task?.id || data.id)
   })
 }
+
+export function gitPlanRequest(project, objective, cycle, values, workspace) {
+  const rule = project.git_delivery || { revision: 0, target_branch: values.target, reviewer_id: null, acceptance: [] }
+  const members = workspace.employees.filter(emp => emp.project_id === project.id && !emp.archived)
+  const developer = members.find(emp => emp.id === values.employee)
+  const position = workspace.positions.find(pos => pos.id === developer?.position_id)
+  if (!rule.target_branch) throw Error('请选择本地目标分支。')
+  if (position?.level !== 'executor' || !members.some(emp => emp.id === values.acceptor))
+    throw Error('请选择项目中的开发员工与验收员工。')
+  const artifact = values.artifact?.trim() || ''
+  if (!project.roots.includes(values.root)) throw Error('请选择已登记的项目目录。')
+  if (artifact.startsWith('-') || /[:\\]/.test(artifact) || artifact.split('/').some(part => !part || part === '.' || part === '..'))
+    throw Error('候选文件须为仓库内的相对路径，如 docs/notice.txt。')
+  const conditions = [...new Set([...rule.acceptance, ...lines(values.acceptance)])]
+  const req = planRequest(project, objective, cycle, developer.id, values.instructions, conditions.join('\n'))
+  const task = req.data.task
+  task.workspace.root = values.root
+  task.workspace.target_branch = rule.target_branch
+  task.git_delivery = { project_revision: rule.revision, repository_root: values.root, reviewer_id: rule.reviewer_id,
+    acceptor_id: values.acceptor, artifact_path: artifact }
+  const [work, accept] = task.steps
+  const next = (kind, depends_on) => ({ ...work, kind, id: key(kind), depends_on })
+  const review = next('review', [work.id])
+  const merge = next('merge', [accept.id, review.id])
+  task.steps = [work, accept, review, merge, next('verify_target', [merge.id])]
+  return req
+}
