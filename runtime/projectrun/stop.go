@@ -32,6 +32,22 @@ func Stop(ctx context.Context, s *domain.Store, machine string, request json.Raw
 	return out, forwardStop(ctx, s, machine, id.Project, id.Run)
 }
 func forwardStop(ctx context.Context, s *domain.Store, machine, project, run string) error {
+	// requestStop has already serialized this command with quota recovery.
+	// Only its original, still pending execution may receive a host stop.
+	v, err := projectdata.View(ctx, s, project)
+	if err != nil {
+		return err
+	}
+	pending := false
+	for _, e := range v.Executions {
+		if e.ID == run {
+			pending = e.State == "stop_requested"
+			break
+		}
+	}
+	if !pending {
+		return nil
+	}
 	in, err := s.ExecutionIntent(ctx, project, run)
 	if err != nil {
 		return err
@@ -67,6 +83,8 @@ func forwardStop(ctx context.Context, s *domain.Store, machine, project, run str
 		return errors.New("stop target differs from its registered dispatch")
 	}
 	switch snap.State {
+	case "waiting_quota":
+		return settleQuotaStop(ctx, s, snap)
 	case "delivered", "stopped", "stopped_before_launch", "failed":
 		return Sync(ctx, s, root, run)
 	}

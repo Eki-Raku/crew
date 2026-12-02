@@ -136,6 +136,10 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			s.complete = true
 		}
 		if kind == "turn.failed" {
+			if quotaDenial(e.Error) {
+				s.problem = "quota_denial"
+				return "turn.quota_denial", "", nil
+			}
 			return "", "", failure("upstream_failed")
 		}
 	case "antigravity":
@@ -167,6 +171,10 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				s.complete = true
 				s.answer = result.Response
 			} else {
+				if quotaDenial(e.Error) || quotaDenial(e.Result) {
+					s.problem = "quota_denial"
+					return "result.quota_denial", "", nil
+				}
 				return "", "", failure("upstream_failed")
 			}
 		}

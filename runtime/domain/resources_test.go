@@ -355,3 +355,139 @@ func TestAutomaticQuotaPacketCannotRestartAnExplicitlyStoppedExecution(t *testin
 	args.Previous = ptr("orig")
 	req(t, s, "try-auto-packet", "execution.dispatch", args, "reconcile_required")
 }
+
+func TestQuotaWaitPolicyRecoversOriginalAfterReplacementWasReserved(t *testing.T) {
+	for _, prior := range []string{"reserved", "claimed", "failed-before-launch", "already-launched", "user-stopped"} {
+		t.Run(prior, func(t *testing.T) {
+			ctx := context.Background()
+			team := newQuotaTeam(t)
+			s := team.store
+			_, meter := team.start(t, "meter", "alternate")
+			quotaFact(t, s, meter.ExecutionID, "alternate", "available", "quota", false)
+			if err := quotaState(t, s, "meter", "exited"); err != nil {
+				t.Fatal(err)
+			}
+			job, old := team.start(t, "original", worker)
+			quotaPolicy(t, s, "wait", "find_employee")
+			quotaFact(t, s, old.ExecutionID, "channel-local", "exhausted", "quota", false)
+			if err := quotaState(t, s, old.ExecutionID, "waiting_quota"); err != nil {
+				t.Fatal(err)
+			}
+			alternate, err := s.ReserveQuotaContinuation(ctx, old)
+			if err != nil || alternate == "" {
+				t.Fatal(alternate, err)
+			}
+			if prior == "claimed" || prior == "already-launched" {
+				if _, err = s.ClaimExecution(ctx, proj, alternate, "alternate-host"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if prior == "already-launched" {
+				if err = s.WithExecutionAdmission(ctx, proj, alternate, "alternate-host", func() error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if prior == "failed-before-launch" {
+				if err = quotaState(t, s, alternate, "failed"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if prior == "user-stopped" {
+				req(t, s, "stop-alternate", "execution.stop", object{"project_id": proj, "execution_id": alternate}, "")
+			}
+			quotaPolicy(t, s, "find_employee", "wait")
+			s.Close()
+			s = openStore(t, team.dir, nil)
+			id, err := s.ReserveQuotaContinuation(ctx, old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if prior != "already-launched" && prior != "user-stopped" && id != "" {
+				t.Fatal("original still exhausted", id)
+			}
+			quotaFact(t, s, old.ExecutionID, "channel-local", "available", "quota", false)
+			if prior == "already-launched" || prior == "user-stopped" {
+				id, err = s.ReserveQuotaContinuation(ctx, old)
+				if err != nil || id != "" && id != alternate || len(view(t, s)["executions"].([]any)) != 3 {
+					t.Fatal(id, err)
+				}
+				return
+			}
+			if prior == "claimed" {
+				if _, err = s.db.Exec("CREATE TRIGGER interrupt_replacement BEFORE INSERT ON executions BEGIN SELECT RAISE(ABORT,'interrupted replacement'); END"); err != nil {
+					t.Fatal(err)
+				}
+				if next, err := s.ReserveQuotaContinuation(ctx, old); err == nil || next != "" {
+					t.Fatal(next, err)
+				}
+				var preserved string
+				if err = s.db.QueryRow("SELECT state FROM executions WHERE id=?", alternate).Scan(&preserved); err != nil || preserved != "reserved" {
+					t.Fatal(preserved, err)
+				}
+				if _, err = s.db.Exec("DROP TRIGGER interrupt_replacement"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			other := openStore(t, team.dir, nil)
+			results := make(chan string, 2)
+			var wg sync.WaitGroup
+			for _, client := range []*Store{s, other} {
+				wg.Add(1)
+				go func(db *Store) {
+					defer wg.Done()
+					id, err := db.ReserveQuotaContinuation(ctx, old)
+					if err != nil {
+						t.Error(err)
+					}
+					results <- id
+				}(client)
+			}
+			wg.Wait()
+			close(results)
+			actual := ""
+			for id := range results {
+				if id == "" || id == alternate || actual != "" && id != actual {
+					t.Fatal(id, actual)
+				}
+				actual = id
+			}
+			preserved, err := s.ExecutionIntent(ctx, proj, alternate)
+			if err != nil || preserved.EmployeeID != "alternate" {
+				t.Fatal(preserved, err)
+			}
+			original, err := s.ExecutionIntent(ctx, proj, actual)
+			if err != nil || original.EmployeeID != worker || original.WorkspaceID != job.Workspace.ID || original.TaskID != job.ID {
+				t.Fatal(original, err)
+			}
+			var packet handoff
+			if err = json.Unmarshal(original.Handoff, &packet); err != nil || packet.From != old.ExecutionID || packet.OldSession == nil || *packet.OldSession != old.SessionID {
+				t.Fatal(packet, err)
+			}
+			var previous string
+			if err = s.db.QueryRow("SELECT json_extract(body,'$.previous_execution_id') FROM executions WHERE id=?", actual).Scan(&previous); err != nil || previous != alternate {
+				t.Fatal(previous, err)
+			}
+			var dropped string
+			if err = s.db.QueryRow("SELECT state FROM executions WHERE id=?", alternate).Scan(&dropped); err != nil || !terminal(dropped) {
+				t.Fatal(dropped, err)
+			}
+			if err = s.WithExecutionAdmission(ctx, proj, alternate, "alternate-host", func() error { t.Fatal("started superseded alternate"); return nil }); err == nil {
+				t.Fatal("superseded admission accepted")
+			}
+			if _, err = s.ClaimExecution(ctx, proj, actual, "original-host"); err != nil {
+				t.Fatal(err)
+			}
+			launches := 0
+			if err = s.WithExecutionAdmission(ctx, proj, actual, "original-host", func() error { launches++; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.WithExecutionAdmission(ctx, proj, actual, "original-host", func() error { launches++; return nil }); err == nil || launches != 1 {
+				t.Fatal(launches, err)
+			}
+			again, err := other.ReserveQuotaContinuation(ctx, old)
+			if err != nil || again != actual || len(view(t, s)["executions"].([]any)) != 4 {
+				t.Fatal(again, err)
+			}
+		})
+	}
+}
