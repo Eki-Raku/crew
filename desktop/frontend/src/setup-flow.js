@@ -85,7 +85,9 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   function namedChannelForm() {
     const options = apps.filter(a => a.kind === 'local_cli' && a.status === 'detected')
     return `<form data-flow-form="named-channel">${field('name', '渠道名称', channelDraft.name)}
-      <label>本机配置${select('app', options.map(a => [a.id, a.name + ' · 默认订阅登录']), '选择已有配置', channelDraft.app)}</label>
+      <label>本机配置${select('app', options.map(a => [a.id, a.name]), '选择已有配置', channelDraft.app)}</label>
+      <label>渠道类型${select('kind', channelDraft.app === 'codex' ? [['subscription', '订阅'], ['relay', '中转'], ['api', 'API']] : [['subscription', '订阅']], '选择类型', channelDraft.kind)}</label>
+      ${channelDraft.kind !== 'subscription' ? '<label>已有 Codex 提供方 ID<input required name="provider" pattern="[A-Za-z][A-Za-z0-9_\\-]{0,63}" value="' + escape(channelDraft.provider) + '"></label>' : ''}
       <button ${pending || !options.length ? 'disabled' : ''}>验证并添加</button>${btn('cancel-channel', '取消')}</form>`
   }
   function employeeSettings() {
@@ -319,7 +321,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       }
       if (key === 'add-channel') {
         apps = await api().ScanApplications()
-        channelDraft = { name: '', app: '' }
+        channelDraft = { name: '', app: '', kind: 'subscription', provider: '' }
         return
       }
       if (key === 'cancel-channel') { channelDraft = null; return }
@@ -439,7 +441,11 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         const app = apps.find(a => a.kind === 'local_cli' && a.status === 'detected' && a.id === data.app)
         if (!app || !id) throw Error('请选择已有配置并填写渠道名称。')
         if (ws.channels.some(c => c.id === id)) throw Error('已有同名渠道，请使用可区分的名称。')
-        await call(command('channel.connect', { channel_id: id, app_id: app.id, kind: 'subscription', credential_ref: 'os-profile:' + app.id + '-default', enabled: true }))
+        const kind = data.kind
+        if (kind !== 'subscription' && (app.id !== 'codex' || !['api', 'relay'].includes(kind) || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(data.provider || '')))
+          throw Error('请输入原生 Codex 配置中已有的提供方 ID。')
+        const ref = kind === 'subscription' ? 'os-profile:' + app.id + '-default' : 'codex-provider:' + data.provider
+        await call(command('channel.connect', { channel_id: id, app_id: app.id, kind, credential_ref: ref, enabled: true }))
         channelDraft = null
         await refresh()
       } else if (kind === 'configure') {
@@ -502,6 +508,8 @@ export function createSetupFlow(api, escape, redraw, navigate) {
   function change(form, name, value) {
     if (form === 'named-channel' && channelDraft) {
       channelDraft[name] = value
+      if (name === 'app' && value !== 'codex') channelDraft.kind = 'subscription'
+      if (name === 'app' || name === 'kind') redraw()
     } else if (form === 'configure' && configDraft) {
       configDraft[name] = value
       if (name === 'channel_id') { configDraft.model = ''; redraw() }

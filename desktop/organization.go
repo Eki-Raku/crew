@@ -59,13 +59,14 @@ func (d *Desktop) route(id, app string) (execution.Channel, error) {
 
 func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
 	var result domain.ChannelProbeResult
-	if req.CredentialRef != "os-profile:"+req.AppID+"-default" || req.Kind != "subscription" {
-		return result, errors.New("当前仅支持核验本机订阅登录")
+	if req.Kind == "subscription" && req.CredentialRef != "os-profile:"+req.AppID+"-default" {
+		return result, errors.New("订阅渠道需要使用对应的原生登录配置")
 	}
 	channel, err := d.route(req.ChannelID, req.AppID)
 	if err != nil {
 		return result, err
 	}
+	channel.Kind, channel.CredentialRef = req.Kind, req.CredentialRef
 	probe, err := execution.ProbeChannel(ctx, channel)
 	if err != nil {
 		return result, err

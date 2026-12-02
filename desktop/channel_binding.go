@@ -34,8 +34,16 @@ func (d *Desktop) boundRoute(id, app, model string) (domain.ChannelBinding, erro
 			candidate = found
 		}
 	}
+	if candidate != b.ExecutablePath {
+		return ch, verifyAgain
+	}
+	if b.Kind == "api" || b.Kind == "relay" {
+		// The runner rechecks the verified provider identity immediately before launch.
+		// NativeProfileScope alone identifies the installation, not its named provider.
+		return b, nil
+	}
 	scope, err := execution.NativeProfileScope(app, candidate, b.Fingerprint)
-	if err != nil || candidate != b.ExecutablePath || scope != b.ProviderScope {
+	if err != nil || scope != b.ProviderScope {
 		return ch, verifyAgain
 	}
 	return b, nil
