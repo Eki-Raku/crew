@@ -1,6 +1,6 @@
 """Drive the installed Linux GTK/WebKit window with AT-SPI and real X11 input."""
 from collections import Counter
-from gi.repository import Gio
+from gi.repository import Gio, GLib
 import json
 import os
 from pathlib import Path
@@ -41,10 +41,16 @@ def tree():
 
 
 def node_text(node):
-    text = node.name or ""
-    if "Text" in node.get_interfaces():
-        interface = node.queryText()
-        text += " " + interface.getText(0, min(interface.characterCount, 4096))
+    try:
+        text = node.name or ""
+        if "Text" in node.get_interfaces():
+            interface = node.queryText()
+            text += " " + interface.getText(0, min(interface.characterCount, 4096))
+    except GLib.Error as error:
+        # WebKit can replace an accessible between querying its length and reading it.
+        if error.domain == "atspi_error" and "no longer exists" in error.message:
+            return ""
+        raise
     return text.strip()
 
 
