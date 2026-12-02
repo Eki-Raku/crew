@@ -127,12 +127,13 @@ type dispatchArgs struct {
 }
 
 type update struct {
-	Execution string     `json:"execution_id"`
-	Revision  int        `json:"revision"`
-	Field     string     `json:"field"`
-	Value     string     `json:"value"`
-	Status    string     `json:"status"`
-	Evidence  []evidence `json:"evidence"`
+	Execution      string              `json:"execution_id"`
+	Revision       int                 `json:"revision"`
+	Field          string              `json:"field"`
+	Value          string              `json:"value"`
+	Status         string              `json:"status"`
+	Evidence       []evidence          `json:"evidence"`
+	NativeDelivery *NativeDutyDelivery `json:"native_delivery,omitempty"`
 }
 
 type goalUpdate struct {

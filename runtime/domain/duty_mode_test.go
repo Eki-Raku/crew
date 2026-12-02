@@ -50,7 +50,7 @@ func TestDutyUpdateUsesOriginalLaunchMode(t *testing.T) {
 			}
 			ui = openStore(t, dir, nil)
 			rows := view(t, ui)["execution_updates"].([]any)
-			want := update{"run", 2, "duty_prompt", "duties-2", tc.status, []evidence{}}
+			want := update{"run", 2, "duty_prompt", "duties-2", tc.status, []evidence{}, nil}
 			if len(rows) != 1 {
 				t.Fatal(rows)
 			}
@@ -150,7 +150,7 @@ func TestDutyModeUpgradePreservesPendingHistory(t *testing.T) {
 		t.Fatal(rows)
 	}
 	for i, row := range rows {
-		want := update{"run", i + 2, "duty_prompt", fmt.Sprintf("duties-%d", i+2), "pending", []evidence{}}
+		want := update{"run", i + 2, "duty_prompt", fmt.Sprintf("duties-%d", i+2), "pending", []evidence{}, nil}
 		checkDutyRow(t, row, want)
 	}
 }
