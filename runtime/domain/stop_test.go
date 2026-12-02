@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 )
@@ -27,7 +28,7 @@ func TestStopRequestOwnsExactRunAndPreservesTerminalReceipt(t *testing.T) {
 				t.Fatal("changed stop receipt")
 			}
 			req(t, s, "repeat-before", "execution.stop", stop, "")
-			if claim, err := s.ClaimExecution(ctx, proj, id, "host"); err == nil || claim.Fresh {
+			if claim, err := s.ClaimExecution(ctx, proj, id, "host"); !errors.Is(err, ErrStoppedBeforeLaunch) || claim.Fresh {
 				t.Fatal("stopped reservation was claimable")
 			}
 			var n int
@@ -36,6 +37,9 @@ func TestStopRequestOwnsExactRunAndPreservesTerminalReceipt(t *testing.T) {
 			}
 			if err := s.RecordExecutionState(ctx, fact(t, "stopped", "host", object{"execution_id": id, "state": "stopped", "detail": "Confirmed before launch.", "evidence": []evidence{}})); err != nil {
 				t.Fatal(err)
+			}
+			if _, err := s.ClaimExecution(ctx, proj, id, "host"); !errors.Is(err, ErrStoppedBeforeLaunch) {
+				t.Fatalf("already settled before claim: %v", err)
 			}
 			continue
 		}
@@ -159,6 +163,66 @@ func TestStopBeforeLaunchCannotFabricateNativeIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	req(t, s, "stop", "execution.stop", object{"project_id": proj, "execution_id": "run"}, "")
+	if _, err := s.ClaimExecution(ctx, proj, "run", "host"); !errors.Is(err, ErrStoppedBeforeLaunch) {
+		t.Fatalf("stop before consuming claim: %v", err)
+	}
+	never := func() error { t.Fatal("started after stop"); return nil }
+	if err := s.WithExecutionAdmission(ctx, proj, "run", "host", never); !errors.Is(err, ErrStoppedBeforeLaunch) {
+		t.Fatal(err)
+	}
+	assertCode(t, s.WithExecutionAdmission(ctx, proj, "run", "other-host", never), "reconcile_required")
 	b := SessionBinding{ProjectID: proj, EmployeeID: worker, ExecutionID: "run", SessionID: "s", RunnerID: "host", Harness: "codex", ProviderScope: "fixture-profile", NativeID: "native", UpstreamRef: "pid:1"}
 	assertCode(t, s.BindSession(ctx, b), "revision_conflict")
+}
+
+func TestLaunchGateDistinguishesUserStopFromUnknownLaunch(t *testing.T) {
+	for _, when := range []string{"between-transactions", "after-callback", "runner-request"} {
+		t.Run(when, func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			host := openStore(t, dir, fixtureVerifier)
+			ui := openStore(t, dir, nil)
+			defer host.Close()
+			defer ui.Close()
+			initializeTeam(t, host)
+			g := makeGoal("g", "fixed", "finish")
+			putGoal(t, host, "goal", g, 0, "")
+			job := makeTask("job", g, dir)
+			req(t, host, "plan", "task.plan", object{"project_id": proj, "task": job}, "")
+			req(t, host, "reserve", "execution.dispatch", dispatchRequest(job, 0, "run"), "")
+			if _, err := host.ClaimExecution(ctx, proj, "run", "host"); err != nil {
+				t.Fatal(err)
+			}
+			var starts int
+			start := func() error { starts++; return nil }
+			if when == "after-callback" {
+				if err := host.WithExecutionAdmission(ctx, proj, "run", "host", start); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := host.consumeLaunchAttempt(ctx, proj, "run", "host"); err != nil {
+				t.Fatal(err)
+			}
+			if when == "runner-request" {
+				if err := ui.RecordExecutionState(ctx, fact(t, "runner-stop", "host", object{"execution_id": "run", "state": "stop_requested", "detail": "Runner requested stop.", "evidence": []evidence{}})); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				req(t, ui, "stop", "execution.stop", object{"project_id": proj, "execution_id": "run"}, "")
+			}
+			if when != "after-callback" {
+				err := host.startAfterClaim(ctx, proj, "run", "host", start)
+				if err == nil || errors.Is(err, ErrStoppedBeforeLaunch) != (when == "between-transactions") {
+					t.Fatalf("original launch gate: %v", err)
+				}
+			}
+			claim, err := ui.ClaimExecution(ctx, proj, "run", "host")
+			if err != nil || claim.Fresh {
+				t.Fatalf("replayed consumed launch: %+v %v", claim, err)
+			}
+			err = ui.WithExecutionAdmission(ctx, proj, "run", "host", start)
+			if err == nil || errors.Is(err, ErrStoppedBeforeLaunch) || (starts == 1) != (when == "after-callback") || starts > 1 {
+				t.Fatalf("replayed admission: starts=%d err=%v", starts, err)
+			}
+		})
+	}
 }
