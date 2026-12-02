@@ -213,8 +213,14 @@ func verifyDailyGit(t *testing.T, ctx context.Context, s *domain.Store, machine,
 // The subprocess owns the desktop-side store and launches the delivery host.
 // The observer releases the merge fixture only after the desktop process exits.
 func TestGitDeliveryAfterParentExit(t *testing.T) {
+	for _, mode := range []string{"daily_git_self", "daily_git_main"} {
+		t.Run(mode, func(t *testing.T) { t.Parallel(); verifyGitAfterParentExit(t, mode) })
+	}
+}
+func verifyGitAfterParentExit(t *testing.T, mode string) {
+	t.Helper()
 	dir := t.TempDir()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestDailyGitDelivery$/^daily_git_self$")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDailyGitDelivery$/^"+mode+"$")
 	cmd.Env = append(os.Environ(), "CREW_GIT_EXIT_TEST_DIR="+dir, "CREW_VERIFY_LIVE_GIT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)
