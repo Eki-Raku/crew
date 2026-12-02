@@ -90,16 +90,16 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 				return conflict("Run has not entered the launch boundary.")
 			}
 		}
-		if a.State == "waiting_quota" || e.State == "waiting_quota" && a.State == "running" {
-			if a.State == "running" {
-				var exited bool
-				if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM quota_exits WHERE execution_id=?)", e.ID).Scan(&exited); err != nil {
-					return err
-				}
-				if exited {
-					return conflict("The confirmed native exit requires a new execution.")
-				}
+		if a.State == "running" {
+			var exited bool
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM quota_exits WHERE execution_id=?)", e.ID).Scan(&exited); err != nil {
+				return err
 			}
+			if exited {
+				return conflict("The confirmed native exit requires a new execution.")
+			}
+		}
+		if a.State == "waiting_quota" || e.State == "waiting_quota" && a.State == "running" {
 			intent, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
 			if err != nil {
 				return err

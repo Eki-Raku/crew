@@ -143,6 +143,10 @@ func chooseQuotaHandoff(ctx context.Context, tx *sql.Tx, e execution, suitable [
 	if err != nil || status != "exhausted" {
 		return "", err
 	}
+	t, err := taskByID(ctx, tx, e.Project, e.Task)
+	if err != nil {
+		return "", err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT emp.id,emp.position_id=src.position_id OR EXISTS (
         SELECT 1 FROM events ev WHERE ev.project_id=p.project_id AND json_extract(ev.body,'$.event')='handoff.recorded'
         AND json_extract(ev.body,'$.data.from_execution_id')=? AND json_extract(ev.body,'$.data.to_employee_id')=emp.id
@@ -150,7 +154,7 @@ func chooseQuotaHandoff(ctx context.Context, tx *sql.Tx, e execution, suitable [
     ) FROM employees emp JOIN positions p ON p.id=emp.position_id
 	JOIN employees src ON src.id=? JOIN channels ch ON ch.id=emp.channel_id
 	WHERE p.project_id=? AND emp.id<>src.id AND emp.archived=0 AND ch.enabled=1
-	AND NOT EXISTS(SELECT 1 FROM executions r WHERE r.employee_id=emp.id AND r.state NOT IN ('exited','failed','stopped')) ORDER BY emp.id`, e.ID, e.Objective.ID, e.Objective.Revision, e.Employee, e.Project)
+	AND NOT EXISTS(SELECT 1 FROM executions r WHERE r.employee_id=emp.id AND r.state NOT IN ('exited','failed','stopped')) ORDER BY emp.id`, e.ID, t.Objective.ID, t.Objective.Revision, e.Employee, e.Project)
 	if err != nil {
 		return "", err
 	}
@@ -171,11 +175,18 @@ func chooseQuotaHandoff(ctx context.Context, tx *sql.Tx, e execution, suitable [
 	if err != nil {
 		return "", err
 	}
-	t, err := taskByID(ctx, tx, e.Project, e.Task)
-	if err != nil {
-		return "", err
+	st := findStep(&t, e.Step.ID)
+	if st == nil {
+		return "", conflict("Original step is missing from the task.")
 	}
 	for _, id := range ids {
+		if err = checkDevelopmentRole(ctx, tx, t, id, st.Kind); err != nil {
+			var f *failure
+			if errors.As(err, &f) && f.Code == "ineligible" {
+				continue
+			}
+			return "", err
+		}
 		_, binding, err := eligibility(ctx, tx, e.Project, id)
 		if err != nil {
 			var f *failure
