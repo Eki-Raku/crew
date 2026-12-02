@@ -178,7 +178,13 @@ func discoverClaude(ctx context.Context, c Channel, origin, work string) (claude
 	if origin != "" && selected != origin {
 		return d, failure("native_source_unknown")
 	}
-	if account.Email != "" || account.AccountUUID != "" || auth.Email != "" || auth.AccountUUID != "" {
+	if auth.AccountUUID != "" && account.AccountUUID != "" && auth.AccountUUID != account.AccountUUID {
+		return d, failure("native_source_unknown")
+	}
+	if auth.OrgID != "" && account.OrganizationUUID != "" && auth.OrgID != account.OrganizationUUID {
+		return d, failure("native_source_unknown")
+	}
+	if auth.Email != "" && strings.EqualFold(account.Email, auth.Email) || auth.AccountUUID != "" && auth.AccountUUID == account.AccountUUID {
 		d.catalog.Identity = "reported"
 	}
 	identity, _ := json.Marshal([]any{install.ProviderScope, auth.ConfigDirectory, auth.AuthMethod, auth.Email, auth.OrgID, auth.AccountUUID, account, selected})
@@ -261,6 +267,9 @@ func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin 
 	after.install.ProviderScope = d.route
 	p.Connection = "verified"
 	p.Installation = &after.install
+	if after.catalog.Identity == "reported" {
+		p.ModelEvidenceScope = d.route
+	}
 	p.Models = []string{model}
 	return p, nil
 }

@@ -13,12 +13,13 @@ import (
 )
 
 type ChannelProbe struct {
-	QuotaGroupID string        `json:"quota_group_id,omitempty"`
-	Quota        string        `json:"quota_status,omitempty"`
-	Installation *Installation `json:"installation,omitempty"`
-	Connection   string        `json:"connection"`
-	AuthMethod   string        `json:"auth_method"`
-	Models       []string      `json:"models"`
+	ModelEvidenceScope string        `json:"model_evidence_scope,omitempty"`
+	QuotaGroupID       string        `json:"quota_group_id,omitempty"`
+	Quota              string        `json:"quota_status,omitempty"`
+	Installation       *Installation `json:"installation,omitempty"`
+	Connection         string        `json:"connection"`
+	AuthMethod         string        `json:"auth_method"`
+	Models             []string      `json:"models"`
 }
 
 // ProbeChannel checks only the resolved current native subscription profile.
