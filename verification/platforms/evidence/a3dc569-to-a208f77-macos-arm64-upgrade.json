@@ -1,0 +1,236 @@
+{
+  "case": "D-041",
+  "date": "2026-12-02",
+  "host": "macOS 27.0.1 arm64",
+  "result": "passed",
+  "old": {
+    "commit": "a3dc56954c65d1d7cf6bd3f3efdb05316d316546",
+    "binary_sha256": "66f70051f1fb07b5a06087f6eefac931a528ce05f55489f725cdd86afe78f1b2",
+    "build": "Wails 2.17.1 darwin/arm64 from a clean Git archive; build source moved before first launch"
+  },
+  "new": {
+    "commit": "a208f77f9ddc3616db9636b6b9420ab798482b32",
+    "binary_sha256": "458dcb4df43b09b9140bbbf6f61c7f74fc05bba29e2186cdd91011eda2f55eb9",
+    "build": "existing accepted Crew.app copied from the local build output"
+  },
+  "bundle_id": "com.wails.crew",
+  "bundle_short_version": "1.0.0",
+  "installation": "One temporary Applications/Crew.app; prior application quit; FileManager.replaceItemAt with usingNewMetadataOnly; verified ad hoc signatures",
+  "workspace": "Isolated HOME/Library/Application Support/Crew/workbench (native default)",
+  "setup": "Only the offline test channel and onboarding draft were supplied. The desktop saved the controller, project and employees through the continue/create UI and saved the fixed objective and unstarted task through the ordinary project forms.",
+  "empty": {
+    "projects": [],
+    "employees": [],
+    "tasks": [],
+    "executions": [],
+    "channels": []
+  },
+  "pids": {
+    "01": 29612,
+    "02": 33409,
+    "03": 37330,
+    "04": 37828
+  },
+  "before": {
+    "snapshot_sha256": "e43828c8d28a3cb505796d0bede63a1d1cd673fdff835234a3edd88edb84bd8c",
+    "projects": [
+      [
+        "project-384b565d-f209-4315-b606-d93b912d0b37",
+        "D041 独立项目"
+      ]
+    ],
+    "employees": [
+      [
+        "employee-6d47526e-450c-4124-9bb0-9b565870720e",
+        "D041 执行员",
+        "project-384b565d-f209-4315-b606-d93b912d0b37",
+        "position-91c5660c-8591-40fe-96e0-8083209da165"
+      ],
+      [
+        "employee-d041-controller",
+        "D041 总控",
+        null,
+        "position-d041-controller"
+      ],
+      [
+        "employee-dc813b0f-1c6c-4e52-a8f5-77098fb73276",
+        "D041 协调员",
+        "project-384b565d-f209-4315-b606-d93b912d0b37",
+        "position-182ba60b-0280-4d2d-9aab-84f0b47e6eb1"
+      ]
+    ],
+    "tasks": [
+      {
+        "id": "task-2d0185ac-e101-413c-b2f3-c51f2cb7785c",
+        "project_id": "project-384b565d-f209-4315-b606-d93b912d0b37",
+        "employee_id": "employee-6d47526e-450c-4124-9bb0-9b565870720e",
+        "instructions": "D041 retained task",
+        "state": "queued",
+        "objective": {
+          "id": "objective-f2caa07f-022f-40ba-96e5-1e436f3455fa",
+          "revision": 1
+        }
+      }
+    ],
+    "native_executions": []
+  },
+  "after": {
+    "snapshot_sha256": "e43828c8d28a3cb505796d0bede63a1d1cd673fdff835234a3edd88edb84bd8c",
+    "projects": [
+      [
+        "project-384b565d-f209-4315-b606-d93b912d0b37",
+        "D041 独立项目"
+      ]
+    ],
+    "employees": [
+      [
+        "employee-6d47526e-450c-4124-9bb0-9b565870720e",
+        "D041 执行员",
+        "project-384b565d-f209-4315-b606-d93b912d0b37",
+        "position-91c5660c-8591-40fe-96e0-8083209da165"
+      ],
+      [
+        "employee-d041-controller",
+        "D041 总控",
+        null,
+        "position-d041-controller"
+      ],
+      [
+        "employee-dc813b0f-1c6c-4e52-a8f5-77098fb73276",
+        "D041 协调员",
+        "project-384b565d-f209-4315-b606-d93b912d0b37",
+        "position-182ba60b-0280-4d2d-9aab-84f0b47e6eb1"
+      ]
+    ],
+    "tasks": [
+      {
+        "id": "task-2d0185ac-e101-413c-b2f3-c51f2cb7785c",
+        "project_id": "project-384b565d-f209-4315-b606-d93b912d0b37",
+        "employee_id": "employee-6d47526e-450c-4124-9bb0-9b565870720e",
+        "instructions": "D041 retained task",
+        "state": "queued",
+        "objective": {
+          "id": "objective-f2caa07f-022f-40ba-96e5-1e436f3455fa",
+          "revision": 1
+        }
+      }
+    ],
+    "native_executions": []
+  },
+  "existing_db": {
+    "inode_before": 113418127,
+    "inode_after": 113418127,
+    "events_before": [
+      [
+        1,
+        "work:d958d57e90fe393ed6277648a5a06ee59a1ebf70ba229d8a3701470d7040aecd"
+      ],
+      [
+        2,
+        "work:34a00d08fd4cc8dd80e477d3d0cd058c1ef7dbe662f18fa64e25b9f95742939a"
+      ]
+    ],
+    "events_after": [
+      [
+        1,
+        "work:d958d57e90fe393ed6277648a5a06ee59a1ebf70ba229d8a3701470d7040aecd"
+      ],
+      [
+        2,
+        "work:34a00d08fd4cc8dd80e477d3d0cd058c1ef7dbe662f18fa64e25b9f95742939a"
+      ]
+    ],
+    "receipt_count": 7,
+    "receipt_ids_unchanged": true
+  },
+  "ui": {
+    "02-team-window": [
+      "D041 独立项目",
+      "D041 协调员 · D041-offline",
+      "D041 执行员 · D041-offline"
+    ],
+    "02-task-window": [
+      "D041 总控 · 暂无工作摘要",
+      "D041 独立项目",
+      "固定目标 · D041 upgrade objective",
+      "D041 upgrade objective",
+      "D041 retained task",
+      "D041 执行员 · 已排队 · 目标 v1"
+    ],
+    "03-old-reopen-window": [
+      "D041 总控 · 暂无工作摘要",
+      "D041 独立项目",
+      "固定目标 · D041 upgrade objective",
+      "D041 upgrade objective",
+      "D041 retained task",
+      "D041 执行员 · 已排队 · 目标 v1"
+    ],
+    "04-upgraded-team-window": [
+      "D041 独立项目",
+      "D041 协调员 · D041-offline",
+      "D041 执行员 · D041-offline"
+    ],
+    "04-upgraded-task-window": [
+      "D041 总控 · 暂无工作摘要",
+      "D041 独立项目",
+      "固定目标 · D041 upgrade objective",
+      "D041 upgrade objective",
+      "D041 retained task",
+      "D041 执行员 · 已排队 · 目标 v1"
+    ],
+    "05-no-source-window": [
+      "D041 总控 · 暂无工作摘要",
+      "D041 独立项目",
+      "固定目标 · D041 upgrade objective",
+      "D041 upgrade objective",
+      "D041 retained task",
+      "D041 执行员 · 已排队 · 目标 v1"
+    ]
+  },
+  "discovery": {
+    "old": [
+      {
+        "cli": "codex",
+        "argc": 1,
+        "verb": "--version"
+      },
+      {
+        "cli": "agy",
+        "argc": 1,
+        "verb": "--version"
+      },
+      {
+        "cli": "claude",
+        "argc": 1,
+        "verb": "--version"
+      }
+    ],
+    "upgraded": [
+      {
+        "cli": "codex",
+        "argc": 1,
+        "verb": "--version"
+      },
+      {
+        "cli": "agy",
+        "argc": 1,
+        "verb": "--version"
+      },
+      {
+        "cli": "claude",
+        "argc": 1,
+        "verb": "--version"
+      }
+    ],
+    "other_invocations": 0,
+    "original_user_accounts_used": false
+  },
+  "cold_relaunch": {
+    "source_read_probe_denied": true,
+    "opened_existing_project": true,
+    "task_visible": true,
+    "ids_equal": true,
+    "pid": 38587,
+    "source_denied_while_app_ran": true
+  }
+}
