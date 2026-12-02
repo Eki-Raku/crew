@@ -109,25 +109,37 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 	switch s.provider {
 	case "codex":
 		if kind == "thread.started" {
+			if e.Thread == "" {
+				return "", "", failure("missing_native_session")
+			}
 			id = e.Thread
 			identity = id
 		}
 		if kind == "turn.completed" {
+			if s.session == "" {
+				return "", "", failure("missing_native_session")
+			}
 			s.complete = true
 		}
-		if kind == "turn.failed" {
-			s.problem = "upstream_failed"
+		if kind == "turn.failed" || kind == "error" {
+			return "", "", failure("upstream_failed")
 		}
 	case "antigravity":
 		kind = e.Event
 		switch kind {
 		case "init":
+			if e.Conversation == "" {
+				return "", "", failure("missing_native_session")
+			}
 			id = e.Conversation
 			identity = id
 			cwd = e.Init.Cwd
 		case "step_update":
 			id = e.Step.ID
 		case "result":
+			if s.session == "" {
+				return "", "", failure("missing_native_session")
+			}
 			var result struct {
 				ID       string `json:"conversation_id"`
 				Status   string `json:"status"`
@@ -141,12 +153,15 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				s.complete = true
 				s.answer = result.Response
 			} else {
-				s.problem = "upstream_failed"
+				return "", "", failure("upstream_failed")
 			}
 		}
 	case "claude":
 		id = e.Session
 		if kind == "system" && e.Subtype == "init" {
+			if id == "" {
+				return "", "", failure("missing_native_session")
+			}
 			identity = id
 			cwd = e.Cwd
 		}
@@ -166,6 +181,9 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			}
 		}
 		if kind == "result" {
+			if s.session == "" {
+				return "", "", failure("missing_native_session")
+			}
 			if e.IsError == nil {
 				return "", "", failure("invalid_native_result")
 			}
@@ -173,6 +191,7 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				if s.problem == "" {
 					s.problem = "upstream_failed"
 				}
+				return "", "", failure(s.problem)
 			} else if json.Unmarshal(e.Result, &s.answer) == nil && id != "" {
 				s.complete = true
 				s.problem = ""

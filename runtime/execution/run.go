@@ -41,15 +41,16 @@ type Event struct {
 	PID    int       `json:"pid,omitempty"`
 }
 type Snapshot struct {
-	Request    Request    `json:"request"`
-	Events     []Event    `json:"events"`
-	ObservedAt time.Time  `json:"observed_at"`
-	Gaps       []Gap      `json:"gaps,omitempty"`
-	GapFrom    *time.Time `json:"gap_from,omitempty"`
-	Session    string     `json:"session,omitempty"`
-	State      string     `json:"last_confirmed_state"`
-	Failure    *Failure   `json:"failure,omitempty"`
-	Artifact   string     `json:"artifact,omitempty"`
+	Request     Request    `json:"request"`
+	Events      []Event    `json:"events"`
+	ObservedAt  time.Time  `json:"observed_at"`
+	Gaps        []Gap      `json:"gaps,omitempty"`
+	GapFrom     *time.Time `json:"gap_from,omitempty"`
+	Session     string     `json:"session,omitempty"`
+	State       string     `json:"last_confirmed_state"`
+	FailureCode string     `json:"failure_code,omitempty"`
+	Failure     *Failure   `json:"failure,omitempty"`
+	Artifact    string     `json:"artifact,omitempty"`
 }
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -307,19 +308,35 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 		codexBinding := harness == "codex" && e.Source == "codex.exec.json" && e.Type == "thread.started"
 		localBinding := (harness == "antigravity" || harness == "claude") && e.Source == harness+".binding" && e.Type == "session.bound"
 		switch {
-		case (codexBinding || localBinding) && e.ID != "":
-			if s.Session != "" && s.Session != e.ID {
-				return s, errors.New("conflicting native session identities")
+		case codexBinding || localBinding:
+			if e.ID == "" {
+				s.FailureCode = "missing_native_session"
+			} else if s.Session != "" && s.Session != e.ID {
+				s.FailureCode = "session_mismatch"
+			} else {
+				s.Session = e.ID
 			}
-			s.Session = e.ID
+		case harness == "codex" && e.Source == "codex.exec.json" && (e.Type == "turn.failed" || e.Type == "error"):
+			s.FailureCode = "upstream_failed"
+		case harness == "codex" && e.Source == "codex.exec.json" && e.Type == "turn.completed" && s.Session == "":
+			s.FailureCode = "missing_native_session"
 		case e.Source == "host" && e.Type == "failed":
-			s.State = e.Type
-			s.Failure = &Failure{e.ID}
+			if s.FailureCode == "" {
+				s.FailureCode = e.ID
+				if s.FailureCode == "" {
+					s.FailureCode = "host_failed"
+				}
+			}
 		case e.Source == "host" && (e.Type == "started" || e.Type == "upstream_started"):
 			s.State = e.Type
 		case harness == "grokbot" && e.Source == "grokbot.webhook" && e.ID == s.Request.RoutineID && (e.Type == "accepted" || e.Type == "acceptance_unknown"):
 			s.State = e.Type
 		}
+	}
+	if s.FailureCode != "" {
+		s.State = "failed"
+		s.Failure = &Failure{s.FailureCode}
+		return s, nil
 	}
 	if s.Request.upstream() == "grokbot" {
 		return s, nil

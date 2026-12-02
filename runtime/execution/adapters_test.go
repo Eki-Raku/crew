@@ -25,7 +25,9 @@ func TestClaudeResultRequiresNativeSuccess(t *testing.T) {
 		}
 	}
 	read(`{"type":"assistant","session_id":"sample","error":"model_not_found"}`)
-	read(`{"type":"result","subtype":"success","is_error":true,"session_id":"sample","result":"error"}`)
+	if _, _, err := stream.read([]byte(`{"type":"result","subtype":"success","is_error":true,"session_id":"sample","result":"error"}`)); err == nil {
+		t.Fatal("false success")
+	}
 	if stream.complete || stream.problem != "model_not_found" {
 		t.Fatal(stream)
 	}
