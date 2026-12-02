@@ -125,12 +125,9 @@ type nativeEvent struct {
 	} `json:"step_update"`
 	Result  json.RawMessage `json:"result"`
 	IsError *bool           `json:"is_error"`
-	Message struct {
-		Model   string
-		Content []struct{ Type, Text string }
-	} `json:"message"`
-	Error  json.RawMessage `json:"error"`
-	Status int             `json:"error_status"`
+	Message json.RawMessage `json:"message"`
+	Error   json.RawMessage `json:"error"`
+	Status  int             `json:"error_status"`
 }
 
 func sameWorkspace(a, b string) bool {
@@ -230,17 +227,24 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			}
 		}
 		if kind == "assistant" {
-			if e.Session != "" && e.Session == s.session && e.Message.Model != "" && len(e.Error) == 0 {
+			var message struct {
+				Model   string
+				Content []struct{ Type, Text string }
+			}
+			if len(e.Message) > 0 && json.Unmarshal(e.Message, &message) != nil {
+				return "", "", failure("invalid_native_event")
+			}
+			if e.Session != "" && e.Session == s.session && message.Model != "" && len(e.Error) == 0 {
 				var body strings.Builder
-				for _, block := range e.Message.Content {
+				for _, block := range message.Content {
 					if block.Type == "text" {
 						body.WriteString(block.Text)
 					}
 				}
-				if s.actualModel != "" && s.actualModel != e.Message.Model {
+				if s.actualModel != "" && s.actualModel != message.Model {
 					return "", "", failure("channel_model_unverified")
 				}
-				s.actualModel = e.Message.Model
+				s.actualModel = message.Model
 				s.assistantText = body.String()
 			}
 			var category string
