@@ -1,0 +1,198 @@
+package execution
+
+import (
+	"crew.local/runtime/internal/nativeenv"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// Failure carries a stable cause that is safe to expose to an observer.
+type Failure struct {
+	Code string `json:"code"`
+}
+
+func (e *Failure) Error() string { return e.Code }
+func failure(code string) error  { return &Failure{code} }
+
+func (r Request) upstream() string {
+	if r.Harness == "" {
+		return "codex"
+	}
+	return r.Harness
+}
+func (r Request) taskPrompt() string {
+	if r.DutyPrompt == "" {
+		return r.Prompt
+	}
+	return "Role instructions:\n" + r.DutyPrompt + "\n\nTask:\n" + r.Prompt
+}
+
+func localCommand(r Request, program, output string) *exec.Cmd {
+	var args []string
+	switch r.upstream() {
+	case "codex":
+		args = []string{"exec", "--skip-git-repo-check", "--json", "-s", "read-only", "-o", output}
+	case "antigravity":
+		args = []string{"--mode", "plan", "--sandbox", "--output-format", "stream-json"}
+	case "claude":
+		args = []string{"--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--verbose", "--output-format", "stream-json"}
+		if r.DutyPrompt != "" {
+			args = append(args, "--append-system-prompt", r.DutyPrompt)
+		}
+	}
+	if r.Model != "" {
+		args = append(args, "--model", r.Model)
+	}
+	prompt := r.taskPrompt()
+	switch r.upstream() {
+	case "antigravity":
+		args = append(args, "--print=Task input:\n"+prompt)
+	case "claude":
+		args = append(args, "--print")
+		prompt = r.Prompt
+	default:
+		args = append(args, "-")
+	}
+	cmd := exec.Command(program, args...)
+	cmd.Env = nativeenv.ForCLI()
+	cmd.Dir = r.Workspace
+	if r.upstream() != "antigravity" {
+		cmd.Stdin = strings.NewReader(prompt)
+	}
+	return cmd
+}
+
+type nativeStream struct {
+	provider, workspace, session, answer string
+	complete                             bool
+	problem                              string
+}
+type nativeEvent struct {
+	Type         string `json:"type"`
+	Subtype      string `json:"subtype"`
+	Event        string `json:"event"`
+	Thread       string `json:"thread_id"`
+	Session      string `json:"session_id"`
+	Conversation string `json:"conversation_id"`
+	Cwd          string `json:"cwd"`
+	Init         struct {
+		Cwd string `json:"cwd"`
+	} `json:"init"`
+	Step struct {
+		ID string `json:"conversation_id"`
+	} `json:"step_update"`
+	Result  json.RawMessage `json:"result"`
+	IsError *bool           `json:"is_error"`
+	Error   json.RawMessage `json:"error"`
+	Status  int             `json:"error_status"`
+}
+
+func sameWorkspace(a, b string) bool {
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
+// read returns an evidence kind and an ID only on native session binding.
+func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
+	var e nativeEvent
+	if err = json.Unmarshal(b, &e); err != nil {
+		return "", "", failure("invalid_native_event")
+	}
+	var id, cwd string
+	kind = e.Type
+	switch s.provider {
+	case "codex":
+		if kind == "thread.started" {
+			id = e.Thread
+			identity = id
+		}
+		if kind == "turn.completed" {
+			s.complete = true
+		}
+		if kind == "turn.failed" {
+			s.problem = "upstream_failed"
+		}
+	case "antigravity":
+		kind = e.Event
+		switch kind {
+		case "init":
+			id = e.Conversation
+			identity = id
+			cwd = e.Init.Cwd
+		case "step_update":
+			id = e.Step.ID
+		case "result":
+			var result struct {
+				ID       string `json:"conversation_id"`
+				Status   string `json:"status"`
+				Response string `json:"response"`
+			}
+			if json.Unmarshal(e.Result, &result) != nil {
+				return "", "", failure("invalid_native_result")
+			}
+			id = result.ID
+			if result.Status == "SUCCESS" && id != "" {
+				s.complete = true
+				s.answer = result.Response
+			} else {
+				s.problem = "upstream_failed"
+			}
+		}
+	case "claude":
+		id = e.Session
+		if kind == "system" && e.Subtype == "init" {
+			identity = id
+			cwd = e.Cwd
+		}
+		if kind == "system" && e.Subtype == "api_retry" {
+			kind = "api_retry"
+			if e.Status == 429 {
+				s.problem = "rate_limited"
+			}
+		}
+		if kind == "assistant" {
+			var category string
+			if json.Unmarshal(e.Error, &category) == nil {
+				switch category {
+				case "model_not_found", "rate_limit", "authentication_failed":
+					s.problem = category
+				}
+			}
+		}
+		if kind == "result" {
+			if e.IsError == nil {
+				return "", "", failure("invalid_native_result")
+			}
+			if *e.IsError || e.Subtype != "success" {
+				if s.problem == "" {
+					s.problem = "upstream_failed"
+				}
+			} else if json.Unmarshal(e.Result, &s.answer) == nil && id != "" {
+				s.complete = true
+				s.problem = ""
+			}
+		}
+	}
+	if kind == "" {
+		return "", "", failure("invalid_native_event")
+	}
+	if identity != "" {
+		if s.session != "" && identity != s.session {
+			return "", "", failure("session_mismatch")
+		}
+		s.session = identity
+		if s.provider != "codex" && !sameWorkspace(cwd, s.workspace) {
+			return "", "", failure("workspace_mismatch")
+		}
+	}
+	if id != "" && id != s.session {
+		return "", "", failure("session_mismatch")
+	}
+	return kind, identity, nil
+}

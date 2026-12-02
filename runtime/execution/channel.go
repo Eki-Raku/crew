@@ -1,0 +1,39 @@
+package execution
+
+// Channel is resolved locally by the caller. Credentials stay with the native
+// CLI profile, or with the dedicated Grok Bot routine in the worker environment.
+type Channel struct {
+	ID            string `json:"id"`
+	AppID         string `json:"app_id"`
+	Enabled       bool   `json:"enabled"`
+	ProviderScope string `json:"provider_scope"`
+	Executable    string `json:"executable,omitempty"`
+	RoutineID     string `json:"routine_id,omitempty"`
+}
+
+// BindChannel freezes the matching channel's nonsecret routing data on the execution.
+// Native CLI channels use the current native login on this runner.
+func (r Request) BindChannel(c Channel) (Request, error) {
+	if !c.Enabled {
+		return r, failure("channel_disabled")
+	}
+	if c.ID == "" || c.AppID == "" || c.ProviderScope == "" || r.Harness != c.AppID || r.ChannelID != c.ID {
+		return r, failure("channel_mismatch")
+	}
+	switch c.AppID {
+	case "codex", "antigravity", "claude":
+		if c.RoutineID != "" {
+			return r, failure("unsupported_local_option")
+		}
+	case "grokbot":
+		if c.RoutineID == "" || c.Executable != "" {
+			return r, failure("routine_identity_required")
+		}
+	default:
+		return r, failure("unsupported_upstream")
+	}
+	r.Executable = c.Executable
+	r.ProviderScope = c.ProviderScope
+	r.RoutineID = c.RoutineID
+	return r, nil
+}
