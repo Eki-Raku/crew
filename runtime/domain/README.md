@@ -27,3 +27,13 @@
 Git 工作树通过 Git 的工作树注册表解析到主工作树的 `.crew/`，多个工作树或子目录归一到同一个项目。普通目录项目使用其实际目录。日常和专题使用独立、受管的本机目录。新版拥有 `.crew/crew-v1/`，含 `identity.json`、`shared/` 和 `local/`。启用上传许可仅改变正常 Git 操作的资格。新命名空间自身默认被 Git 忽略，已有同名目录及其中旧文件保留。创建中断后，只有格式和项目 ID 均匹配的已准备命名空间才可被继续引用。旧版数据清理和向远端传送共享材料另行执行。
 
 在 runtime 目录运行 `go test -race ./domain`。测试使用临时机库、合同首启与交回样例、中文空格路径、真实关联工作树、独立连接、跨重开和竞争写入。
+
+## 固定目标与 Loop
+
+`goal.record` 将用户原文及约束按修订写入项目 `.crew/crew-v1/shared/`；源自员工的摘要留在工作视图。不可变决定、周期反馈、证据和交付签收按项目及内容摘要保存。SQLite 提交后发布其版本引用。读取文件时重新核验内容摘要和资料根身份，`WorkContext(ctx, projectID, taskID)` 从这些材料及当前进度重建上下文。
+
+`task.plan` 登记计划，`execution.dispatch` 只预留唯一执行和员工占位。运行端通过 `ExecutionIntent` 读取快照，以 `ClaimExecution` 获得首次或重放结果；只有 `Fresh=true` 的调用可以进入 `WithExecutionAdmission`。启动尝试先落盘，再在最新资格下执行回调。若此前已尝试启动，按原运行标识核对现场。真实启动通过 `BindSession` 关联，结束及交付由 `RecordExecutionState`、`RegisterArtifact`、`RecordStep` 登记。产物按项目/执行/产物 ID 查询。任务收尾需要所有计划步骤和版本化验收成功，整目标另用 `goal.accept` 对当前每条标准签收。
+
+`loop.record` 用上一修订号作条件更新，保留旧周期与证据。完成当前周期可等待下一触发或在有新事实时继续；暂停和停止分别控制后续开工。已停止使命终结。同源的同一版本观察，即使改名也不能唤醒等待中的使命。测试使用独立临时项目和虚构的玩家观察。
+
+`employee.configure` 保留初始员工快照。职责或目标变更进入持久待投递队列。已连接的独立执行端在事件到达或观察循环中调用 `DeliverPendingUpdates(ctx, projectID, executionID, sessionID, epoch, send)`，窗口关闭后仍能消费。回调收到稳定投递 ID 和实际内容，成功只记录已投递。上游确认后调用 `RecordUpdateReceipt(ctx, kind, fact)`。原生能力未知或人工持有期间保留待生效；模型、渠道和 CLI 变更仅在下一执行交接时使用。

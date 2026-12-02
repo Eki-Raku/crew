@@ -270,12 +270,24 @@ def main():
             except (ValueError, ValidationError) as exc:
                 raise ValueError(f"{path.name}:{i}: {exc}") from exc
             rows.append(row)
-        verify_trace(rows)
+        if path.stem != "signoff":
+            verify_trace(rows)
         traces[path.stem] = rows
         print(f"{path.name}: {len(rows)} messages")
-    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery"}, "Missing example trace")
+    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery", "signoff"}, "Missing example trace")
 
     verify_onboarding(traces["onboarding"])
+    verify_trace(traces["fixed"] + traces["signoff"])
+    accepted = traces["signoff"][0]["data"]
+    require(accepted == traces["signoff"][-1]["data"], "Signoff mismatch")
+    goal = next(x["data"] for x in traces["fixed"] if x.get("event") == "goal.recorded")
+    step = next(x["data"]["step"] for x in traces["fixed"] if x.get("event") == "step.recorded" and x["data"]["step"]["kind"] == "acceptance")
+    item = accepted["items"][0]
+    require(item["condition"] in goal["acceptance"] and item["artifact"] == step["input"] and
+            item["evidence_id"] in {e["id"] for e in step["evidence"] if e["outcome"] == "passed"}, "Signoff lacks matching evidence")
+    no_signature = deepcopy(traces["signoff"][0])
+    no_signature["data"]["source"]["kind"] = "runner"
+    require(not validator.is_valid(no_signature), "Runner self-signoff accepted")
 
     wrong_app = deepcopy(discovery)
     wrong_app[-1]["path"] = "/example/grok"
@@ -327,7 +339,7 @@ def main():
     if args.discovery_stdin:
         scan_validator.validate(json.load(sys.stdin))
         print("Native discovery array: valid")
-    print("crew.v1: schema, local references, examples and 11 rejection checks passed")
+    print("crew.v1: schema, local references, examples and 12 rejection checks passed")
 
 
 if __name__ == "__main__":

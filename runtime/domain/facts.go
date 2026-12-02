@@ -91,15 +91,12 @@ func (s *Store) RecordObservation(ctx context.Context, f Fact) error {
 }
 
 type evidence struct {
-	ID       string `json:"id"`
-	Source   source `json:"source"`
-	Artifact struct {
-		Locator string `json:"locator"`
-		Version string `json:"version"`
-	} `json:"artifact"`
-	Outcome   string `json:"outcome"`
-	Summary   string `json:"summary"`
-	CheckedAt string `json:"checked_at"`
+	ID        string   `json:"id"`
+	Source    source   `json:"source"`
+	Artifact  artifact `json:"artifact"`
+	Outcome   string   `json:"outcome"`
+	Summary   string   `json:"summary"`
+	CheckedAt string   `json:"checked_at"`
 }
 type recovery struct {
 	Execution string     `json:"execution_id"`
@@ -144,10 +141,24 @@ func (s *Store) RecordHandback(ctx context.Context, f Fact) error {
 			return invalid("Invalid handback evidence.")
 		}
 	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	var denied error
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		seen, err := knownFact(ctx, tx, "execution.reconciled", f)
-		if err != nil || seen {
+		if err != nil {
+			if resolved {
+				downgraded := r
+				downgraded.Decision = "unresolved"
+				downgraded.Summary = "Handback remains unresolved: " + r.Summary
+				prior := f
+				prior.Data, _ = json.Marshal(downgraded)
+				if same, _ := knownFact(ctx, tx, "execution.reconciled", prior); same {
+					return reject("reconcile_required", "Handback evidence was not successful.")
+				}
+			}
 			return err
+		}
+		if seen {
+			return nil
 		}
 		o, err := ownerAt(ctx, tx, f.ProjectID, r.Session)
 		if err != nil {
@@ -162,6 +173,44 @@ func (s *Store) RecordHandback(ctx context.Context, f Fact) error {
 		if count != 1 || o.Owner != "reconciling" || o.Epoch != r.Epoch || o.ExecutionID != r.Execution || o.PendingRequestID != r.Request {
 			return reject("revision_conflict", "Recovery does not match this execution, session, epoch and handback receipt.")
 		}
+		var runner, native, upstream, requested string
+		err = tx.QueryRowContext(ctx, `SELECT s.runner_id,s.native_id,s.upstream_ref,json_extract(k.response,'$.data.recorded_at')
+            FROM session_owners s JOIN receipts k ON k.request_id=s.pending_command WHERE s.session_id=?`, r.Session).Scan(&runner, &native, &upstream, &requested)
+		if err != nil {
+			return err
+		}
+		if f.SourceKind == "runner" && f.SourceRef != runner || f.SourceKind == "native" && f.SourceRef != native && f.SourceRef != upstream {
+			return reject("revision_conflict", "Receipt did not come from the bound runner or native session.")
+		}
+		if resolved {
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			proven := r.Messages == "verified" && r.Workspace == "verified" && r.Artifacts == "verified" && r.Task == "verified"
+			for _, e := range r.Evidence {
+				proven = proven && (e.Outcome == "passed" || e.Outcome == "observed") &&
+					(e.Source.Kind == "artifact" || e.Source.Kind == "native" || e.Source.Kind == "runner") &&
+					instantKey(e.CheckedAt) >= instantKey(requested) && instantKey(e.CheckedAt) <= instantKey(now)
+			}
+			if !proven {
+				// Preserve the actual checks as an unresolved receipt. Never journal a
+				// successful recovery or advance the owner on adverse/stale evidence.
+				r.Decision = "unresolved"
+				r.Summary = "Handback remains unresolved: " + r.Summary
+				observed := f
+				observed.Data, err = json.Marshal(r)
+				if err != nil {
+					return err
+				}
+				seen, err := knownFact(ctx, tx, "execution.reconciled", observed)
+				if err != nil {
+					return err
+				}
+				denied = reject("reconcile_required", "Handback requires successful current checks for all four scopes.")
+				if seen {
+					return nil
+				}
+				return appendFact(ctx, tx, "execution.reconciled", observed)
+			}
+		}
 		if err := appendFact(ctx, tx, "execution.reconciled", f); err != nil || !resolved {
 			return err
 		}
@@ -171,4 +220,8 @@ func (s *Store) RecordHandback(ctx context.Context, f Fact) error {
 		}
 		return appendOwner(ctx, tx, o, "automation", r.Request, "runner")
 	})
+	if err != nil {
+		return err
+	}
+	return denied
 }

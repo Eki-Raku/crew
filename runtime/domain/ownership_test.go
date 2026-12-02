@@ -33,6 +33,7 @@ func recoveryData(t *testing.T, project, request, run string) Fact {
 			msg.Data["execution_id"] = run
 			msg.Data["session_id"] = "session-1"
 			msg.Data["owner_epoch"] = 3
+			msg.Data["evidence"].([]any)[0].(object)["checked_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 			raw, err := json.Marshal(msg.Data)
 			if err != nil {
 				t.Fatal(err)
@@ -230,7 +231,7 @@ func TestUpgradeKeepsFirstStoreDataAndReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Reproduce the first shipped M0 database schema with real committed records.
-	if _, err = s.db.Exec("DROP TABLE observations; DROP TABLE owner_commands; DROP TABLE session_owners; PRAGMA user_version=1"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE update_attempts; DROP TABLE work_conflicts; DROP TABLE config_history; DROP TABLE run_updates; DROP TABLE artifacts; DROP TABLE executions; DROP TABLE tasks; DROP TABLE work_heads; DROP TABLE project_materials; DROP TABLE observations; DROP TABLE owner_commands; DROP TABLE session_owners; PRAGMA user_version=1"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
@@ -249,4 +250,61 @@ func TestUpgradeKeepsFirstStoreDataAndReceipts(t *testing.T) {
 	mismatch := b
 	mismatch.UpstreamRef = "different-job"
 	assertCode(t, upgraded.BindSession(context.Background(), mismatch), "revision_conflict")
+}
+
+func TestHandbackRejectsAdverseEvidenceAfterReopen(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, dir, fixtureVerifier)
+	initializeTeam(t, s)
+	b := bind(t, s)
+	ctx := context.Background()
+	for i, op := range []string{"session.takeover", "session.handback"} {
+		key := "take"
+		if i == 1 {
+			key = "return"
+		}
+		call(t, s, payload(t, key, op, object{"project_id": b.ProjectID, "session_id": b.SessionID, "expected_epoch": i + 1}), "")
+	}
+	for _, bad := range []string{"failed", "unknown", "not_run", "stale", "wrong_source", "mixed"} {
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s = openStore(t, dir, nil)
+		f := recoveryData(t, b.ProjectID, "return", b.ExecutionID)
+		f.EventID = "check-" + bad
+		var r recovery
+		if err := json.Unmarshal(f.Data, &r); err != nil {
+			t.Fatal(err)
+		}
+		code := "reconcile_required"
+		switch bad {
+		case "stale":
+			r.Evidence[0].CheckedAt = "2020-01-01T00:00:00Z"
+		case "wrong_source":
+			f.SourceRef = "another-runner"
+			code = "revision_conflict"
+		case "mixed":
+			extra := r.Evidence[0]
+			extra.Outcome = "failed"
+			r.Evidence = append(r.Evidence, extra)
+		default:
+			r.Evidence[0].Outcome = bad
+		}
+		f.Data, _ = json.Marshal(r)
+		assertCode(t, s.RecordHandback(ctx, f), code)
+		assertCode(t, s.RecordHandback(ctx, f), code)
+		o, err := s.SessionOwner(ctx, b.ProjectID, b.SessionID)
+		if err != nil || o.Epoch != 3 || o.Owner != "reconciling" {
+			t.Fatal(o, err)
+		}
+		assertCode(t, s.WithAutomaticInput(ctx, b.ProjectID, b.ExecutionID, b.SessionID, 3, func() error { t.Fatal("sent input"); return nil }), "human_owned")
+	}
+	f := recoveryData(t, b.ProjectID, "return", b.ExecutionID)
+	if err := s.RecordHandback(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.SessionOwner(ctx, b.ProjectID, b.SessionID)
+	if err != nil || o.Epoch != 4 || o.Owner != "automation" {
+		t.Fatal(o, err)
+	}
 }
