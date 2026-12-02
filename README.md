@@ -4,7 +4,7 @@ Crew 是管理和观察本机 AI 任务的桌面工作台。在 Apple 芯片 Mac
 
 Codex 可使用原生订阅或已配置的 API／中转渠道，Antigravity 可使用已验证的原生订阅。Claude Code 可先读取 CLI 候选模型，再选择模型并点击「验证此模型」。这会发送一次请求，可能消耗配额。只有已验证模型可用于配置员工。
 
-macOS 已验证 Codex CLI 和 Antigravity CLI 的真实执行。Claude 真实账号的历史验证曾收到 HTTP 429；安装版 Claude CLI 在隔离服务上已验证模型回复和同一原生会话续聊。GrokBot 云端执行暂缓。Linux 已在 Debian 13.8 arm64 验证关窗后交付与重接，Windows x64 原生运行待验。
+macOS 已验证 Codex CLI 和 Antigravity CLI 的真实执行。Claude 此前的真实账号验证曾收到 HTTP 429。12 月 2 日的真实中转验证中，`claude-haiku-5-5` 单次请求返回 `model_not_found`，未签发验证。安装版 Claude CLI 的模型回复和同一会话续聊已在隔离服务上验证。GrokBot 云端执行暂缓。Linux 已在 Debian 13.8 arm64 验证关窗后交付与重接，Windows x64 原生运行待验。
 
 ## 从源码构建
 
