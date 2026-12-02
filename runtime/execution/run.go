@@ -251,19 +251,25 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 			return s, err
 		}
 		s.Events = append(s.Events, e)
-		switch e.Type {
-		case "thread.started":
+		switch {
+		case e.Source == "codex.exec.json" && e.Type == "thread.started" && e.ID != "":
+			if s.Session != "" && s.Session != e.ID {
+				return s, errors.New("conflicting native session identities")
+			}
 			s.Session = e.ID
-		case "started", "upstream_started", "failed", "delivered":
+		case e.Source == "host" && (e.Type == "started" || e.Type == "upstream_started" || e.Type == "failed"):
 			s.State = e.Type
 		}
 	}
 	path := filepath.Join(dir, "delivery.txt")
-	if _, err = os.Stat(path); err == nil {
+	if info, statErr := os.Lstat(path); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return s, errors.New("invalid delivery file")
+		}
 		s.Artifact = path
 		s.State = "delivered"
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return s, err
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return s, statErr
 	}
 	return s, nil
 }
