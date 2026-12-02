@@ -11,6 +11,7 @@ import {
   latestObjectives,
   loadProject,
   planRequest,
+  timelineEvents,
 } from './workflow-model.js'
 
 const labels = {
@@ -349,23 +350,7 @@ export function projectWorkbench({
       return error
         ? '<p role="alert">' + e(error) + '</p>'
         : '<p>正在读取项目。</p>'
-    const tasks = data.snap.tasks.filter(
-      (t) => !employee || t.employee_id === employee,
-    )
-    const ids = new Set(tasks.map((t) => t.id)),
-      runs = new Set(
-        data.snap.executions.filter((x) => ids.has(x.task_id)).map((x) => x.id),
-      )
-    const events = data.events.filter(
-      (x) =>
-        !employee ||
-        ids.has(x.data.task_id) ||
-        ids.has(x.data.task?.id) ||
-        ids.has(x.data.id) ||
-        runs.has(x.data.id) ||
-        runs.has(x.data.execution_id) ||
-        ids.has(x.data.execution?.task_id),
-    )
+    const events = timelineEvents(data.snap, data.events, employee)
     return events.length
       ? `<ol class="timeline">${events.map((x) => eventRow(x)).join('')}</ol>`
       : '<p>暂无已记录事件。</p>'

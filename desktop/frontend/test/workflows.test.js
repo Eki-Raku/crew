@@ -189,3 +189,20 @@ test('stop targets one live local execution and repeats its request identity', a
     assert.equal(canStopExecution({ ...run, state }), false)
   assert.throws(() => stopRequest('another', run))
 })
+
+test('reassignment preserves each execution’s employee timeline and the full project history', async () => {
+  const { timelineEvents } = await import('../src/workflow-model.js')
+  const snap = {
+    tasks: [{ id: 'task', employee_id: 'B' }],
+    executions: [{ id: 'old', task_id: 'task', employee_id: 'A' }, { id: 'new', task_id: 'task', employee_id: 'B' }],
+  }
+  const events = [
+    { event: 'config.sync', data: { execution_id: 'old' } },
+    { event: 'step.recorded', data: { task_id: 'task', step: { execution_id: 'old' } } },
+    { event: 'execution.reserved', data: { execution: { task_id: 'task', id: 'new' } } },
+    { event: 'config.sync', data: { execution_id: 'new' } },
+  ]
+  assert.deepEqual(timelineEvents(snap, events, 'A'), events.slice(0, 2))
+  assert.deepEqual(timelineEvents(snap, events, 'B'), events.slice(2))
+  assert.deepEqual(timelineEvents(snap, events), events)
+})

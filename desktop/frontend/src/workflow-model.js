@@ -297,3 +297,15 @@ export function stopRequest(project, run) {
     'stop-' + run.id,
   )
 }
+
+export function timelineEvents(snapshot, events, employee) {
+  if (!employee) return events
+  const owner = new Map(snapshot.executions.map(run => [run.id, run.employee_id]))
+  const assigned = new Set(snapshot.tasks.filter(task => task.employee_id === employee).map(task => task.id))
+  return events.filter(({data}) => {
+    const execution = data.execution_id || data.execution?.id || data.step?.execution_id
+    if (execution) return owner.get(execution) === employee
+    if (owner.has(data.id)) return owner.get(data.id) === employee
+    return assigned.has(data.task_id || data.task?.id || data.id)
+  })
+}
