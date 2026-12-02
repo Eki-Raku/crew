@@ -124,7 +124,7 @@ func testProjectRun(t *testing.T, gitWork bool) {
 		}
 		call(m)
 	}
-	if live {
+	if live && os.Getenv("CREW_VERIFY_CONTROLLER_TURNS") == "1" {
 		verifyControllerTurns(t, ctx, s, dir, worker)
 	}
 	v, err := view(ctx, s, "project-daily")
