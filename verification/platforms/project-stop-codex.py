@@ -10,7 +10,7 @@ import sys
 import time
 
 evidence = Path("/evidence")
-scenario = "D036" if os.environ.get("CHECK_MODE") == "project-handoff" else "D037"
+scenario = {"project-recovery": "D035", "project-handoff": "D036"}.get(os.environ.get("CHECK_MODE"), "D037")
 model = "offline-" + scenario.lower()
 args = sys.argv[1:]
 
@@ -82,7 +82,8 @@ if scenario == "D036":
 
 if args == ["--version"]:
     print("codex " + model)
-elif args == ["app-server", "--listen", "stdio://"]:
+elif args in (["app-server", "--listen", "stdio://"],
+              ["app-server", "--listen", "stdio://", "-c", 'model_provider="openai"']):
     probe()
 elif len(args) == 2 and args[0] == "child" and args[1] in ("A", "B"):
     progress_sent = False

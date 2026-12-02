@@ -7,7 +7,7 @@ ref=HEAD
 mode=m0
 scenario=m0
 case "${1:-}" in
-  --project-stop|--project-handoff)
+  --project-stop|--project-handoff|--project-recovery)
     scenario=${1#--}
     mode=project-stop
     ref=${2:?specify a candidate and a new evidence directory}
@@ -43,6 +43,9 @@ mkdir "$ctx/checks"
 cp "$here/session.sh" "$here/processes.py" "$here/window.py" "$ctx/checks/"
 if [ "$mode" = project-stop ]; then
     cp "$here/project-stop-window.py" "$here/project-stop-codex.py" "$ctx/checks/"
+fi
+if [ "$scenario" = project-recovery ]; then
+    cp "$here/project-recovery-window.py" "$ctx/checks/"
 fi
 if [ "$scenario" = project-handoff ]; then
     cp "$here/project-handoff-window.py" "$ctx/checks/"

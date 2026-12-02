@@ -51,6 +51,7 @@ const labels = {
   verify_target: '核验目标',
 }
 const eventsZh = {
+  'observation.changed': '桌面观测已恢复',
   'goal.recorded': '目标已记录',
   'loop.recorded': '周期变更',
   'task.planned': '任务已规划',
@@ -325,6 +326,10 @@ export function projectWorkbench({
       </details>`
     }).join('')}</section>`
   }
+  function observationGaps(run) {
+    const gaps = data.snap.observations?.find(o => o.execution_id === run.id)?.gaps || []
+    return gaps.map(g => `<small><strong>桌面观测空窗</strong><small>上次确认 · ${e(loc(g.from))}</small><small>重开读回 · ${e(g.to ? loc(g.to) : '待确认')}</small><small>补取来源 · ${e(g.reason)}</small></small>`).join('')
+  }
   function taskCards(tasks) {
     return (
       tasks
@@ -353,7 +358,7 @@ export function projectWorkbench({
                   s.kind === 'acceptance' &&
                   s.state === 'claimed' &&
                   r?.state === 'exited'
-                return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${canStopExecution(r) ? button('stop', '停止执行', r.id) : ''}${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
+                return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>${observationGaps(r)}` : ''}</span>${canStopExecution(r) ? button('stop', '停止执行', r.id) : ''}${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
               })
               .join('')}${quotaPanel(t)}${gitReceipts(t)}${decisionHistory(t)}</section>`,
         )
