@@ -1,0 +1,100 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import {
+  objectiveRequest,
+  cycleRequest,
+  waitRequest,
+  planRequest,
+  loadProject,
+  latestObjectives,
+} from '../src/workflow-model.js'
+const fixture = async (file) =>
+  (
+    await readFile(
+      new URL(
+        '../../../contracts/examples/' + file + '.jsonl',
+        import.meta.url,
+      ),
+      'utf8',
+    )
+  )
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+test('preserves the literal mission, immutable versions and separate task summary', async () => {
+  const original =
+    '持续发现并改善我的Tango for Two游戏的使用问题，从用户角度出发优化反直觉的功能和排版'
+  const data = objectiveRequest(
+    'p',
+    'loop',
+    original,
+    '核对独立证据',
+    '只观察当前范围',
+  ).data
+  const revised = objectiveRequest(
+    'p',
+    'loop',
+    original + '。',
+    '复核证据',
+    '',
+    data.objective,
+  ).data
+  assert.equal(data.objective.original, original)
+  assert.equal(revised.expected_revision, 1)
+  assert.equal(revised.objective.id, data.objective.id)
+  assert.deepEqual(
+    latestObjectives({ objectives: [revised.objective, data.objective] }),
+    [revised.objective],
+  )
+  const example = (await fixture('loop')).find(
+    (x) => x.kind === 'request' && x.op === 'loop.record',
+  ).data.loop
+  const evidence = example.cycles[0].observations[0]
+  const first = cycleRequest('p', data.objective, null, {
+    stage: '观察导航',
+    trigger: '用户反馈',
+    evidence,
+  }).data.loop
+  const req = planRequest(
+    { id: 'p', roots: ['/example'] },
+    data.objective,
+    first.cycles[0],
+    'writer',
+    '仅观察导航',
+    '记录观察',
+  ).data.task
+  assert.equal(req.instructions, '仅观察导航')
+  assert.equal(req.cycle_id, first.cycles[0].id)
+  const waiting = waitRequest('p', first, evidence, '下次用户观察').data.loop
+  const next = cycleRequest('p', data.objective, waiting, {
+    stage: '核对新反馈',
+    trigger: '出现新反馈',
+    evidence,
+  }).data.loop
+  assert.equal(waiting.state, 'waiting')
+  assert.equal(next.cycles.length, 2)
+  assert.notEqual(next.cycles[0].id, next.cycles[1].id)
+})
+test('returns one snapshot watermark, deduplicates overlap and excludes newer facts', async () => {
+  const events = [1, 2, 3, 4].map((seq) => ({ project_id: 'p', seq }))
+  const result = await loadProject('p', async (r) =>
+    r.op === 'project.read'
+      ? { through_seq: 3 }
+      : r.data.after_seq === 0
+        ? { events: events.slice(0, 2), has_more: true, next_seq: 2 }
+        : { events: events.slice(1), has_more: false, next_seq: 4 },
+  )
+  assert.deepEqual(
+    result.events.map((e) => e.seq),
+    [1, 2, 3],
+  )
+  await assert.rejects(
+    loadProject('p', async (r) =>
+      r.op === 'project.read'
+        ? { through_seq: 2 }
+        : { events: [events[1]], has_more: false },
+    ),
+    /不连续/,
+  )
+})

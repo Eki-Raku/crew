@@ -407,3 +407,33 @@ pre {
   display: block;
   font-family: ui-monospace, monospace;
 }
+.project-actions,
+.objectives {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.objectives button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.project-form label {
+  display: block;
+  margin: 10px 0;
+}
+.project-form :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  padding: 9px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  font: inherit;
+}
+.verbatim {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -1,3 +1,4 @@
+import { projectWorkbench } from './project-workbench.js'
 import { createSetupFlow } from './setup-flow.js'
 import { scanApplications, statusText } from './discovery.js'
 import { taskPanel, taskStatus, finished } from './tasks.js'
@@ -37,12 +38,28 @@ const flow = createSetupFlow(
   () => window.go?.main?.Desktop,
   escape,
   render,
-  () => {
+  async (type, id) => {
     state.page = 'work'
+    if (type === 'project') {
+      state.role = '项目'
+      state.tab = '目标'
+      await project.open(id)
+      return
+    }
+    if (flow.active()?.project_id) await project.open(flow.active().project_id)
     state.role = '员工'
     state.tab = flow.manager() ? '对话' : '任务'
   },
 )
+
+const project = projectWorkbench({
+  api: () => window.go?.main?.Desktop,
+  call: (req) => flow.projectCall(req),
+  workspace: () => flow.workspace(),
+  escape,
+  redraw: render,
+  visible: () => state.page === 'work',
+})
 
 function inventory() {
   const rows = state.apps
@@ -71,14 +88,28 @@ function workspace() {
   const snap = state.task?.snapshot
   const employee = state.role === '员工' ? flow.active() : null
   const manager = employee ? flow.manager() : !local && state.role !== '执行者'
-  const tabs = manager ? ['对话', '时间线'] : ['任务', '进度', '产物']
+  const projectMode = state.role === '项目'
+  const tabs = projectMode
+    ? ['目标', '时间线']
+    : manager
+      ? ['对话', '时间线']
+      : ['任务', '进度', '产物']
   const empty = {
     任务: ['暂无任务记录', '接入执行服务后，这里显示分配给该员工的任务。'],
     进度: ['暂无进度回报', '收到执行事件后，这里显示工作进展。'],
     产物: ['暂无产物记录', '收到任务回执后，这里显示关联产物。'],
   }
   let content
-  if (local) {
+  if (projectMode) {
+    content =
+      state.tab === '时间线' ? project.timeRows() : project.projectView()
+  } else if (employee && !manager) {
+    content = project.employeePanel(employee, state.tab)
+  } else if (employee && state.tab === '时间线' && project.id()) {
+    content =
+      project.timeRows() +
+      (!employee.project_id ? renderTimeline(taskTimeline(snap)) : '')
+  } else if (local) {
     content = taskPanel(state, state.tab, escape)
   } else if (employee && state.tab === '对话') {
     content = flow.chat()
@@ -102,9 +133,9 @@ function workspace() {
     ${state.expanded ? '<div class="tree">' + roleButton('协调员') + roleButton('执行者') + '</div>' : ''}`
         : ''
     }
-    </aside><section class="middle"><div class="intro"><h1>${escape(employee?.name || state.role)}</h1><p>${employee ? escape(employee.work_summary || '暂无工作摘要') : local ? (snap ? escape(taskStatus(snap)) : '暂无执行记录') : '岗位未配置 · 暂无工作摘要'}</p></div>
+    </aside><section class="middle"><div class="intro"><h1>${escape(projectMode ? project.name() : employee?.name || state.role)}</h1><p>${projectMode ? '项目工作台' : employee ? escape(project.employeeStatus(employee)) : local ? (snap ? escape(taskStatus(snap)) : '暂无执行记录') : '岗位未配置 · 暂无工作摘要'}</p></div>
     <nav class="tabs" aria-label="岗位视图">${tabs.map((t) => `<button data-tab="${t}" aria-pressed="${t === state.tab}">${t}</button>`).join('')}</nav>
-    ${content}</section><aside class="right"><h2>CLI 实况</h2><dl>${['绑定渠道', '模型', '思考强度', '健康状态', '上下文占用'].map((k) => `<div><dt>${local && k === '绑定渠道' ? '执行上游' : k}</dt><dd>${k === '绑定渠道' ? (local ? 'Codex CLI' : escape(employee?.config.channel_id || '未绑定')) : k === '模型' && employee ? escape(employee.config.model) : '未知'}</dd></div>`).join('')}</dl>
+    ${content}</section><aside class="right">${employee && project.error() ? '<p role="alert">' + escape(project.error()) + '</p>' : ''}${project.ownerPanel(employee)}<h2>CLI 实况</h2><dl>${['绑定渠道', '模型', '思考强度', '健康状态', '上下文占用'].map((k) => `<div><dt>${local && k === '绑定渠道' ? '执行上游' : k}</dt><dd>${k === '绑定渠道' ? (local ? 'Codex CLI' : escape(employee?.config.channel_id || '未绑定')) : k === '模型' && employee ? escape(employee.config.model) : '未知'}</dd></div>`).join('')}</dl>
     <h3>原生会话</h3>${local && snap?.session ? '<p class="mono">' + escape(snap.session) + '</p>' : ''}${local && state.task?.nativeAvailable ? button('terminal', '打开原生终端') : '<p>尚无已验证的会话入口。</p><button disabled>打开原生终端</button>'}</aside></div>`
 }
 
@@ -146,6 +177,10 @@ async function scan() {
 document.addEventListener('click', (event) => {
   const el = event.target.closest('button')
   if (!el || el.disabled) return
+  if (el.dataset.proj) {
+    project.action(el.dataset.proj, el.dataset.id)
+    return
+  }
   if (el.dataset.flow) {
     flow.action(el.dataset.flow)
     return
@@ -253,3 +288,13 @@ document.addEventListener('input', (e) => {
   if (form) flow.change(form, e.target.name, e.target.value)
 })
 flow.init()
+
+document.addEventListener('submit', (event) => {
+  if (!event.target.dataset.projectForm) return
+  event.preventDefault()
+  project.submit(Object.fromEntries(new FormData(event.target)))
+})
+document.addEventListener('input', (event) => {
+  if (event.target.closest('[data-project-form]'))
+    project.change(event.target.name, event.target.value)
+})

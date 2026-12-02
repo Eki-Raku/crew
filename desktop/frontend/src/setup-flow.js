@@ -301,7 +301,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
             姓名: e.name,
           }))
         await readChat(controller().id)
-        navigate('employee')
+        await navigate('employee')
         await dispatch(
           '项目「' +
             project.name +
@@ -326,6 +326,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       if (key === 'continue') return flush()
       if (key.startsWith('project-')) {
         selectedProject = key.slice(8)
+        await navigate('project', selectedProject)
         selectedRoles.clear()
         return
       }
@@ -337,7 +338,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       }
       if (key.startsWith('employee-')) {
         await readChat(key.slice(9))
-        navigate('employee')
+        await navigate('employee')
       }
     })
   }
@@ -464,6 +465,8 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     change,
     init: () => busy(initialize),
     workspace: () => ws,
+    projectCall: call,
+    refreshOrganization: refresh,
     manager: () =>
       ws?.positions.find((p) => p.id === active()?.position_id)?.level !==
       'executor',
