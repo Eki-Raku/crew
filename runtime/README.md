@@ -58,3 +58,28 @@ Additional macOS adapter checks use a new workspace containing Chinese character
 python3 verification/adapters.py antigravity --model gemini-4-neon-high
 python3 verification/adapters.py claude --model sonnet --expected-error model_not_found
 ```
+
+## Channel verification and daily chat
+
+Desktop resolves a detected executable and calls `ProbeChannel(ctx, Channel)`.
+The supported subscription profile reference is `os-profile:native-default`
+(or `os-profile:<app_id>-default`). Codex reads the native account and authenticated
+rate-limit endpoint via its stdio app server; Antigravity reads account usage.
+Both query their native model catalog separately. Unknown catalogs return nil.
+Claude local login status alone yields unknown. Credential references for other
+profiles, relay and API channels, and hosted routine access require a distinct
+verifier. Probing never runs an inference request.
+
+Use chat_id and omit task for daily chat. Each submitted turn has an immutable
+run and prompt; its response is the text artifact. For a subsequent turn use a
+new run ID and the original native ID in resume_session. The worker verifies a
+previously delivered binding in the same chat/workspace, native profile, channel,
+model and duty configuration before sending input. Only Codex and Antigravity
+have verified native continuation here. A failed binding or unsupported harness
+ends the new run with an explicit failure code. Concurrent input is rejected.
+A surviving resume claim following worker death requires manual reconciliation.
+
+```sh
+python3 verification/chat.py codex
+python3 verification/chat.py antigravity
+```

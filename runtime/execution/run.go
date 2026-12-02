@@ -20,7 +20,9 @@ import (
 )
 
 type Request struct {
-	Task          string `json:"task"`
+	Task          string `json:"task,omitempty"`
+	ChatID        string `json:"chat_id,omitempty"`
+	ResumeSession string `json:"resume_session,omitempty"`
 	Run           string `json:"run"`
 	Workspace     string `json:"workspace"`
 	Prompt        string `json:"prompt"`
@@ -107,8 +109,8 @@ func Start(root, worker string, r Request) error {
 	default:
 		return failure("unsupported_upstream")
 	}
-	if !filepath.IsAbs(worker) || !filepath.IsAbs(r.Workspace) || r.Task == "" || strings.TrimSpace(r.Prompt) == "" {
-		return errors.New("absolute worker/workspace, task and prompt required")
+	if !filepath.IsAbs(worker) || !filepath.IsAbs(r.Workspace) || (r.Task == "") == (r.ChatID == "") || strings.TrimSpace(r.Prompt) == "" {
+		return errors.New("absolute worker/workspace, one task or chat ID, and prompt required")
 	}
 	if r.Executable != "" && !filepath.IsAbs(r.Executable) {
 		return errors.New("selected upstream executable must be absolute")
@@ -184,6 +186,11 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	if err = emit("host", "started", "", os.Getpid()); err != nil {
 		return err
 	}
+	release, err := claimResume(root, r)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if r.upstream() == "grokbot" {
 		return trigger(r, emit)
 	}
@@ -235,6 +242,9 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		kind, id, err := stream.read(scanner.Bytes())
 		if err != nil {
 			return err
+		}
+		if id != "" && r.ResumeSession != "" && id != r.ResumeSession {
+			return failure("resume_identity_mismatch")
 		}
 		if id != "" && kind != "thread.started" {
 			if err = emit(r.upstream()+".binding", "session.bound", id, 0); err != nil {

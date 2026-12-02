@@ -33,9 +33,16 @@ func localCommand(r Request, program, output string) *exec.Cmd {
 	var args []string
 	switch r.upstream() {
 	case "codex":
-		args = []string{"exec", "--skip-git-repo-check", "--json", "-s", "read-only", "-o", output}
+		args = []string{"exec", "-s", "read-only"}
+		if r.ResumeSession != "" {
+			args = append(args, "resume")
+		}
+		args = append(args, "--skip-git-repo-check", "--json", "-o", output)
 	case "antigravity":
 		args = []string{"--mode", "plan", "--sandbox", "--output-format", "stream-json"}
+		if r.ResumeSession != "" {
+			args = append(args, "--conversation", r.ResumeSession)
+		}
 	case "claude":
 		args = []string{"--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--verbose", "--output-format", "stream-json"}
 		if r.DutyPrompt != "" {
@@ -53,6 +60,9 @@ func localCommand(r Request, program, output string) *exec.Cmd {
 		args = append(args, "--print")
 		prompt = r.Prompt
 	default:
+		if r.ResumeSession != "" {
+			args = append(args, r.ResumeSession)
+		}
 		args = append(args, "-")
 	}
 	cmd := exec.Command(program, args...)
