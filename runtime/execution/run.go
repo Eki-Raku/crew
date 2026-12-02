@@ -202,7 +202,7 @@ func Host(root, run string) (result error) {
 			} else {
 				session = e.Thread
 			}
-		case "turn.failed", "error":
+		case "turn.failed":
 			failureCode = "upstream_failed"
 		case "turn.completed":
 			if session == "" {
@@ -280,7 +280,7 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 			} else {
 				s.Session = e.ID
 			}
-		case e.Source == "codex.exec.json" && (e.Type == "turn.failed" || e.Type == "error"):
+		case e.Source == "codex.exec.json" && e.Type == "turn.failed":
 			s.FailureCode = "upstream_failed"
 		case e.Source == "codex.exec.json" && e.Type == "turn.completed" && s.Session == "":
 			s.FailureCode = "missing_native_session"

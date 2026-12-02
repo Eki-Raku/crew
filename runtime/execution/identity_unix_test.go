@@ -23,6 +23,7 @@ func TestHostAndObserverAgreeOnNativeIdentity(t *testing.T) {
 		{"late-empty", []string{start, `{"type":"thread.started","thread_id":""}`, end}, "a", "missing_native_session"},
 		{"late-success", []string{start, `{"type":"turn.failed"}`, end}, "a", "upstream_failed"},
 		{"unbound-completion", []string{end, start}, "", "missing_native_session"},
+		{"recoverable-diagnostic", []string{start, `{"type":"error","message":"retrying"}`, end}, "a", ""},
 		{"repeat", []string{start, start, end}, "a", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
