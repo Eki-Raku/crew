@@ -3,6 +3,7 @@ package delivery
 import (
 	"crew.local/runtime/control"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -218,24 +219,132 @@ func TestDeliveryRevalidatesRealRepositoryAndSignatures(t *testing.T) {
 	}
 }
 
-func TestUnattachedDeliveryBlocksAlreadyTrackedMaterials(t *testing.T) {
-	for _, name := range []string{".crew/crew-v1/shared/goal", ".crew/crew-v1/local/proof"} {
-		t.Run(name, func(t *testing.T) {
-			root, p, c := setup(t, name)
-			sign(t, root, p, c, "work", "dev", 1, true)
-			sign(t, root, p, c, "review", "dev", 2, true)
-			sign(t, root, p, c, "acceptance", "checker", 3, true)
-			state, err := Advance(root, p.ID)
-			if err != nil || state.Phase != "project_material_blocked" {
-				t.Fatal(state.Phase, err)
+func TestHistoricalMaterialDoesNotBlockBusinessDelivery(t *testing.T) {
+	root, p, c := setup(t, ".crew/crew-v1/shared/goal")
+	sign(t, root, p, c, "work", "dev", 1, true)
+	sign(t, root, p, c, "review", "dev", 2, true)
+	sign(t, root, p, c, "acceptance", "checker", 3, true)
+	state, err := Advance(root, p.ID)
+	if err != nil || state.Phase != "waiting_verify_target" {
+		t.Fatal(state.Phase, err)
+	}
+	head, err := git(p.Workspace, "", "rev-parse", "refs/heads/"+p.Target)
+	if err != nil || head != c {
+		t.Fatal(head, err)
+	}
+}
+
+func TestMaterialsUseRegisteredBytesAtEachBoundary(t *testing.T) {
+	_, p, _ := setup(t)
+	doc := []byte("approved document\n")
+	sum := fmt.Sprintf("%x", sha256.Sum256(doc))
+	name := ".crew/crew-v1/shared/" + sum + ".json"
+	files := map[string]string{name: sum}
+	commit := func(name string, b []byte) string {
+		t.Helper()
+		path := filepath.Join(p.Workspace, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := git(p.Workspace, "", "add", "--", name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := git(p.Workspace, "", "commit", "-qm", "edit"); err != nil {
+			t.Fatal(err)
+		}
+		head, err := git(p.Workspace, "", "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return head
+	}
+	check := func(c string, allow bool, ok bool) {
+		t.Helper()
+		err := allowedMaterials(p, c, allow, files)
+		if (err == nil) != ok || (!ok && !errors.Is(err, ErrMaterialPolicy)) {
+			t.Fatalf("allow=%v: %v", allow, err)
+		}
+	}
+	c := commit(name, doc)
+	check(c, true, true)
+	check(c, false, false)
+	p.Before = c
+	check(commit("product", []byte("business")), false, true)
+	check(commit(name, []byte("different bytes")), true, false)
+	check(commit(name, doc), true, false)
+	p.Before = commit("product", []byte("new baseline"))
+	check(commit(".crew/crew-v1/shared/unregistered", doc), true, false)
+	p.Before, _ = git(p.Workspace, "", "rev-parse", "HEAD")
+	check(commit(".crew/crew-v1/local/record", doc), true, false)
+}
+
+func TestAutomaticCandidateChecksLatestProjectMaterials(t *testing.T) {
+	for _, tc := range []struct {
+		label            string
+		open, registered bool
+		content          string
+		pass             bool
+	}{
+		{"registered", true, true, "registered document", true},
+		{"closed", false, true, "registered document", false},
+		{"unregistered", true, false, "registered document", false},
+		{"changed", true, true, "edited document", false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			root, base, _ := setup(t)
+			doc := []byte("registered document")
+			sum := fmt.Sprintf("%x", sha256.Sum256(doc))
+			p := base
+			p.ID = "candidate"
+			p.Run = p.ID
+			p.Daily = true
+			p.Artifact = ".crew/crew-v1/shared/" + sum + ".json"
+			p.Branch = "candidate"
+			p.Workspace = filepath.Join(t.TempDir(), "linked")
+			if _, err := git(base.Workspace, "", "worktree", "add", "-b", p.Branch, p.Workspace, p.Before); err != nil {
+				t.Fatal(err)
 			}
-			head, err := git(p.Workspace, "", "rev-parse", "refs/heads/"+p.Target)
-			if err != nil || head != p.Before {
-				t.Fatal(head, err)
+			if err := Schedule(root, p); err != nil {
+				t.Fatal(err)
 			}
-			err = allowedMaterials(p, c, true)
-			if (err == nil) != (name == ".crew/crew-v1/shared/goal") {
-				t.Fatal(name, err)
+			path := filepath.Join(p.Workspace, p.Artifact)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{}
+			if tc.registered && tc.open {
+				files[p.Artifact] = sum
+			}
+			err := CommitProduct(root, p.ID, tc.open, files)
+			if tc.pass {
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, c, err := Candidate(root, p.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := allowedMaterials(p, c, false, nil); !errors.Is(err, ErrMaterialPolicy) {
+					t.Fatal("closed after candidate", err)
+				}
+			} else {
+				if !errors.Is(err, ErrMaterialPolicy) {
+					t.Fatal(err)
+				}
+				head, err := git(p.Workspace, "", "rev-parse", "HEAD")
+				if err != nil || head != p.Before {
+					t.Fatal(head, err)
+				}
+				staged, err := git(p.Workspace, "", "diff", "--cached", "--name-only")
+				if err != nil || staged != "" {
+					t.Fatal(staged, err)
+				}
 			}
 		})
 	}

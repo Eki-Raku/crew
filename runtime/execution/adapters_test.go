@@ -1,7 +1,9 @@
 package execution
 
 import (
+	"crew.local/runtime/domain"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -105,7 +107,7 @@ func TestChannelBindingAndCredentialIsolation(t *testing.T) {
 		t.Fatal("wrong channel")
 	}
 	t.Setenv("CREW_GROKBOT_ROUTINE_KEY", "fixture")
-	cmd := localCommand(bound, bound.Executable, "")
+	cmd, _ := localCommand(bound, bound.Executable, "")
 	for _, v := range cmd.Env {
 		if strings.HasPrefix(v, "CREW_GROKBOT_ROUTINE_KEY=") {
 			t.Fatal("credential inherited")
@@ -142,5 +144,34 @@ func TestHostedAcceptanceCannotBecomeLocalDelivery(t *testing.T) {
 	snap, err := Observe(root, "one", nil)
 	if err != nil || snap.State != "accepted" || snap.Session != "" || snap.Artifact != "" || posts.Load() != 1 {
 		t.Fatal(snap, posts.Load(), err)
+	}
+}
+
+// These modes deliver duties once, through their actual argv or finite stdin.
+func TestLaunchOnlyDutyMatchesLocalInvocation(t *testing.T) {
+	for _, h := range []string{"codex", "antigravity", "claude"} {
+		for _, resume := range []string{"", "previous-native-id"} {
+			r := Request{Harness: h, DutyPrompt: "bound-duty", Prompt: "local task", ResumeSession: resume}
+			cmd, mode := localCommand(r, "fixture", "out")
+			if mode != domain.DutyPromptAtLaunch {
+				t.Fatal(h, resume, mode)
+			}
+			args := strings.Join(cmd.Args, " ")
+			switch h {
+			case "codex":
+				b, err := io.ReadAll(cmd.Stdin)
+				if err != nil || cmd.Args[1] != "exec" || !strings.Contains(string(b), "bound-duty") {
+					t.Fatal(h, args, err)
+				}
+			case "antigravity":
+				if cmd.Stdin != nil || !strings.Contains(args, "--print=Task input:") || !strings.Contains(args, "bound-duty") {
+					t.Fatal(h, args)
+				}
+			case "claude":
+				if !strings.Contains(args, "--print") || !strings.Contains(args, "--append-system-prompt bound-duty") {
+					t.Fatal(h, args)
+				}
+			}
+		}
 	}
 }

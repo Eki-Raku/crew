@@ -278,6 +278,15 @@ func TestSharedGitRootAndForeignFiles(t *testing.T) {
 	if tproj["material_root"] == daily["material_root"] || filepath.Dir(tproj["roots"].([]any)[0].(string)) != filepath.Dir(daily["roots"].([]any)[0].(string)) {
 		t.Fatal("managed root alias/escape")
 	}
+	plain := filepath.Join(temp, "普通目录")
+	if err := os.Mkdir(plain, 0700); err != nil {
+		t.Fatal(err)
+	}
+	req(t, store, "plain", "project.create", projectInput("plain", "project", []string{plain}), "")
+	got := req(t, store, "read-plain", "project.read", object{"project_id": "plain"}, "").Data["project"].(object)
+	if got["material_root"] != materialRoot(canonical(t, plain)) {
+		t.Fatal(got)
+	}
 	other := filepath.Join(temp, "existing")
 	foreign := filepath.Join(other, ".crew", "crew-v1")
 	if err := os.MkdirAll(foreign, 0700); err != nil {
@@ -392,6 +401,9 @@ func TestConcurrentIndependentStoresAndCursor(t *testing.T) {
 
 func TestTrackedSharedMaterialSurvivesPolicyChangesAndReopen(t *testing.T) {
 	ctx := context.Background()
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	temp := t.TempDir()
 	main := filepath.Join(temp, "原项目")
 	if err := os.Mkdir(main, 0700); err != nil {
@@ -399,6 +411,10 @@ func TestTrackedSharedMaterialSurvivesPolicyChangesAndReopen(t *testing.T) {
 	}
 	git(t, main, "init", "-q")
 	git(t, main, "commit", "--allow-empty", "-qm", "base")
+	base := git(t, main, "rev-parse", "HEAD")
+	bare := filepath.Join(temp, "隔离接收端.git")
+	git(t, temp, "init", "--bare", "--quiet", bare)
+	git(t, main, "push", "-q", bare, "HEAD:refs/heads/published")
 	worktree := filepath.Join(temp, "工作树")
 	git(t, main, "worktree", "add", "-q", "--detach", worktree)
 	dir := filepath.Join(temp, "machine")
@@ -412,11 +428,16 @@ func TestTrackedSharedMaterialSurvivesPolicyChangesAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := ".crew/crew-v1/shared/" + digest + ".json"
+	for _, file := range []string{"local/run.json", "shared/.pending-draft", "shared/" + strings.Repeat("a", 64) + ".json"} {
+		if err := os.WriteFile(filepath.Join(main, ".crew", "crew-v1", file), []byte("local fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	policy := func(store *Store, want bool) {
 		t.Helper()
-		if err := store.WithGitPolicy(ctx, func(actual bool) error {
-			if actual != want {
-				t.Errorf("Git effect saw upload=%v; want %v", actual, want)
+		if err := store.WithProjectGitPolicy(ctx, "shared-proj", func(actual bool, docs map[string]string) error {
+			if actual != want || (want && docs[name] != digest) || (!want && len(docs) != 0) {
+				t.Fatalf("Git effect saw upload=%v documents=%v; want %v", actual, docs, want)
 			}
 			return nil
 		}); err != nil {
@@ -433,11 +454,36 @@ func TestTrackedSharedMaterialSurvivesPolicyChangesAndReopen(t *testing.T) {
 	}
 	set(s, "allow", false, true)
 	policy(s, true)
-	// Model an existing committed share. Disabling delivery cannot remove it from history.
-	git(t, main, "add", "-f", "--", name)
-	git(t, main, "commit", "-qm", "explicitly tracked project material", "--", name)
+	if git(t, main, "rev-parse", "HEAD") != base || git(t, bare, "rev-parse", "refs/heads/published") != base || git(t, main, "diff", "--cached", "--name-only") != "" {
+		t.Fatal("enabling upload staged, committed, or pushed changes")
+	}
+	git(t, main, "add", "--all")
+	if staged := git(t, main, "diff", "--cached", "--name-only"); staged != name {
+		t.Fatal("ordinary Git staging did not select exactly the registered document", staged)
+	}
+	git(t, main, "commit", "-qm", "publish approved project material")
+	git(t, main, "push", "-q", bare, "HEAD:refs/heads/published")
+	published := git(t, bare, "rev-parse", "refs/heads/published")
+	if files := git(t, bare, "ls-tree", "-r", "--name-only", published); files != name {
+		t.Fatal("unexpected material reached local bare repository", files)
+	}
 	tracked := git(t, main, "rev-parse", "HEAD:"+name)
 	set(s, "disable", true, false)
+	git(t, worktree, "switch", "--detach", published)
+	if err := os.WriteFile(filepath.Join(worktree, name), []byte("edited tracked copy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if git(t, worktree, "diff", "--name-only") != name {
+		t.Fatal("lost tracked modification")
+	}
+	nextGoal := g
+	nextGoal.Revision++
+	nextGoal.Original = "New local revision after closing upload"
+	req(t, s, "local-revision", "goal.record", object{"project_id": "shared-proj", "expected_revision": 1, "objective": nextGoal}, "")
+	git(t, main, "add", "--all")
+	if git(t, main, "diff", "--cached", "--name-only") != "" || git(t, main, "rev-parse", "HEAD") != published || git(t, bare, "rev-parse", "refs/heads/published") != published {
+		t.Fatal("closing upload staged a new revision or changed history")
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +493,8 @@ func TestTrackedSharedMaterialSurvivesPolicyChangesAndReopen(t *testing.T) {
 		t.Fatal("tracked project history changed")
 	}
 	view := req(t, reopened, "read-original", "project.read", object{"project_id": "shared-proj"}, "").Data
-	if view["project"].(object)["material_root"] != materialRoot(canonical(t, main)) || view["objectives"].([]any)[0].(object)["original"] != g.Original {
+	goals := view["objectives"].([]any)
+	if view["project"].(object)["material_root"] != materialRoot(canonical(t, main)) || len(goals) != 2 || goals[0].(object)["original"] != g.Original || goals[1].(object)["original"] != nextGoal.Original {
 		t.Fatal(view)
 	}
 	set(reopened, "allow-again", false, true)

@@ -152,7 +152,7 @@ func RunDelivery(ctx context.Context, root, work string) error {
 			return err
 		}
 		switch state.Phase {
-		case "waiting_work", "waiting_signoffs", "waiting_verify_target", "waiting_eligibility":
+		case "waiting_work", "waiting_signoffs", "waiting_verify_target", "waiting_eligibility", "waiting_merge":
 		default:
 			return nil
 		}
@@ -184,6 +184,11 @@ func RunDelivery(ctx context.Context, root, work string) error {
 		if page.More {
 			continue
 		}
+		if state.Plan.Daily {
+			if err := driveGitSteps(ctx, s, string(b), state); err != nil {
+				return err
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -193,6 +198,28 @@ func RunDelivery(ctx context.Context, root, work string) error {
 }
 func gitWork(ctx context.Context, s *domain.Store, machine string, in domain.DispatchIntent, runner string, step map[string]any, objective json.RawMessage, at string) error {
 	root := deliveryRoot(machine, in.ProjectID)
+	event := "candidate-" + key(in.ExecutionID+"/"+in.StepID)
+	if _, seen, err := s.StepReceipt(ctx, in.ProjectID, event); err != nil {
+		return err
+	} else if seen {
+		return ReceiveDomainStep(ctx, s, machine, in.ProjectID, in.ExecutionID, event)
+	}
+	if err := s.WithProjectGitPolicy(ctx, in.ProjectID, func(allow bool, files map[string]string) error {
+		return delivery.CommitProduct(root, in.ExecutionID, allow, files)
+	}); err != nil {
+		if !errors.Is(err, delivery.ErrMaterialPolicy) {
+			return err
+		}
+		step["state"] = "failed"
+		step["actor_id"] = in.EmployeeID
+		step["execution_id"] = in.ExecutionID
+		step["evidence"] = []any{map[string]any{"id": "blocked-" + key(in.ExecutionID), "source": map[string]string{"kind": "runner", "ref": runner}, "artifact": map[string]string{"locator": "crew:git-policy", "version": in.ExecutionID}, "outcome": "failed", "summary": err.Error(), "checked_at": at}}
+		data, e := json.Marshal(map[string]any{"task_id": in.TaskID, "objective": objective, "step": step})
+		if e != nil {
+			return e
+		}
+		return s.RecordStep(ctx, domain.Fact{ProjectID: in.ProjectID, EventID: "policy-" + key(in.ExecutionID), SourceKind: "runner", SourceRef: runner, Data: data})
+	}
 	p, c, err := delivery.Candidate(root, in.ExecutionID)
 	if err != nil {
 		return err
@@ -213,7 +240,6 @@ func gitWork(ctx context.Context, s *domain.Store, machine string, in domain.Dis
 	if err != nil {
 		return err
 	}
-	event := "candidate-" + key(in.ExecutionID+"/"+in.StepID)
 	if err := s.RecordStep(ctx, domain.Fact{ProjectID: in.ProjectID, EventID: event, SourceKind: "runner", SourceRef: runner, Data: data}); err != nil {
 		return err
 	}

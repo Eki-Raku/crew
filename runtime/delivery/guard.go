@@ -262,3 +262,136 @@ func Candidate(root, id string) (Plan, string, error) {
 	}
 	return p, c, nil
 }
+
+// CommitProduct records the one planned product in the dedicated development
+// worktree if the native editor could write the product but not Git metadata.
+func CommitProduct(root, id string, allowShared bool, files map[string]string) error {
+	p, err := Worktree(root, id)
+	if err != nil {
+		return err
+	}
+	head, err := git(p.Workspace, "", "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if err = allowedMaterials(p, head, allowShared, files); err != nil {
+		return err
+	}
+	if !p.Daily || head != p.Before {
+		return nil
+	}
+	want, err := allowedPath(filepath.ToSlash(p.Artifact), allowShared, files)
+	if err != nil {
+		return err
+	}
+	if want != "" {
+		data, err := regular(filepath.Join(p.Workspace, p.Artifact))
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != want {
+			return fmt.Errorf("%w: %s differs from the registered document", ErrMaterialPolicy, p.Artifact)
+		}
+	}
+	changes, err := gitOutput(p.Workspace, "", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return err
+	}
+	// Porcelain v1 -z retains the two status columns and the exact path bytes.
+	if len(changes) < 4 || changes[2] != ' ' || string(changes[3:]) != p.Artifact+"\x00" {
+		return errors.New("expected exactly the planned product change")
+	}
+	if _, err = git(p.Workspace, "", "--literal-pathspecs", "add", "--", p.Artifact); err != nil {
+		return err
+	}
+	// Pin the exact index tree, including Git's normal clean filters, before
+	// publishing its commit to the development branch.
+	tree, err := git(p.Workspace, "", "write-tree")
+	if err != nil {
+		return err
+	}
+	paths, err := gitOutput(p.Workspace, "", "diff-tree", "-r", "--no-renames", "--name-only", "-z", head, tree)
+	if err != nil || string(paths) != p.Artifact+"\x00" {
+		return errors.New("expected only the planned product in candidate tree")
+	}
+	raw, err := gitOutput(p.Workspace, "", "diff-tree", "-r", "--no-renames", "--raw", "--no-abbrev", "-z", head, tree, "--", ".crew")
+	if err != nil {
+		return err
+	}
+	if err := checkMaterialDiff(p.Workspace, raw, allowShared, files); err != nil {
+		return err
+	}
+	candidate, err := git(p.Workspace, "", "-c", "user.name="+p.Developer, "-c", "user.email=crew@localhost", "commit-tree", tree, "-p", head, "-m", "Deliver "+p.Artifact)
+	if err != nil {
+		return err
+	}
+	_, err = git(p.Workspace, "", "update-ref", "-m", "Deliver "+p.Artifact, "refs/heads/"+p.Branch, candidate, head)
+	return err
+}
+
+// mergeCheckout uses the registered project's checked-out branch. Normal Git
+// updates HEAD, the index and tracked files together. Nothing is stashed or reset.
+func mergeCheckout(dir string, s *State) string {
+	p := s.Plan
+	b, err := verifyRepo(dir, p)
+	if err != nil {
+		return "repository_identity_changed"
+	}
+	if !p.Daily || !filepath.IsAbs(p.TargetCheckout) {
+		return "target_checkout_unavailable"
+	}
+	check := func(ref string) string {
+		top, err := git(p.TargetCheckout, "", "rev-parse", "--show-toplevel")
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		expected, err := physical(p.TargetCheckout)
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		root, err := physical(top)
+		if err != nil || root != expected {
+			return "target_checkout_unavailable"
+		}
+		common, err := git(p.TargetCheckout, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return "repository_identity_changed"
+		}
+		id, err := physical(common)
+		if err != nil || id != b.Common {
+			return "repository_identity_changed"
+		}
+		head, err := git(p.TargetCheckout, "", "symbolic-ref", "HEAD")
+		if err != nil || head != "refs/heads/"+p.Target {
+			return "target_checkout_changed"
+		}
+		sha, err := git(p.TargetCheckout, "", "rev-parse", "HEAD")
+		if err != nil || sha != ref {
+			return "target_changed"
+		}
+		admin, err := git(p.TargetCheckout, "", "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		for _, name := range []string{"MERGE_HEAD", "rebase-apply", "rebase-merge", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_START"} {
+			if _, err := os.Lstat(filepath.Join(admin, name)); !errors.Is(err, os.ErrNotExist) {
+				return "target_operation_in_progress"
+			}
+		}
+		status, err := gitOutput(p.TargetCheckout, "", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+		if err != nil {
+			return "target_checkout_unavailable"
+		}
+		if len(status) != 0 {
+			return "target_dirty"
+		}
+		return ""
+	}
+	if reason := check(p.Before); reason != "" {
+		return reason
+	}
+	if err := verifySignoffs(dir, s); err != nil {
+		return "evidence_unverified"
+	}
+	if _, err := git(p.TargetCheckout, "", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", s.Candidate); err != nil {
+		return "target_merge_pending"
+	}
+	return check(s.Candidate)
+}

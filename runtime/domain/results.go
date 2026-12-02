@@ -158,6 +158,28 @@ func matchesArtifact(items []evidence, a *artifact, passed bool) bool {
 	})
 }
 func validateOutcome(ctx context.Context, tx *sql.Tx, t task, e execution, st step) error {
+	if d := t.GitDelivery; d != nil {
+		source := "git:" + *t.Workspace.Branch + ":" + d.Artifact
+		target := "git:" + *t.Workspace.Target + ":" + d.Artifact
+		switch st.Kind {
+		case "work":
+			if st.Output == nil || st.Output.Locator != source {
+				return conflict("Git output differs from the assigned work branch or expected artifact.")
+			}
+		case "review", "acceptance":
+			if st.Input == nil || st.Input.Locator != source {
+				return conflict("Git sign-off differs from the assigned candidate artifact.")
+			}
+		case "merge":
+			if st.Input == nil || st.Input.Locator != source || st.Output == nil || st.Output.Locator != target || st.TargetBefore == nil || st.TargetBefore.Locator != "git:"+*t.Workspace.Target {
+				return conflict("Git merge receipt differs from the assigned branches or expected artifact.")
+			}
+		case "verify_target":
+			if st.Input == nil || st.Input.Locator != target {
+				return conflict("Verify the artifact on the assigned Git target.")
+			}
+		}
+	}
 	if len(st.Evidence) == 0 {
 		return invalid("A successful delivery must identify verified evidence.")
 	}

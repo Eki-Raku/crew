@@ -21,8 +21,8 @@ func main() {
 	}
 }
 func run(a []string) error {
-	if len(a) > 0 && a[0] == "pinned-git" {
-		return pinnedGit(a[1:])
+	if handled, err := projectrun.WorkerCommand(context.Background(), a); handled {
+		return err
 	}
 	if len(a) > 0 && strings.HasPrefix(a[0], "delivery-") {
 		return deliveryCommand(a)
@@ -59,10 +59,6 @@ func run(a []string) error {
 	}
 	if len(a) == 1 && a[0] == "scan" {
 		return json.NewEncoder(os.Stdout).Encode(discovery.Scan(context.Background()))
-	}
-	if len(a) == 3 && a[0] == "host" {
-		hostErr := execution.Host(a[1], a[2])
-		return errors.Join(hostErr, projectrun.Finish(context.Background(), a[1], a[2]))
 	}
 	if len(a) == 2 && a[0] == "start" {
 		var r execution.Request

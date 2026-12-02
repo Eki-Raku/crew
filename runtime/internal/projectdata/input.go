@@ -32,6 +32,10 @@ type inputStep struct {
 	}
 }
 type inputTask struct {
+	Acceptance []string `json:"acceptance"`
+	Delivery   *struct {
+		Artifact string `json:"artifact_path"`
+	} `json:"git_delivery"`
 	ID        string
 	Objective version
 	Steps     []inputStep
@@ -92,9 +96,19 @@ func NativePrompt(ctx context.Context, s *domain.Store, in domain.DispatchIntent
 	if len(in.Handoff) > 0 && string(in.Handoff) != "null" {
 		in.Instructions += "\n\nContinue in the assigned workspace from this recorded handoff. Check existing progress before repeating an action.\n" + string(in.Handoff)
 	}
+	if t.Delivery != nil {
+		rules, _ := json.Marshal(t.Acceptance)
+		in.Instructions += "\n\nAssigned step: " + in.StepKind + ". Registered product: " + t.Delivery.Artifact + ". Acceptance criteria: " + string(rules)
+		switch in.StepKind {
+		case "work":
+			in.Instructions += "\nWrite the requested product in the assigned worktree. If the Git index is read-only, leave the completed product for the runner to commit."
+		case "merge", "verify_target":
+			in.Instructions += "\nInspect the committed product read-only for this step. The local runner executes the signed Git operation and checks the target."
+		}
+	}
 	var input taskInput
 	switch in.StepKind {
-	case "acceptance":
+	case "acceptance", "review":
 		for _, st := range t.Steps {
 			if st.ID != in.StepID {
 				continue
@@ -145,6 +159,9 @@ func NativePrompt(ctx context.Context, s *domain.Store, in domain.DispatchIntent
 		return "", err
 	}
 	purpose := "Review the supplied candidate against this task's acceptance criteria."
+	if in.StepKind == "review" {
+		purpose += ` Inspect the exact candidate and return only JSON with candidate (the provided commit version), outcome ("passed" or "failed"), and summary (the concrete findings).`
+	}
 	if input.Decision != "" {
 		purpose = "Revise the supplied candidate to address the user's findings. Return the revised deliverable."
 	}

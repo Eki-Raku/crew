@@ -206,3 +206,25 @@ test('reassignment preserves each execution’s employee timeline and the full p
   assert.deepEqual(timelineEvents(snap, events, 'B'), events.slice(2))
   assert.deepEqual(timelineEvents(snap, events), events)
 })
+
+test('Git planning pins project rules, requires a developer and gates merge on both signatures', async () => {
+  const { gitPlanRequest } = await import('../src/workflow-model.js')
+  const project = { id: 'project', roots: ['/example'], git_delivery: {
+    revision: 4, reviewer_id: null, target_branch: 'main', acceptance: ['保留原文'],
+  } }
+  const workspace = { employees: ['developer', 'coordinator'].map(id => ({
+    id, position_id: id, project_id: project.id,
+  })), positions: [{ id: 'developer', level: 'executor' }, { id: 'coordinator', level: 'coordinator' }] }
+  const objective = { id: 'goal', revision: 1, mode: 'fixed' }
+  const values = { root: '/example', employee: 'developer', acceptor: 'coordinator',
+    instructions: '更新通知', acceptance: '添加时间', artifact: 'notice.txt' }
+  const plan = gitPlanRequest(project, objective, null, values, workspace).data.task
+  assert.deepEqual(plan.acceptance, ['保留原文', '添加时间'])
+  assert.equal(plan.git_delivery.project_revision, 4)
+  assert.equal(plan.git_delivery.reviewer_id, null)
+  const [work, accept, review, merge, verify] = plan.steps
+  assert.deepEqual(merge.depends_on, [accept.id, review.id])
+  assert.deepEqual(verify.depends_on, [merge.id])
+  assert.deepEqual(review.depends_on, [work.id])
+  assert.throws(() => gitPlanRequest(project, objective, null, { ...values, employee: 'coordinator' }, workspace))
+})

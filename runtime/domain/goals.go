@@ -136,6 +136,27 @@ func validatePlan(t task) error {
 			}
 		}
 	}
+	if t.GitDelivery != nil && slices.ContainsFunc(t.Steps, func(st step) bool { return st.Kind == "work" || st.Kind == "merge" }) {
+		has := map[string]bool{}
+		for _, st := range t.Steps {
+			has[st.Kind] = true
+			var required string
+			switch st.Kind {
+			case "review", "acceptance":
+				required = "work"
+			case "verify_target":
+				required = "merge"
+			}
+			if required != "" && !slices.ContainsFunc(st.Depends, func(id string) bool { return graph[id].Kind == required }) {
+				return invalid("Git sign-off must depend on the candidate or merged output it checks.")
+			}
+		}
+		for _, kind := range []string{"work", "acceptance", "review", "merge", "verify_target"} {
+			if !has[kind] {
+				return invalid("Git delivery requires work, acceptance, review, merge and target verification.")
+			}
+		}
+	}
 	return nil
 }
 func employeeScope(ctx context.Context, tx *sql.Tx, employee, project string) error {
@@ -181,6 +202,9 @@ func (s *Store) planTask(ctx context.Context, tx *sql.Tx, r request) (string, er
 	t := a.Task
 	if t.Project != a.Project {
 		return "", invalid("Task scope differs from its project.")
+	}
+	if err := prepareGitTask(ctx, tx, &t); err != nil {
+		return "", err
 	}
 	if err := validatePlan(t); err != nil {
 		return "", err
@@ -297,7 +321,7 @@ func (s *Store) RecordDecision(ctx context.Context, projectID string, d Decision
 	if d.ID == "" || d.Text == "" || d.SourceRef == "" || d.Revision < 1 {
 		return invalid("Incomplete project decision.")
 	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		v, err := head(ctx, tx, projectID, "decision", d.ID)
 		if err != nil {
 			return err
@@ -313,6 +337,10 @@ func (s *Store) RecordDecision(ctx context.Context, projectID string, d Decision
 		}
 		return advance(ctx, tx, projectID, "decision", d.ID, d.Revision)
 	})
+	if err != nil {
+		return err
+	}
+	return s.refreshMaterialRules(ctx, projectID)
 }
 func readLoop(ctx context.Context, tx *sql.Tx, p, id string) (loop, error) {
 	var l loop
