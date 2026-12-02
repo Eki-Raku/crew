@@ -345,13 +345,27 @@ func bindDomainRun(ctx context.Context, tx *sql.Tx, b SessionBinding) (bool, err
 		}
 		return true, nil
 	}
-	if e.State != "starting" && e.State != "running" {
+	// The native identity can arrive after a user stop, even after the host
+	// has reported the terminal outcome. Preserve the observed state in both cases.
+	switch e.State {
+	case "starting", "running":
+		e.State = "running"
+	case "stop_requested", "exited", "failed", "stopped":
+		var attempted bool
+		if err = tx.QueryRowContext(ctx, "SELECT launch_attempted FROM executions WHERE id=?", e.ID).Scan(&attempted); err != nil {
+			return true, err
+		}
+		if !attempted {
+			return true, conflict("An unstarted execution cannot bind a native session.")
+		}
+	default:
 		return true, conflict("Native start must follow a consumed launch attempt.")
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	e.State = "running"
 	e.Session = &b.SessionID
 	e.Upstream = &b.UpstreamRef
-	e.Confirmed = &now
+	if !terminal(e.State) {
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		e.Confirmed = &now
+	}
 	return true, saveRun(ctx, tx, e)
 }

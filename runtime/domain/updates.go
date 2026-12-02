@@ -152,7 +152,7 @@ func checkDelivery(ctx context.Context, tx *sql.Tx, u PendingUpdate, session str
 	if err != nil {
 		return err
 	}
-	if rev != u.Revision || status != "pending" || terminal(state) {
+	if rev != u.Revision || status != "pending" || state == "stop_requested" || terminal(state) {
 		return conflict("Update was superseded or is already being handled.")
 	}
 	return nil
