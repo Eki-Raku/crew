@@ -131,7 +131,7 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			}
 			s.complete = true
 		}
-		if kind == "turn.failed" || kind == "error" {
+		if kind == "turn.failed" {
 			return "", "", failure("upstream_failed")
 		}
 	case "antigravity":

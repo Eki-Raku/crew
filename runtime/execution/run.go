@@ -326,7 +326,7 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 			} else {
 				s.Session = e.ID
 			}
-		case harness == "codex" && e.Source == "codex.exec.json" && (e.Type == "turn.failed" || e.Type == "error"):
+		case harness == "codex" && e.Source == "codex.exec.json" && e.Type == "turn.failed":
 			s.FailureCode = "upstream_failed"
 		case harness == "codex" && e.Source == "codex.exec.json" && e.Type == "turn.completed" && s.Session == "":
 			s.FailureCode = "missing_native_session"
