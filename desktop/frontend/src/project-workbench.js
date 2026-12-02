@@ -77,7 +77,8 @@ export function projectWorkbench({
     timer,
     form = '',
     draft = {},
-    preview = null
+    preview = null,
+    review = null
   let cache = new Map(),
     outbox = null
   const current = () =>
@@ -260,7 +261,11 @@ export function projectWorkbench({
                       (step) => step.id === id && step.state === 'succeeded',
                     ),
                   )
-                return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${ready ? button('dispatch', '派发', JSON.stringify([t.id, s.id])) : ''}</div>`
+                const inspect =
+                  s.kind === 'acceptance' &&
+                  s.state === 'claimed' &&
+                  r?.state === 'exited'
+                return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
               })
               .join('')}</section>`,
         )
@@ -331,7 +336,8 @@ export function projectWorkbench({
       return '<p>请先选择该员工所属项目。</p>'
     const tasks = data.snap.tasks.filter((t) => t.employee_id === emp.id)
     if (tab === '产物') return evidences(tasks) + artifactView()
-    if (tab === '任务') return taskCards(tasks)
+    if (tab === '任务')
+      return (form === 'decision' ? bodyForm() : '') + taskCards(tasks)
     return timeRows(emp.id)
   }
   function ownerPanel(emp) {
@@ -384,6 +390,20 @@ export function projectWorkbench({
         field('feedback', '本轮实际反馈', true) +
         field('condition', '下次唤醒条件') +
         proofPicker()
+    } else if (form === 'decision' && review) {
+      inputs =
+        '<h3>验收候选产物</h3><ul>' +
+        review.conditions.map((c) => '<li>' + e(c) + '</li>').join('') +
+        '</ul><small>版本 ' +
+        e(review.bound.version) +
+        '</small><pre>' +
+        e(review.content) +
+        '</pre>' +
+        select('outcome', '验收结论', [
+          ['passed', '通过'],
+          ['failed', '退回'],
+        ]) +
+        field('evidence', '实际核对结果', true)
     } else if (form === 'accept') {
       const tasks = data.snap.tasks.filter(
         (t) =>
@@ -536,6 +556,48 @@ export function projectWorkbench({
         await refresh()
         return
       }
+      if (key === 'inspect') {
+        const [taskID, stepID] = JSON.parse(id)
+        const t = data.snap.tasks.find((v) => v.id === taskID),
+          step = t.steps.find((v) => v.id === stepID)
+        const candidate = t.steps.find(
+          (v) =>
+            step.depends_on.includes(v.id) &&
+            v.state === 'succeeded' &&
+            v.output,
+        )
+        const artifact = data.snap.artifacts?.find(
+          (v) =>
+            v.execution_id === candidate?.execution_id &&
+            v.locator === candidate.output.locator &&
+            v.version === candidate.output.version,
+        )
+        if (!artifact) throw Error('候选产物尚未登记。')
+        const content = await api().ProjectArtifact(
+          projectID,
+          artifact.execution_id,
+          artifact.artifact_id,
+        )
+        review = {
+          content,
+          conditions: t.acceptance,
+          bound: {
+            project_id: projectID,
+            execution_id: step.execution_id,
+            objective_id: t.objective.id,
+            objective_revision: t.objective.revision,
+            step_id: step.id,
+            step_revision: step.revision,
+            candidate_execution_id: artifact.execution_id,
+            artifact_id: artifact.artifact_id,
+            locator: artifact.locator,
+            version: artifact.version,
+          },
+        }
+        form = 'decision'
+        draft = {}
+        return
+      }
       if (key === 'dispatch') {
         const [taskId, stepId] = JSON.parse(id),
           t = data.snap.tasks.find((x) => x.id === taskId),
@@ -574,6 +636,34 @@ export function projectWorkbench({
       const g = current(),
         l = loop()
       let req
+      if (form === 'decision' && review) {
+        if (
+          !values.evidence?.trim() ||
+          !['passed', 'failed'].includes(values.outcome)
+        )
+          throw Error('请选择结论并写明核对结果。')
+        const id = crypto.randomUUID()
+        const decision = {
+          ...review.bound,
+          decision_id: id,
+          user_ref: 'confirmation:' + id,
+          outcome: values.outcome,
+          evidence: values.evidence,
+          checked_at: new Date().toISOString(),
+        }
+        if (
+          !review.pending ||
+          review.pending.outcome !== decision.outcome ||
+          review.pending.evidence !== decision.evidence
+        )
+          review.pending = decision
+        await api().RecordProjectAcceptance(review.pending)
+        review = null
+        form = ''
+        draft = {}
+        await refresh()
+        return
+      }
       if (['fixed', 'loop', 'revise'].includes(form))
         req = objectiveRequest(
           projectID,

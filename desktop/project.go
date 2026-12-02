@@ -81,3 +81,14 @@ func (d *Desktop) recoverProjects() error {
 	}
 	return errors.Join(failures...)
 }
+
+// RecordProjectAcceptance binds the user's inspection to the displayed artifact version.
+func (d *Desktop) RecordProjectAcceptance(decision projectrun.AcceptanceDecision) error {
+	d.org.mu.Lock()
+	defer d.org.mu.Unlock()
+	store, err := d.domainStore()
+	if err != nil {
+		return err
+	}
+	return projectrun.RecordAcceptance(d.ctx, store, d.org.root, decision)
+}
