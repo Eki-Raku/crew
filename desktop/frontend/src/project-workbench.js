@@ -338,7 +338,10 @@ export function projectWorkbench({
       const fields = { duty_prompt: '职责', model: '模型', harness: 'CLI', channel_id: '渠道' }
       const statuses = { saved: '已保存', pending: '待应用', submitted: '已提交，待确认', effective: '已应用', failed: '应用失败', next_execution: '下次执行生效' }
       const d = x.data
-      return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>员工配置变更 · ${e(fields[d.field] || d.field)} · ${e(statuses[d.status] || d.status)}</strong><small>${project ? e(project) + ' · ' : ''}执行 ${e(d.execution_id)} · 配置 v${e(d.revision)} · #${e(x.seq)}</small><p>${e(d.value)}</p></li>`
+      const status = d.field === 'duty_prompt' && d.status === 'next_execution'
+        ? '已保存，本次未送达，下次新执行使用'
+        : statuses[d.status] || d.status
+      return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>员工配置变更 · ${e(fields[d.field] || d.field)} · ${e(status)}</strong><small>${project ? e(project) + ' · ' : ''}执行 ${e(d.execution_id)} · 配置 v${e(d.revision)} · #${e(x.seq)}</small><p>${e(d.value)}</p></li>`
     }
     const detail = stopState
       ? title(x.data.state) + ' · ' + x.data.execution_id
