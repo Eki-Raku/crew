@@ -11,7 +11,8 @@ import (
 
 type DispatchIntent struct {
 	ProjectID, ExecutionID, EmployeeID, TaskID, StepID, StepKind, WorkspaceID, WorkspaceRoot, Instructions, Model, Harness, ChannelID, CredentialRef, DutyPrompt string
-	ConfigRevision                                                                                                                                               int
+	ConfigRevision, ChannelRevision                                                                                                                              int
+	Binding                                                                                                                                                      ChannelBinding
 	Objective, Task                                                                                                                                              json.RawMessage
 }
 type ExecutionClaim struct {
@@ -30,21 +31,24 @@ func (s *Store) ExecutionIntent(ctx context.Context, projectID, executionID stri
 	return d, noRows(err, "execution intent")
 }
 func terminal(state string) bool { return state == "exited" || state == "failed" || state == "stopped" }
-func eligibility(ctx context.Context, tx *sql.Tx, project, employee string) (config, string, error) {
+func eligibility(ctx context.Context, tx *sql.Tx, project, employee string) (config, ChannelBinding, error) {
 	var c config
+	var b ChannelBinding
 	var blob []byte
-	var cred string
 	var archived, enabled bool
 	var scope sql.NullString
-	err := tx.QueryRowContext(ctx, "SELECT p.project_id,e.config,e.archived,c.enabled,c.credential_ref FROM employees e JOIN positions p ON p.id=e.position_id JOIN channels c ON c.id=e.channel_id WHERE e.id=?", employee).Scan(&scope, &blob, &archived, &enabled, &cred)
+	err := tx.QueryRowContext(ctx, "SELECT p.project_id,e.config,e.archived,c.enabled FROM employees e JOIN positions p ON p.id=e.position_id JOIN channels c ON c.id=e.channel_id WHERE e.id=?", employee).Scan(&scope, &blob, &archived, &enabled)
 	if err != nil {
-		return c, "", noRows(err, "employee")
+		return c, b, noRows(err, "employee")
 	}
-	if !scope.Valid || scope.String != project || archived || !enabled {
-		return c, "", reject("ineligible", "Employee or channel is not eligible in this project.")
+	if scope.String != project || archived || !enabled {
+		return c, b, reject("ineligible", "Employee or channel is not eligible in this project.")
 	}
-	err = json.Unmarshal(blob, &c)
-	return c, cred, err
+	if err = json.Unmarshal(blob, &c); err != nil {
+		return c, b, err
+	}
+	b, err = bindingForModel(ctx, tx, c)
+	return c, b, err
 }
 func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, error) {
 	var a dispatchArgs
@@ -83,7 +87,7 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 			return "", reject("ineligible", "Prerequisite is unfinished.")
 		}
 	}
-	c, cred, err := eligibility(ctx, tx, p, a.Employee)
+	c, binding, err := eligibility(ctx, tx, p, a.Employee)
 	if err != nil {
 		return "", err
 	}
@@ -123,8 +127,8 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	}
 	ob, _ := json.Marshal(g)
 	tb, _ := json.Marshal(t)
-	d := DispatchIntent{ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.Instructions, Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: cred, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
-	run := execution{ID: a.Run, Project: p, Task: t.ID, Step: a.Step, Attempt: attempt, Employee: a.Employee, Config: c, Objective: t.Objective, Cycle: t.Cycle, Stage: t.Stage, Workspace: t.Workspace.ID, State: "reserved", Previous: a.Previous}
+	d := DispatchIntent{ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.Instructions, Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
+	run := execution{ID: a.Run, Project: p, Task: t.ID, Step: a.Step, Attempt: attempt, Employee: a.Employee, Config: c, ChannelRevision: binding.Revision, Objective: t.Objective, Cycle: t.Cycle, Stage: t.Stage, Workspace: t.Workspace.ID, State: "reserved", Previous: a.Previous}
 	intent, _ := json.Marshal(d)
 	body, _ := json.Marshal(run)
 	_, err = tx.ExecContext(ctx, "INSERT INTO executions(id,project_id,task_id,step_id,step_revision,employee_id,attempt,state,effective_revision,intent,body) VALUES(?,?,?,?,?,?,?,?,?,?,?)", a.Run, p, t.ID, st.ID, st.Revision, a.Employee, attempt, "reserved", t.Objective.Revision, string(intent), string(body))
@@ -146,9 +150,12 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 	return a.Run, workEvent(ctx, tx, p, r, "execution.reserved", object{"execution": run})
 }
 func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
-	c, _, err := eligibility(ctx, tx, e.Project, e.Employee)
+	c, binding, err := eligibility(ctx, tx, e.Project, e.Employee)
 	if err != nil {
 		return err
+	}
+	if e.ChannelRevision == 0 || binding.Revision != e.ChannelRevision {
+		return conflict("Dispatch channel verification changed. Reconcile the reservation before starting.")
 	}
 	if c != e.Config {
 		return conflict("Dispatch configuration must be reconciled before start.")
@@ -293,6 +300,15 @@ func bindDomainRun(ctx context.Context, tx *sql.Tx, b SessionBinding) (bool, err
 	}
 	if e.Project != b.ProjectID || e.Employee != b.EmployeeID || e.Config.Harness != b.Harness || e.Runner == nil || *e.Runner != b.RunnerID {
 		return true, conflict("Binding does not match the reserved execution.")
+	}
+	if e.ChannelRevision > 0 {
+		intent, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
+		if err != nil {
+			return true, err
+		}
+		if b.ProviderScope != intent.Binding.ProviderScope {
+			return true, conflict("Native account differs from the reserved channel verification.")
+		}
 	}
 	if e.Session != nil {
 		if *e.Session != b.SessionID || e.Upstream == nil || *e.Upstream != b.UpstreamRef {

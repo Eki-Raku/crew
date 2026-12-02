@@ -4,7 +4,9 @@
 
 桌面桥通过 `Store.Call(ctx, json.RawMessage) (json.RawMessage, error)` 发送协议对象。操作拒绝使用协议错误，磁盘、数据库故障及调用方取消通过 Go error 返回。本阶段支持首用的四个创建操作、三种工作区/项目/事件查询、设置修改、渠道启停、员工归档、主动接管和交回。已提交的同键同参写操作即使在渠道不可用或属主再次改变之后，仍原样返回首次响应。[公共消息及示例](../../contracts/README.md)
 
-`ChannelVerifier` 在 SQLite 写事务外核实本机有效身份。只在返回 `Connection="verified"` 后入库，`Models=nil` 表示模型目录未知。总控与招聘只接受已核实的模型。凭据解析及具体原生调用归适配器，机库仅保存成功核验的非秘密引用、来源方法、模型目录和核验时间。计费来源与共享额度没有实测值时保留未知。
+`ChannelVerifier` 在 SQLite 写事务外核实渠道使用的原生身份、已验证模型目录与实际程序版本。点击连接或重新验证时，适配器返回 `ChannelProbeResult.Route`，其中含 `ProviderScope`、`ExecutablePath`、`ExecutableVersion` 和小写十六进制 SHA-256 `Fingerprint`。库自行打开程序核对指纹后，才保存机器本地版本。身份引用不含凭据。模型目录未知时可以显示已连接，总控与招聘仍需从已核实的模型中选择。
+
+现有渠道显式调用 `channel.reverify`，传 `channel_id` 和从工作区读到的 `expected_revision`。工作区渠道返回 `binding_revision` 和 `binding_status`。旧记录缺少程序证明时，修订为 0，状态为 `needs_verification`。程序被替换或移走时，保留原修订并同样提示重验。成功重验会递增渠道修订，保留既有员工身份与配置。独立端调用 `Store.ChannelBinding(ctx, channelID) (ChannelBinding, error)` 读取并核对当前绑定，每次派发从 `DispatchIntent.Binding` 和 `ChannelRevision` 获取已预留的准确版本。运行中的执行继续使用原版本，尚未启动的过期预留需要对账。历史事件、已提交回执及运行快照按原格式读取。
 
 ## 执行端的 Go 入口
 

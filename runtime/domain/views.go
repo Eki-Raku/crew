@@ -66,17 +66,25 @@ func inventory(ctx context.Context, tx *sql.Tx) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	channels, err := records(ctx, tx, "SELECT id,app_id,kind,enabled,auth_method,models FROM channels ORDER BY rowid", func(row *sql.Rows) (object, error) {
+	channels, err := records(ctx, tx, "SELECT id,app_id,kind,enabled FROM channels ORDER BY rowid", func(row *sql.Rows) (object, error) {
 		var id, app, kind string
 		var enabled bool
-		var auth *string
-		var models []byte
-		err := row.Scan(&id, &app, &kind, &enabled, &auth, &models)
-		return object{"id": id, "app_id": app, "kind": kind, "enabled": enabled, "connection": "verified", "auth_method": auth, "models": json.RawMessage(models),
-			"billing_source": nil, "quota_group_id": nil}, err
+		err := row.Scan(&id, &app, &kind, &enabled)
+		return object{"id": id, "app_id": app, "kind": kind, "enabled": enabled, "billing_source": nil, "quota_group_id": nil}, err
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, ch := range channels {
+		b, err := checkedBinding(ctx, tx, ch["id"].(string))
+		ch["binding_revision"] = b.Revision
+		if bindingUnavailable(err) {
+			ch["connection"], ch["binding_status"], ch["models"], ch["auth_method"] = "unknown", "needs_verification", nil, nil
+		} else if err != nil {
+			return nil, err
+		} else {
+			ch["connection"], ch["binding_status"], ch["models"], ch["auth_method"] = "verified", "verified", b.Models, b.AuthMethod
+		}
 	}
 	for _, employee := range employees {
 		id := employee["id"]

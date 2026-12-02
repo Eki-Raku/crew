@@ -57,19 +57,16 @@ func (s *Store) configure(ctx context.Context, tx *sql.Tx, r request) (string, e
 		return "", err
 	}
 	if c.ChannelID != old.ChannelID || c.Model != old.Model || c.Harness != old.Harness {
-		var app string
-		var models []byte
 		var enabled bool
-		err = tx.QueryRowContext(ctx, "SELECT app_id,models,enabled FROM channels WHERE id=?", c.ChannelID).Scan(&app, &models, &enabled)
+		err = tx.QueryRowContext(ctx, "SELECT enabled FROM channels WHERE id=?", c.ChannelID).Scan(&enabled)
 		if err != nil {
 			return "", noRows(err, "channel")
 		}
-		var catalog []string
-		if err = json.Unmarshal(models, &catalog); err != nil {
-			return "", err
+		if !enabled {
+			return "", reject("ineligible", "Channel is disabled.")
 		}
-		if !enabled || c.Harness != app || !slices.Contains(catalog, c.Model) {
-			return "", reject("ineligible", "New model and application must be verified for the selected channel.")
+		if _, err = bindingForModel(ctx, tx, c); err != nil {
+			return "", err
 		}
 	}
 	prev, _ := json.Marshal(old)

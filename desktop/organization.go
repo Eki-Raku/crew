@@ -47,13 +47,13 @@ func (d *Desktop) domainStore() (*domain.Store, error) {
 	return st, err
 }
 
-func (d *Desktop) route(id, app string) (execution.Channel, error) {
+func (d *Desktop) route(id, app string) (execution.Channel, string, error) {
 	for _, a := range d.ScanApplications() {
 		if a.ID == app && a.Kind == "local_cli" && a.Status == "detected" {
-			return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: "os-profile:" + app + "-default", Kind: "subscription", CredentialRef: "os-profile:" + app + "-default", Executable: a.Path}, nil
+			return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: "os-profile:" + app + "-default", Kind: "subscription", CredentialRef: "os-profile:" + app + "-default", Executable: a.Path}, a.Version, nil
 		}
 	}
-	return execution.Channel{}, errors.New("未发现可核验的本机渠道")
+	return execution.Channel{}, "", errors.New("未发现可核验的本机渠道")
 }
 
 func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
@@ -61,7 +61,11 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if req.CredentialRef != "os-profile:"+req.AppID+"-default" || req.Kind != "subscription" {
 		return result, errors.New("当前仅支持核验本机订阅登录")
 	}
-	channel, err := d.route(req.ChannelID, req.AppID)
+	channel, version, err := d.route(req.ChannelID, req.AppID)
+	if err != nil {
+		return result, err
+	}
+	before, err := identifyNative(req.AppID, channel.Executable)
 	if err != nil {
 		return result, err
 	}
@@ -69,7 +73,12 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if err != nil {
 		return result, err
 	}
-	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models}, nil
+	after, err := identifyNative(req.AppID, channel.Executable)
+	if err != nil || before != after {
+		return result, verifyAgain
+	}
+	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models,
+		Route: before.route(version)}, nil
 }
 
 // CallOrganization forwards only the organization commands offered by this UI.
@@ -81,7 +90,7 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 		return "", err
 	}
 	switch header.Op {
-	case "workspace.read", "channel.connect", "controller.create", "project.create", "employee.hire", "project.read", "events.read", "goal.record", "task.plan", "loop.record", "goal.accept", "session.takeover", "session.handback":
+	case "workspace.read", "channel.connect", "channel.reverify", "controller.create", "project.create", "employee.hire", "project.read", "events.read", "goal.record", "task.plan", "loop.record", "goal.accept", "session.takeover", "session.handback":
 	default:
 		return "", errors.New("未知的组织操作")
 	}

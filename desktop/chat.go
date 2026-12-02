@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"crew.local/runtime/execution"
@@ -50,7 +51,9 @@ type ChatTurn struct {
 	Detail  string `json:"detail,omitempty"`
 	// Keep the binding used for this native turn so configuration changes cannot
 	// accidentally resume an earlier conversation under another identity.
-	Config employeeConfig `json:"config"`
+	Config          employeeConfig `json:"config"`
+	ChannelRevision int            `json:"channel_revision,omitempty"`
+	Binding         string         `json:"binding,omitempty"`
 }
 
 var safeEmployee = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
@@ -209,7 +212,7 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 	c := e.Config
 	valid := false
 	for _, v := range w.Channels {
-		if v.ID == c.Channel && v.App == c.Harness && v.Enabled && v.Connection == "verified" {
+		if v.ID == c.Channel && v.App == c.Harness && v.Enabled && v.Connection == "verified" && slices.Contains(v.Models, c.Model) {
 			valid = true
 			break
 		}
@@ -224,6 +227,10 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 	if err != nil {
 		return nil, err
 	}
+	channel, err := d.boundRoute(c.Channel, c.Harness, c.Model)
+	if err != nil {
+		return nil, err
+	}
 	session := ""
 	if len(turns) > 0 {
 		previous := turns[len(turns)-1]
@@ -232,7 +239,7 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 		}
 		for i := len(turns) - 1; i >= 0; i-- {
 			if turns[i].State == "delivered" && turns[i].Session != "" {
-				if turns[i].Config != c {
+				if turns[i].Config != c || turns[i].Binding != channel.ProviderScope {
 					return nil, errors.New("渠道或模型绑定已变化，原会话需交接")
 				}
 				session = turns[i].Session
@@ -248,17 +255,13 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 	if err = os.MkdirAll(workspace, 0700); err != nil {
 		return nil, err
 	}
-	channel, err := d.route(c.Channel, c.Harness)
-	if err != nil {
-		return nil, err
-	}
 	prompt := message
 	if onboarding {
 		channels, _ := json.Marshal(w.Channels)
 		prompt = guidance + "\n总控当前模型：" + c.Model + "，渠道：" + c.Channel + "。\n渠道目录：" + string(channels) + "\n用户：" + message
 	}
 	req := managementRequest(employee, id, workspace, prompt, session, c)
-	req, err = req.BindChannel(channel)
+	req, err = req.BindChannel(channel.Channel)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +269,7 @@ func (d *Desktop) SendManagement(employee, message string, onboarding bool) ([]C
 	if err != nil {
 		return nil, err
 	}
-	turns = append(turns, ChatTurn{Run: req.Run, User: message, State: "launch_unconfirmed", Config: c})
+	turns = append(turns, ChatTurn{Run: req.Run, User: message, State: "launch_unconfirmed", Config: c, Binding: channel.ProviderScope, ChannelRevision: channel.Revision})
 	path := filepath.Join(dir, "turns.json")
 	if err = writeJSON(path, turns); err != nil {
 		return nil, err
