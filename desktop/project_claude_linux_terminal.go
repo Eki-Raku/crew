@@ -13,7 +13,7 @@ import (
 )
 
 func openLinuxClaudeTerminal(ctx context.Context, root string, b domain.SessionBinding, program string) error {
-	terminal, err := linuxTerminal(os.Getenv("DISPLAY"), exec.LookPath)
+	terminal, err := linuxTerminal(os.Getenv("DISPLAY"), "/usr/bin")
 	if err != nil {
 		return err
 	}
@@ -22,13 +22,14 @@ func openLinuxClaudeTerminal(ctx context.Context, root string, b domain.SessionB
 	})
 }
 
-func linuxTerminal(display string, lookPath func(string) (string, error)) (string, error) {
+func linuxTerminal(display, systemBin string) (string, error) {
 	if display == "" {
 		return "", errors.New("当前没有可用的 Linux 图形显示。请在带 X11 或 XWayland 的桌面中打开 Crew")
 	}
-	// Debian's x-terminal-emulator contract and xterm both take an argv after -e.
+	// Use the system registration, preserving its symlink and invocation name.
+	// Debian's x-terminal-emulator and xterm both take an argv after -e.
 	for _, name := range []string{"x-terminal-emulator", "xterm"} {
-		if path, err := lookPath(name); err == nil && filepath.IsAbs(path) {
+		if path, err := exec.LookPath(filepath.Join(systemBin, name)); err == nil {
 			return path, nil
 		}
 	}
@@ -38,7 +39,17 @@ func linuxTerminal(display string, lookPath func(string) (string, error)) (strin
 func startLinuxTerminal(ctx context.Context, program string, helper []string) error {
 	// The terminal must be able to outlive this launch request and the Crew window.
 	// Use direct argv to preserve paths containing spaces and shell metacharacters.
-	cmd := exec.Command(program, append([]string{"-e"}, helper...)...)
+	// Debian alternatives can select a wrapper such as lxterm, which invokes
+	// another terminal by name. Give the host a system PATH, then restore the
+	// caller's PATH for the Crew helper and the verified Claude program.
+	args := []string{"-e", "/usr/bin/env"}
+	if path, ok := os.LookupEnv("PATH"); ok {
+		args = append(args, "PATH="+path)
+	} else {
+		args = append(args, "-u", "PATH")
+	}
+	cmd := exec.Command(program, append(args, helper...)...)
+	cmd.Env = append(os.Environ(), "PATH=/usr/bin:/bin")
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("无法启动 Linux 图形终端：%w", err)
