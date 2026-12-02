@@ -403,3 +403,7 @@ pre {
   margin: 6px 0;
   text-align: left;
 }
+.timeline time {
+  display: block;
+  font-family: ui-monospace, monospace;
+}
