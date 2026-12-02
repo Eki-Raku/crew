@@ -38,11 +38,12 @@ func Reconnect(root, observerDir string) ([]Snapshot, error) {
 		if _, err = os.Stat(filepath.Join(root, entry.Name(), "request.json")); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
-			return nil, err
+			snapshots = append(snapshots, degraded(Snapshot{}, entry.Name()))
+			continue
 		}
 		snap, err := observeCheckpoint(root, entry.Name(), observerDir, true)
 		if err != nil {
-			return nil, err
+			snap = degraded(snap, entry.Name())
 		}
 		snapshots = append(snapshots, snap)
 	}
@@ -98,4 +99,15 @@ func observeCheckpoint(root, run, observerDir string, reopening bool) (Snapshot,
 		return snap, closeErr
 	}
 	return snap, os.Rename(f.Name(), path)
+}
+
+func degraded(s Snapshot, run string) Snapshot {
+	s.Request.Run = run
+	s.State = "unknown"
+	s.FailureCode = "recovery_data_unreadable"
+	s.Failure = &Failure{s.FailureCode}
+	if s.ObservedAt.IsZero() {
+		s.ObservedAt = time.Now().UTC()
+	}
+	return s
 }

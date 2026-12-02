@@ -4,10 +4,13 @@ import (
 	"context"
 	"crew.local/runtime/discovery"
 	"crew.local/runtime/execution"
+	"crew.local/runtime/projectrun"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,6 +21,29 @@ func main() {
 	}
 }
 func run(a []string) error {
+	if len(a) > 0 && a[0] == "pinned-git" {
+		return pinnedGit(a[1:])
+	}
+	if len(a) > 0 && strings.HasPrefix(a[0], "delivery-") {
+		return deliveryCommand(a)
+	}
+	if len(a) == 6 && a[0] == "reconcile-handback" {
+		epoch, err := strconv.ParseInt(a[5], 10, 64)
+		if err != nil {
+			return err
+		}
+		return execution.Handback(context.Background(), a[1], a[2], a[3], a[4], epoch)
+	}
+	if len(a) == 3 && a[0] == "attach-control" {
+		return execution.AttachControl(a[1], a[2])
+	}
+	if len(a) == 2 && a[0] == "stop" {
+		var r execution.StopRequest
+		if err := readInput(&r); err != nil {
+			return err
+		}
+		return execution.Stop(a[1], r)
+	}
 	if len(a) == 1 && a[0] == "probe" {
 		var c execution.Channel
 		decoder := json.NewDecoder(os.Stdin)
@@ -35,7 +61,8 @@ func run(a []string) error {
 		return json.NewEncoder(os.Stdout).Encode(discovery.Scan(context.Background()))
 	}
 	if len(a) == 3 && a[0] == "host" {
-		return execution.Host(a[1], a[2])
+		hostErr := execution.Host(a[1], a[2])
+		return errors.Join(hostErr, projectrun.Finish(context.Background(), a[1], a[2]))
 	}
 	if len(a) == 2 && a[0] == "start" {
 		var r execution.Request
@@ -66,7 +93,7 @@ func run(a []string) error {
 			if err = json.NewEncoder(os.Stdout).Encode(s); err != nil {
 				return err
 			}
-			if s.State == "delivered" || s.State == "failed" || s.State == "accepted" || s.State == "acceptance_unknown" {
+			if s.State == "delivered" || s.State == "failed" || s.State == "accepted" || s.State == "acceptance_unknown" || s.State == "stopped" || s.State == "stopped_before_launch" {
 				return nil
 			}
 			time.Sleep(100 * time.Millisecond)

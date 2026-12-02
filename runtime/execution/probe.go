@@ -13,9 +13,10 @@ import (
 )
 
 type ChannelProbe struct {
-	Connection string   `json:"connection"`
-	AuthMethod string   `json:"auth_method"`
-	Models     []string `json:"models"`
+	Installation *Installation `json:"installation,omitempty"`
+	Connection   string        `json:"connection"`
+	AuthMethod   string        `json:"auth_method"`
+	Models       []string      `json:"models"`
 }
 
 // ProbeChannel checks only the resolved current native subscription profile.
@@ -33,9 +34,16 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	pre, err := installation(ctx, c.AppID, c.Executable, c.CredentialRef)
+	if err != nil {
+		return p, err
+	}
 	switch c.AppID {
 	case "codex":
-		return probeCodex(ctx, c.Executable)
+		p, err = probeCodex(ctx, c.Executable)
+		if err != nil {
+			return p, err
+		}
 	case "antigravity":
 		var usage struct {
 			Status  string
@@ -80,6 +88,12 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	if p.Connection != "verified" {
 		return p, failure("channel_unavailable")
 	}
+	post, err := installation(ctx, c.AppID, c.Executable, c.CredentialRef)
+	if err != nil || post != pre {
+		p.Connection = "unknown"
+		return p, failure("installation_changed")
+	}
+	p.Installation = &post
 	return p, nil
 }
 func probeCommand(ctx context.Context, program string, args ...string) *exec.Cmd {
