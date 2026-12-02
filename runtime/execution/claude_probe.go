@@ -251,7 +251,7 @@ func verifyClaudeSelection(ctx context.Context, c Channel, scope, value, origin 
 	if sc.Err() != nil || cmd.Wait() != nil || !stream.complete || !stream.serviceTurn || stream.session == "" || stream.answer == "" || stream.answer != stream.assistantText {
 		return p, failure("server_auth_unverified")
 	}
-	if stream.actualModel != model {
+	if !claudeModelID.MatchString(stream.actualModel) || stream.actualModel != model {
 		return p, failure("channel_model_unverified")
 	}
 	after, err := discoverClaude(ctx, c, origin, ws)

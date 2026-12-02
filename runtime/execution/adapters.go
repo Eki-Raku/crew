@@ -223,12 +223,15 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			}
 		}
 		if kind == "assistant" {
-			if e.ParentToolUseID == nil && e.Session != "" && e.Session == s.session && e.Message.Model != "" && len(e.Error) == 0 {
+			if e.Session != "" && e.Session == s.session && e.Message.Model != "" && len(e.Error) == 0 {
 				var body strings.Builder
 				for _, block := range e.Message.Content {
 					if block.Type == "text" {
 						body.WriteString(block.Text)
 					}
+				}
+				if s.actualModel != "" && s.actualModel != e.Message.Model {
+					return "", "", failure("channel_model_unverified")
 				}
 				s.actualModel = e.Message.Model
 				s.assistantText = body.String()

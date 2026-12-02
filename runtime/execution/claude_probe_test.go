@@ -199,6 +199,9 @@ func TestInstalledClaudeChannelAndContinuation(t *testing.T) {
 		}
 	}
 	status.Store(409)
+	if p, e := verify(); e == nil || e.Error() != "channel_model_unverified" || p.Connection == "verified" {
+		t.Fatal(p, e)
+	}
 	mismatch := turn("wrong-model", "crew-check-model", "")
 	if mismatch.State != "failed" || mismatch.FailureCode != "channel_model_unverified" {
 		t.Fatal(mismatch.State, mismatch.FailureCode)
@@ -222,5 +225,23 @@ func TestClaudeLoginMethodMatchesNativeSource(t *testing.T) {
 		if claudeLoginMatches(tc.method, tc.email, tc.account) != tc.ok {
 			t.Fatal(tc.method, tc.ok)
 		}
+	}
+}
+
+func TestClaudeLocalAndNestedMessagesCannotProveSelectedModel(t *testing.T) {
+	ws := t.TempDir()
+	stream := nativeStream{provider: "claude", workspace: ws}
+	init, _ := json.Marshal(map[string]any{"type": "system", "subtype": "init", "cwd": ws, "session_id": "sample", "model": "selected"})
+	for _, event := range []string{string(init),
+		`{"type":"assistant","session_id":"sample","message":{"model":"<synthetic>","content":[{"type":"text","text":"local"}]}}`,
+		`{"type":"assistant","session_id":"sample","parent_tool_use_id":"nested","message":{"model":"selected","content":[{"type":"text","text":"local"}]}}`,
+		`{"type":"result","session_id":"sample","subtype":"success","is_error":false,"result":"local","num_turns":0,"modelUsage":{"selected":{"provider":"firstParty","inputTokens":10,"outputTokens":2}}}`,
+	} {
+		if _, _, err := stream.read([]byte(event)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stream.actualModel != "<synthetic>" || stream.serviceTurn || claudeModelID.MatchString(stream.actualModel) {
+		t.Fatal("accepted synthetic or nested model evidence")
 	}
 }

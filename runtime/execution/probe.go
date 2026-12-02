@@ -22,7 +22,7 @@ type ChannelProbe struct {
 }
 
 // ProbeChannel checks only the resolved current native subscription profile.
-// Claude verifies one transient tool-free turn. Other adapters use read-only queries.
+// Claude requires an explicit candidate selection through VerifyClaudeModel.
 func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unknown"}
 	if c.Kind != "subscription" || c.AppID == "grokbot" {
