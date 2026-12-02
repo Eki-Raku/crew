@@ -25,6 +25,9 @@ var schemaSQL string
 //go:embed ownership.sql
 var ownershipSQL string
 
+//go:embed work.sql
+var workSQL string
+
 const applicationID = 0x43525731 // CRW1
 const contractVersion = "crew.v1"
 
@@ -116,7 +119,7 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 2 {
+	if id == applicationID && version == 3 {
 		return tx.Commit()
 	}
 	if id == 0 && version == 0 {
@@ -133,13 +136,18 @@ func (s *Store) initialize() error {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return err
 		}
-	} else if id != applicationID || version != 1 {
+	} else if id != applicationID || (version != 1 && version != 2) {
 		return errors.New("unrecognized Crew database identity or format")
 	}
-	if _, err := tx.Exec(ownershipSQL); err != nil {
+	if version < 2 {
+		if _, err := tx.Exec(ownershipSQL); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(workSQL); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 2"); err != nil {
+	if _, err := tx.Exec("PRAGMA user_version = 3"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -267,6 +275,15 @@ func (s *Store) Call(ctx context.Context, raw json.RawMessage) (json.RawMessage,
 	}
 	target, err := s.write(ctx, tx, r, probe)
 	if err != nil {
+		var rejected *failure
+		if errors.As(err, &rejected) && rejected.Code == "revision_conflict" && (r.Op == "goal.record" || r.Op == "loop.record" || r.Op == "goal.accept" || r.Op == "execution.dispatch" || r.Op == "employee.configure") {
+			if rollback := tx.Rollback(); rollback != nil {
+				return nil, rollback
+			}
+			if _, logErr := s.db.ExecContext(ctx, "INSERT OR IGNORE INTO work_conflicts VALUES(?,?,?,?,?)", r.ID, digest[:], r.Op, rejected.Code, rejected.Detail); logErr != nil {
+				return nil, logErr
+			}
+		}
 		return finish(r, err)
 	}
 	out, err := response(r, object{"target_id": target, "recorded_at": time.Now().UTC().Format(time.RFC3339Nano)}, nil)

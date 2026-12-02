@@ -75,6 +75,8 @@
       },
       "required": ["id","source","artifact","outcome","summary","checked_at"]
     },
+    "RegisteredArtifact": {"type":"object","additionalProperties":false,"properties":{"project_id":{"$ref":"#/$defs/Id"},"execution_id":{"$ref":"#/$defs/Id"},"artifact_id":{"$ref":"#/$defs/Id"},"locator":{"$ref":"#/$defs/Id"},"version":{"$ref":"#/$defs/Id"}},"required":["project_id","execution_id","artifact_id","locator","version"]},
+    "GoalAcceptance": {"type":"object","additionalProperties":false,"properties":{"project_id":{"$ref":"#/$defs/Id"},"objective":{"$ref":"#/$defs/VersionRef"},"source":{"$ref":"#/$defs/UserDecision"},"items":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"condition":{"$ref":"#/$defs/Id"},"task_id":{"$ref":"#/$defs/Id"},"step":{"$ref":"#/$defs/VersionRef"},"execution_id":{"$ref":"#/$defs/Id"},"artifact":{"$ref":"#/$defs/Artifact"},"evidence_id":{"$ref":"#/$defs/Id"}},"required":["condition","task_id","step","execution_id","artifact","evidence_id"]},"minItems":1}},"required":["project_id","objective","source","items"]},
     "Objective": {
       "type": "object",
       "additionalProperties": false,
@@ -322,7 +324,7 @@
         "cycle_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "stage": {"anyOf":[{"$ref":"#/$defs/VersionRef"},{"type":"null"}]},
         "workspace_id": {"$ref":"#/$defs/Id"},
-        "runner_id": {"$ref":"#/$defs/Id"},
+        "runner_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "session_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "state": {"$ref":"#/$defs/RunState"},
         "last_confirmed_at": {"anyOf":[{"$ref":"#/$defs/Instant"},{"type":"null"}]},
@@ -417,6 +419,8 @@
       "properties": {
         "project": {"$ref":"#/$defs/Project"},
         "through_seq": {"$ref":"#/$defs/Sequence"},
+        "artifacts": {"type":"array","items":{"$ref":"#/$defs/RegisteredArtifact"}},
+        "goal_acceptances": {"type":"array","items":{"$ref":"#/$defs/GoalAcceptance"}},
         "objectives": {"type":"array","items":{"$ref":"#/$defs/Objective"}},
         "tasks": {"type":"array","items":{"$ref":"#/$defs/Task"}},
         "executions": {"type":"array","items":{"$ref":"#/$defs/Execution"}},
@@ -593,6 +597,7 @@
       },
       "required": ["version","kind","request_id","op","data"],
       "oneOf": [
+        {"properties":{"op":{"const":"goal.accept"},"data":{"$ref":"#/$defs/GoalAcceptance"}}},
         {
           "properties": {"op":{"const":"workspace.read"},"data":{"type":"object","additionalProperties":false,"properties":{},"required":[]}}
         },
@@ -941,6 +946,7 @@
       },
       "required": ["version","kind","request_id","op","ok","data"],
       "oneOf": [
+        {"properties":{"op":{"const":"goal.accept"},"data":{"$ref":"#/$defs/Receipt"}}},
         {"properties":{"op":{"const":"workspace.read"},"data":{"$ref":"#/$defs/Inventory"}}},
         {"properties":{"op":{"const":"project.read"},"data":{"$ref":"#/$defs/ProjectView"}}},
         {"properties":{"op":{"const":"capabilities.read"},"data":{"$ref":"#/$defs/Profile"}}},
@@ -1010,6 +1016,8 @@
       },
       "required": ["version","kind","project_id","seq","occurred_at","recorded_at","source","event","data","event_id"],
       "oneOf": [
+        {"properties":{"event":{"const":"artifact.registered"},"data":{"$ref":"#/$defs/RegisteredArtifact"}}},
+        {"properties":{"event":{"const":"goal.accepted"},"data":{"$ref":"#/$defs/GoalAcceptance"}}},
         {"properties":{"event":{"const":"goal.recorded"},"data":{"$ref":"#/$defs/Objective"}}},
         {"properties":{"event":{"const":"goal.sync"},"data":{"$ref":"#/$defs/GoalSync"}}},
         {"properties":{"event":{"const":"loop.recorded"},"data":{"$ref":"#/$defs/Loop"}}},
@@ -1167,6 +1175,7 @@
         "project.read",
         "capabilities.read",
         "events.read",
+        "goal.accept",
         "goal.record",
         "task.plan",
         "loop.record",

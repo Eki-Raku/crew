@@ -38,6 +38,18 @@ func (s *Store) probe(ctx context.Context, raw json.RawMessage) (ChannelProbeRes
 
 func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelProbeResult) (string, error) {
 	switch r.Op {
+	case "goal.record":
+		return s.recordGoal(ctx, tx, r)
+	case "task.plan":
+		return s.planTask(ctx, tx, r)
+	case "loop.record":
+		return s.recordLoop(ctx, tx, r)
+	case "execution.dispatch":
+		return s.dispatch(ctx, tx, r)
+	case "goal.accept":
+		return s.acceptGoal(ctx, tx, r)
+	case "employee.configure":
+		return s.configure(ctx, tx, r)
 	case "session.takeover", "session.handback":
 		return changeOwner(ctx, tx, r)
 	case "employee.archive":
