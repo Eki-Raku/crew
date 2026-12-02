@@ -22,6 +22,8 @@ import (
 )
 
 type Request struct {
+	ProviderRef       string `json:"provider_ref,omitempty"`
+	provider          providerRoute
 	QuotaGroupID      string      `json:"quota_group_id,omitempty"`
 	WorktreeWrite     bool        `json:"worktree_write,omitempty"`
 	ChannelRevision   int         `json:"channel_revision,omitempty"`
@@ -254,9 +256,12 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		}
 	}
 	if store != nil || r.ChannelRevision != 0 {
-		if err := verifyInstallation(ctx, r); err != nil {
+		if err := verifyInstallation(ctx, &r); err != nil {
 			return err
 		}
+	}
+	if r.ProviderRef != "" && r.provider.ID == "" {
+		return failure("channel_reverification_required")
 	}
 	program := r.Executable
 	if program == "" {

@@ -26,12 +26,14 @@ func (r Request) BindChannel(c Channel) (Request, error) {
 	if c.ID == "" || c.AppID == "" || c.ProviderScope == "" || r.Harness != c.AppID || r.ChannelID != c.ID {
 		return r, failure("channel_mismatch")
 	}
+	r.ProviderRef = ""
 	switch c.AppID {
 	case "codex", "antigravity", "claude":
-		if c.Kind != "" && c.Kind != "subscription" {
+		if selectedProvider(c.AppID, c.Kind, c.CredentialRef) {
+			r.ProviderRef = c.CredentialRef
+		} else if c.Kind != "" && c.Kind != "subscription" {
 			return r, failure("unsupported_channel_kind")
-		}
-		if !c.usesNativeProfile() {
+		} else if !c.usesNativeProfile() {
 			return r, failure("unsupported_credential_reference")
 		}
 		if c.RoutineID != "" {
