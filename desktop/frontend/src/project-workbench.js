@@ -283,7 +283,20 @@ export function projectWorkbench({
   function gitReceipts(task) {
     if (!task.workspace.target_branch) return ''
     const records = task.steps.filter(s => ['succeeded', 'failed'].includes(s.state))
-    return `<section><h4>Git 交付</h4><p>工作分支 ${e(task.workspace.branch)} · 目标分支 ${e(task.workspace.target_branch)}</p>${records.map(s => {
+    const blocked = {
+      target_dirty: '目标工作区有未提交的改动',
+      target_changed: '目标分支已移动',
+      target_conflicted: '目标工作区存在合并冲突',
+      target_operation_in_progress: '目标工作区有进行中的 Git 操作',
+      target_merge_pending: '目标工作区尚有待完成的合并',
+      target_checkout_changed: '目标工作区已切换分支',
+      target_checkout_unavailable: '目标工作区不可用',
+      non_fast_forward: '无法将目标分支快进到已签收版本',
+    }
+    const issue = records.find(s => s.kind === 'merge' && s.state === 'failed')?.evidence
+      .find(p => p.summary.startsWith('Local Git merge requires attention: '))?.summary
+    const reason = issue && (blocked[issue.split(': ').at(-1)] || issue)
+    return `<section><h4>Git 交付</h4><p>工作分支 ${e(task.workspace.branch)} · 目标分支 ${e(task.workspace.target_branch)}</p>${reason ? '<p role="status">合入受阻 · ' + e(reason) + '</p>' : ''}${records.map(s => {
       const actor = person(workspace(), s.actor_id)
       return `<details><summary>${e(title(s.kind))} · ${e(title(s.state))}${actor ? ' · ' + e(actor) : ''}</summary>
         ${s.input ? '<p>输入版本 ' + e(s.input.version) + '</p>' : ''}
@@ -449,19 +462,19 @@ export function projectWorkbench({
       const project = data.snap.project
       const staff = members().map(x => [x.id, x.name])
       inputs = select('root', '项目目录', project.roots.map(path => [path, path]))
-      const occupied = gitBranches.filter(b => b.checked_out)
-      const occupiedNote = occupied.length ? '<p>已被工作树检出，无法自动合入：' + occupied.map(b => e(b.name)).join('、') + '</p>' : ''
+      const occupied = gitBranches.filter(b => !b.selectable)
+      const occupiedNote = occupied.length ? '<p>已被其他工作树检出，无法自动合入：' + occupied.map(b => e(b.name)).join('、') + '</p>' : ''
       if (form === 'git-policy') {
-        const available = gitBranches.filter(b => !b.checked_out)
+        const available = gitBranches.filter(b => b.selectable)
         inputs += select('target', '目标分支', available.map(b => [b.name, b.name])) +
-          occupiedNote + (available.length ? '' : '<p>请选择有可用目标分支的目录。已在工作树中检出的分支无法接收此次自动合入。</p>') +
+          occupiedNote + (available.length ? '' : '<p>请选择有可用目标分支的目录。其他工作树占用的分支无法接收此次自动合入。</p>') +
           select('reviewer', '审查安排', [['self', '开发员工自审'], ...staff]) +
           field('acceptance', '工程验收规则（每行一项）', true)
       } else {
         const rule = project.git_delivery
         const developers = members().filter(emp =>
           workspace().positions.some(p => p.id === emp.position_id && p.level === 'executor'))
-        inputs += (rule ? `<p>工程约定 v${e(rule.revision)} · 目标分支 ${e(rule.target_branch)} · ${rule.reviewer_id ? '审查员工 ' + e(person(workspace(), rule.reviewer_id)) : '开发员工自审'}</p>` : select('target', '目标分支', gitBranches.filter(b => !b.checked_out).map(b => [b.name, b.name])) + occupiedNote + '<p>审查安排 · 开发员工自审</p>') +
+        inputs += (rule ? `<p>工程约定 v${e(rule.revision)} · 目标分支 ${e(rule.target_branch)} · ${rule.reviewer_id ? '审查员工 ' + e(person(workspace(), rule.reviewer_id)) : '开发员工自审'}</p>` : select('target', '目标分支', gitBranches.filter(b => b.selectable).map(b => [b.name, b.name])) + occupiedNote + '<p>审查安排 · 开发员工自审</p>') +
           select('employee', '开发员工', developers.map(x => [x.id, x.name])) +
           select('acceptor', '验收员工', staff) +
           field('instructions', '本次改动说明', true) + field('artifact', '候选文件（相对项目目录）') +
@@ -757,7 +770,7 @@ export function projectWorkbench({
       if (form === 'git-policy') {
         const expected = data.snap.project.git_delivery?.revision || 0
         const acceptance = values.acceptance.split('\n').map(x => x.trim()).filter(Boolean)
-        if (!gitBranches.some(b => b.name === values.target && !b.checked_out) || !acceptance.length) throw Error('请选择本地目标分支并填写工程验收规则。')
+        if (!gitBranches.some(b => b.name === values.target && b.selectable) || !acceptance.length) throw Error('请选择本地目标分支并填写工程验收规则。')
         await write(command('project.delivery.configure', {
           project_id: projectID, expected_revision: expected,
           delivery: { revision: expected + 1, target_branch: values.target,
