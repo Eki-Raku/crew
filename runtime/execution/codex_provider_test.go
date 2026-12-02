@@ -157,6 +157,11 @@ func TestInstalledCodexUsesVerifiedProvider(t *testing.T) {
 			t.Fatal("replay changed quota sample", again, err)
 		}
 
+		failed := snap
+		failed.State = "failed"
+		if inconclusive, err := ObserveQuota(ctx, failed); err != nil || inconclusive.Status != "unknown" || inconclusive.SampledAt != obs.SampledAt {
+			t.Fatal("failed execution retained available quota", inconclusive, err)
+		}
 		for _, change := range []func(*Snapshot){
 			func(s *Snapshot) { s.Request.Model = "different-model" },
 			func(s *Snapshot) { s.Request.ResumeSession = s.Session },

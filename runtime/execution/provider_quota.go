@@ -32,8 +32,12 @@ type providerMeter struct {
 	Spend      json.RawMessage `json:"spend_control_reached"`
 }
 
+func unknownProviderObservation(model string, at time.Time) QuotaObservation {
+	return QuotaObservation{Status: "unknown", Model: model, SampledAt: at, ValidUntil: at.Add(5 * time.Minute)}
+}
+
 func (m providerMeter) observation(model string, at time.Time) QuotaObservation {
-	q := QuotaObservation{Status: "unknown", Model: model, SampledAt: at, ValidUntil: at.Add(5 * time.Minute)}
+	q := unknownProviderObservation(model, at)
 	// Only the active route meter or a bucket explicitly identifying this model applies.
 	if m.LimitID != "" && m.LimitID != "codex" && m.LimitID != model {
 		return q
@@ -143,7 +147,7 @@ func ObserveQuota(ctx context.Context, s Snapshot) (QuotaObservation, error) {
 				started = entry.Timestamp
 			case "token_count":
 				if matched && !complete && !entry.Timestamp.Before(started) && !entry.Timestamp.After(time.Now()) {
-					sample = unknown
+					sample = unknownProviderObservation(r.Model, entry.Timestamp)
 					if p.Rate != nil {
 						sample = p.Rate.observation(r.Model, entry.Timestamp)
 					}
@@ -151,7 +155,7 @@ func ObserveQuota(ctx context.Context, s Snapshot) (QuotaObservation, error) {
 			case "task_complete":
 				complete = matched && p.Turn == turn && !entry.Timestamp.Before(started) && !entry.Timestamp.Before(sample.SampledAt) && !entry.Timestamp.After(time.Now())
 				if complete && sample.SampledAt.IsZero() {
-					sample = QuotaObservation{Status: "unknown", Model: r.Model, SampledAt: entry.Timestamp, ValidUntil: entry.Timestamp.Add(5 * time.Minute)}
+					sample = unknownProviderObservation(r.Model, entry.Timestamp)
 				}
 			}
 		}
@@ -163,7 +167,7 @@ func ObserveQuota(ctx context.Context, s Snapshot) (QuotaObservation, error) {
 		sample.Status = "unknown"
 	}
 	if sample.Status == "available" && (!complete || s.State != "delivered") {
-		return unknown, nil
+		sample.Status = "unknown"
 	}
 	return sample, nil
 }

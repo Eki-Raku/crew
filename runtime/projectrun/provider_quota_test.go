@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -32,6 +34,7 @@ func providerQuotaFixture(t *testing.T, kind string) string {
 	}
 	t.Setenv("NO_PROXY", "127.0.0.1")
 	t.Setenv("CREW_TEST_PROVIDER", "invalid-local-"+kind)
+	var receivedHandoff atomic.Bool
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer invalid-local-"+kind {
 			w.WriteHeader(401)
@@ -46,10 +49,20 @@ func providerQuotaFixture(t *testing.T, kind string) string {
 			http.NotFound(w, r)
 			return
 		}
-		var request struct{ Model string }
+		var request struct {
+			Model string
+			Input []struct{ Content []struct{ Text string } }
+		}
 		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != "fixture-model" {
 			http.Error(w, "wrong model", 400)
 			return
+		}
+		for _, input := range request.Input {
+			for _, content := range input.Content {
+				if strings.Contains(content.Text, `"from_execution_id":"run-work"`) {
+					receivedHandoff.Store(true)
+				}
+			}
 		}
 		w.Header().Set("content-type", "text/event-stream")
 		for _, window := range []string{"primary", "secondary"} {
@@ -66,7 +79,12 @@ func providerQuotaFixture(t *testing.T, kind string) string {
 			fmt.Fprintf(w, "data: %s\n\n", b)
 		}
 	}))
-	t.Cleanup(service.Close)
+	t.Cleanup(func() {
+		service.Close()
+		if !t.Failed() && !receivedHandoff.Load() {
+			t.Error("named provider never received the original execution handoff packet")
+		}
+	})
 	cfg := fmt.Sprintf("[model_providers.%s]\nname=%q\nbase_url=%q\nenv_key=\"CREW_TEST_PROVIDER\"\nwire_api=\"responses\"\nrequest_max_retries=0\nstream_max_retries=0\n", kind, kind, service.URL+"/v1")
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
