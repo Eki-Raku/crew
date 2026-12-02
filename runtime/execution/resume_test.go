@@ -63,7 +63,7 @@ func TestResumeRequiresOwnedConversationAndSerialInput(t *testing.T) {
 	if _, err = claimResume(root, r); err == nil {
 		t.Fatal("wrong native scope")
 	}
-	r.Harness = "claude"
+	r.Harness = "unsupported"
 	if _, err = claimResume(root, r); err == nil || err.Error() != "resume_unsupported" {
 		t.Fatal(err)
 	}

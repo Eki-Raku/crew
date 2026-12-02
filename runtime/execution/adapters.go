@@ -61,6 +61,9 @@ func localCommand(r Request, program, output string) (*exec.Cmd, domain.DutyProm
 	case "claude":
 		mode = domain.DutyPromptAtLaunch
 		args = []string{"--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--verbose", "--output-format", "stream-json"}
+		if r.ResumeSession != "" {
+			args = append(args, "--resume", r.ResumeSession)
+		}
 		if r.DutyPrompt != "" {
 			args = append(args, "--append-system-prompt", r.DutyPrompt)
 		}
@@ -94,8 +97,19 @@ type nativeStream struct {
 	provider, workspace, session, answer string
 	complete                             bool
 	problem                              string
+	serviceTurn                          bool
+	keySource                            string
+	actualModel, assistantText           string
 }
 type nativeEvent struct {
+	ParentToolUseID *string `json:"parent_tool_use_id"`
+	APIKeySource    string  `json:"apiKeySource"`
+	NumTurns        int     `json:"num_turns"`
+	ModelUsage      map[string]struct {
+		Provider                  string
+		InputTokens, OutputTokens int64
+	} `json:"modelUsage"`
+
 	Type         string `json:"type"`
 	Subtype      string `json:"subtype"`
 	Event        string `json:"event"`
@@ -111,8 +125,12 @@ type nativeEvent struct {
 	} `json:"step_update"`
 	Result  json.RawMessage `json:"result"`
 	IsError *bool           `json:"is_error"`
-	Error   json.RawMessage `json:"error"`
-	Status  int             `json:"error_status"`
+	Message struct {
+		Model   string
+		Content []struct{ Type, Text string }
+	} `json:"message"`
+	Error  json.RawMessage `json:"error"`
+	Status int             `json:"error_status"`
 }
 
 func sameWorkspace(a, b string) bool {
@@ -191,7 +209,13 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			}
 		}
 	case "claude":
+		if e.ParentToolUseID != nil {
+			return kind, "", nil
+		}
 		id = e.Session
+		if kind == "system" && e.Subtype == "init" {
+			s.keySource = e.APIKeySource
+		}
 		if kind == "system" && e.Subtype == "init" {
 			if id == "" {
 				return "", "", failure("missing_native_session")
@@ -206,6 +230,19 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			}
 		}
 		if kind == "assistant" {
+			if e.Session != "" && e.Session == s.session && e.Message.Model != "" && len(e.Error) == 0 {
+				var body strings.Builder
+				for _, block := range e.Message.Content {
+					if block.Type == "text" {
+						body.WriteString(block.Text)
+					}
+				}
+				if s.actualModel != "" && s.actualModel != e.Message.Model {
+					return "", "", failure("channel_model_unverified")
+				}
+				s.actualModel = e.Message.Model
+				s.assistantText = body.String()
+			}
 			var category string
 			if json.Unmarshal(e.Error, &category) == nil {
 				switch category {
@@ -228,6 +265,11 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				return "", "", failure(s.problem)
 			} else if json.Unmarshal(e.Result, &s.answer) == nil && id != "" {
 				s.complete = true
+				for _, usage := range e.ModelUsage {
+					if e.NumTurns > 0 && usage.Provider == "firstParty" && usage.InputTokens > 0 && usage.OutputTokens > 0 {
+						s.serviceTurn = true
+					}
+				}
 				s.problem = ""
 			}
 		}

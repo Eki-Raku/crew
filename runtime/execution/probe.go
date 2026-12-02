@@ -13,16 +13,17 @@ import (
 )
 
 type ChannelProbe struct {
-	QuotaGroupID string        `json:"quota_group_id,omitempty"`
-	Quota        string        `json:"quota_status,omitempty"`
-	Installation *Installation `json:"installation,omitempty"`
-	Connection   string        `json:"connection"`
-	AuthMethod   string        `json:"auth_method"`
-	Models       []string      `json:"models"`
+	ModelEvidenceScope string        `json:"model_evidence_scope,omitempty"`
+	QuotaGroupID       string        `json:"quota_group_id,omitempty"`
+	Quota              string        `json:"quota_status,omitempty"`
+	Installation       *Installation `json:"installation,omitempty"`
+	Connection         string        `json:"connection"`
+	AuthMethod         string        `json:"auth_method"`
+	Models             []string      `json:"models"`
 }
 
 // ProbeChannel verifies an existing native subscription or named Codex provider.
-// No prompt is submitted; missing server evidence never upgrades a channel.
+// Claude requires an explicit model selection through VerifyClaudeModel.
 func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unknown"}
 	named := selectedProvider(c.AppID, c.Kind, c.CredentialRef)
@@ -85,19 +86,7 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 				}
 			}
 		case "claude":
-			var auth struct {
-				LoggedIn    bool
-				AuthMethod  string
-				APIProvider string
-			}
-			b, err := probeCommand(ctx, c.Executable, "auth", "status", "--json").Output()
-			if json.Unmarshal(b, &auth) == nil && auth.LoggedIn && err == nil {
-				if auth.APIProvider == "firstParty" && auth.AuthMethod == "oauth_token" {
-					p.AuthMethod = auth.AuthMethod
-				}
-				return p, failure("server_auth_unverified")
-			}
-			p.Connection = "unavailable"
+			return p, failure("model_selection_required")
 		default:
 			return p, failure("unsupported_channel_probe")
 		}
