@@ -38,8 +38,7 @@ func TestReopenedManagementRejectsUnverifiedProgram(t *testing.T) {
 			if err != nil {
 				return domain.ChannelProbeResult{}, err
 			}
-			first.org.candidate = &verifiedBinding{App: req.AppID, Channel: req.ChannelID, Identity: identity, Models: []string{"model"}, Selected: false}
-			return domain.ChannelProbeResult{Connection: "verified", Models: []string{"model"}}, nil
+			return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"model"}, Route: identity.route("fixture")}, nil
 		}
 		var err error
 		first.org.store, err = domain.OpenWithVerifier(filepath.Join(root, "organization"), mock)

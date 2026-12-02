@@ -1,9 +1,9 @@
 package main
 
 import (
+	"crew.local/runtime/domain"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,15 +18,14 @@ import (
 var verifyAgain = errors.New("渠道的程序、配置或模型缺少匹配的核验记录，请在「接入渠道」重新验证")
 
 type nativeIdentity struct{ Path, Resolved, Digest, Profile string }
-type verifiedBinding struct {
-	App, Channel string
-	Identity     nativeIdentity
-	Models       []string
-	Selected     bool
+
+func (identity nativeIdentity) route(version string) *domain.VerifiedRoute {
+	return &domain.VerifiedRoute{ProviderScope: fmt.Sprintf("native:%x", sha256.Sum256([]byte(fmt.Sprintf("%q", identity)))), ExecutablePath: identity.Path, ExecutableVersion: version, Fingerprint: identity.Digest}
 }
 
-func bindingFile(root, id string) string {
-	return filepath.Join(root, "verified-channels", fmt.Sprintf("%x.json", sha256.Sum256([]byte(id))))
+type managementRoute struct {
+	execution.Channel
+	Revision int
 }
 
 func identifyNative(app, path string) (nativeIdentity, error) {
@@ -60,35 +59,33 @@ func identifyNative(app, path string) (nativeIdentity, error) {
 	return nativeIdentity{filepath.Clean(path), resolved, hex.EncodeToString(h.Sum(nil)), fmt.Sprintf("%x", sha256.Sum256([]byte(profile)))}, nil
 }
 
-func (d *Desktop) boundRoute(id, app, model string) (execution.Channel, error) {
-	var ch execution.Channel
-	root, err := machineRoot()
+func (d *Desktop) boundRoute(id, app, model string) (managementRoute, error) {
+	var ch managementRoute
+	d.org.mu.Lock()
+	defer d.org.mu.Unlock()
+	store, err := d.domainStore()
 	if err != nil {
 		return ch, err
 	}
-	raw, err := os.ReadFile(bindingFile(root, id))
-	if err != nil {
-		return ch, verifyAgain
-	}
-	var b verifiedBinding
-	if json.Unmarshal(raw, &b) != nil || b.App != app || b.Channel != id || !slices.Contains(b.Models, model) {
+	b, err := store.ChannelBinding(d.ctx, id)
+	if err != nil || b.AppID != app || !slices.Contains(b.Models, model) {
 		return ch, verifyAgain
 	}
 	d.pathsMu.Lock()
 	selected := d.paths[app]
 	d.pathsMu.Unlock()
-	candidate := b.Identity.Path
+	candidate := b.ExecutablePath
 	if selected != "" {
 		candidate = selected
-	} else if !b.Selected {
+	} else {
 		name := map[string]string{"codex": "codex", "antigravity": "agy", "claude": "claude"}[app]
 		if found, err := exec.LookPath(name); err == nil {
 			candidate = found
 		}
 	}
 	identity, err := identifyNative(app, candidate)
-	if err != nil || identity != b.Identity {
+	if err != nil || identity.Path != b.ExecutablePath || identity.Resolved != b.ResolvedPath || identity.route(b.ExecutableVersion).ProviderScope != b.ProviderScope {
 		return ch, verifyAgain
 	}
-	return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: fmt.Sprintf("native:%x", sha256.Sum256([]byte(fmt.Sprintf("%q", identity)))), Kind: "subscription", CredentialRef: "os-profile:" + app + "-default", Executable: identity.Resolved}, nil
+	return managementRoute{Channel: execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: b.ProviderScope, Kind: b.Kind, CredentialRef: b.CredentialRef, Executable: b.ResolvedPath}, Revision: b.Revision}, nil
 }

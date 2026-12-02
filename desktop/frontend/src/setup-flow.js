@@ -71,9 +71,11 @@ export function createSetupFlow(api, escape, redraw, navigate) {
       ${btn('scan', apps.length ? '重新扫描' : '扫描本机应用')}
       ${apps
         .map((a) => {
-          const linked = channels().find((c) => c.app_id === a.id)
+          const linked = ws.channels.find((c) => c.app_id === a.id)
           const status = linked
-            ? '已验证'
+            ? linked.binding_status === 'needs_verification'
+              ? '需重新验证'
+              : '已验证'
             : a.kind === 'hosted'
               ? '托管服务 · 尚无渠道验证入口'
               : a.status === 'detected'
@@ -177,9 +179,10 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     else if (!controller())
       body = connectSection() + (channels().length ? controllerForm() : '')
     else if (ws.projects.length)
-      body = ws.projects
-        .map((p) => team(p) + btn('goal-' + p.id, '与总控讨论工作目标'))
-        .join('') + connectSection()
+      body =
+        ws.projects
+          .map((p) => team(p) + btn('goal-' + p.id, '与总控讨论工作目标'))
+          .join('') + connectSection()
     else if (draft.confirmed) body = scene()
     else
       body = `<h2>与${escape(controller().name)}配置团队</h2>${chat(true)}${connectSection()}${recommendation()}`
@@ -274,7 +277,13 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         return
       }
       if (key.startsWith('reverify-')) {
-        await api().ReverifyChannel(key.slice(9))
+        const channel = ws.channels.find((c) => c.id === key.slice(9))
+        await call(
+          command('channel.reverify', {
+            channel_id: channel.id,
+            expected_revision: channel.binding_revision || 0,
+          }),
+        )
         await refresh()
         return
       }

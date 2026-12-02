@@ -14,10 +14,9 @@ import (
 )
 
 type organization struct {
-	mu        sync.Mutex
-	store     *domain.Store
-	root      string
-	candidate *verifiedBinding
+	mu    sync.Mutex
+	store *domain.Store
+	root  string
 }
 
 func machineRoot() (string, error) {
@@ -48,13 +47,13 @@ func (d *Desktop) domainStore() (*domain.Store, error) {
 	return st, err
 }
 
-func (d *Desktop) route(id, app string) (execution.Channel, error) {
+func (d *Desktop) route(id, app string) (execution.Channel, string, error) {
 	for _, a := range d.ScanApplications() {
 		if a.ID == app && a.Kind == "local_cli" && a.Status == "detected" {
-			return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: "os-profile:" + app + "-default", Kind: "subscription", CredentialRef: "os-profile:" + app + "-default", Executable: a.Path}, nil
+			return execution.Channel{ID: id, AppID: app, Enabled: true, ProviderScope: "os-profile:" + app + "-default", Kind: "subscription", CredentialRef: "os-profile:" + app + "-default", Executable: a.Path}, a.Version, nil
 		}
 	}
-	return execution.Channel{}, errors.New("未发现可核验的本机渠道")
+	return execution.Channel{}, "", errors.New("未发现可核验的本机渠道")
 }
 
 func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
@@ -62,7 +61,7 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if req.CredentialRef != "os-profile:"+req.AppID+"-default" || req.Kind != "subscription" {
 		return result, errors.New("当前仅支持核验本机订阅登录")
 	}
-	channel, err := d.route(req.ChannelID, req.AppID)
+	channel, version, err := d.route(req.ChannelID, req.AppID)
 	if err != nil {
 		return result, err
 	}
@@ -78,11 +77,8 @@ func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequ
 	if err != nil || before != after {
 		return result, verifyAgain
 	}
-	d.pathsMu.Lock()
-	selected := d.paths[req.AppID] == before.Path
-	d.pathsMu.Unlock()
-	d.org.candidate = &verifiedBinding{App: req.AppID, Channel: req.ChannelID, Identity: before, Models: probe.Models, Selected: selected}
-	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models}, nil
+	return domain.ChannelProbeResult{Connection: probe.Connection, AuthMethod: probe.AuthMethod, Models: probe.Models,
+		Route: before.route(version)}, nil
 }
 
 // CallOrganization forwards only the organization commands offered by this UI.
@@ -94,7 +90,7 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 		return "", err
 	}
 	switch header.Op {
-	case "workspace.read", "channel.connect", "controller.create", "project.create", "employee.hire":
+	case "workspace.read", "channel.connect", "channel.reverify", "controller.create", "project.create", "employee.hire":
 	default:
 		return "", errors.New("未知的组织操作")
 	}
@@ -104,22 +100,7 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d.org.candidate = nil
 	response, err := s.Call(d.ctx, json.RawMessage(request))
-	if header.Op == "channel.connect" && err == nil && d.org.candidate != nil {
-		var ack struct {
-			OK bool `json:"ok"`
-		}
-		if json.Unmarshal(response, &ack) == nil && ack.OK {
-			root, e := machineRoot()
-			if e != nil {
-				return "", e
-			}
-			if e = writeJSON(bindingFile(root, d.org.candidate.Channel), d.org.candidate); e != nil {
-				return "", e
-			}
-		}
-	}
 	return string(response), err
 }
 
@@ -155,30 +136,4 @@ func (d *Desktop) SaveSetupDraft(raw string) error {
 		return errors.New("无法保存配置草稿")
 	}
 	return writeJSON(filepath.Join(root, "setup-draft.json"), json.RawMessage(raw))
-}
-
-// Reverify an existing desktop binding without changing its organization identity.
-func (d *Desktop) ReverifyChannel(id string) error {
-	ws, err := d.workspace()
-	if err != nil {
-		return err
-	}
-	for _, c := range ws.Channels {
-		if c.ID != id || !c.Enabled {
-			continue
-		}
-		d.org.mu.Lock()
-		defer d.org.mu.Unlock()
-		d.org.candidate = nil
-		_, err = d.verifyChannel(d.ctx, domain.ChannelProbeRequest{ChannelID: id, AppID: c.App, Kind: "subscription", CredentialRef: "os-profile:" + c.App + "-default"})
-		if err != nil {
-			return err
-		}
-		root, err := machineRoot()
-		if err != nil {
-			return err
-		}
-		return writeJSON(bindingFile(root, id), d.org.candidate)
-	}
-	return errors.New("没有可重新核实的已启用渠道")
 }
