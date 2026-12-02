@@ -375,6 +375,12 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	if stream.session == "" || !stream.complete {
 		return failure("native_completion_unverified")
 	}
+	if r.upstream() == "claude" && r.ChannelRevision > 0 && (stream.keySource != "none" || !stream.serviceTurn) {
+		return failure("native_source_unknown")
+	}
+	if r.upstream() == "claude" && r.ChannelRevision > 0 && (stream.actualModel != r.Model || stream.actualModel == "") {
+		return failure("channel_model_unverified")
+	}
 	if r.upstream() != "codex" {
 		if err = publish(output, []byte(stream.answer)); err != nil {
 			return err

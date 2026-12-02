@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"time"
+	"strings"
 )
 
 func (s *Store) probe(ctx context.Context, a channelArgs) (ChannelProbeResult, error) {
@@ -14,13 +14,19 @@ func (s *Store) probe(ctx context.Context, a channelArgs) (ChannelProbeResult, e
 	if s.verify == nil {
 		return none, reject("unavailable", "No verifier is registered for this channel.")
 	}
-	p, err := s.verify(ctx, ChannelProbeRequest{a.ID, a.App, a.Kind, a.Ref})
+	p, err := s.verify(ctx, ChannelProbeRequest{ChannelID: a.ID, AppID: a.App, Kind: a.Kind, CredentialRef: a.Ref, CandidateScope: a.CandidateScope, ModelValue: a.ModelValue})
 	if ctx.Err() != nil {
 		return none, ctx.Err()
 	}
 	// Native diagnostics may contain credentials. Do not persist or echo their text.
 	if err != nil || p.Connection != "verified" {
+		if a.ModelValue != "" {
+			return none, reject("unavailable", claudeFailureDetail(err))
+		}
 		return none, reject("unavailable", "Channel authentication could not be verified.")
+	}
+	if a.ModelValue != "" && (len(p.Models) != 1 || strings.TrimSpace(p.Models[0]) == "") {
+		return none, reject("unavailable", "channel_model_unverified")
 	}
 	models := make(map[string]bool, len(p.Models))
 	for _, model := range p.Models {
@@ -30,6 +36,27 @@ func (s *Store) probe(ctx context.Context, a channelArgs) (ChannelProbeResult, e
 		models[model] = true
 	}
 	return p, nil
+}
+
+func claudeFailureDetail(err error) string {
+	if err != nil {
+		// Compare the entire adapter code. A wrapped error can include native output.
+		switch err.Error() {
+		case "native_login_unverified", "authentication_failed":
+			return "native_login_unverified"
+		case "native_source_unknown":
+			return "native_source_unknown"
+		case "candidate_changed":
+			return "candidate_changed"
+		case "rate_limited", "rate_limit":
+			return "rate_limited"
+		case "model_not_found":
+			return "model_not_found"
+		case "channel_model_unverified", "server_auth_unverified":
+			return "channel_model_unverified"
+		}
+	}
+	return "claude_verification_unavailable"
 }
 
 func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelProbeResult) (string, error) {
@@ -74,30 +101,13 @@ func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelP
 		if err != nil {
 			return "", err
 		}
-		catalog, err := json.Marshal(probe.Models)
-		if err != nil {
-			return "", err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO channels(id,app_id,kind,credential_ref,enabled,auth_method,models,verified_at)
-        VALUES (?,?,?,?,?,NULLIF(?,''),?,?)`, a.ID, a.App, a.Kind, a.Ref, a.Enabled, probe.AuthMethod, string(catalog), time.Now().UTC().Format(time.RFC3339Nano))
-		if err != nil {
-			return "", err
-		}
-		return a.ID, saveBinding(ctx, tx, a, probe, 1)
+		return a.ID, saveBinding(ctx, tx, a, probe, 1, true)
 	case "channel.reverify":
 		a, rev, err := reverifyInput(ctx, tx, r.Data)
 		if err != nil {
 			return "", err
 		}
-		if err = saveBinding(ctx, tx, a, probe, rev+1); err != nil {
-			return "", err
-		}
-		catalog, err := json.Marshal(probe.Models)
-		if err != nil {
-			return "", err
-		}
-		_, err = tx.ExecContext(ctx, "UPDATE channels SET auth_method=?,models=?,verified_at=? WHERE id=?", probe.AuthMethod, string(catalog), time.Now().UTC().Format(time.RFC3339Nano), a.ID)
-		return a.ID, err
+		return a.ID, saveBinding(ctx, tx, a, probe, rev+1, false)
 	case "channel.enable":
 		var a struct {
 			ID      string `json:"channel_id"`

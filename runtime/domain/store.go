@@ -32,10 +32,12 @@ const applicationID = 0x43525731 // CRW1
 const contractVersion = "crew.v1"
 
 type ChannelProbeRequest struct {
-	ChannelID     string `json:"channel_id"`
-	AppID         string `json:"app_id"`
-	Kind          string `json:"kind"`
-	CredentialRef string `json:"credential_ref"`
+	ChannelID      string `json:"channel_id"`
+	AppID          string `json:"app_id"`
+	Kind           string `json:"kind"`
+	CredentialRef  string `json:"credential_ref"`
+	CandidateScope string `json:"candidate_scope,omitempty"`
+	ModelValue     string `json:"model_value,omitempty"`
 }
 
 // Models is nil when the adapter verified authentication but could not enumerate models.
@@ -45,6 +47,9 @@ type ChannelProbeResult struct {
 	Models                      []string
 	Route                       *VerifiedRoute
 	BillingSource, QuotaGroupID string
+	// ModelEvidenceScope distinguishes the effective account and source, as
+	// attested by the native verifier. Empty permits only this turn's model.
+	ModelEvidenceScope string
 }
 
 // ChannelVerifier inspects the effective native identity. The request carries a reference, never a credential.

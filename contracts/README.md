@@ -105,6 +105,21 @@ D-041 的发现记录保持 `id,name,kind,path,version,status,detail` 七个字�
 
 使用 `workspace.read` 中的 `binding_revision` 作为 `channel.reverify` 的 `expected_revision`。没有程序与原生配置核实记录的旧渠道用修订 0 补验。缺少证明或程序指纹改变时，工作区返回 `connection=unknown`、`binding_status=needs_verification` 和空模型目录（JSON null）。重验成功后读取新修订，继续沿用同一渠道和员工身份。核实路径、原生身份与程序指纹由本机适配器和控制库核对。已有执行的 `channel_revision` 表示预留时的版本。历史消息可缺省这些新增字段。
 
+Claude 订阅先从原生执行层只读取得候选。用户选定一个模型后，桌面把该列表的 `candidate_scope` 和候选的 `value`（请求字段 `model_value`）一起放入 `channel.connect` 或 `channel.reverify` 的 `data`。重验还要带当前修订号。只有验证成功才保存模型 ID，并以真实服务回合返回的模型为准。同一账号、来源及程序已有的已验模型可以继续使用。来源改变或无法确认账号连续性时，新修订只含本次实测模型。验证失败或提交过期修订时沿用上次成功结果。
+
+Claude 选择和服务验证失败的响应沿用 `error.code=unavailable`。桌面按以下固定 `error.detail` 显示原因。
+
+| detail | 含义 |
+| --- | --- |
+| `candidate_selection_required` | 缺少明确选择，请读取候选并选择一个模型。 |
+| `native_login_unverified` | 原生登录未获确认或认证失效。 |
+| `native_source_unknown` | 无法确认实际服务来源。 |
+| `candidate_changed` | 候选已变更，请刷新并重新选择。 |
+| `rate_limited` | 服务限流。 |
+| `model_not_found` | 找不到所选模型。 |
+| `channel_model_unverified` | 尚未确认所选模型完成了真实服务回合。 |
+| `claude_verification_unavailable` | 其他原生验证失败。 |
+
 ### 用户退回已查看的候选
 
 运行端提交 `step.recorded` 时，`step.kind=acceptance`、`state=failed`，`input` 指向用户看到的产物位置和版本。`evidence` 中的用户决定带有来源引用、同一产物、`outcome=failed`、具体缺项和核对时间。可在事件的 `data.candidate_execution_id` 指明产生产物的原工作执行；多个直接依赖产出相同版本时必须指明。

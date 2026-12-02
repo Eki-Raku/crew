@@ -292,6 +292,24 @@ def main():
     supplied_route = deepcopy(traces["channel-reverify"][0])
     supplied_route["data"]["executable_path"] = "/fixture/unverified"
     require(not validator.is_valid(supplied_route), "Accepted user-supplied route in reverify")
+    claude_requests = [r for r in traces["channel-reverify"]
+                      if r["kind"] == "request" and "model_value" in r["data"]]
+    require({r["op"] for r in claude_requests} == {"channel.connect", "channel.reverify"},
+            "Missing Claude model selection example")
+    for request in claude_requests:
+        for field in ("candidate_scope", "model_value"):
+            partial = deepcopy(request)
+            del partial["data"][field]
+            require(not validator.is_valid(partial), "Accepted a partial Claude selection")
+        for field in ("models", "model_evidence_scope", "resolved_model"):
+            forged = deepcopy(request)
+            forged["data"][field] = "client-claim"
+            require(not validator.is_valid(forged), "Accepted client-supplied Claude proof")
+        if request["op"] == "channel.connect":
+            for key, value in (("app_id", "codex"), ("kind", "relay")):
+                wrong_channel = deepcopy(request)
+                wrong_channel["data"][key] = value
+                require(not validator.is_valid(wrong_channel), "Accepted selection for another route")
     wrong_app = deepcopy(discovery)
     wrong_app[-1]["path"] = "/example/grok"
     wrong_date = deepcopy(next(m for m in traces["fixed"] if m["kind"] == "event"))
@@ -342,7 +360,7 @@ def main():
     if args.discovery_stdin:
         scan_validator.validate(json.load(sys.stdin))
         print("Native discovery array: valid")
-    print("crew.v1: schema, local references, examples and 13 rejection checks passed")
+    print("crew.v1: schema, local references, examples and rejection checks passed")
 
 
 if __name__ == "__main__":
