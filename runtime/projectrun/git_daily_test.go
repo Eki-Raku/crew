@@ -228,8 +228,23 @@ func verifyGitAfterParentExit(t *testing.T, mode string) {
 	machine := filepath.Join(dir, "machine")
 	root := deliveryRoot(machine, "project-daily")
 	before, err := delivery.Inspect(root, "run-work")
-	if err != nil || before.Merged != "" || !before.Receipts["review"].Passed {
-		t.Fatal("missing pre-exit signed candidate", before.Phase, err)
+	// The child checked the domain review and recorded acceptance before exit.
+	// The detached host imports those sign-offs into the delivery ledger asynchronously.
+	if err != nil || before.Merged != "" || before.Candidate == "" {
+		t.Fatal("missing unmerged candidate at exit", before.Phase, err)
+	}
+	ref := "refs/heads/" + before.Plan.Target
+	reflog := func() string {
+		t.Helper()
+		log, err := gitLocal(context.Background(), before.Plan.Workspace, "reflog", "show", "--format=%H", ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return log
+	}
+	prior := reflog()
+	if strings.Split(prior, "\n")[0] != before.Plan.Before {
+		t.Fatal("target advanced before parent exit", prior)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "parent-exited"), nil, 0600); err != nil {
 		t.Fatal(err)
@@ -241,6 +256,12 @@ func verifyGitAfterParentExit(t *testing.T, mode string) {
 		}
 		if st.Phase == "completed" {
 			target, err := gitLocal(context.Background(), st.Plan.Workspace, "rev-parse", "refs/heads/"+st.Plan.Target)
+			if !st.Receipts["review"].Passed || !st.Receipts["acceptance"].Passed {
+				t.Fatal("completed without both sign-offs", st.Receipts)
+			}
+			if got := reflog(); got != before.Candidate+"\n"+prior {
+				t.Fatal("expected exactly one target update after parent exit", got)
+			}
 			if err != nil || target != before.Candidate || target != st.Merged {
 				t.Fatal(target, st.Merged, err)
 			}

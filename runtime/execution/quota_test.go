@@ -3,6 +3,7 @@ package execution
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestCodexQuotaRequiresAccountPermission(t *testing.T) {
@@ -32,6 +33,38 @@ func TestAgyQuotaUsesOnlyTheSelectedModelPool(t *testing.T) {
 	for model, want := range map[string]string{"gemini-pro": "exhausted", "gpt-test": "available", "unknown": "unknown"} {
 		if got := agyQuota(raw, model); got != want {
 			t.Fatalf("%s: got %s", model, got)
+		}
+	}
+}
+
+func TestNamedProviderRemainingQuotaEvidence(t *testing.T) {
+	at := time.Now().UTC()
+	zero, full := 0.0, 100.0
+	window := func(value *float64, until time.Time) *providerWindow {
+		return &providerWindow{Used: value, Minutes: 5, Reset: until.Unix()}
+	}
+	available := providerMeter{Primary: window(&zero, at.Add(time.Minute)), Secondary: window(&zero, at.Add(time.Hour))}
+	if q := available.observation("specific-model", at); q.Status != "unknown" {
+		t.Fatal(q)
+	}
+	if err := json.Unmarshal([]byte(`{"has_credits":true,"unlimited":false}`), &available.Credits); err != nil {
+		t.Fatal(err)
+	}
+	if q := available.observation("specific-model", at); q.Status != "available" || q.Model != "specific-model" || q.ValidUntil.Unix() != at.Add(time.Minute).Unix() {
+		t.Fatal(q)
+	}
+	other := available
+	other.LimitID = "other-model"
+	if q := other.observation("specific-model", at); q.Status != "unknown" {
+		t.Fatal(q)
+	}
+	for _, tc := range []struct {
+		w    *providerWindow
+		want string
+	}{{window(&full, at.Add(time.Minute)), "exhausted"}, {window(&full, at.Add(-time.Minute)), "unknown"}, {nil, "unknown"}} {
+		m := providerMeter{Primary: tc.w}
+		if got := m.observation("model", at); got.Status != tc.want {
+			t.Fatal(got)
 		}
 	}
 }

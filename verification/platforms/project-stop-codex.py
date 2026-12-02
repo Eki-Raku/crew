@@ -10,9 +10,9 @@ import sys
 import time
 
 evidence = Path("/evidence")
-scenario = "D036" if os.environ.get("CHECK_MODE") == "project-handoff" else "D037"
-if os.environ.get("CHECK_MODE") == "channel-disable":
-    scenario = "Channel"
+scenario = {"project-handoff": "D036", "project-recovery": "D035", "project-timeline": "D030",
+            "channel-disable": "Channel"}.get(os.environ.get("CHECK_MODE"), "D037")
+if scenario == "Channel":
     sys.path.insert(0, "/checks")
     import channel_providers
 model = "offline-" + scenario.lower()

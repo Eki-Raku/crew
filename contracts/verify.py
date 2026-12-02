@@ -30,15 +30,22 @@ def verify_ref(schema, node):
             verify_ref(schema, value)
 
 
-def verify_observation(observation):
-    def instant(stamp):
-        # UTC ISO timestamps sort by whole seconds, then precise fractional digits.
-        seconds, _, fraction = stamp.removesuffix("Z").partition(".")
-        return seconds, fraction.rstrip("0")
+def instant(stamp):
+    # UTC ISO timestamps sort by whole seconds, then precise fractional digits.
+    seconds, _, fraction = stamp.removesuffix("Z").partition(".")
+    return seconds, fraction.rstrip("0")
 
+
+def verify_observation(observation):
     for gap in observation["gaps"]:
         require(gap["to"] is None or instant(gap["from"]) <= instant(gap["to"]),
                 "Observation gap ends before it starts")
+
+
+def verify_quota_window(sample):
+    if "model" in sample:
+        require(instant(sample["sampled_at"]) < instant(sample["valid_until"]),
+                "A model quota window must end after the native sample time")
 
 
 def verify_page(request, page, events):
@@ -51,6 +58,8 @@ def verify_page(request, page, events):
                 "Cursor skipped or repeated a sequence")
         if row["event"] == "observation.changed":
             verify_observation(row["data"])
+        elif row["event"] == "resource.observed":
+            verify_quota_window(row["data"])
         if cursor in events:
             require(row == events[cursor], "Page changed an existing event")
     require(page["next_seq"] == cursor, "Page advanced beyond its last event")
@@ -117,6 +126,8 @@ def verify_trace(messages):
         name = message["event"]
         if name == "observation.changed":
             verify_observation(data)
+        elif name == "resource.observed":
+            verify_quota_window(data)
         elif name == "task.planned":
             steps[data["id"]] = {step["id"]: step for step in data["steps"]}
         elif name == "execution.reserved":
@@ -274,7 +285,15 @@ def main():
             verify_trace(rows)
         traces[path.stem] = rows
         print(f"{path.name}: {len(rows)} messages")
-    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery", "signoff", "channel-reverify"}, "Missing example trace")
+    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery", "signoff", "channel-reverify", "provider-quota"}, "Missing example trace")
+
+    for field in ("model", "valid_until"):
+        partial = deepcopy(traces["provider-quota"][0])
+        del partial["data"][field]
+        require(not validator.is_valid(partial), "Accepted partial native model quota")
+    pooled = deepcopy(traces["provider-quota"][0])
+    pooled["data"]["quota_group_id"] = "unverified-pool"
+    require(not validator.is_valid(pooled), "Accepted a shared pool for a model observation")
 
     verify_onboarding(traces["onboarding"])
     verify_trace(traces["fixed"] + traces["signoff"])
@@ -349,7 +368,9 @@ def main():
     gap["from"], gap["to"] = "2026-01-02T10:00:01.000000002Z", "2026-01-02T10:00:01.000000001Z"
     for end in (None, gap["from"]):
         verify_observation({"gaps": [{**gap, "to": end}]})
-    for invalid in (bad_page, stale_owner, failed_replay, wrong_execution, bad_gap):
+    empty_window = deepcopy(traces["provider-quota"])
+    empty_window[0]["data"]["valid_until"] = empty_window[0]["data"]["sampled_at"]
+    for invalid in (bad_page, stale_owner, failed_replay, wrong_execution, bad_gap, empty_window):
         try:
             verify_trace(invalid)
         except ValueError:

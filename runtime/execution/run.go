@@ -361,8 +361,9 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		return emit("host", "stopped", stoppedBy, tree.pid())
 	}
 	if stream.problem == "quota_denial" && r.Managed != nil && r.Managed.Intent && stream.session != "" {
-		status, _ := QuotaStatus(ctx, r)
-		if status == "exhausted" && tree.quotaExitObserved() {
+		snap, _ := Observe(root, r.Run, nil)
+		observed, _ := ObserveQuota(ctx, snap)
+		if observed.Status == "exhausted" && tree.quotaExitObserved() {
 			return emit("host", "waiting_quota", "source_exit_observed", tree.pid())
 		}
 	}

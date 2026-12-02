@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
@@ -16,9 +18,10 @@ import (
 )
 
 type organization struct {
-	mu    sync.Mutex
-	store *domain.Store
-	root  string
+	opened time.Time
+	mu     sync.Mutex
+	store  *domain.Store
+	root   string
 }
 
 func machineRoot() (string, error) {
@@ -124,6 +127,15 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 		return string(response), err
 	}
 	response, err := s.Call(d.ctx, json.RawMessage(request))
+	if err == nil && header.Op == "project.read" {
+		published, observerErr := d.observeProjectRead(s, response)
+		if observerErr != nil {
+			log.Printf("项目观测读回：%v", observerErr)
+		}
+		if published {
+			response, err = s.Call(d.ctx, json.RawMessage(request))
+		}
+	}
 	return string(response), err
 }
 

@@ -1,0 +1,273 @@
+{
+  "candidate": "94e4f3c6aacfef45caf07c9c78ed30f4160b1c3c",
+  "commercial_traffic": false,
+  "result": "passed",
+  "runs": {
+    "A": "run-ea348874-6b54-4098-a148-612ed6701c57",
+    "B": "run-93978f6d-f39e-4ee6-b450-35dca0bb1fa6"
+  },
+  "anchors": [
+    {
+      "data": {
+        "execution": {
+          "channel_revision": 1,
+          "id": "run-ea348874-6b54-4098-a148-612ed6701c57",
+          "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+          "task_id": "task-6c102c59-3349-4e3e-974c-eda140c92e6f",
+          "step": {
+            "id": "work-e78548f1-45f8-4c33-a8d8-3a8e9140f2b8",
+            "revision": 1
+          },
+          "attempt": 1,
+          "employee_id": "employee-f9d205c4-e7a5-4f13-9c46-bc6876d89912",
+          "initial_config": {
+            "revision": 1,
+            "model": "offline-d030",
+            "harness": "codex",
+            "channel_id": "channel-codex",
+            "duty_prompt": "D030 isolated check"
+          },
+          "objective": {
+            "id": "objective-14291453-09a6-46ca-99af-e36dd86c6c82",
+            "revision": 1
+          },
+          "cycle_id": null,
+          "stage": null,
+          "workspace_id": "workspace-3b08219e-0d70-42f1-bd35-2c2edb23a388",
+          "runner_id": null,
+          "session_id": null,
+          "state": "reserved",
+          "last_confirmed_at": null,
+          "previous_execution_id": null,
+          "upstream_ref": null
+        }
+      },
+      "event": "execution.reserved",
+      "event_id": "work:d4487596b0b1e241afd0b1aa96ffcaaf50ce565c52115f694217c3a5b76c0fe1",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:33:34.52272592Z",
+      "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+      "recorded_at": "2026-12-02T12:33:34.522743212Z",
+      "seq": 4,
+      "source": {
+        "kind": "coordinator",
+        "ref": "de659f6b-96c4-4dfa-91dc-d9643df7f6c9"
+      },
+      "version": "crew.v1"
+    },
+    {
+      "data": {
+        "execution": {
+          "channel_revision": 1,
+          "id": "run-93978f6d-f39e-4ee6-b450-35dca0bb1fa6",
+          "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+          "task_id": "task-4c8dbab6-1c10-4cbf-8ec7-09de617466e3",
+          "step": {
+            "id": "work-f9ab171e-cf66-47d1-a3a0-5d9cc8ad1714",
+            "revision": 1
+          },
+          "attempt": 1,
+          "employee_id": "employee-6e864b01-4dad-4918-a73b-5333621458a2",
+          "initial_config": {
+            "revision": 1,
+            "model": "offline-d030",
+            "harness": "codex",
+            "channel_id": "channel-codex",
+            "duty_prompt": "D030 isolated check"
+          },
+          "objective": {
+            "id": "objective-14291453-09a6-46ca-99af-e36dd86c6c82",
+            "revision": 1
+          },
+          "cycle_id": null,
+          "stage": null,
+          "workspace_id": "workspace-f713f99e-4f5b-4c2b-b9af-66f7149bda16",
+          "runner_id": null,
+          "session_id": null,
+          "state": "reserved",
+          "last_confirmed_at": null,
+          "previous_execution_id": null,
+          "upstream_ref": null
+        }
+      },
+      "event": "execution.reserved",
+      "event_id": "work:1c468016e3f83546a55ed8a67ce025efe54719cc574d8c495a31dfd8405d58f8",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:33:34.676055962Z",
+      "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+      "recorded_at": "2026-12-02T12:33:34.67607517Z",
+      "seq": 7,
+      "source": {
+        "kind": "coordinator",
+        "ref": "9deaa3a6-517f-4027-a1a2-65c64cb02b49"
+      },
+      "version": "crew.v1"
+    },
+    {
+      "data": {
+        "artifact_id": "reply",
+        "execution_id": "run-93978f6d-f39e-4ee6-b450-35dca0bb1fa6",
+        "locator": "crew:reply:1c973bb00a35d7342a1f6d00c5b55425d91cdb1ff000f4f81a9595202386d227",
+        "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+        "version": "c060fd60da9a093be4d55bb33ad75ea3710f8012e01d5fedd6971a54e4ae1b24"
+      },
+      "event": "artifact.registered",
+      "event_id": "work:ad53babc592cfbdb1bb51eb7dc8ec719ecfbf01a08f908c8e9f80e0886e8f188",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:33:34.850045504Z",
+      "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+      "recorded_at": "2026-12-02T12:33:34.850068545Z",
+      "seq": 10,
+      "source": {
+        "kind": "runner",
+        "ref": "local-project-runner"
+      },
+      "version": "crew.v1"
+    },
+    {
+      "data": {
+        "objective": {
+          "id": "objective-14291453-09a6-46ca-99af-e36dd86c6c82",
+          "revision": 1
+        },
+        "step": {
+          "actor_id": "employee-6e864b01-4dad-4918-a73b-5333621458a2",
+          "depends_on": [],
+          "evidence": [
+            {
+              "artifact": {
+                "locator": "crew:reply:1c973bb00a35d7342a1f6d00c5b55425d91cdb1ff000f4f81a9595202386d227",
+                "version": "c060fd60da9a093be4d55bb33ad75ea3710f8012e01d5fedd6971a54e4ae1b24"
+              },
+              "checked_at": "2026-12-02T12:33:34.846716087Z",
+              "id": "verified-output-1c973bb00a35d7342a1f6d00c5b55425d91cdb1ff000f4f81a9595202386d227",
+              "outcome": "observed",
+              "source": {
+                "kind": "artifact",
+                "ref": "crew:reply:1c973bb00a35d7342a1f6d00c5b55425d91cdb1ff000f4f81a9595202386d227"
+              },
+              "summary": "Read back the bounded native response and verified its SHA-256."
+            }
+          ],
+          "execution_id": "run-93978f6d-f39e-4ee6-b450-35dca0bb1fa6",
+          "id": "work-f9ab171e-cf66-47d1-a3a0-5d9cc8ad1714",
+          "input": null,
+          "kind": "work",
+          "output": {
+            "locator": "crew:reply:1c973bb00a35d7342a1f6d00c5b55425d91cdb1ff000f4f81a9595202386d227",
+            "version": "c060fd60da9a093be4d55bb33ad75ea3710f8012e01d5fedd6971a54e4ae1b24"
+          },
+          "revision": 1,
+          "state": "succeeded",
+          "target_before": null
+        },
+        "task_id": "task-4c8dbab6-1c10-4cbf-8ec7-09de617466e3"
+      },
+      "event": "step.recorded",
+      "event_id": "product-cb634fb6e3da516fdc520a1bc31e2014a79e590dc38ebb562c3c5f1198b0b3e3",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:33:34.846716087Z",
+      "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+      "recorded_at": "2026-12-02T12:33:34.856620295Z",
+      "seq": 12,
+      "source": {
+        "kind": "runner",
+        "ref": "local-project-runner"
+      },
+      "version": "crew.v1"
+    },
+    {
+      "data": {
+        "artifact_id": "reply",
+        "execution_id": "run-ea348874-6b54-4098-a148-612ed6701c57",
+        "locator": "crew:reply:6ee171d2955ba89e779bf9f933ffcc1eb1429d04ca658ddbba93637d0a972023",
+        "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+        "version": "f106edc1426ff0c4f1c4b71905edbc80c91ed8d974c2a1084ce901fcd430edfd"
+      },
+      "event": "artifact.registered",
+      "event_id": "work:b732c065795d117865716b003d9fc5d2942dcafbcd156088c8a31474aa9b9753",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:33:34.90523742Z",
+      "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+      "recorded_at": "2026-12-02T12:33:34.905270629Z",
+      "seq": 14,
+      "source": {
+        "kind": "runner",
+        "ref": "local-project-runner"
+      },
+      "version": "crew.v1"
+    },
+    {
+      "data": {
+        "objective": {
+          "id": "objective-14291453-09a6-46ca-99af-e36dd86c6c82",
+          "revision": 1
+        },
+        "step": {
+          "actor_id": "employee-f9d205c4-e7a5-4f13-9c46-bc6876d89912",
+          "depends_on": [],
+          "evidence": [
+            {
+              "artifact": {
+                "locator": "crew:reply:6ee171d2955ba89e779bf9f933ffcc1eb1429d04ca658ddbba93637d0a972023",
+                "version": "f106edc1426ff0c4f1c4b71905edbc80c91ed8d974c2a1084ce901fcd430edfd"
+              },
+              "checked_at": "2026-12-02T12:33:34.901555962Z",
+              "id": "verified-output-6ee171d2955ba89e779bf9f933ffcc1eb1429d04ca658ddbba93637d0a972023",
+              "outcome": "observed",
+              "source": {
+                "kind": "artifact",
+                "ref": "crew:reply:6ee171d2955ba89e779bf9f933ffcc1eb1429d04ca658ddbba93637d0a972023"
+              },
+              "summary": "Read back the bounded native response and verified its SHA-256."
+            }
+          ],
+          "execution_id": "run-ea348874-6b54-4098-a148-612ed6701c57",
+          "id": "work-e78548f1-45f8-4c33-a8d8-3a8e9140f2b8",
+          "input": null,
+          "kind": "work",
+          "output": {
+            "locator": "crew:reply:6ee171d2955ba89e779bf9f933ffcc1eb1429d04ca658ddbba93637d0a972023",
+            "version": "f106edc1426ff0c4f1c4b71905edbc80c91ed8d974c2a1084ce901fcd430edfd"
+          },
+          "revision": 1,
+          "state": "succeeded",
+          "target_before": null
+        },
+        "task_id": "task-6c102c59-3349-4e3e-974c-eda140c92e6f"
+      },
+      "event": "step.recorded",
+      "event_id": "product-54ad3184c2666151aa159ea215a744d63a8c0b73e0dfea8e5e3a6c7803176b82",
+      "kind": "event",
+      "occurred_at": "2026-12-02T12:33:34.901555962Z",
+      "project_id": "project-c2d9f96f-a972-4264-9a29-bbeb9f471072",
+      "recorded_at": "2026-12-02T12:33:34.908712795Z",
+      "seq": 16,
+      "source": {
+        "kind": "runner",
+        "ref": "local-project-runner"
+      },
+      "version": "crew.v1"
+    }
+  ],
+  "manager_default": [
+    "A",
+    "B"
+  ],
+  "self_only": [],
+  "restored": [
+    "A",
+    "B"
+  ],
+  "executor_views": {
+    "A": [
+      "A"
+    ],
+    "B": [
+      "B"
+    ]
+  },
+  "opened_task": "D030-task-A",
+  "opened_product": "D030-delivery-B",
+  "returned_focus_twice": true
+}

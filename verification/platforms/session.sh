@@ -15,6 +15,8 @@ runuser -u verifier -- env HOME=/home/verifier LANG=C.UTF-8 CHECK_MODE="${1:-m0}
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' sh -ec '
     id >> /evidence/system.txt
     openbox >/evidence/openbox.log 2>&1 &
+    if [ "$CHECK_MODE" = project-timeline ]; then exec /usr/bin/python3 /checks/project-timeline-window.py; fi
+    if [ "$CHECK_MODE" = project-recovery ]; then exec /usr/bin/python3 /checks/project-recovery-window.py; fi
     if [ "$CHECK_MODE" = project-handoff ]; then exec /usr/bin/python3 /checks/project-handoff-window.py; fi
     if [ "$CHECK_MODE" = project-stop ]; then exec /usr/bin/python3 /checks/project-stop-window.py; fi
     if [ "$CHECK_MODE" = channel-disable ]; then exec /usr/bin/python3 /checks/channel-disable-window.py; fi

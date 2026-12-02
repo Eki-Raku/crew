@@ -45,7 +45,7 @@ func (q codexLimits) status() string {
 // QuotaStatus performs a read-only check using the exact verified route of the run.
 func QuotaStatus(ctx context.Context, r Request) (string, error) {
 	if r.ProviderRef != "" {
-		return "unknown", nil
+		return "unknown", failure("native_quota_receipt_required")
 	}
 	if r.upstream() != "codex" && r.upstream() != "antigravity" {
 		return "unknown", nil

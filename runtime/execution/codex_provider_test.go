@@ -68,6 +68,15 @@ func TestInstalledCodexUsesVerifiedProvider(t *testing.T) {
 				}
 				calls[i].Add(1)
 				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("x-codex-credits-has-credits", "true")
+				w.Header().Set("x-codex-credits-unlimited", "false")
+				w.Header().Set("x-codex-credits-balance", "100")
+				w.Header().Set("x-codex-primary-used-percent", "15")
+				w.Header().Set("x-codex-primary-reset-at", fmt.Sprint(time.Now().Add(5*time.Minute).Unix()))
+				w.Header().Set("x-codex-primary-window-minutes", "5")
+				w.Header().Set("x-codex-secondary-used-percent", "7")
+				w.Header().Set("x-codex-secondary-reset-at", fmt.Sprint(time.Now().Add(10*time.Minute).Unix()))
+				w.Header().Set("x-codex-secondary-window-minutes", "10")
 				msg := map[string]any{"type": "message", "role": "assistant", "id": "msg_fixture", "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": "provider verified"}}}
 				for _, e := range []any{map[string]any{"type": "response.created", "response": map[string]string{"id": "resp_fixture", "status": "in_progress"}}, map[string]any{"type": "response.output_item.done", "output_index": 0, "item": msg}, map[string]any{"type": "response.completed", "response": map[string]any{"id": "resp_fixture", "status": "completed", "output": []any{msg}}}} {
 					b, _ := json.Marshal(e)
@@ -138,6 +147,31 @@ func TestInstalledCodexUsesVerifiedProvider(t *testing.T) {
 		}
 		if snap.Session == "" || snap.Request.ProviderRef != c.CredentialRef {
 			t.Fatal("native result lost its binding")
+		}
+		obs, err := ObserveQuota(ctx, snap)
+		if err != nil || obs.Status != "available" || obs.Model != b.Models[0] || obs.SampledAt.IsZero() || !obs.ValidUntil.After(obs.SampledAt) || b.QuotaGroupID != "" {
+			t.Fatal("native quota sample", obs, err)
+		}
+		again, err := ObserveQuota(ctx, snap)
+		if err != nil || again != obs {
+			t.Fatal("replay changed quota sample", again, err)
+		}
+
+		failed := snap
+		failed.State = "failed"
+		if inconclusive, err := ObserveQuota(ctx, failed); err != nil || inconclusive.Status != "unknown" || inconclusive.SampledAt != obs.SampledAt {
+			t.Fatal("failed execution retained available quota", inconclusive, err)
+		}
+		for _, change := range []func(*Snapshot){
+			func(s *Snapshot) { s.Request.Model = "different-model" },
+			func(s *Snapshot) { s.Request.ResumeSession = s.Session },
+			func(s *Snapshot) { s.Request.Workspace = root },
+		} {
+			different := snap
+			change(&different)
+			if evidence, err := ObserveQuota(ctx, different); err != nil || evidence.Status != "unknown" {
+				t.Fatal("unrelated receipt accepted", evidence, err)
+			}
 		}
 		body, err := os.ReadFile(snap.Artifact)
 		if err != nil || strings.TrimSpace(string(body)) != "provider verified" || calls[i].Load() != 1 {
