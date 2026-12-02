@@ -40,7 +40,8 @@ def main():
             return collect(snapshot['project_id'], snapshot['root']['path'], Path.cwd())
         if actual() != snapshot:
             return 124
-        publish(channel, 'ready', snapshot)
+        ready = dict(workdir=snapshot, pid=os.getpid()) if os.name == 'nt' else snapshot
+        publish(channel, 'ready', ready)
         end = time.monotonic() + 10
         while time.monotonic() < end and channel.is_dir() and not (channel / 'abort').exists():
             if (channel / 'grant').exists():

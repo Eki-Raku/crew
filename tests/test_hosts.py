@@ -270,18 +270,39 @@ class HostTests(unittest.TestCase):
         self.assertEqual(json.loads((ROOT / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))['version'], json.loads((ROOT / 'plugin.json').read_text(encoding='utf-8'))['version'])
 
     # ---- locks ----
-    @unittest.skipIf(c.fcntl is None, 'stale lock recovery requires flock')
     def test_lock_left_by_dead_process_is_released(self):
+        if os.name == 'nt':
+            target = self.root / 'state.json'
+            script = ("import os,sys; from pathlib import Path; from crew import core; "
+                      "lock = core.lock(Path(sys.argv[1])); lock.__enter__(); os._exit(7)")
+            child = subprocess.run([sys.executable, '-c', script, str(target)], cwd=ROOT, timeout=4)
+            self.assertEqual(child.returncode, 7)
+            lockfile = target.with_suffix('.json.lock')
+            original = lockfile.stat()
+            with c.lock(target):
+                self.assertTrue(os.path.samestat(original, lockfile.stat()))
+            self.assertTrue(lockfile.exists())
+            return
         target = self.root / 'state.json'; gone = subprocess.Popen([sys.executable, '-c', 'pass']); gone.wait()
         Path(str(target) + '.lock').write_text(str(gone.pid), encoding='utf-8')
         with c.lock(target): self.assertEqual(Path(str(target) + '.lock').read_text(encoding='utf-8'), str(os.getpid()))
         self.assertFalse(Path(str(target) + '.lock').exists())
-    @unittest.skipIf(c.fcntl is None, 'stale lock recovery requires flock')
     def test_stale_lock_recovery_leaves_replacement_inode_alone(self):
         lock = self.root / 'state.json.lock'
         lock.write_text('123', encoding='utf-8')
         replacement = self.root / 'replacement'
         replacement.write_text('123', encoding='utf-8')
+
+        if os.name == 'nt':
+            # A Windows lock pins the name until the handle closes.
+            with c.lock(self.root / 'state.json'):
+                with self.assertRaises(PermissionError):
+                    replacement.replace(lock)
+            replacement.replace(lock)
+            with c.lock(self.root / 'state.json'):
+                pass
+            self.assertEqual(lock.read_text(encoding='utf-8'), '123')
+            return
 
         def owner_is_gone(pid, signal):
             replacement.replace(lock)

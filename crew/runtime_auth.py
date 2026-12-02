@@ -151,6 +151,20 @@ def observed_write(db, observe):
     raise WorkspaceError('DATABASE_BUSY', 'Could not obtain a stable launch observation')
 
 
+def _gate_command(channel, argv):
+    # The gate is a stdlib-only helper. Keep the original host argv (including
+    # its venv), but own a handle directly to the interpreter that holds the job.
+    python = process_evidence.windows_interpreter_image() if os.name == 'nt' else sys.executable
+    return [python, str(Path(__file__).with_name('launch_gate.py')), str(channel), *argv]
+
+
+def _windows_gate_identity(process, ready):
+    leader = process_evidence.windows_child_identity(process)
+    if not leader.get('birth') or ready.get('pid') != leader['pid']:
+        raise WorkspaceError('CAPABILITY_UNAVAILABLE', 'Cannot verify launch gate process identity')
+    return leader
+
+
 @contextmanager
 def gated_process(db, kind, ticket, generation, worker, cwd, argv, **options):
     table, key = tickets.TABLES[kind]
@@ -164,7 +178,7 @@ def gated_process(db, kind, ticket, generation, worker, cwd, argv, **options):
     with tempfile.TemporaryDirectory() as temp:
         channel = Path(temp)
         (channel / 'identity').write_text(row['workdir_identity'], encoding='utf-8')
-        command = [sys.executable, str(Path(__file__).with_name('launch_gate.py')), temp, *argv]
+        command = _gate_command(channel, argv)
         with subprocess.Popen(command, cwd=cwd, **options) as process, ExitStack() as cleanup:
             cleanup.callback((channel / 'abort').touch)
             end = time.monotonic() + 8
@@ -172,9 +186,14 @@ def gated_process(db, kind, ticket, generation, worker, cwd, argv, **options):
                 if process.poll() is not None or time.monotonic() >= end:
                     raise workdir_identity.changed('launcher_cwd_unverified')
                 time.sleep(.01)
-            if json.loads((channel / 'ready').read_text(encoding='utf-8')) != json.loads(row['workdir_identity']):
+            ready = json.loads((channel / 'ready').read_text(encoding='utf-8'))
+            if os.name == 'nt':
+                leader = _windows_gate_identity(process, ready)
+                ready = ready['workdir']
+            else:
+                leader = process_evidence.capture(process.pid)
+            if ready != json.loads(row['workdir_identity']):
                 raise workdir_identity.changed('launcher_report_mismatch')
-            leader = process_evidence.capture(process.pid)
             evidence = json.loads(row['process_evidence'])
             evidence['launcher'] = leader
             if os.name != 'nt':

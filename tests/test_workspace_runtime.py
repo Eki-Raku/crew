@@ -300,6 +300,9 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(self.db.execute('SELECT state FROM runtime_openings').fetchone()[0], 'opened')
 
     def test_focus_requires_explicit_terminal_acknowledgement(self):
+        # This test simulates a probed Apple Terminal on every platform.
+        self.db.execute("UPDATE runtimes SET capabilities=json_set(capabilities,'$.focus','declared') "
+                        "WHERE installation_id=?", (self.install['installation_id'],))
         sid = self.bind(state='idle')['session_id']
         self.db.execute("INSERT INTO runtime_openings VALUES(?,?,'opened','time')", (sid, 'open-ticket'))
         self.db.execute("INSERT INTO runtime_terminals VALUES(?, '/dev/ttys123', 100, 'C birth time')", (sid,))
@@ -468,13 +471,17 @@ class NativeCliRoundTrip(unittest.TestCase):
                 read_evidence = lambda: json.loads(db.execute('SELECT process_evidence FROM runtime_launches').fetchone()[0])
                 evidence = self.wait_for(read_evidence, lambda value: 'host' in value)
                 leader = evidence['launcher']
-            worker = next(proc for proc in workers if proc.pid == group['worker_pid'])
-            worker.kill()
+            self.assertEqual(group['worker_pid'], evidence['worker']['pid'])
             if os.name == 'nt':
-                self.assertEqual(worker.wait(4), 1)
+                self.assertEqual(process_evidence.compare(evidence['worker']), process_evidence.MATCH)
+                process_evidence.stop_windows_host(evidence['worker'])
+                self.assertCountEqual([proc.wait(4) for proc in workers], [0, 1])
+                self.assertEqual(process_evidence.compare(evidence['worker']), process_evidence.GONE)
                 self.assertEqual(process_evidence.compare(evidence['host']), process_evidence.MATCH)
                 self.assertEqual(process_evidence.group_state(leader), process_evidence.UNKNOWN)
             else:
+                worker = next(proc for proc in workers if proc.pid == group['worker_pid'])
+                worker.kill()
                 self.assertEqual(worker.wait(4), -signal.SIGKILL)
                 self.assertEqual(process_evidence.group_state(leader), process_evidence.MATCH)
             lost = get()

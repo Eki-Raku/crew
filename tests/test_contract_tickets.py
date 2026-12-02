@@ -346,20 +346,16 @@ print(json.dumps(dict(type='thread.started', thread_id='new-native')))
                 self.assertEqual((replay['open_id'], replay['state']), (opened['open_id'], 'stopped'))
                 focus.assert_called_once()
 
-    @unittest.skipUnless(os.name == 'posix', 'The real interactive worker fixture requires a POSIX PTY')
     def test_contract_terminal_worker_killed_while_host_still_alive(self):
-        host = self.folder / 'fixture host'
+        from _runtime_fixture import write_host
         release = self.root / 'release'
         ready = self.root / 'entered'
-        host.write_text(f"""#!{sys.executable}
-import time
-from pathlib import Path
+        host = write_host(self.folder / 'fixture host', body="""
 Path('entered').write_text('received')
 end = time.monotonic() + 10
 while not Path('release').exists() and time.monotonic() < end:
     time.sleep(.02)
-""", encoding='utf-8')
-        host.chmod(0o700)
+""")
         self.db.execute('UPDATE runtimes SET path=?,fingerprint=? WHERE installation_id=?',
                         (str(host), runtime._fingerprint(host), self.install))
         sid = self.bind()['session_id']
@@ -367,22 +363,33 @@ while not Path('release').exists() and time.monotonic() < end:
         with patch.object(runtime, '_background') as background, patch.object(runtime, '_desktop_launcher', return_value=['fixture']):
             opened = self.ws.call('session.open', params)
             argv = background.call_args.args[0]
-            with patch.object(runtime.subprocess, 'call', return_value=0):
+            with patch.object(runtime.subprocess, 'call', return_value=0), patch.object(sys.stdin, 'isatty', return_value=False):
                 runtime._interactive(self.db, opened['open_id'], opened['wake_gen'])
-        master, slave = os.openpty()
-        self.addCleanup(os.close, master)
-        self.addCleanup(os.close, slave)
-        with subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=subprocess.PIPE) as worker:
+        if os.name == 'nt':
+            # Own the actual worker handle and attach real console standard streams.
+            argv = [sys._base_executable or sys.executable, *argv[1:]]
+            options = dict(creationflags=subprocess.CREATE_NEW_CONSOLE)
+        else:
+            master, slave = os.openpty()
+            self.addCleanup(os.close, master)
+            self.addCleanup(os.close, slave)
+            options = dict(stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+        with subprocess.Popen(argv, **options) as worker:
             try:
                 end = time.monotonic() + 5
                 while not ready.exists() and worker.poll() is None and time.monotonic() < end:
                     time.sleep(.02)
-                self.assertTrue(ready.exists(), worker.stderr.read() if worker.poll() is not None else 'host not ready')
+                self.assertTrue(ready.exists(), worker.stderr.read() if worker.stderr and worker.poll() is not None else 'host not ready')
+                selector = dict(project_id=self.project, kind='open', ticket_id=opened['open_id'], session_id=sid)
+                status = self.ws.call('session.ticket-status', selector)
+                while status['observations'].get('host') != proc.MATCH and time.monotonic() < end:
+                    time.sleep(.02)
+                    status = self.ws.call('session.ticket-status', selector)
+                self.assertEqual(status['observations'].get('host'), proc.MATCH)
                 worker.kill()
                 worker.wait(3)
                 claimed = self.ws.call('session.open', params)
                 self.assertEqual((claimed['state'], bool(claimed['authorized_at'])), ('claimed', True))
-                selector = dict(project_id=self.project, kind='open', ticket_id=opened['open_id'], session_id=sid)
                 decision = dict(selector, request_id='settle', expected_revision=claimed['revision'], reason='checked fixture',
                                 disposition='stopped', evidence=dict(native_target='native-1', method='checked fixture exit',
                                 worker_disposition='exited', observation='stopped'))
@@ -393,7 +400,7 @@ while not Path('release').exists() and time.monotonic() < end:
                 if worker.poll() is None:
                     worker.kill()
         end = time.monotonic() + 5
-        while self.ws.call('session.ticket-status', selector)['observations']['host'] == proc.MATCH and time.monotonic() < end:
+        while proc.MATCH in self.ws.call('session.ticket-status', selector)['observations'].values() and time.monotonic() < end:
             time.sleep(.02)
         self.assertEqual(self.ws.call('session.ticket-reconcile', decision)['state'], 'stopped')
         self.assertEqual(self.ws.call('session.open', params)['state'], 'stopped')
@@ -819,6 +826,30 @@ class ProcessContract(unittest.TestCase):
             child.wait()
             self.assertEqual(proc.compare(original),proc.GONE)
 
+    def test_windows_gate_identity_with_a_redirector(self):
+        from crew import runtime_auth
+        redirector = r'C:\project\.venv\Scripts\python.exe'
+        interpreter = r'F:\Python313\python.exe'
+        host = [redirector, 'host.py', 'resume', 'session']
+        with patch.object(runtime_auth, 'os', SimpleNamespace(name='nt')), \
+                patch.object(runtime_auth, 'sys', SimpleNamespace(executable=redirector)), \
+                patch.object(proc, 'windows_interpreter_image', return_value=interpreter):
+            command = runtime_auth._gate_command('channel', host)
+        self.assertEqual(command[0], interpreter)
+        self.assertEqual(Path(command[1]).name, 'launch_gate.py')
+        self.assertEqual(command[2:], ['channel', *host])
+        process = SimpleNamespace(pid=72)
+        record = dict(pid=72, platform='win32', birth='320')
+        with patch.object(proc, 'windows_child_identity', return_value=record) as retained:
+            self.assertEqual(runtime_auth._windows_gate_identity(process, dict(pid=72)), record)
+            retained.assert_called_once_with(process)
+            with self.assertRaises(WorkspaceError) as mismatch:
+                runtime_auth._windows_gate_identity(process, dict(pid=71))
+            self.assertEqual(mismatch.exception.code, 'CAPABILITY_UNAVAILABLE')
+            retained.return_value = dict(pid=72, reason='access denied')
+            with self.assertRaises(WorkspaceError):
+                runtime_auth._windows_gate_identity(process, dict(pid=72))
+
     @unittest.skipUnless(sys.platform.startswith('linux'),'requires native Linux procfs and boot_id')
     def test_contract_native_linux_proc(self):
         record = proc.capture(os.getpid())
@@ -833,9 +864,12 @@ class ProcessContract(unittest.TestCase):
         self.assertIsNotNone(child._handle)
         self.assertEqual(proc.compare(record),proc.GONE)
 
-    @unittest.skipUnless(hasattr(os,'getpgid'),'requires POSIX process groups')
     def test_contract_unverified_residual_group_never_proves_owned_process(self):
         leader = proc.capture(os.getpid())
+        if os.name == 'nt':
+            self.assertEqual(proc.compare(leader), proc.MATCH)
+            self.assertEqual(proc.group_state(leader), proc.UNKNOWN)
+            return
         with patch.object(proc,'compare',return_value=proc.GONE), patch.object(os,'killpg') as signal_group:
             self.assertEqual(proc.group_state(leader),proc.UNKNOWN)
             signal_group.assert_called_once_with(os.getpid(),0)

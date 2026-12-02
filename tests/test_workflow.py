@@ -128,16 +128,28 @@ class ArtifactFingerprintTests(unittest.TestCase):
         with self.assertRaises(core.Error):
             fingerprint(self.root, ['file'])
 
-    @unittest.skipUnless(sys.platform.startswith('linux'), 'Descriptor accounting requires Linux procfs')
-    def test_contract_fingerprint_linux_fd_cleanup(self):
-        if not Path('/proc/self/fd').is_dir():
+    @unittest.skipUnless(os.name == 'nt' or sys.platform.startswith('linux'), 'Requires Windows handles or Linux procfs')
+    def test_contract_fingerprint_handle_cleanup(self):
+        if os.name == 'nt':
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            def count():
+                value = wintypes.DWORD()
+                if not kernel.GetProcessHandleCount(wintypes.HANDLE(-1), ctypes.byref(value)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                return value.value
+        elif Path('/proc/self/fd').is_dir():
+            def count():
+                return len(os.listdir('/proc/self/fd'))
+        else:
             self.skipTest('Linux procfs is not mounted')
-        before = len(os.listdir('/proc/self/fd'))
+        before = count()
         for _ in range(10):
             with self.assertRaises(core.Error):
                 fingerprint(self.root, ['bad/../file'])
             fingerprint(self.root, ['missing/file'])
-        self.assertEqual(len(os.listdir('/proc/self/fd')), before)
+        self.assertEqual(count(), before)
 
     @unittest.skipUnless(os.name == 'nt', 'NT sharing, junctions and device names require native Windows')
     def test_contract_fingerprint_windows_paths_and_sharing(self):

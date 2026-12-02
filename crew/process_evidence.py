@@ -13,6 +13,16 @@ GONE = 'gone_or_reused'
 UNKNOWN = 'unverifiable'
 
 
+def windows_interpreter_image():
+    """The running CPython image, even when sys.executable names a venv redirector."""
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    path = ctypes.create_unicode_buffer(32768)
+    length = kernel.GetModuleFileNameW(None, path, len(path))
+    if not 0 < length < len(path):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return path.value
+
+
 def windows_child_identity(process):
     """The Popen handle retains creation time even if a very short-lived host already exited."""
     from ctypes import wintypes as w

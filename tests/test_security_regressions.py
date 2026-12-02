@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -189,11 +188,18 @@ class SecurityRegressions(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('could not be read', result.stdout)
 
-    @unittest.skipUnless(hasattr(signal, 'setitimer'), 'Unix timer required')
     def test_entire_hook_has_an_outer_deadline(self):
         before = time.monotonic()
-        with patch.object(cli, '_hook_receive', side_effect=lambda *args: time.sleep(5)):
-            result = cli.hook_receive(str(self.project))
+        if os.name == 'nt':
+            script = ("import sys,time; from crew import cli; "
+                      "cli._hook_receive = lambda *args: time.sleep(5); "
+                      "cli.hook_receive(sys.argv[1], emit=True)")
+            child = subprocess.run([sys.executable, '-c', script, str(self.project)], cwd=ROOT,
+                                   capture_output=True, check=True, timeout=4)
+            result = json.loads(child.stdout)
+        else:
+            with patch.object(cli, '_hook_receive', side_effect=lambda *args: time.sleep(5)):
+                result = cli.hook_receive(str(self.project))
         self.assertLess(time.monotonic() - before, 3)
         self.assertIn('time budget', result['systemMessage'])
 
