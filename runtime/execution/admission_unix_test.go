@@ -15,6 +15,8 @@ import (
 func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 	ctx := context.Background()
 	machine := t.TempDir()
+	base := t.TempDir()
+	t.Setenv("CODEX_HOME", base)
 	binary := filepath.Join(t.TempDir(), "fixture-codex")
 	if err := os.WriteFile(binary, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo fixture-v1; exit; fi\nwhile [ \"$1\" != -o ]; do shift; done\necho finished > \"$2\"\ncase \"$PWD\" in */independent) echo '{\"type\":\"thread.started\",\"thread_id\":\"native-second\"}';; *) echo '{\"type\":\"thread.started\",\"thread_id\":\"native\"}';; esac\necho '{\"type\":\"turn.completed\"}'\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -24,7 +26,7 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	store, err := domain.OpenWithVerifier(machine, func(context.Context, domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
-		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-model", "fixture-model-alt"}, Route: &domain.VerifiedRoute{ProviderScope: "profile", ExecutablePath: binary, ExecutableVersion: proof.Version, Fingerprint: proof.Fingerprint}}, nil
+		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-model", "fixture-model-alt"}, Route: &domain.VerifiedRoute{ProviderScope: proof.ProviderScope, ExecutablePath: binary, ExecutableVersion: proof.Version, Fingerprint: proof.Fingerprint}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +74,7 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := t.TempDir()
-	r := Request{Harness: "codex", Model: "fixture-model", DutyPrompt: "Verify the documented task.", ChannelRevision: 1, Fingerprint: proof.Fingerprint, ExecutableVersion: proof.Version, Managed: &ManagedRun{Project: "project-daily", Employee: "employee-coordinator", Session: "logical"}, Run: "first", ChatID: "chat", Workspace: workspace, RunnerID: "runner", ChannelID: "channel-local", ProviderScope: "profile", Executable: binary, Prompt: "fixture"}
+	r := Request{Harness: "codex", Model: "fixture-model", DutyPrompt: "Verify the documented task.", ChannelRevision: 1, Fingerprint: proof.Fingerprint, ExecutableVersion: proof.Version, Managed: &ManagedRun{Project: "project-daily", Employee: "employee-coordinator", Session: "logical"}, Run: "first", ChatID: "chat", Workspace: workspace, RunnerID: "runner", ChannelID: "channel-local", ProviderScope: proof.ProviderScope, Executable: binary, Prompt: "fixture"}
 	launch := func(r Request) error {
 		dir := filepath.Join(root, r.Run)
 		if err := os.Mkdir(dir, 0700); err != nil {
@@ -87,6 +89,18 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 	if err := launch(r); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("profile changed without channel revalidation", func(t *testing.T) {
+		t.Setenv("CODEX_HOME", t.TempDir())
+		changed := r
+		changed.Run = "profile-changed"
+		if err := launch(changed); err == nil {
+			t.Fatal("host launched with another native profile")
+		}
+		snap, err := Observe(root, changed.Run, nil)
+		if err != nil || snap.FailureCode != "channel_reverification_required" {
+			t.Fatal(snap.FailureCode, err)
+		}
+	})
 	op := func(id, name string, epoch int) {
 		invoke(id, name, map[string]any{"project_id": "project-daily", "session_id": "logical", "expected_epoch": epoch})
 	}
@@ -103,8 +117,6 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 		t.Fatal("human-owned continuation launched")
 	}
 	op("hand", "session.handback", 2)
-	base := t.TempDir()
-	t.Setenv("CODEX_HOME", base)
 	history := filepath.Join(base, "sessions", "2026", "01", "02")
 	if err := os.MkdirAll(history, 0700); err != nil {
 		t.Fatal(err)

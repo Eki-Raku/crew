@@ -389,3 +389,67 @@ func TestConcurrentIndependentStoresAndCursor(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestTrackedSharedMaterialSurvivesPolicyChangesAndReopen(t *testing.T) {
+	ctx := context.Background()
+	temp := t.TempDir()
+	main := filepath.Join(temp, "原项目")
+	if err := os.Mkdir(main, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, main, "init", "-q")
+	git(t, main, "commit", "--allow-empty", "-qm", "base")
+	worktree := filepath.Join(temp, "工作树")
+	git(t, main, "worktree", "add", "-q", "--detach", worktree)
+	dir := filepath.Join(temp, "machine")
+	s := openStore(t, dir, fixtureVerifier)
+	initializeTeam(t, s)
+	call(t, s, payload(t, "register-worktree", "project.create", projectInput("shared-proj", "project", []string{worktree})), "")
+	g := makeGoal("objective", "fixed", "Preserve this original.")
+	req(t, s, "put-original", "goal.record", object{"project_id": "shared-proj", "expected_revision": 0, "objective": g}, "")
+	var digest string
+	if err := s.db.QueryRow("SELECT digest FROM project_materials WHERE project_id='shared-proj' AND kind='objective' AND id=? AND revision=1", g.ID).Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	name := ".crew/crew-v1/shared/" + digest + ".json"
+	policy := func(store *Store, want bool) {
+		t.Helper()
+		if err := store.WithGitPolicy(ctx, func(actual bool) error {
+			if actual != want {
+				t.Errorf("Git effect saw upload=%v; want %v", actual, want)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy(s, false)
+	git(t, main, "add", "--all")
+	if staged := git(t, main, "diff", "--cached", "--name-only"); staged != "" {
+		t.Fatal("default staged project material", staged)
+	}
+	set := func(store *Store, key string, before, after bool) {
+		req(t, store, key, "settings.update", object{"expected_settings": settings{"wait", before}, "settings": settings{"wait", after}}, "")
+	}
+	set(s, "allow", false, true)
+	policy(s, true)
+	// Model an existing committed share. Disabling delivery cannot remove it from history.
+	git(t, main, "add", "-f", "--", name)
+	git(t, main, "commit", "-qm", "explicitly tracked project material", "--", name)
+	tracked := git(t, main, "rev-parse", "HEAD:"+name)
+	set(s, "disable", true, false)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openStore(t, dir, nil)
+	policy(reopened, false)
+	if git(t, main, "ls-files", "--", name) != name || git(t, main, "rev-parse", "HEAD:"+name) != tracked {
+		t.Fatal("tracked project history changed")
+	}
+	view := req(t, reopened, "read-original", "project.read", object{"project_id": "shared-proj"}, "").Data
+	if view["project"].(object)["material_root"] != materialRoot(canonical(t, main)) || view["objectives"].([]any)[0].(object)["original"] != g.Original {
+		t.Fatal(view)
+	}
+	set(reopened, "allow-again", false, true)
+	policy(reopened, true)
+}

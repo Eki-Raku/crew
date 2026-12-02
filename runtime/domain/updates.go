@@ -260,8 +260,8 @@ func (s *Store) RecordUpdateReceipt(ctx context.Context, kind string, f Fact) er
 		if err != nil {
 			return err
 		}
-		if e.Runner == nil || f.SourceKind == "runner" && f.SourceRef != *e.Runner || f.SourceKind == "native" && (e.Session == nil || f.SourceRef != *e.Session) {
-			return conflict("Unrelated update receipt source.")
+		if err = verifyRunSource(ctx, tx, e, f); err != nil {
+			return err
 		}
 		var b []byte
 		err = tx.QueryRowContext(ctx, "SELECT body FROM run_updates WHERE execution_id=? AND kind=? AND field=? AND revision=?", run, kind, field, rev).Scan(&b)
