@@ -37,7 +37,7 @@ test('employee native actions only navigate after a click and preserve the exact
   const workbench = view('MacIntel')
   await workbench.open('project')
   assert.match(workbench.employeeCLI(staff[0]), /在 ChatGPT 桌面应用中打开 Codex 会话/)
-  assert.match(workbench.employeeCLI(staff[1]), /原窗口已关闭，重开 Claude Code 会话/)
+  assert.match(workbench.employeeCLI(staff[1]), /<button[^>]+data-proj="reopen-claude-session"[^>]*>原窗口已关闭，在 macOS Terminal 重开 Claude Code 会话<\/button>/)
   assert.match(workbench.employeeCLI(staff[2]), /暂不能重开终端会话/)
   assert.match(workbench.employeeCLI(staff[3]), /没有可核实的原生会话入口/)
   assert.match(workbench.employeeCLI(staff[4]), /尚未确认原生会话/)

@@ -494,7 +494,7 @@ export function projectWorkbench({
     const target = JSON.stringify([emp.id, run.id, s.id])
     if (s.harness === 'claude') {
       if (run.state !== 'exited') return '<p>Claude 后台执行尚未确认成功退出，暂不能重开终端会话。</p>'
-      return button('reopen-claude-session', '原窗口已关闭，重开 Claude Code 会话', target)
+      return button('reopen-claude-session', '原窗口已关闭，在 macOS Terminal 重开 Claude Code 会话', target)
     }
     return button('open-native-session', '在 ChatGPT 桌面应用中打开 Codex 会话', target)
   }
