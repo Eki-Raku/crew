@@ -122,7 +122,13 @@ func channelInput(raw json.RawMessage) (channelArgs, error) {
 }
 
 func (a channelArgs) validateSelection() error {
-	if a.App == "claude" && a.Kind == "subscription" {
+	if a.App == "claude" {
+		if a.Kind != "subscription" && a.Ref != "claude-profile:"+a.Kind {
+			return invalid("Claude API and relay require the matching native profile reference.")
+		}
+		if a.Kind == "subscription" && strings.HasPrefix(a.Ref, "claude-profile:") {
+			return invalid("Choose the matching native Claude channel kind.")
+		}
 		if a.CandidateScope == "" && a.ModelValue == "" {
 			return reject("unavailable", "candidate_selection_required")
 		}
@@ -130,7 +136,7 @@ func (a channelArgs) validateSelection() error {
 			return invalid("Claude model verification requires both candidate_scope and model_value.")
 		}
 	} else if a.CandidateScope != "" || a.ModelValue != "" {
-		return invalid("Model selection is only supported for a Claude subscription.")
+		return invalid("Model selection is only supported for a Claude channel.")
 	}
 	return nil
 }

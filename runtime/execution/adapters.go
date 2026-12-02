@@ -98,6 +98,7 @@ type nativeStream struct {
 	complete                             bool
 	problem                              string
 	serviceTurn                          bool
+	serviceOnActualModel                 bool
 	keySource                            string
 	actualModel, assistantText           string
 }
@@ -271,9 +272,12 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				return "", "", failure(s.problem)
 			} else if json.Unmarshal(e.Result, &s.answer) == nil && id != "" {
 				s.complete = true
-				for _, usage := range e.ModelUsage {
+				for model, usage := range e.ModelUsage {
 					if e.NumTurns > 0 && usage.Provider == "firstParty" && usage.InputTokens > 0 && usage.OutputTokens > 0 {
 						s.serviceTurn = true
+						if model == s.actualModel {
+							s.serviceOnActualModel = true
+						}
 					}
 				}
 				s.problem = ""

@@ -1,0 +1,113 @@
+//go:build darwin || linux
+
+package execution
+
+import (
+	"context"
+	"crew.local/runtime/domain"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// This program only prints protocol fixtures. It never contacts a service,
+// opens a credential store or creates a native session.
+const claudeGatewayFixture = `#!/bin/sh
+case "$1 $2 $3" in
+"--version  ") echo fixture-1; exit;;
+"auth status --json") echo '{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","apiKeySource":"ANTHROPIC_API_KEY","configDirectory":"/fixture"}'; exit;;
+"auth status --text") echo "Anthropic base URL: $CREW_FIXTURE_ENDPOINT"; echo 'API key: ANTHROPIC_API_KEY'; exit;;
+esac
+case " $* " in
+*" --input-format "*)
+ read -r control
+ echo '{"type":"control_response","response":{"subtype":"success","request_id":"crew-init","response":{"account":{"apiProvider":"firstParty","tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY"},"models":[{"value":"alias","resolvedModel":"fixture-model","displayName":"Fixture"}]}}}'
+ ;;
+*)
+ echo '{"type":"system","subtype":"init","cwd":"'$PWD'","session_id":"fixture","apiKeySource":"ANTHROPIC_API_KEY"}'
+ echo '{"type":"assistant","session_id":"fixture","message":{"model":"'$CREW_FIXTURE_MODEL'","content":[{"type":"text","text":"OK"}]}}'
+ echo '{"type":"result","session_id":"fixture","subtype":"success","is_error":false,"result":"OK","num_turns":1,"modelUsage":{"fixture-model":{"provider":"firstParty","inputTokens":5,"outputTokens":1}}}'
+ ;;
+esac
+`
+
+func TestClaudeGatewayOfflineBindingAndSelection(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	program := filepath.Join(home, "fixture")
+	if err := os.WriteFile(program, []byte(claudeGatewayFixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"relay", "api"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("CREW_FIXTURE_ENDPOINT", "https://route.invalid/anthropic")
+			t.Setenv("CREW_FIXTURE_MODEL", "fixture-model")
+			c := Channel{ID: "local", AppID: "claude", Kind: kind, CredentialRef: "claude-profile:" + kind, Executable: program}
+			cat, err := ClaudeCandidates(ctx, c)
+			if err != nil || cat.Identity != "unknown" || cat.CandidateScope == "" || len(cat.Candidates) != 1 {
+				t.Fatal(cat, err)
+			}
+			sub := c
+			sub.Kind, sub.CredentialRef = "subscription", "os-profile:claude-default"
+			if d, err := ClaudeCandidates(ctx, sub); err == nil || d.CandidateScope != "" {
+				t.Fatal("gateway accepted as subscription")
+			}
+			p, err := VerifyClaudeModel(ctx, c, cat.CandidateScope, "alias")
+			if err != nil || len(p.Models) != 1 || p.Models[0] != "fixture-model" || p.Installation == nil || p.ModelEvidenceScope != "" || p.QuotaGroupID != "" {
+				t.Fatal(p, err)
+			}
+			receipt, _ := json.Marshal(p)
+			if strings.Contains(string(receipt), "route.invalid") {
+				t.Fatal("endpoint escaped into receipt")
+			}
+			i := p.Installation
+			b := domain.ChannelBinding{AppID: c.AppID, ChannelID: c.ID, Kind: c.Kind, CredentialRef: c.CredentialRef, ExecutablePath: i.Path, ExecutableVersion: i.Version, Fingerprint: i.Fingerprint, ProviderScope: i.ProviderScope, Models: p.Models, Revision: 1}
+			r, err := ApplyBinding(Request{Harness: "claude", ChannelID: c.ID, Model: "fixture-model", Workspace: home}, b)
+			if err != nil || r.ProviderRef != c.CredentialRef {
+				t.Fatal(err)
+			}
+			if err = verifyInstallation(ctx, &r); err != nil || r.claudeKeySource != "ANTHROPIC_API_KEY" {
+				t.Fatal("bound route", err)
+			}
+			t.Setenv("CREW_FIXTURE_MODEL", "different")
+			if _, err := VerifyClaudeModel(ctx, c, cat.CandidateScope, "alias"); err == nil {
+				t.Fatal("wrong actual model verified")
+			}
+			t.Setenv("CREW_FIXTURE_ENDPOINT", "https://changed.invalid/anthropic")
+			if _, err := VerifyClaudeModel(ctx, c, cat.CandidateScope, "alias"); err == nil {
+				t.Fatal("old selection still valid")
+			}
+			for _, resume := range []string{"", "fixture"} {
+				r.ResumeSession = resume
+				if err = verifyInstallation(ctx, &r); err == nil {
+					t.Fatal("changed route admitted", resume)
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeGatewayNativeSourceLabels(t *testing.T) {
+	const token = "ANTHROPIC_AUTH_TOKEN"
+	const key = "ANTHROPIC_API_KEY"
+	account := claudeAccount{TokenSource: token}
+	if source, ok := claudeGatewaySource("https://gateway.invalid", token, "", "oauth_token", "", account); !ok || source != "none" {
+		t.Fatal(source, ok)
+	}
+	for _, endpoint := range []string{"https://api.anthropic.com/path", "https://user@gateway.invalid", "https://gateway.invalid?key=x", "http://nonloopback.invalid", "https://gateway.invalid/#fragment"} {
+		if _, ok := claudeGatewaySource(endpoint, token, "", "oauth_token", "", account); ok {
+			t.Fatal("unusable route accepted")
+		}
+	}
+	if _, ok := claudeGatewaySource("https://gateway.invalid", token, "", "oauth_token", "", claudeAccount{TokenSource: "CLAUDE_CODE_OAUTH_TOKEN"}); ok {
+		t.Fatal("subscription source accepted")
+	}
+	account.APIKeySource = key
+	if source, ok := claudeGatewaySource("https://gateway.invalid", token, key, "oauth_token", key, account); !ok || source != key {
+		t.Fatal(source, ok)
+	}
+}

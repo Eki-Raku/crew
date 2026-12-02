@@ -29,7 +29,7 @@ func (r Request) BindChannel(c Channel) (Request, error) {
 	r.ProviderRef = ""
 	switch c.AppID {
 	case "codex", "antigravity", "claude":
-		if selectedProvider(c.AppID, c.Kind, c.CredentialRef) {
+		if selectedProvider(c.AppID, c.Kind, c.CredentialRef) || claudeProfile(c.AppID, c.Kind, c.CredentialRef) {
 			r.ProviderRef = c.CredentialRef
 		} else if c.Kind != "" && c.Kind != "subscription" {
 			return r, failure("unsupported_channel_kind")

@@ -12,11 +12,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 )
 
 func ApplyBinding(r Request, b domain.ChannelBinding) (Request, error) {
-	named := selectedProvider(b.AppID, b.Kind, b.CredentialRef)
+	named := selectedProvider(b.AppID, b.Kind, b.CredentialRef) || claudeProfile(b.AppID, b.Kind, b.CredentialRef)
 	if b.Revision < 1 || b.AppID != r.upstream() || r.ChannelID != b.ChannelID || (!named && b.Kind != "subscription") || !filepath.IsAbs(b.ExecutablePath) || len(b.Fingerprint) != 64 || b.ExecutableVersion == "" || b.ProviderScope == "" {
 		return r, failure("channel_reverification_required")
 	}
@@ -104,7 +105,7 @@ func verifyInstallation(ctx context.Context, r *Request) error {
 		return failure("channel_reverification_required")
 	}
 	proof, err := installation(ctx, r.Harness, r.Executable, r.ProviderScope)
-	if err == nil && r.ProviderRef != "" {
+	if err == nil && r.Harness == "codex" && r.ProviderRef != "" {
 		providerCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		p, e := readProvider(providerCtx, r.Executable, r.ProviderRef)
@@ -115,10 +116,15 @@ func verifyInstallation(ctx context.Context, r *Request) error {
 		r.provider = p
 	}
 	if err == nil && r.Harness == "claude" {
-		d, e := discoverClaude(ctx, Channel{ID: r.ChannelID, AppID: "claude", Kind: "subscription", Executable: r.Executable}, "", r.Workspace)
+		kind := "subscription"
+		if r.ProviderRef != "" {
+			kind = strings.TrimPrefix(r.ProviderRef, "claude-profile:")
+		}
+		d, e := discoverClaude(ctx, Channel{ID: r.ChannelID, AppID: "claude", Kind: kind, CredentialRef: r.ProviderRef, Executable: r.Executable}, "", r.Workspace)
 		if e != nil {
 			return e
 		}
+		r.claudeKeySource = d.keySource
 		proof.ProviderScope = d.route
 	}
 	if err != nil || proof.Fingerprint != r.Fingerprint || proof.Version != r.ExecutableVersion || proof.ProviderScope != r.ProviderScope {

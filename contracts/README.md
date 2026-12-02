@@ -129,3 +129,6 @@ Claude 选择和服务验证失败的响应沿用 `error.code=unavailable`。桌
 宿主用 `Store.StepReceipt(ctx, projectID, eventID) (Fact, bool, error)` 按项目回读原始决定。相同决定 ID 重试时应核对用户、时间、结论、缺项、执行和候选后重放原 Fact。若先前保存的新版任务仍停在相同的失败验收，重放会重开一次。后续复查使用不可变决定和当前任务快照。
 
 **Git 交付配置。** `project.delivery.configure` 接受 `{project_id, expected_revision, delivery: {revision, target_branch, reviewer_id, acceptance}}`。普通项目和工作区读取返回可选的 `project.git_delivery`。Git 任务在 `task.plan` 中用 `task.git_delivery: {project_revision, reviewer_id, acceptor_id, artifact_path, repository_root?}` 固定所读修订，保留工作目录、两端分支和验收条件。空审查人表示由该候选的开发员工自审。专人审查时须由已指定员工签收。验收、审查、合入和目标验证回执均可通过 `project.read` 及 `events.read` 读取。
+
+
+Claude 本机 API 和中转沿用 `channel.connect`、`channel.reverify` 的显式模型选择流程。登记 API 时使用 `kind=api` 与 `credential_ref=claude-profile:api`，登记中转时使用 `kind=relay` 与 `credential_ref=claude-profile:relay`。这两个固定标识引用本机 Claude CLI 的有效配置。客户端提交候选快照的 `candidate_scope` 和选中的 `model_value`。成功后仅本次返回并核实的实际模型可用于招聘。渠道类别由用户选择，账号归属、账单与额度保持未知。

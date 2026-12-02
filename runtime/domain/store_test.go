@@ -45,8 +45,8 @@ func fixtureVerifier(_ context.Context, q ChannelProbeRequest) (ChannelProbeResu
 	switch q {
 	case ChannelProbeRequest{ChannelID: "channel-local", AppID: "codex", Kind: "subscription", CredentialRef: "os-profile:fixture-local"}:
 		return ChannelProbeResult{Connection: "verified", AuthMethod: "fixture-login", Models: []string{"fixture-model", "fixture-model-alt"}, Route: route}, nil
-	case ChannelProbeRequest{ChannelID: "channel-extra", AppID: "claude", Kind: "relay", CredentialRef: "os-profile:fixture-extra"}:
-		return ChannelProbeResult{Connection: "verified", AuthMethod: "fixture-profile", Models: []string{"fixture-editor"}, Route: route}, nil
+	case ChannelProbeRequest{ChannelID: "channel-extra", AppID: "claude", Kind: "relay", CredentialRef: "claude-profile:relay", CandidateScope: "fixture-snapshot", ModelValue: "editor"}:
+		return ChannelProbeResult{Connection: "verified", AuthMethod: "native_gateway", Models: []string{"fixture-editor"}, Route: route}, nil
 	default:
 		return ChannelProbeResult{}, errors.New("no verified fixture identity")
 	}

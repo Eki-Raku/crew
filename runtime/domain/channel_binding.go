@@ -109,7 +109,7 @@ func checkedBinding(ctx context.Context, q queryer, id string) (ChannelBinding, 
 	if err != nil {
 		return b, err
 	}
-	if b.AppID == "claude" && b.Kind == "subscription" && b.VerifiedModel == "" {
+	if b.AppID == "claude" && b.VerifiedModel == "" {
 		return b, needsVerification()
 	}
 	actual, err := verifiedProgram(b.ExecutablePath, b.Fingerprint)
@@ -178,6 +178,9 @@ func saveBinding(ctx context.Context, tx *sql.Tx, a channelArgs, p ChannelProbeR
 		ExecutablePath: route.ExecutablePath, ResolvedPath: resolved, ExecutableVersion: route.ExecutableVersion, Fingerprint: route.Fingerprint,
 		BillingSource: p.BillingSource, QuotaGroupID: p.QuotaGroupID, AuthMethod: p.AuthMethod,
 		Models: p.Models, Revision: revision, VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if a.App == "claude" && a.Kind != "subscription" {
+		b.BillingSource, b.QuotaGroupID, p.ModelEvidenceScope = "", "", ""
 	}
 	if a.ModelValue != "" {
 		b.VerifiedModel, b.ModelEvidenceScope = p.Models[0], p.ModelEvidenceScope
