@@ -1,9 +1,0 @@
-{
-  "name": "crew",
-  "version": "0.5.2",
-  "description": "Local project roles, task routing and cross-host collaboration with a CLI, TUI and web dashboard.",
-  "author": {
-    "name": "Raku"
-  },
-  "license": "MIT"
-}

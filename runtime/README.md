@@ -21,7 +21,7 @@ Dispatch reserves the immutable request with an exclusive hard link; each host e
 
 `Poll` records the observer's last successful read. After application restart call `Reconnect` with the same two directories. It discovers all recorded runs, rebuilds their identity and last confirmed state, and persists the gap from the last poll to reconnection. Events keep source and host recording time. Native JSON events without an upstream timestamp have only their receipt time. Snapshot observation time records when the aggregate view was read. Intervening native activity without evidence stays unknown. Last confirmed state alone does not establish current process liveness.
 
-The command line exposes scan, start (request JSON on stdin), watch, observe and reconnect. Startup uses no old Crew data or Python runtime. The verification script uses Python's standard library to drive real OS processes.
+The command line exposes scan, start (request JSON on stdin), watch, observe and reconnect. The verification script uses Python's standard library to drive real OS processes.
 
 ## Upstream selection
 
