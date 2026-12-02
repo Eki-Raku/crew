@@ -169,6 +169,14 @@ printf '%s\n' '{"type":"turn.completed"}'
 	if err := os.Mkdir(ws, 0700); err != nil {
 		t.Fatal(err)
 	}
+	owner := "employee-coordinator"
+	if gitWork || outcome == "" {
+		owner = "employee-dev"
+		hire := fixture("onboarding", "hire-developer")
+		cfg := hire["data"].(obj)["config"].(obj)
+		cfg["channel_id"], cfg["harness"], cfg["model"] = "channel-local", "codex", model
+		call(hire)
+	}
 	if gitWork {
 		repo := filepath.Join(dir, "source")
 		git := func(args ...string) string {
@@ -184,7 +192,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 		git("-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "base", "--allow-empty")
 		before := git("-C", repo, "rev-parse", "HEAD")
 		git("-C", repo, "worktree", "add", "-qb", "work", ws)
-		p := delivery.Plan{ID: "run-work", Run: "run-work", Project: "project-daily", Task: "task-doc", Objective: "goal-doc@1", Revision: 1, Criteria: "inspect committed output", Developer: "employee-coordinator", DeveloperChannel: "channel-local", Acceptor: "employee-controller", Workspace: ws, Branch: "work", Target: "main", Before: before, Artifact: "product.txt"}
+		p := delivery.Plan{ID: "run-work", Run: "run-work", Project: "project-daily", Task: "task-doc", Objective: "goal-doc@1", Revision: 1, Criteria: "inspect committed output", Developer: owner, DeveloperChannel: "channel-local", Acceptor: "employee-controller", Workspace: ws, Branch: "work", Target: "main", Before: before, Artifact: "product.txt"}
 		if err := PrepareDelivery(machine, worker, p); err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +218,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 				task["steps"] = task["steps"].([]any)[:2]
 			}
 			task["project_id"] = "project-daily"
-			task["employee_id"] = "employee-coordinator"
+			task["employee_id"] = owner
 			task["instructions"] = "Reply exactly PROJECT_RUN_OK. Do not use tools."
 			w := task["workspace"].(obj)
 			w["root"] = ws
@@ -223,7 +231,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 			call(m)
 		case "execution.dispatch":
 			if data["step"].(obj)["id"] == "step-work" {
-				data["employee_id"] = "employee-coordinator"
+				data["employee_id"] = owner
 				dispatch, _ = json.Marshal(m)
 			}
 		}
