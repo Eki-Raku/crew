@@ -11,7 +11,7 @@ import time
 
 import pyatspi as at
 
-from processes import alive, require, wait_for, write_json
+from processes import alive, linux_process, require, wait_for, write_json
 
 out = Path("/evidence")
 home = Path.home()
@@ -182,9 +182,12 @@ def perform(window, pid, mode):
     cursor = data / "observer" / (req["run"] + ".json")
     pids = [next(e["pid"] for e in events if e["type"] == kind) for kind in ("started", "upstream_started")]
     pids.append(int((work / "child.pid").read_text()))
+    exit_requested_ns = time.time_ns()
     quit_window(window, pid, mode == "crash")
+    exit_seen_ns = time.time_ns()
+    survivors = [linux_process(p) for p in pids]
     last = json.loads(cursor.read_text())["last"]
-    require(all(alive(p) for p in pids), "workers did not survive losing desktop")
+    require(all(p and p["state"] != "Z" for p in survivors), "workers did not survive losing desktop")
     released = time.time_ns()
     (work / "release").touch()
     delivery = journal.parent / "delivery.txt"
@@ -192,7 +195,9 @@ def perform(window, pid, mode):
              "offline delivery")
     before = read_events(journal)
     require(delivery.read_text() == prompt, delivery)
+    reopen_requested_ns = time.time_ns()
     new_window, new_pid = launch()
+    require(new_pid != pid, "reopen reused the old desktop process")
     find("观测空窗")
     find(session)
     find("已交付")
@@ -205,6 +210,8 @@ def perform(window, pid, mode):
             and counts["started"] == counts["upstream_started"] == counts["delivered"] == 1, counts)
     report["trials"].append(dict(mode=mode, gui_pid=pid, reopened_pid=new_pid,
                                  task=req, session=session, pids=pids, release_ns=released,
+                                 exit_requested_ns=exit_requested_ns, exit_observed_ns=exit_seen_ns,
+                                 processes_after_desktop_exit=survivors, reopen_requested_ns=reopen_requested_ns,
                                  gap=gap, events=before, artifact=str(delivery)))
     evidence("recovered-" + mode)
     return new_window, new_pid
@@ -214,19 +221,20 @@ def read_events(path):
     return [json.loads(line) for line in path.read_bytes().splitlines(keepends=True) if line.endswith(b"\n")]
 
 
-try:
-    window, pid = launch()
-    find("首次使用")
-    evidence("first-launch")
-    scan()
-    click("工作台")
-    click("本机任务")
-    for mode in ("close", "crash"):
-        window, pid = perform(window, pid, mode)
-    quit_window(window, pid, False)
-    print("PASS installed window, GUI discovery/rescan, close/crash and offline recovery", flush=True)
-except Exception:
-    evidence("last-window")
-    raise
-finally:
-    write_json(out / "window.json", report)
+if __name__ == "__main__":
+    try:
+        window, pid = launch()
+        find("首次使用")
+        evidence("first-launch")
+        scan()
+        click("工作台")
+        click("本机任务")
+        for mode in ("close", "crash"):
+            window, pid = perform(window, pid, mode)
+        quit_window(window, pid, False)
+        print("PASS installed window, GUI discovery/rescan, close/crash and offline recovery", flush=True)
+    except Exception:
+        evidence("last-window")
+        raise
+    finally:
+        write_json(out / "window.json", report)

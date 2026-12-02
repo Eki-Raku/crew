@@ -1,0 +1,163 @@
+{
+  "display": ":99",
+  "home": "/home/verifier",
+  "trials": [
+    {
+      "mode": "close",
+      "gui_pid": 55,
+      "reopened_pid": 182,
+      "task": {
+        "task": "task-1796209965109259051-1b674b6759470597",
+        "run": "run-1796209965109259051-1b674b6759470597",
+        "workspace": "/home/verifier/工作台 数据/workspaces/run-1796209965109259051-1b674b6759470597",
+        "prompt": "平台验证 中文 空格 close",
+        "executable": "/home/verifier/工具 目录/codex"
+      },
+      "session": "fixture-run-1796209965109259051-1b674b6759470597",
+      "pids": [
+        160,
+        167,
+        173
+      ],
+      "release_ns": 1796209966253629176,
+      "exit_requested_ns": 1796209966188458426,
+      "exit_observed_ns": 1796209966253472010,
+      "processes_after_desktop_exit": [
+        {
+          "pid": 160,
+          "state": "S",
+          "parent": 1,
+          "group": 160
+        },
+        {
+          "pid": 167,
+          "state": "S",
+          "parent": 160,
+          "group": 167
+        },
+        {
+          "pid": 173,
+          "state": "S",
+          "parent": 167,
+          "group": 167
+        }
+      ],
+      "reopen_requested_ns": 1796209966374680551,
+      "gap": {
+        "from": "2026-12-02T11:12:46.118836593Z",
+        "to": "2026-12-02T11:12:46.51495826Z"
+      },
+      "events": [
+        {
+          "time": "2026-12-02T11:12:45.130415468Z",
+          "source": "host",
+          "type": "started",
+          "pid": 160
+        },
+        {
+          "time": "2026-12-02T11:12:45.130659384Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 167
+        },
+        {
+          "time": "2026-12-02T11:12:45.131648968Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id": "fixture-run-1796209965109259051-1b674b6759470597"
+        },
+        {
+          "time": "2026-12-02T11:12:46.342589593Z",
+          "source": "codex.exec.json",
+          "type": "turn.completed"
+        },
+        {
+          "time": "2026-12-02T11:12:46.342728176Z",
+          "source": "host",
+          "type": "delivered"
+        }
+      ],
+      "artifact": "/home/verifier/工作台 数据/runs/run-1796209965109259051-1b674b6759470597/delivery.txt"
+    },
+    {
+      "mode": "crash",
+      "gui_pid": 182,
+      "reopened_pid": 307,
+      "task": {
+        "task": "task-1796209966935651927-f73fe591bd6e6090",
+        "run": "run-1796209966935651927-f73fe591bd6e6090",
+        "workspace": "/home/verifier/工作台 数据/workspaces/run-1796209966935651927-f73fe591bd6e6090",
+        "prompt": "平台验证 中文 空格 crash",
+        "executable": "/home/verifier/工具 目录/codex"
+      },
+      "session": "fixture-run-1796209966935651927-f73fe591bd6e6090",
+      "pids": [
+        286,
+        293,
+        299
+      ],
+      "release_ns": 1796209968128391886,
+      "exit_requested_ns": 1796209968002445677,
+      "exit_observed_ns": 1796209968128111594,
+      "processes_after_desktop_exit": [
+        {
+          "pid": 286,
+          "state": "S",
+          "parent": 1,
+          "group": 286
+        },
+        {
+          "pid": 293,
+          "state": "S",
+          "parent": 286,
+          "group": 293
+        },
+        {
+          "pid": 299,
+          "state": "S",
+          "parent": 293,
+          "group": 293
+        }
+      ],
+      "reopen_requested_ns": 1796209968249123636,
+      "gap": {
+        "from": "2026-12-02T11:12:47.944973136Z",
+        "to": "2026-12-02T11:12:48.415861302Z"
+      },
+      "events": [
+        {
+          "time": "2026-12-02T11:12:46.954628802Z",
+          "source": "host",
+          "type": "started",
+          "pid": 286
+        },
+        {
+          "time": "2026-12-02T11:12:46.95492901Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 293
+        },
+        {
+          "time": "2026-12-02T11:12:46.95556426Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id": "fixture-run-1796209966935651927-f73fe591bd6e6090"
+        },
+        {
+          "time": "2026-12-02T11:12:48.174676511Z",
+          "source": "codex.exec.json",
+          "type": "turn.completed"
+        },
+        {
+          "time": "2026-12-02T11:12:48.174931261Z",
+          "source": "host",
+          "type": "delivered"
+        }
+      ],
+      "artifact": "/home/verifier/工作台 数据/runs/run-1796209966935651927-f73fe591bd6e6090/delivery.txt"
+    }
+  ],
+  "candidate": "089c595226f1309a5e2699bb416b67c7bf515ee4",
+  "upstream": "offline Codex fixture",
+  "result": "passed"
+}

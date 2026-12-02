@@ -1,0 +1,878 @@
+{
+  "candidate": "089c595226f1309a5e2699bb416b67c7bf515ee4",
+  "upstream": "offline Codex protocol fixture",
+  "model_execution": false,
+  "actions": [
+    {
+      "action": "click",
+      "time_ns": 1796209793617303305,
+      "label": "扫描本机应用",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209793763121805,
+      "label": "验证并接入",
+      "task": null
+    },
+    {
+      "action": "select",
+      "time_ns": 1796209793989825013,
+      "label": "已验证渠道",
+      "option": 1
+    },
+    {
+      "action": "select",
+      "time_ns": 1796209794068942430,
+      "label": "总控模型",
+      "option": 1
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209794094985263,
+      "label": "确认模型并创建总控",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209794118840597,
+      "label": "开始配置对话",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209795393908041,
+      "label": "确认配置并选择场景",
+      "task": null
+    },
+    {
+      "action": "select",
+      "time_ns": 1796209795474546666,
+      "label": "场景",
+      "option": 1
+    },
+    {
+      "action": "input",
+      "time_ns": 1796209795549300833,
+      "label": "名称",
+      "value": "D037 Debian"
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209795563792042,
+      "label": "创建项目和员工",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209795720994250,
+      "label": "工作台",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209795741328708,
+      "label": "D037 Debian",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209795774368708,
+      "label": "新建固定目标",
+      "task": null
+    },
+    {
+      "action": "input",
+      "time_ns": 1796209795851780917,
+      "label": "目标原文",
+      "value": "D037 concurrent tasks"
+    },
+    {
+      "action": "input",
+      "time_ns": 1796209795930008708,
+      "label": "验收条件（每行一项）",
+      "value": "Only A stops and only B delivers."
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209795955980292,
+      "label": "确认保存",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209795990142917,
+      "label": "规划任务",
+      "task": null
+    },
+    {
+      "action": "select",
+      "time_ns": 1796209796086362542,
+      "label": "执行员工",
+      "option": 2
+    },
+    {
+      "action": "input",
+      "time_ns": 1796209796165378375,
+      "label": "本次工作说明",
+      "value": "D037-task-A"
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209796196414917,
+      "label": "确认保存",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209796251906500,
+      "label": "规划任务",
+      "task": null
+    },
+    {
+      "action": "select",
+      "time_ns": 1796209796362600375,
+      "label": "执行员工",
+      "option": 3
+    },
+    {
+      "action": "input",
+      "time_ns": 1796209796443040667,
+      "label": "本次工作说明",
+      "value": "D037-task-B"
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209796468136709,
+      "label": "确认保存",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209796528282792,
+      "label": "派发",
+      "task": "D037-task-A"
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209796677706625,
+      "label": "派发",
+      "task": "D037-task-B"
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209798397994126,
+      "label": "停止执行",
+      "task": "D037-task-A"
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209801390444378,
+      "label": "工作台",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209801408878378,
+      "label": "D037 Debian",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209801613461753,
+      "label": "查看产物",
+      "task": null
+    },
+    {
+      "action": "click",
+      "time_ns": 1796209801762734294,
+      "label": "时间线",
+      "task": null
+    }
+  ],
+  "fixture_runs": {
+    "A": {
+      "action": "start",
+      "role": "A",
+      "run": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+      "session": "fixture-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+      "host": 200,
+      "upstream": 209,
+      "child": 210,
+      "prompt": "Role instructions:\nD037 isolated check\n\nTask:\nD037-task-A"
+    },
+    "B": {
+      "action": "start",
+      "role": "B",
+      "run": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+      "session": "fixture-run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+      "host": 211,
+      "upstream": 220,
+      "child": 221,
+      "prompt": "Role instructions:\nD037 isolated check\n\nTask:\nD037-task-B"
+    }
+  },
+  "trees_before": {
+    "A": [
+      {
+        "pid": 200,
+        "state": "S",
+        "parent": 55,
+        "group": 200
+      },
+      {
+        "pid": 209,
+        "state": "S",
+        "parent": 200,
+        "group": 209
+      },
+      {
+        "pid": 210,
+        "state": "S",
+        "parent": 209,
+        "group": 209
+      }
+    ],
+    "B": [
+      {
+        "pid": 211,
+        "state": "S",
+        "parent": 55,
+        "group": 211
+      },
+      {
+        "pid": 220,
+        "state": "S",
+        "parent": 211,
+        "group": 220
+      },
+      {
+        "pid": 221,
+        "state": "S",
+        "parent": 220,
+        "group": 220
+      }
+    ]
+  },
+  "desktop_pid": 55,
+  "a_tree_after": [
+    null,
+    null,
+    null
+  ],
+  "b_tree_after": [
+    {
+      "pid": 211,
+      "state": "S",
+      "parent": 55,
+      "group": 211
+    },
+    {
+      "pid": 220,
+      "state": "S",
+      "parent": 211,
+      "group": 220
+    },
+    {
+      "pid": 221,
+      "state": "S",
+      "parent": 220,
+      "group": 220
+    }
+  ],
+  "trees_before_close": {
+    "A": [
+      null,
+      null,
+      null
+    ],
+    "B": [
+      null,
+      null,
+      null
+    ]
+  },
+  "reap_observation_seconds": 0.0,
+  "reaped_while_open": true,
+  "before_reopen": {
+    "A": {
+      "run": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+      "session": "fixture-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+      "stop_response": {
+        "data": {
+          "recorded_at": "2026-12-02T11:09:58.398191835Z",
+          "target_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad"
+        },
+        "kind": "response",
+        "ok": true,
+        "op": "execution.stop",
+        "request_id": "stop-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+        "version": "crew.v1"
+      },
+      "domain_events": [
+        {
+          "data": {
+            "detail": "Launch intent consumed.",
+            "evidence": [],
+            "execution_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+            "state": "starting"
+          },
+          "event": "execution.state",
+          "event_id": "work:f276702cdd5c249a0cc6f370d04d9f12150160dbce81938acafaba339aecf694",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:56.567151334Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:56.567193209Z",
+          "seq": 5,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "execution_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+            "runner_id": "local-project-runner",
+            "session": {
+              "harness": "codex",
+              "id": "session-ecdc3ed4ad426a68ffd6c01918cb0dba3993dbf7a346c7271f2a9aa585670b93",
+              "native_id": "fixture-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+              "owner": "automation",
+              "owner_epoch": 1,
+              "provider_scope": "native:afe48ef982788c403c49edcd28588afc96e25a115aa68b42167b76ed56047e6e",
+              "runner_id": "local-project-runner"
+            },
+            "upstream_ref": "pid:209"
+          },
+          "event": "execution.started",
+          "event_id": "bind:run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:56.579199875Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:56.579218375Z",
+          "seq": 6,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "detail": "User requested this execution to stop.",
+            "evidence": [],
+            "execution_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+            "state": "stop_requested"
+          },
+          "event": "execution.state",
+          "event_id": "work:a7bf41867f7e8025775dc30bac9e3a0840a729d47b58048e868d0c8029f1e244",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:58.398116626Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:58.398151251Z",
+          "seq": 10,
+          "source": {
+            "kind": "user",
+            "ref": "stop-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "detail": "stopped ",
+            "evidence": [],
+            "execution_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+            "state": "stopped"
+          },
+          "event": "execution.state",
+          "event_id": "host-026d0850ae873e5fca13ac6396a6251b51878f997128742a1e2b51ad652520e4",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:58.470469793Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:58.471225626Z",
+          "seq": 11,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "runtime_events": [
+        {
+          "time": "2026-12-02T11:09:56.551224167Z",
+          "source": "host",
+          "type": "started",
+          "pid": 200
+        },
+        {
+          "time": "2026-12-02T11:09:56.568842334Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 209
+        },
+        {
+          "time": "2026-12-02T11:09:56.580797125Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id": "fixture-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad"
+        },
+        {
+          "time": "2026-12-02T11:09:58.470469793Z",
+          "source": "host",
+          "type": "stopped",
+          "id": "domain-stop-0b50c5c1bc0b84bdc87db10cac0e166e2f624cf83cc157dfe419eb560e829531",
+          "pid": 209
+        }
+      ],
+      "artifacts": []
+    },
+    "B": {
+      "run": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+      "session": "fixture-run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+      "stop_response": null,
+      "domain_events": [
+        {
+          "data": {
+            "detail": "Launch intent consumed.",
+            "evidence": [],
+            "execution_id": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+            "state": "starting"
+          },
+          "event": "execution.state",
+          "event_id": "work:2f00a3e78a7c10fbbfa6643f6902549d7e7b7ba4e463cf8024bd10d4f924612a",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:56.717393375Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:56.717415834Z",
+          "seq": 8,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "execution_id": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+            "runner_id": "local-project-runner",
+            "session": {
+              "harness": "codex",
+              "id": "session-ee268b5c919a5243167385e20836226bf77440ad36b3f8d2eed1110c214b186e",
+              "native_id": "fixture-run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+              "owner": "automation",
+              "owner_epoch": 1,
+              "provider_scope": "native:afe48ef982788c403c49edcd28588afc96e25a115aa68b42167b76ed56047e6e",
+              "runner_id": "local-project-runner"
+            },
+            "upstream_ref": "pid:220"
+          },
+          "event": "execution.started",
+          "event_id": "bind:run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:56.729376167Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:56.729394875Z",
+          "seq": 9,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "artifact_id": "reply",
+            "execution_id": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+            "locator": "crew:reply:b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0",
+            "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+            "version": "8a6ed508720d62e22620f47a7c8a5e89f2465fe62604c8a66a221bdc734b7450"
+          },
+          "event": "artifact.registered",
+          "event_id": "work:e1372802a4dc13e9873bf9d84b0bf497a651ee8492e0caeafeac36b2a5aa00f0",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:10:01.047999836Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:10:01.048039836Z",
+          "seq": 12,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "detail": "delivered ",
+            "evidence": [
+              {
+                "artifact": {
+                  "locator": "crew:reply:b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0",
+                  "version": "8a6ed508720d62e22620f47a7c8a5e89f2465fe62604c8a66a221bdc734b7450"
+                },
+                "checked_at": "2026-12-02T11:10:01.044488461Z",
+                "id": "output-b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0",
+                "outcome": "observed",
+                "source": {
+                  "kind": "artifact",
+                  "ref": "crew:reply:b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0"
+                },
+                "summary": "Native final output recorded."
+              }
+            ],
+            "execution_id": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+            "state": "exited"
+          },
+          "event": "execution.state",
+          "event_id": "host-b06e293b8d0914617f07ee63e7d635bcb9f63647504f6928da3f1e6d501a0d69",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:10:01.044488461Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:10:01.049508086Z",
+          "seq": 13,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "runtime_events": [
+        {
+          "time": "2026-12-02T11:09:56.701627792Z",
+          "source": "host",
+          "type": "started",
+          "pid": 211
+        },
+        {
+          "time": "2026-12-02T11:09:56.719097792Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 220
+        },
+        {
+          "time": "2026-12-02T11:09:56.730692209Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id": "fixture-run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499"
+        },
+        {
+          "time": "2026-12-02T11:10:01.041847211Z",
+          "source": "codex.exec.json",
+          "type": "turn.completed"
+        },
+        {
+          "time": "2026-12-02T11:10:01.044488461Z",
+          "source": "host",
+          "type": "delivered"
+        }
+      ],
+      "artifacts": [
+        [
+          "reply",
+          "crew:reply:b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0",
+          "8a6ed508720d62e22620f47a7c8a5e89f2465fe62604c8a66a221bdc734b7450"
+        ]
+      ]
+    }
+  },
+  "trees_after_reopen": {
+    "A": [
+      null,
+      null,
+      null
+    ],
+    "B": [
+      null,
+      null,
+      null
+    ]
+  },
+  "reopened_pid": 229,
+  "after_reopen": {
+    "A": {
+      "run": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+      "session": "fixture-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+      "stop_response": {
+        "data": {
+          "recorded_at": "2026-12-02T11:09:58.398191835Z",
+          "target_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad"
+        },
+        "kind": "response",
+        "ok": true,
+        "op": "execution.stop",
+        "request_id": "stop-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+        "version": "crew.v1"
+      },
+      "domain_events": [
+        {
+          "data": {
+            "detail": "Launch intent consumed.",
+            "evidence": [],
+            "execution_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+            "state": "starting"
+          },
+          "event": "execution.state",
+          "event_id": "work:f276702cdd5c249a0cc6f370d04d9f12150160dbce81938acafaba339aecf694",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:56.567151334Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:56.567193209Z",
+          "seq": 5,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "execution_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+            "runner_id": "local-project-runner",
+            "session": {
+              "harness": "codex",
+              "id": "session-ecdc3ed4ad426a68ffd6c01918cb0dba3993dbf7a346c7271f2a9aa585670b93",
+              "native_id": "fixture-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+              "owner": "automation",
+              "owner_epoch": 1,
+              "provider_scope": "native:afe48ef982788c403c49edcd28588afc96e25a115aa68b42167b76ed56047e6e",
+              "runner_id": "local-project-runner"
+            },
+            "upstream_ref": "pid:209"
+          },
+          "event": "execution.started",
+          "event_id": "bind:run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:56.579199875Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:56.579218375Z",
+          "seq": 6,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "detail": "User requested this execution to stop.",
+            "evidence": [],
+            "execution_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+            "state": "stop_requested"
+          },
+          "event": "execution.state",
+          "event_id": "work:a7bf41867f7e8025775dc30bac9e3a0840a729d47b58048e868d0c8029f1e244",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:58.398116626Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:58.398151251Z",
+          "seq": 10,
+          "source": {
+            "kind": "user",
+            "ref": "stop-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "detail": "stopped ",
+            "evidence": [],
+            "execution_id": "run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad",
+            "state": "stopped"
+          },
+          "event": "execution.state",
+          "event_id": "host-026d0850ae873e5fca13ac6396a6251b51878f997128742a1e2b51ad652520e4",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:58.470469793Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:58.471225626Z",
+          "seq": 11,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "runtime_events": [
+        {
+          "time": "2026-12-02T11:09:56.551224167Z",
+          "source": "host",
+          "type": "started",
+          "pid": 200
+        },
+        {
+          "time": "2026-12-02T11:09:56.568842334Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 209
+        },
+        {
+          "time": "2026-12-02T11:09:56.580797125Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id": "fixture-run-314a11d5-bce1-4a73-9e6c-936c5ae8f6ad"
+        },
+        {
+          "time": "2026-12-02T11:09:58.470469793Z",
+          "source": "host",
+          "type": "stopped",
+          "id": "domain-stop-0b50c5c1bc0b84bdc87db10cac0e166e2f624cf83cc157dfe419eb560e829531",
+          "pid": 209
+        }
+      ],
+      "artifacts": []
+    },
+    "B": {
+      "run": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+      "session": "fixture-run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+      "stop_response": null,
+      "domain_events": [
+        {
+          "data": {
+            "detail": "Launch intent consumed.",
+            "evidence": [],
+            "execution_id": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+            "state": "starting"
+          },
+          "event": "execution.state",
+          "event_id": "work:2f00a3e78a7c10fbbfa6643f6902549d7e7b7ba4e463cf8024bd10d4f924612a",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:56.717393375Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:56.717415834Z",
+          "seq": 8,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "execution_id": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+            "runner_id": "local-project-runner",
+            "session": {
+              "harness": "codex",
+              "id": "session-ee268b5c919a5243167385e20836226bf77440ad36b3f8d2eed1110c214b186e",
+              "native_id": "fixture-run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+              "owner": "automation",
+              "owner_epoch": 1,
+              "provider_scope": "native:afe48ef982788c403c49edcd28588afc96e25a115aa68b42167b76ed56047e6e",
+              "runner_id": "local-project-runner"
+            },
+            "upstream_ref": "pid:220"
+          },
+          "event": "execution.started",
+          "event_id": "bind:run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:09:56.729376167Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:09:56.729394875Z",
+          "seq": 9,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "artifact_id": "reply",
+            "execution_id": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+            "locator": "crew:reply:b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0",
+            "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+            "version": "8a6ed508720d62e22620f47a7c8a5e89f2465fe62604c8a66a221bdc734b7450"
+          },
+          "event": "artifact.registered",
+          "event_id": "work:e1372802a4dc13e9873bf9d84b0bf497a651ee8492e0caeafeac36b2a5aa00f0",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:10:01.047999836Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:10:01.048039836Z",
+          "seq": 12,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        },
+        {
+          "data": {
+            "detail": "delivered ",
+            "evidence": [
+              {
+                "artifact": {
+                  "locator": "crew:reply:b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0",
+                  "version": "8a6ed508720d62e22620f47a7c8a5e89f2465fe62604c8a66a221bdc734b7450"
+                },
+                "checked_at": "2026-12-02T11:10:01.044488461Z",
+                "id": "output-b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0",
+                "outcome": "observed",
+                "source": {
+                  "kind": "artifact",
+                  "ref": "crew:reply:b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0"
+                },
+                "summary": "Native final output recorded."
+              }
+            ],
+            "execution_id": "run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499",
+            "state": "exited"
+          },
+          "event": "execution.state",
+          "event_id": "host-b06e293b8d0914617f07ee63e7d635bcb9f63647504f6928da3f1e6d501a0d69",
+          "kind": "event",
+          "occurred_at": "2026-12-02T11:10:01.044488461Z",
+          "project_id": "project-4d69e2b5-1b6c-43fe-b6d2-cd062a38c938",
+          "recorded_at": "2026-12-02T11:10:01.049508086Z",
+          "seq": 13,
+          "source": {
+            "kind": "runner",
+            "ref": "local-project-runner"
+          },
+          "version": "crew.v1"
+        }
+      ],
+      "runtime_events": [
+        {
+          "time": "2026-12-02T11:09:56.701627792Z",
+          "source": "host",
+          "type": "started",
+          "pid": 211
+        },
+        {
+          "time": "2026-12-02T11:09:56.719097792Z",
+          "source": "host",
+          "type": "upstream_started",
+          "pid": 220
+        },
+        {
+          "time": "2026-12-02T11:09:56.730692209Z",
+          "source": "codex.exec.json",
+          "type": "thread.started",
+          "id": "fixture-run-07d4f5d5-3f80-4d9e-86e9-25ea545b9499"
+        },
+        {
+          "time": "2026-12-02T11:10:01.041847211Z",
+          "source": "codex.exec.json",
+          "type": "turn.completed"
+        },
+        {
+          "time": "2026-12-02T11:10:01.044488461Z",
+          "source": "host",
+          "type": "delivered"
+        }
+      ],
+      "artifacts": [
+        [
+          "reply",
+          "crew:reply:b65113307300379925eca446bc518ffed0a5a55326eed3013330e19b438b6ea0",
+          "8a6ed508720d62e22620f47a7c8a5e89f2465fe62604c8a66a221bdc734b7450"
+        ]
+      ]
+    }
+  },
+  "business_result": "passed",
+  "result": "passed"
+}
