@@ -25,6 +25,14 @@ import (
 func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 	testProjectRun(t, false, "", false)
 }
+func TestProjectHandbackCommandAndReopen(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	testProjectRun(t, false, "handback", false)
+}
+func TestRunningHostConsumesPendingHandbackAfterDesktopExit(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	testProjectRun(t, false, "handback_running", false)
+}
 func TestGitWorkBindsCommittedCandidate(t *testing.T) { testProjectRun(t, true, "", false) }
 func TestUserAcceptance(t *testing.T) {
 	for _, outcome := range []string{"passed", "failed"} {
@@ -120,6 +128,24 @@ for line in sys.stdin:
   exit 1
 fi
 case "$run" in`, 1)
+	}
+	if outcome == "handback_running" {
+		script = `#!/bin/sh
+if [ "$1" = --version ]; then echo fixture-1; exit; fi
+if [ "$1" = app-server ]; then exit 1; fi
+while [ "$1" != -o ]; do shift; done
+printf '%s\n' '{"type":"thread.started","thread_id":"native-run-work"}'
+while [ ! -f "$(dirname "$0")/finish-handback" ]; do sleep 0.05; done
+printf PROJECT_RUN_OK > "$2"
+python3 - <<'NATIVE'
+import os,pathlib,json
+history=pathlib.Path(os.environ['CODEX_HOME'])/'sessions/2026/01/02'
+history.mkdir(parents=True,exist_ok=True)
+events=[{"type":"session_meta","payload":{"id":"native-run-work","cwd":os.getcwd()}},{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"PROJECT_RUN_OK"}}]
+(history/'rollout-1-native-run-work.jsonl').write_text("".join(json.dumps(x)+"\n" for x in events))
+NATIVE
+printf '%s\n' '{"type":"turn.completed"}'
+`
 	}
 	if dailyGit {
 		script = dailyGitCLI
@@ -478,6 +504,69 @@ case "$run" in`, 1)
 		verifyDailyGit(t, ctx, s, machine, filepath.Dir(v.Project.Material), outcome)
 		return
 	}
+	if outcome == "handback_running" {
+		project := "project-daily"
+		run := "run-work"
+		session := "session-" + key(project+"/"+run)
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			owner, e := s.SessionOwner(ctx, project, session)
+			if e == nil && owner.Owner == "automation" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(owner, e)
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		command := func(id, op string, epoch int) json.RawMessage {
+			b, _ := json.Marshal(obj{"version": "crew.v1", "kind": "request", "request_id": id, "op": op, "data": obj{"project_id": project, "session_id": session, "expected_epoch": epoch}})
+			return b
+		}
+		if b, e := s.Call(ctx, command("take-running", "session.takeover", 1)); e != nil || !bytes.Contains(b, []byte(`"ok":true`)) {
+			t.Fatal(string(b), e)
+		}
+		if b, e := Handback(ctx, s, machine, command("return-running", "session.handback", 2)); e != nil || !bytes.Contains(b, []byte(`"ok":true`)) {
+			t.Fatal(string(b), e)
+		}
+		owner, e := s.SessionOwner(ctx, project, session)
+		if e != nil || owner.Owner != "reconciling" {
+			t.Fatal(owner, e)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "finish-handback"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Observe only host-owned receipts until the independent host settles.
+		for {
+			receipts, _ := filepath.Glob(filepath.Join(rootFor(machine, project), run, "handback-*.json"))
+			if len(receipts) == 2 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("independent host did not consume handback")
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		s, e = domain.Open(machine)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer s.Close()
+		for {
+			owner, e = s.SessionOwner(ctx, project, session)
+			if e == nil && owner.Owner == "automation" && owner.Epoch == 4 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(owner, e)
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		return
+	}
 	if strings.HasPrefix(outcome, "quota_") {
 		exerciseQuotaWait(t, ctx, s, machine, worker, dir, outcome)
 		return
@@ -519,6 +608,80 @@ case "$run" in`, 1)
 			t.Fatalf("detached facts missing: %+v", vAfter)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if outcome == "handback" {
+		project := "project-daily"
+		session := "session-" + key(project+"/"+run)
+		cmd := func(id, op string, epoch int) json.RawMessage {
+			b, _ := json.Marshal(obj{"version": "crew.v1", "kind": "request", "request_id": id, "op": op, "data": obj{"project_id": project, "session_id": session, "expected_epoch": epoch}})
+			return b
+		}
+		if out, e := s.Call(ctx, cmd("take", "session.takeover", 1)); e != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), e)
+		}
+		request := cmd("return", "session.handback", 2)
+		if out, e := Handback(ctx, s, machine, request); e != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+			t.Fatal(string(out), e)
+		}
+		verify := func(owner string, epoch int64, facts int) {
+			t.Helper()
+			o, e := s.SessionOwner(ctx, project, session)
+			if e != nil || o.Owner != owner || o.Epoch != epoch {
+				t.Fatal(o, e)
+			}
+			files, _ := filepath.Glob(filepath.Join(rootFor(machine, project), run, "handback-*.json"))
+			if len(files) != facts {
+				t.Fatal("unexpected receipt count", len(files), facts)
+			}
+		}
+		verify("reconciling", 3, 1)
+		if err := Recover(ctx, s, machine, worker, project); err != nil {
+			t.Fatal(err)
+		}
+		verify("reconciling", 3, 1)
+		history := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "2026", "01", "02")
+		if err := os.MkdirAll(history, 0700); err != nil {
+			t.Fatal(err)
+		}
+		meta, _ := json.Marshal(obj{"type": "session_meta", "payload": obj{"id": "native-run-work", "cwd": ws}})
+		log := append(meta, []byte("\n"+`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"PROJECT_RUN_OK"}}`+"\n")...)
+		if err := os.WriteFile(filepath.Join(history, "rollout-1-native-run-work.jsonl"), log, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s, err = domain.Open(machine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := Recover(ctx, s, machine, worker, project); err != nil {
+			t.Fatal(err)
+		}
+		verify("automation", 4, 2)
+		if _, err := Handback(ctx, s, machine, request); err != nil {
+			t.Fatal(err)
+		}
+		verify("automation", 4, 2)
+		for _, command := range []json.RawMessage{cmd("take-again", "session.takeover", 4), cmd("new-return", "session.handback", 5)} {
+			out, e := s.Call(ctx, command)
+			if e != nil || !bytes.Contains(out, []byte(`"ok":true`)) {
+				t.Fatal(string(out), e)
+			}
+		}
+		if _, e := Handback(ctx, s, machine, request); e != nil {
+			t.Fatal(e)
+		}
+		if e := consumeSessionHandback(ctx, s, rootFor(machine, project), project, session, "different-execution", ""); e != nil {
+			t.Fatal(e)
+		}
+		verify("reconciling", 6, 2)
+		if e := Recover(ctx, s, machine, worker, project); e != nil {
+			t.Fatal(e)
+		}
+		verify("automation", 7, 3)
+		return
 	}
 	if _, err = Dispatch(ctx, s, machine, worker, dispatch); err != nil {
 		t.Fatal(err)

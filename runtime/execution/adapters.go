@@ -41,6 +41,13 @@ func localCommand(r Request, program, output string) (*exec.Cmd, domain.DutyProm
 			sandbox = "workspace-write"
 		}
 		args = []string{"exec", "-s", sandbox}
+		if r.provider.ID != "" {
+			args = append(args, r.provider.args()...)
+		} else if r.ChannelRevision > 0 && r.ProviderRef == "" {
+			// A verified subscription must keep its own provider when the user
+			// selects a gateway as the native application's new default.
+			args = append(args, "-c", `model_provider="openai"`)
+		}
 		if r.ResumeSession != "" {
 			args = append(args, "resume")
 		}

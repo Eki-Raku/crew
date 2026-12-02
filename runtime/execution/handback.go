@@ -19,11 +19,20 @@ import (
 // Handback reconciles a trusted domain handback intent against this runner's
 // original binding. Retry the same evidence ID to replay the exact durable fact.
 func Handback(ctx context.Context, root, run, command, event string, epoch int64) error {
+	return reconcileHandback(ctx, root, run, command, event, epoch, false)
+}
+
+// ConsumeHandback retries only when the observed evidence changes.
+func ConsumeHandback(ctx context.Context, root, run, command string, epoch int64) error {
+	return reconcileHandback(ctx, root, run, command, "", epoch, true)
+}
+
+func reconcileHandback(ctx context.Context, root, run, command, event string, epoch int64, automatic bool) error {
 	dir, err := directory(root, run)
 	if err != nil {
 		return err
 	}
-	if !validID.MatchString(command) || !validID.MatchString(event) || epoch < 1 {
+	if command == "" || (!automatic && !validID.MatchString(event)) || epoch < 1 {
 		return failure("invalid_handback")
 	}
 	s, err := Observe(root, run, nil)
@@ -39,22 +48,30 @@ func Handback(ctx context.Context, root, run, command, event string, epoch int64
 		return failure("authority_required")
 	}
 	defer store.Close()
-	path := filepath.Join(dir, "handback-"+event+".json")
-	var fact domain.Fact
-	if saved, err := os.ReadFile(path); err == nil {
-		if err = json.Unmarshal(saved, &fact); err != nil {
+	replay := func(event string) (bool, error) {
+		path := filepath.Join(dir, "handback-"+event+".json")
+		var fact domain.Fact
+		if saved, err := os.ReadFile(path); err == nil {
+			if err = json.Unmarshal(saved, &fact); err != nil {
+				return true, err
+			}
+			var bind struct {
+				Request string `json:"request_id"`
+				Epoch   int64  `json:"owner_epoch"`
+			}
+			if json.Unmarshal(fact.Data, &bind) != nil || bind.Request != command || bind.Epoch != epoch {
+				return true, failure("idempotency_conflict")
+			}
+			return true, store.RecordHandback(ctx, fact)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return true, err
+		}
+		return false, nil
+	}
+	if !automatic {
+		if found, err := replay(event); found {
 			return err
 		}
-		var bind struct {
-			Request string `json:"request_id"`
-			Epoch   int64  `json:"owner_epoch"`
-		}
-		if json.Unmarshal(fact.Data, &bind) != nil || bind.Request != command || bind.Epoch != epoch {
-			return failure("idempotency_conflict")
-		}
-		return store.RecordHandback(ctx, fact)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
 	own, err := store.SessionOwner(ctx, r.Managed.Project, r.Managed.Session)
 	if err != nil {
@@ -65,7 +82,9 @@ func Handback(ctx context.Context, root, run, command, event string, epoch int64
 	}
 	now := time.Now().UTC()
 	evidence := []map[string]any{}
+	var observations [][3]string
 	record := func(kind, ref, version string) {
+		observations = append(observations, [3]string{kind, ref, version})
 		evidence = append(evidence, map[string]any{"id": event + "-" + kind, "source": map[string]string{"kind": kind, "ref": ref}, "artifact": map[string]string{"locator": ref, "version": version}, "outcome": "observed", "summary": "Runner checked bound " + kind + " evidence.", "checked_at": now})
 	}
 	artifacts, messages, workspace, task, decision := "unknown", "unknown", "unknown", "unknown", "unresolved"
@@ -97,16 +116,26 @@ func Handback(ctx context.Context, root, run, command, event string, epoch int64
 		task = "verified"
 		decision = "already_done"
 	}
+	if automatic {
+		identity, _ := json.Marshal([]any{command, run, epoch, decision, observations})
+		event = fmt.Sprintf("handback-%x", sha256.Sum256(identity))
+		if found, err := replay(event); found {
+			return err
+		}
+		for i, item := range evidence {
+			item["id"] = fmt.Sprintf("%s-%d", event, i)
+		}
+	}
 	data, err := json.Marshal(map[string]any{"request_id": command, "execution_id": run, "session_id": r.Managed.Session, "owner_epoch": epoch, "messages": messages, "workspace": workspace, "artifacts": artifacts, "task": task, "decision": decision, "evidence": evidence, "summary": "Reconciled persisted execution, native history, workspace and delivered output."})
 	if err != nil {
 		return err
 	}
-	fact = domain.Fact{ProjectID: r.Managed.Project, EventID: event, SourceKind: "runner", SourceRef: r.RunnerID, OccurredAt: &now, Data: data}
+	fact := domain.Fact{ProjectID: r.Managed.Project, EventID: event, SourceKind: "runner", SourceRef: r.RunnerID, OccurredAt: &now, Data: data}
 	encoded, err := json.Marshal(fact)
 	if err != nil {
 		return err
 	}
-	if err = publish(path, encoded); errors.Is(err, os.ErrExist) {
+	if err = publish(filepath.Join(dir, "handback-"+event+".json"), encoded); errors.Is(err, os.ErrExist) {
 		return Handback(ctx, root, run, command, event, epoch)
 	} else if err != nil {
 		return err

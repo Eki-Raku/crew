@@ -116,6 +116,16 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 	if err := launch(later); err == nil {
 		t.Fatal("human-owned continuation launched")
 	}
+	other := r
+	other.Run = "other"
+	other.Workspace = filepath.Join(t.TempDir(), "independent")
+	if err := os.Mkdir(other.Workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other.Managed = &ManagedRun{Project: "project-daily", Employee: "employee-dev", Session: "independent-session"}
+	if err := launch(other); err != nil {
+		t.Fatalf("independent authorized employee: %v", err)
+	}
 	op("hand", "session.handback", 2)
 	history := filepath.Join(base, "sessions", "2026", "01", "02")
 	if err := os.MkdirAll(history, 0700); err != nil {
@@ -147,14 +157,5 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 	if err := launch(r); err == nil {
 		t.Fatal("archived employee started")
 	}
-	other := r
-	other.Run = "other"
-	other.Workspace = filepath.Join(t.TempDir(), "independent")
-	if err := os.Mkdir(other.Workspace, 0700); err != nil {
-		t.Fatal(err)
-	}
-	other.Managed = &ManagedRun{Project: "project-daily", Employee: "employee-dev", Session: "independent-session"}
-	if err := launch(other); err != nil {
-		t.Fatalf("independent authorized employee: %v", err)
-	}
+
 }

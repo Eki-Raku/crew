@@ -6,6 +6,7 @@ import (
 	"crew.local/runtime/execution"
 	"crew.local/runtime/internal/projectdata"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 )
@@ -13,7 +14,7 @@ import (
 func ReadArtifact(ctx context.Context, s *domain.Store, project, run, id string) ([]byte, error) {
 	return projectdata.ReadArtifact(ctx, s, project, run, id)
 }
-func Sync(ctx context.Context, store *domain.Store, root, run string) error {
+func Sync(ctx context.Context, store *domain.Store, root, run string) (result error) {
 	s, err := execution.Observe(root, run, nil)
 	if err != nil {
 		return err
@@ -21,6 +22,11 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) error {
 	m := s.Request.Managed
 	if m == nil || !m.Intent {
 		return nil
+	}
+	if s.Session != "" {
+		defer func() {
+			result = errors.Join(result, consumeSessionHandback(ctx, store, root, m.Project, m.Session, run, ""))
+		}()
 	}
 	var product domain.ArtifactBinding
 	state := ""

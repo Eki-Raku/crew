@@ -44,12 +44,15 @@ func (q codexLimits) status() string {
 
 // QuotaStatus performs a read-only check using the exact verified route of the run.
 func QuotaStatus(ctx context.Context, r Request) (string, error) {
+	if r.ProviderRef != "" {
+		return "unknown", nil
+	}
 	if r.upstream() != "codex" && r.upstream() != "antigravity" {
 		return "unknown", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := verifyInstallation(ctx, r); err != nil {
+	if err := verifyInstallation(ctx, &r); err != nil {
 		return "unknown", err
 	}
 	if r.upstream() == "antigravity" {

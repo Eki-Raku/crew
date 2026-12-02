@@ -10,6 +10,7 @@ import (
 
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
+	"crew.local/runtime/projectrun"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -58,13 +59,14 @@ func (d *Desktop) route(id, app string) (execution.Channel, error) {
 
 func (d *Desktop) verifyChannel(ctx context.Context, req domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
 	var result domain.ChannelProbeResult
-	if req.CredentialRef != "os-profile:"+req.AppID+"-default" || req.Kind != "subscription" {
-		return result, errors.New("当前仅支持核验本机订阅登录")
+	if req.Kind == "subscription" && req.CredentialRef != "os-profile:"+req.AppID+"-default" {
+		return result, errors.New("订阅渠道需要使用对应的原生登录配置")
 	}
 	channel, err := d.route(req.ChannelID, req.AppID)
 	if err != nil {
 		return result, err
 	}
+	channel.Kind, channel.CredentialRef = req.Kind, req.CredentialRef
 	probe, err := execution.ProbeChannel(ctx, channel)
 	if err != nil {
 		return result, err
@@ -94,6 +96,10 @@ func (d *Desktop) CallOrganization(request string) (string, error) {
 	s, err := d.domainStore()
 	if err != nil {
 		return "", err
+	}
+	if header.Op == "session.handback" {
+		response, err := projectrun.Handback(d.ctx, s, d.org.root, json.RawMessage(request))
+		return string(response), err
 	}
 	response, err := s.Call(d.ctx, json.RawMessage(request))
 	return string(response), err
