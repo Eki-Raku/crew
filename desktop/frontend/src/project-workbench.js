@@ -375,6 +375,26 @@ export function projectWorkbench({
       ? title(r?.state || task.state) + ' · ' + task.instructions
       : emp.work_summary || '暂无工作摘要'
   }
+  function employeeCLI(emp) {
+    const snap = cache.get(emp.project_id)?.snap
+    const run = snap?.executions.filter(r => r.employee_id === emp.id).at(-1)
+    const observation = snap?.observations.find(o => o.execution_id === run?.id)
+    const connection = { connected: '已连接', disconnected: '已断开', reconciling: '核对中' }
+    const rows = [
+      ['配置模型', emp.config.model],
+      ['配置渠道', emp.config.channel_id],
+      ['最近执行', run?.id],
+      ['执行模型', run?.initial_config.model],
+      ['执行渠道', run?.initial_config.channel_id],
+      ['执行状态', run && title(run.state)],
+      ['最近确认', run?.last_confirmed_at && loc(run.last_confirmed_at)],
+      ['观测连接', connection[observation?.connection]],
+      ['最近同步', observation?.last_sync_at && loc(observation.last_sync_at)],
+      ['思考强度', null],
+      ['上下文占用', null],
+    ]
+    return '<dl>' + rows.map(([label, value]) => `<div><dt>${e(label)}</dt><dd>${e(value || '未知')}</dd></div>`).join('') + '</dl>'
+  }
   function employeePanel(emp, tab) {
     if (!data || (emp?.project_id && emp.project_id !== projectID))
       return '<p>请先选择该员工所属项目。</p>'
@@ -762,6 +782,7 @@ export function projectWorkbench({
     open,
     projectView,
     employeeStatus,
+    employeeCLI,
     employeePanel,
     ownerPanel,
     timeRows,
