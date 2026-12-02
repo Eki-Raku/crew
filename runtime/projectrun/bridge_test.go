@@ -56,6 +56,11 @@ func testProjectRun(t *testing.T, gitWork bool) {
 		t.Fatal(err)
 	}
 	route := domain.VerifiedRoute{ProviderScope: "os-profile:native-default", ExecutablePath: native, ExecutableVersion: "fixture-1", Fingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(script)))}
+	scope, err := execution.NativeProfileScope("codex", native, route.Fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route.ProviderScope = scope
 	if live {
 		var err error
 		native, err = exec.LookPath("codex")

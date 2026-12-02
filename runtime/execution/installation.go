@@ -20,6 +20,22 @@ type Installation struct {
 	ProfileRef    string `json:"profile_ref"`
 }
 
+// NativeProfileScope identifies an installed route and the native configuration
+// directories inherited by it, without opening any credential files.
+func NativeProfileScope(app, path, digest string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	dirs := []string{app, home, os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_DATA_HOME"), os.Getenv("CODEX_HOME"), os.Getenv("ANTIGRAVITY_HOME"), os.Getenv("USERPROFILE"), os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA")}
+	profile := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q", dirs))))
+	identity := struct{ Path, Resolved, Digest, Profile string }{filepath.Clean(path), resolved, digest, profile}
+	return fmt.Sprintf("native:%x", sha256.Sum256([]byte(fmt.Sprintf("%q", identity)))), nil
+}
 func installation(ctx context.Context, app, path, profile string) (Installation, error) {
 	var i Installation
 	if !filepath.IsAbs(path) {
@@ -55,5 +71,10 @@ func installation(ctx context.Context, app, path, profile string) (Installation,
 	if profile == "" {
 		profile = "os-profile:" + app + "-default"
 	}
-	return Installation{ProviderScope: profile, Path: path, Version: version, Fingerprint: fmt.Sprintf("%x", h.Sum(nil)), ProfileRef: profile}, nil
+	digest := fmt.Sprintf("%x", h.Sum(nil))
+	scope, err := NativeProfileScope(app, path, digest)
+	if err != nil {
+		return i, err
+	}
+	return Installation{ProviderScope: scope, Path: path, Version: version, Fingerprint: digest, ProfileRef: profile}, nil
 }
