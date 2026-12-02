@@ -2,3 +2,9 @@
 {"version":"crew.v1","kind":"response","request_id":"repair-existing","op":"channel.reverify","ok":true,"data":{"target_id":"channel-local","recorded_at":"2026-12-02T10:00:00Z"}}
 {"version":"crew.v1","kind":"request","request_id":"stale-verification","op":"channel.reverify","data":{"channel_id":"channel-local","expected_revision":0}}
 {"version":"crew.v1","kind":"response","request_id":"stale-verification","op":"channel.reverify","ok":false,"error":{"code":"revision_conflict","detail":"Read the updated channel revision."}}
+{"version":"crew.v1","kind":"request","request_id":"claude-select","op":"channel.connect","data":{"channel_id":"channel-claude","app_id":"claude","kind":"subscription","credential_ref":"os-profile:claude-default","enabled":true,"candidate_scope":"fixture-snapshot-a","model_value":"sonnet"}}
+{"version":"crew.v1","kind":"response","request_id":"claude-select","op":"channel.connect","ok":true,"data":{"target_id":"channel-claude","recorded_at":"2026-12-02T10:01:00Z"}}
+{"version":"crew.v1","kind":"request","request_id":"claude-select-again","op":"channel.reverify","data":{"channel_id":"channel-claude","expected_revision":1,"candidate_scope":"fixture-snapshot-b","model_value":"opus"}}
+{"version":"crew.v1","kind":"response","request_id":"claude-select-again","op":"channel.reverify","ok":true,"data":{"target_id":"channel-claude","recorded_at":"2026-12-02T10:02:00Z"}}
+{"version":"crew.v1","kind":"request","request_id":"claude-refresh-candidates","op":"channel.reverify","data":{"channel_id":"channel-claude","expected_revision":2,"candidate_scope":"fixture-snapshot-b","model_value":"opus"}}
+{"version":"crew.v1","kind":"response","request_id":"claude-refresh-candidates","op":"channel.reverify","ok":false,"error":{"code":"unavailable","detail":"candidate_changed"}}
