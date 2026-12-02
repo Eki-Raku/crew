@@ -67,14 +67,25 @@ export function teamCommands({ kind, name, folder, mode, roles }, workspace) {
   )
     throw Error('需配置一位顶层协调员及其执行岗位。')
   const project = 'project-' + crypto.randomUUID()
-  const positions = roles.map((r) => ({
-    id: 'position-' + crypto.randomUUID(),
-    project_id: project,
-    name: r.position.trim(),
-    level: r.level,
-  }))
-  for (let i = 0; i < positions.length; i++)
-    positions[i].parent_id = i === 0 ? controller.position_id : positions[0].id
+  const positions = []
+  const rolesToPosition = new Map()
+  const assignments = roles.map((role, i) => {
+    if (role.samePosition != null && role.samePosition !== 'new') {
+      const index = Number(role.samePosition)
+      if (!Number.isInteger(index) || index < 1 || index >= i || roles[index].samePosition != null && roles[index].samePosition !== 'new')
+        throw Error('请选择本团队同一上级下已建立的执行岗位。')
+      return rolesToPosition.get(index)
+    }
+    if (!role.position?.trim()) throw Error('请填写新岗位的名称。')
+    const position = {
+      id: 'position-' + crypto.randomUUID(), project_id: project,
+      name: role.position.trim(), level: role.level,
+      parent_id: i === 0 ? controller.position_id : positions[0].id,
+    }
+    positions.push(position)
+    rolesToPosition.set(i, position.id)
+    return position.id
+  })
   const confirm = { kind: 'user', ref: 'confirmation:' + crypto.randomUUID() }
   const commands = [
     command('project.create', {
@@ -91,7 +102,6 @@ export function teamCommands({ kind, name, folder, mode, roles }, workspace) {
     const c = verifiedChannels(workspace).find((c) => c.id === r.channel_id)
     if (
       !r.name.trim() ||
-      !r.position.trim() ||
       !r.duty.trim() ||
       !r.model.trim() ||
       !c ||
@@ -103,7 +113,7 @@ export function teamCommands({ kind, name, folder, mode, roles }, workspace) {
         project_id: project,
         employee_id: 'employee-' + crypto.randomUUID(),
         name: r.name.trim(),
-        position_id: positions[index].id,
+        position_id: assignments[index],
         config: {
           revision: 1,
           model: r.model.trim(),

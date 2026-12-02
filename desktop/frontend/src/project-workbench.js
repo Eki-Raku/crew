@@ -13,6 +13,8 @@ import {
   planRequest,
   timelineEvents,
   gitPlanRequest,
+  quotaHistory,
+  employeeActivity,
 } from './workflow-model.js'
 
 const labels = {
@@ -280,6 +282,20 @@ export function projectWorkbench({
           '</ol></details>'
       : ''
   }
+  function quotaPanel(task) {
+    return quotaHistory(data.snap, data.events, task.id).map(({ original, sample, next, planned }) => {
+      const channel = original.initial_config.channel_id
+      const samples = { exhausted: '已用尽', available: '可用', unknown: '未知' }
+      return `<section class="card"><h4>额度与接手</h4>
+        <p>等待渠道 ${e(channel)} · 原员工 ${e(person(workspace(), original.employee_id))}</p>
+        <small>${e(original.id)} · ${e(title(original.state))}</small>
+        <p>渠道最近检查 · ${sample ? e(loc(sample.sampled_at)) + ' · ' + e(samples[sample.status] || '未知') : '未知'}<br>下次检查 · 未知</p>
+        ${next.map(({ run, started }) => `<p>${run.employee_id === original.employee_id ? '原员工续接' : '替补'} · ${e(person(workspace(), run.employee_id))} · ${e(run.initial_config.channel_id)}<small>${e(run.id)} · ${started ? '已实际启动' : '已预留，尚无启动回执'} · ${e(title(run.state))}</small></p>`).join('')}
+        ${!next.length && planned ? '<p>计划接手 · ' + e(person(workspace(), planned)) + ' · 尚无执行预留</p>' : ''}
+        ${!next.length && !planned ? '<p>尚无后续执行记录。</p>' : ''}
+        <button data-page="settings">查看额度策略</button></section>`
+    }).join('')
+  }
   function gitReceipts(task) {
     if (!task.workspace.target_branch) return ''
     const records = task.steps.filter(s => ['succeeded', 'failed'].includes(s.state))
@@ -298,7 +314,7 @@ export function projectWorkbench({
     const material = records.some(step => step.state === 'failed' && step.evidence.some(proof =>
       proof.summary.startsWith('project_material_blocked:') || proof.summary === 'Local Git merge requires attention: project_material_blocked'))
     const reason = issue && (blocked[issue.split(': ').at(-1)] || issue)
-    return `<section><h4>Git 交付</h4><p>工作分支 ${e(task.workspace.branch)} · 目标分支 ${e(task.workspace.target_branch)}</p>${material ? '<p role="status">Git 交付受阻。本次候选包含未获上传许可的项目资料。请将资料保留在本地，调整候选，使其仅包含获准交付的更改，再提交验收。</p>' : reason ? '<p role="status">合入受阻 · ' + e(reason) + '</p>' : ''}${records.map(s => {
+    return `<section><h4>Git 交付</h4><p>工作分支 ${e(task.workspace.branch)} · 目标分支 ${e(task.workspace.target_branch)}</p>${material ? '<p role="status">Git 交付受阻。本次候选包含未获上传许可的项目资料。请将资料保留在本地。返回目标，重新规划 Git 交付，仅纳入获准交付的更改。</p>' : reason ? '<p role="status">合入受阻 · ' + e(reason) + '</p>' : ''}${records.map(s => {
       const actor = person(workspace(), s.actor_id)
       return `<details><summary>${e(title(s.kind))} · ${e(title(s.state))}${actor ? ' · ' + e(actor) : ''}</summary>
         ${s.input ? '<p>输入版本 ' + e(s.input.version) + '</p>' : ''}
@@ -338,7 +354,7 @@ export function projectWorkbench({
                   r?.state === 'exited'
                 return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${canStopExecution(r) ? button('stop', '停止执行', r.id) : ''}${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
               })
-              .join('')}${gitReceipts(t)}${decisionHistory(t)}</section>`,
+              .join('')}${quotaPanel(t)}${gitReceipts(t)}${decisionHistory(t)}</section>`,
         )
         .join('') || '<p>暂无已规划任务。</p>'
     )
@@ -390,16 +406,9 @@ export function projectWorkbench({
       : '<p>暂无已记录事件。</p>'
   }
   function employeeStatus(emp) {
-    const snap = cache.get(emp?.project_id)?.snap
-    if (!snap) return emp?.work_summary || '暂无工作摘要'
-    const runs = snap.executions.filter((r) => r.employee_id === emp.id)
-    const r = runs.at(-1)
-    const task =
-      snap.tasks.find((t) => t.id === r?.task_id) ||
-      snap.tasks.filter((t) => t.employee_id === emp.id).at(-1)
-    return task
-      ? title(r?.state || task.state) + ' · ' + task.instructions
-      : emp.work_summary || '暂无工作摘要'
+    const project = cache.get(emp?.project_id)
+    const activity = project && employeeActivity(project.snap, project.events, emp.id)
+    return activity ? title(activity.state) + ' · ' + activity.task.instructions : emp?.work_summary || '暂无工作摘要'
   }
   function employeeCLI(emp) {
     const snap = cache.get(emp.project_id)?.snap
