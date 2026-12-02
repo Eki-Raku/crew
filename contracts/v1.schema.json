@@ -1218,9 +1218,14 @@
                 "scope": {"enum":["delta","cumulative","remaining"]},
                 "estimated": {"type":"boolean"},
                 "sampled_at": {"$ref":"#/$defs/Instant"},
+                "model": {"$ref":"#/$defs/Id"},
+                "valid_until": {"$ref":"#/$defs/Instant"},
                 "status": {"enum":["available","exhausted","unknown"]}
               },
-              "required": ["channel_id","quota_group_id","measure","value","unit","scope","estimated","sampled_at","status"]
+              "required": ["channel_id","quota_group_id","measure","value","unit","scope","estimated","sampled_at","status"],
+              "dependentRequired": {"model":["valid_until"],"valid_until":["model"]},
+              "if": {"required":["model"]},
+              "then": {"properties":{"quota_group_id":{"type":"null"},"measure":{"const":"quota"},"scope":{"const":"remaining"},"estimated":{"const":false}}}
             }
           }
         },

@@ -88,7 +88,7 @@ func inventory(ctx context.Context, tx *sql.Tx) (object, error) {
 			return nil, err
 		} else {
 			ch["connection"], ch["binding_status"], ch["models"], ch["auth_method"] = "verified", "verified", b.Models, b.AuthMethod
-			group, quota, err := quotaAt(ctx, tx, b)
+			group, quota, err := quotaAt(ctx, tx, b, "")
 			if err != nil {
 				return nil, err
 			}

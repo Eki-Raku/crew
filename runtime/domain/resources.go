@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,8 @@ type resourceSample struct {
 	Estimated bool     `json:"estimated"`
 	At        string   `json:"sampled_at"`
 	Status    string   `json:"status"`
+	Model     string   `json:"model,omitempty"`
+	Until     string   `json:"valid_until,omitempty"`
 }
 
 // RecordResource records a native measurement on its originating execution's
@@ -35,6 +38,12 @@ func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) 
 	}
 	if a.Execution != "" && a.Execution != executionID {
 		return conflict("Resource observation identifies another execution.")
+	}
+	if a.Model != "" || a.Until != "" {
+		if a.Model == "" || !validInstant(a.Until) || instantKey(a.Until) <= instantKey(a.At) ||
+			a.Group != nil || a.Measure != "quota" || a.Scope != "remaining" || a.Estimated {
+			return invalid("Model-specific quota needs an actual remaining-capacity observation and a finite native window without a shared pool.")
+		}
 	}
 	a.Execution = executionID
 	var err error
@@ -67,7 +76,21 @@ func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) 
 		if err != nil {
 			return err
 		}
-		group, _, err := quotaAt(ctx, tx, in.Binding)
+		if a.Value != nil && (a.Status == "available" && *a.Value == 0 || a.Status == "exhausted" && *a.Value > 0) {
+			return invalid("Remaining amount contradicts quota status.")
+		}
+		if a.Model != "" {
+			if !namedCodexQuota(in.Binding) || in.Model != a.Model {
+				return conflict("Model observation differs from the execution's verified provider or model.")
+			}
+			return recordProviderQuota(ctx, tx, in, a)
+		}
+		if namedCodexQuota(in.Binding) {
+			// Older runners may record usage without a model or a native window.
+			// Keep the event, but it cannot establish pool or model capacity.
+			return nil
+		}
+		group, _, err := quotaAt(ctx, tx, in.Binding, in.Model)
 		if err != nil {
 			return err
 		}
@@ -77,9 +100,6 @@ func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) 
 			}
 			group = *a.Group
 		}
-		if a.Value != nil && (a.Status == "available" && *a.Value == 0 || a.Status == "exhausted" && *a.Value > 0) {
-			return invalid("Remaining amount contradicts quota status.")
-		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO quota_samples VALUES(?,?,?,?,?,?,?)", f.ProjectID, f.EventID, a.Channel, e.ChannelRevision, group, instantKey(a.At), a.Status)
 		return err
 	})
@@ -87,7 +107,24 @@ func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) 
 
 // The latest confirmed group fact applies to all channels bound to that pool.
 // After an exhaustion, an unknown sample does not establish recovery.
-func quotaAt(ctx context.Context, q queryer, b ChannelBinding) (group, status string, err error) {
+func quotaAt(ctx context.Context, q queryer, b ChannelBinding, model string) (group, status string, err error) {
+	if namedCodexQuota(b) {
+		if model == "" {
+			return "", "unknown", nil
+		}
+		// Select the newest sample before checking the deadline. Expiry never
+		// uncovers an older (possibly longer-lived) permission.
+		var until string
+		err := q.QueryRowContext(ctx, `SELECT s.status,s.valid_until FROM provider_quota_samples s
+			JOIN channels c ON c.id=s.channel_id AND c.enabled=1
+			WHERE s.channel_id=? AND s.revision=? AND s.model=?
+			AND s.revision=(SELECT max(revision) FROM channel_bindings WHERE channel_id=c.id)
+			ORDER BY s.sampled DESC LIMIT 1`, b.ChannelID, b.Revision, model).Scan(&status, &until)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && until <= instantKey(time.Now().UTC().Format(time.RFC3339Nano)) {
+			return "", "unknown", nil
+		}
+		return "", status, err
+	}
 	group = b.QuotaGroupID
 	if group == "" {
 		err = q.QueryRowContext(ctx, "SELECT pool FROM quota_samples WHERE channel_id=? AND revision=? AND pool<>'' ORDER BY sampled DESC,rowid DESC LIMIT 1", b.ChannelID, b.Revision).Scan(&group)
@@ -108,6 +145,43 @@ func quotaAt(ctx context.Context, q queryer, b ChannelBinding) (group, status st
 		err = q.QueryRowContext(ctx, "SELECT status"+rows+"ORDER BY sampled DESC,(status='unknown') DESC,rowid DESC LIMIT 1", b.ChannelID, b.Revision, group).Scan(&status)
 	}
 	return group, status, err
+}
+
+func executionQuota(ctx context.Context, tx *sql.Tx, id string) (string, error) {
+	in, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", id)
+	if err != nil {
+		return "", err
+	}
+	_, status, err := quotaAt(ctx, tx, in.Binding, in.Model)
+	return status, err
+}
+
+func namedCodexQuota(b ChannelBinding) bool {
+	name, named := strings.CutPrefix(b.CredentialRef, "codex-provider:")
+	return b.AppID == "codex" && (b.Kind == "api" || b.Kind == "relay") && named && name != ""
+}
+
+func recordProviderQuota(ctx context.Context, tx *sql.Tx, in DispatchIntent, a resourceSample) error {
+	var launch string
+	err := tx.QueryRowContext(ctx, "SELECT json_extract(body,'$.occurred_at') FROM events WHERE project_id=? AND event_id=?",
+		in.ProjectID, eventKey("launch", in.ExecutionID)).Scan(&launch)
+	if err != nil {
+		return err
+	}
+	start, err := time.Parse(time.RFC3339Nano, launch)
+	if err != nil {
+		return err
+	}
+	// Native rollout timestamps are recorded with millisecond precision.
+	if instantKey(a.At) < instantKey(start.Truncate(time.Millisecond).UTC().Format(time.RFC3339Nano)) {
+		return conflict("Provider observation predates its originating launch.")
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO provider_quota_samples(channel_id,revision,model,sampled,valid_until,status)
+		VALUES(?,?,?,?,?,?) ON CONFLICT(channel_id,revision,model,sampled) DO UPDATE SET
+		valid_until=min(valid_until,excluded.valid_until),
+		status=CASE WHEN status=excluded.status THEN status ELSE 'unknown' END`,
+		in.ChannelID, in.ChannelRevision, a.Model, instantKey(a.At), instantKey(a.Until), a.Status)
+	return err
 }
 
 // PrepareQuotaHandoff picks an idle, verified replacement only under the saved
@@ -135,11 +209,7 @@ func chooseQuotaHandoff(ctx context.Context, tx *sql.Tx, e execution, suitable [
 	if err := tx.QueryRowContext(ctx, "SELECT quota_policy FROM settings WHERE singleton=1").Scan(&policy); err != nil || policy != "find_employee" {
 		return "", err
 	}
-	in, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
-	if err != nil {
-		return "", err
-	}
-	_, status, err := quotaAt(ctx, tx, in.Binding)
+	status, err := executionQuota(ctx, tx, e.ID)
 	if err != nil || status != "exhausted" {
 		return "", err
 	}
@@ -190,7 +260,7 @@ func chooseQuotaHandoff(ctx context.Context, tx *sql.Tx, e execution, suitable [
 			}
 			return "", err
 		}
-		_, binding, err := eligibility(ctx, tx, e.Project, id)
+		c, binding, err := eligibility(ctx, tx, e.Project, id)
 		if err != nil {
 			var f *failure
 			if errors.As(err, &f) {
@@ -198,7 +268,7 @@ func chooseQuotaHandoff(ctx context.Context, tx *sql.Tx, e execution, suitable [
 			}
 			return "", err
 		}
-		_, state, err := quotaAt(ctx, tx, binding)
+		_, state, err := quotaAt(ctx, tx, binding, c.Model)
 		if err != nil {
 			return "", err
 		}
@@ -226,20 +296,16 @@ func quotaHandoffKey(t task, from, to string) string {
 }
 
 // Recheck a policy-selected replacement immediately before the new launch.
-func allowQuotaHandoff(ctx context.Context, tx *sql.Tx, from string, to ChannelBinding) error {
+func allowQuotaHandoff(ctx context.Context, tx *sql.Tx, from string, to ChannelBinding, model string) error {
 	var policy string
 	if err := tx.QueryRowContext(ctx, "SELECT quota_policy FROM settings WHERE singleton=1").Scan(&policy); err != nil {
 		return err
 	}
-	previous, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", from)
+	prior, err := executionQuota(ctx, tx, from)
 	if err != nil {
 		return err
 	}
-	_, prior, err := quotaAt(ctx, tx, previous.Binding)
-	if err != nil {
-		return err
-	}
-	_, next, err := quotaAt(ctx, tx, to)
+	_, next, err := quotaAt(ctx, tx, to, model)
 	if err != nil {
 		return err
 	}

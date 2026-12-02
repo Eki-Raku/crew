@@ -100,11 +100,7 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 			}
 		}
 		if a.State == "waiting_quota" || e.State == "waiting_quota" && a.State == "running" {
-			intent, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
-			if err != nil {
-				return err
-			}
-			_, quota, err := quotaAt(ctx, tx, intent.Binding)
+			quota, err := executionQuota(ctx, tx, e.ID)
 			if err != nil {
 				return err
 			}
