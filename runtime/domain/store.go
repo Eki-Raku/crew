@@ -40,10 +40,11 @@ type ChannelProbeRequest struct {
 
 // Models is nil when the adapter verified authentication but could not enumerate models.
 type ChannelProbeResult struct {
-	Connection string
-	AuthMethod string
-	Models     []string
-	Route      *VerifiedRoute
+	Connection                  string
+	AuthMethod                  string
+	Models                      []string
+	Route                       *VerifiedRoute
+	BillingSource, QuotaGroupID string
 }
 
 // ChannelVerifier inspects the effective native identity. The request carries a reference, never a credential.
@@ -120,7 +121,7 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 4 {
+	if id == applicationID && version == 5 {
 		return tx.Commit()
 	}
 	if id == 0 && version == 0 {
@@ -137,7 +138,7 @@ func (s *Store) initialize() error {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return err
 		}
-	} else if id != applicationID || (version < 1 || version > 3) {
+	} else if id != applicationID || (version < 1 || version > 4) {
 		return errors.New("unrecognized Crew database identity or format")
 	}
 	if version < 2 {
@@ -150,10 +151,18 @@ func (s *Store) initialize() error {
 			return err
 		}
 	}
-	if _, err := tx.Exec("CREATE TABLE channel_bindings (channel_id TEXT NOT NULL REFERENCES channels(id), revision INTEGER NOT NULL CHECK(revision>0), body TEXT NOT NULL, PRIMARY KEY(channel_id,revision))"); err != nil {
+	if version < 4 {
+		if _, err := tx.Exec("CREATE TABLE channel_bindings (channel_id TEXT NOT NULL REFERENCES channels(id), revision INTEGER NOT NULL CHECK(revision>0), body TEXT NOT NULL, PRIMARY KEY(channel_id,revision))"); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS quota_samples(project_id TEXT NOT NULL,event_id TEXT NOT NULL,channel_id TEXT NOT NULL,revision INTEGER NOT NULL,pool TEXT NOT NULL,sampled TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(project_id,event_id));
+	CREATE INDEX IF NOT EXISTS quota_binding ON quota_samples(channel_id,revision,sampled);
+	CREATE INDEX IF NOT EXISTS quota_pool ON quota_samples(pool,sampled);
+	CREATE TABLE IF NOT EXISTS quota_exits(execution_id TEXT PRIMARY KEY REFERENCES executions(id),exit_time TEXT NOT NULL,successor TEXT UNIQUE REFERENCES executions(id));`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 4"); err != nil {
+	if _, err := tx.Exec("PRAGMA user_version = 5"); err != nil {
 		return err
 	}
 	return tx.Commit()

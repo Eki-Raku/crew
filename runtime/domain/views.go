@@ -84,6 +84,19 @@ func inventory(ctx context.Context, tx *sql.Tx) (object, error) {
 			return nil, err
 		} else {
 			ch["connection"], ch["binding_status"], ch["models"], ch["auth_method"] = "verified", "verified", b.Models, b.AuthMethod
+			group, quota, err := quotaAt(ctx, tx, b)
+			if err != nil {
+				return nil, err
+			}
+			if group != "" {
+				ch["quota_group_id"] = group
+			}
+			if quota != "unknown" {
+				ch["quota_status"] = quota
+			}
+			if b.BillingSource != "" {
+				ch["billing_source"] = b.BillingSource
+			}
 		}
 	}
 	for _, employee := range employees {
@@ -158,7 +171,11 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, r request) (object, error)
 	}
 	if r.Op == "project.read" {
 		view := object{"project": project, "through_seq": high}
-		view["handoffs"] = []any{}
+		handoffs, err := rawRows(ctx, tx, "SELECT json_extract(body,'$.data') FROM events WHERE project_id=? AND json_extract(body,'$.event')='handoff.recorded' ORDER BY seq", id)
+		if err != nil {
+			return nil, err
+		}
+		view["handoffs"] = handoffs
 		artifacts, err := rawRows(ctx, tx, "SELECT json_object('project_id',project_id,'execution_id',execution_id,'artifact_id',artifact_id,'locator',locator,'version',version) FROM artifacts WHERE project_id=? ORDER BY execution_id,artifact_id", id)
 		if err != nil {
 			return nil, err
