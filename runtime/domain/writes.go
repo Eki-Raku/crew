@@ -38,6 +38,25 @@ func (s *Store) probe(ctx context.Context, raw json.RawMessage) (ChannelProbeRes
 
 func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelProbeResult) (string, error) {
 	switch r.Op {
+	case "session.takeover", "session.handback":
+		return changeOwner(ctx, tx, r)
+	case "employee.archive":
+		var a struct {
+			ID       string `json:"employee_id"`
+			Archived bool   `json:"archived"`
+		}
+		if err := decode(r.Data, &a); err != nil {
+			return "", err
+		}
+		res, err := tx.ExecContext(ctx, "UPDATE employees SET archived=? WHERE id=?", a.Archived, a.ID)
+		if err != nil {
+			return "", err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n == 0 {
+			err = reject("not_found", "Unknown employee.")
+		}
+		return a.ID, err
 	case "channel.connect":
 		a, err := channelInput(r.Data)
 		if err != nil {

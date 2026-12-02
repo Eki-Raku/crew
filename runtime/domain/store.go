@@ -22,6 +22,9 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
+//go:embed ownership.sql
+var ownershipSQL string
+
 const applicationID = 0x43525731 // CRW1
 const contractVersion = "crew.v1"
 
@@ -113,23 +116,30 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 1 {
+	if id == applicationID && version == 2 {
 		return tx.Commit()
 	}
-	var count int
-	if err := tx.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&count); err != nil {
-		return err
-	}
-	if id != 0 || version != 0 || count != 0 {
+	if id == 0 && version == 0 {
+		var count int
+		if err := tx.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			return errors.New("unrecognized database in the Crew namespace")
+		}
+		if _, err := tx.Exec(schemaSQL); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
+			return err
+		}
+	} else if id != applicationID || version != 1 {
 		return errors.New("unrecognized Crew database identity or format")
 	}
-	if _, err := tx.Exec(schemaSQL); err != nil {
+	if _, err := tx.Exec(ownershipSQL); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("PRAGMA user_version = 1"); err != nil {
+	if _, err := tx.Exec("PRAGMA user_version = 2"); err != nil {
 		return err
 	}
 	return tx.Commit()
