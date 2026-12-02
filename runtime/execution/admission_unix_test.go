@@ -16,7 +16,7 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 	ctx := context.Background()
 	machine := t.TempDir()
 	binary := filepath.Join(t.TempDir(), "fixture-codex")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo fixture-v1; exit; fi\nwhile [ \"$1\" != -o ]; do shift; done\necho finished > \"$2\"\necho '{\"type\":\"thread.started\",\"thread_id\":\"native\"}'\necho '{\"type\":\"turn.completed\"}'\n"), 0700); err != nil {
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo fixture-v1; exit; fi\nwhile [ \"$1\" != -o ]; do shift; done\necho finished > \"$2\"\ncase \"$PWD\" in */independent) echo '{\"type\":\"thread.started\",\"thread_id\":\"native-second\"}';; *) echo '{\"type\":\"thread.started\",\"thread_id\":\"native\"}';; esac\necho '{\"type\":\"turn.completed\"}'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	proof, err := installation(ctx, "codex", binary, "profile")
@@ -55,6 +55,16 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 		switch msg.ID {
 		case "connect-main", "make-controller", "create-daily", "hire-coordinator":
 			invoke(msg.ID, msg.Op, msg.Data)
+		case "hire-developer":
+			var d map[string]any
+			if err := json.Unmarshal(msg.Data, &d); err != nil {
+				t.Fatal(err)
+			}
+			c := d["config"].(map[string]any)
+			c["channel_id"] = "channel-local"
+			c["harness"] = "codex"
+			c["model"] = "fixture-model"
+			invoke(msg.ID, msg.Op, d)
 		}
 	}
 	root := t.TempDir()
@@ -124,5 +134,15 @@ func TestManagedHostUsesSQLiteAuthority(t *testing.T) {
 	r.Run = "archived"
 	if err := launch(r); err == nil {
 		t.Fatal("archived employee started")
+	}
+	other := r
+	other.Run = "other"
+	other.Workspace = filepath.Join(t.TempDir(), "independent")
+	if err := os.Mkdir(other.Workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other.Managed = &ManagedRun{Project: "project-daily", Employee: "employee-dev", Session: "independent-session"}
+	if err := launch(other); err != nil {
+		t.Fatalf("independent authorized employee: %v", err)
 	}
 }

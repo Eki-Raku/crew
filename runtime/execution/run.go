@@ -245,6 +245,8 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		if !sameRequest(r, frozen) || r.ChannelRevision != frozen.ChannelRevision {
 			return failure("channel_reverification_required")
 		}
+	}
+	if store != nil || r.ChannelRevision != 0 {
 		if err := verifyInstallation(ctx, r); err != nil {
 			return err
 		}

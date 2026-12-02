@@ -110,6 +110,9 @@ func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 		}
 		call(m)
 	}
+	if live {
+		verifyControllerTurns(t, ctx, s, dir, worker)
+	}
 	v, err := view(ctx, s, "project-daily")
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +168,7 @@ func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 	}
 
 	run := "run-work"
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(4 * time.Minute)
 	var answer []byte
 	for time.Now().Before(deadline) {
 		answer, err = ReadArtifact(ctx, s, "project-daily", run, "reply")
@@ -225,4 +228,73 @@ func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
 		}
 		t.Log(path)
 	}
+}
+
+// Run the configured controller through the same detached ChatID/ResumeSession interface
+// used for a management conversation, using only its stored employee and native route.
+func verifyControllerTurns(t *testing.T, ctx context.Context, s *domain.Store, dir, worker string) {
+	t.Helper()
+	var view struct {
+		Employees []struct {
+			ID     string
+			Config struct {
+				Model, Harness string
+				Channel        string `json:"channel_id"`
+				Duty           string `json:"duty_prompt"`
+			}
+		}
+	}
+	if err := read(ctx, s, "workspace.read", map[string]any{}, &view); err != nil {
+		t.Fatal(err)
+	}
+	var r execution.Request
+	for _, employee := range view.Employees {
+		if employee.ID == "employee-controller" {
+			c := employee.Config
+			r = execution.Request{ChatID: employee.ID, Model: c.Model, Harness: c.Harness, ChannelID: c.Channel, DutyPrompt: c.Duty, RunnerID: "desktop-local", Workspace: filepath.Join(dir, "controller-workspace")}
+		}
+	}
+	if r.ChatID == "" || r.Model != "gpt-6.2-astra" {
+		t.Fatal("controller configuration not resolved")
+	}
+	if err := os.Mkdir(r.Workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.ChannelBinding(ctx, r.ChannelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = execution.ApplyBinding(r, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "controller-runs")
+	for i, prompt := range []string{"Remember the token CAFE_PLANET_42. Reply exactly READY.", "Reply only with the token I asked you to remember in the previous turn."} {
+		r.Run = fmt.Sprintf("turn-%d", i+1)
+		r.Prompt = prompt
+		if err = execution.Start(root, worker, r); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(4 * time.Minute)
+		for {
+			snap, err := execution.Observe(root, r.Run, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.State == "delivered" {
+				body, err := os.ReadFile(snap.Artifact)
+				want := []string{"READY", "CAFE_PLANET_42"}[i]
+				if err != nil || strings.TrimSpace(string(body)) != want || snap.Session == "" || (i > 0 && snap.Session != r.ResumeSession) {
+					t.Fatalf("controller turn %d: session or reply mismatch, response=%q err=%v", i+1, body, err)
+				}
+				r.ResumeSession = snap.Session
+				break
+			}
+			if snap.State == "failed" || time.Now().After(deadline) {
+				t.Fatalf("controller turn %d: %s %s", i+1, snap.State, snap.FailureCode)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	t.Logf("controller=%s model=%s channel_revision=%d native_session=%s", r.ChatID, r.Model, r.ChannelRevision, r.ResumeSession)
 }
