@@ -72,5 +72,5 @@ func forwardStop(ctx context.Context, s *domain.Store, machine, project, run str
 	case "delivered", "stopped", "stopped_before_launch", "failed":
 		return Sync(ctx, s, root, run)
 	}
-	return execution.Stop(root, execution.StopRequest{Command: "domain-stop-" + key(run), Run: run})
+	return execution.Stop(root, execution.ProjectStopRequest(run))
 }

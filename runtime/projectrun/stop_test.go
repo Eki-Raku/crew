@@ -174,3 +174,7 @@ func exerciseStopPair(t *testing.T, ctx context.Context, s *domain.Store, machin
 	}
 
 }
+
+func TestStopDuringAdmissionWritesBeforeLaunchReceipt(t *testing.T) {
+	testProjectRun(t, false, "stop_prelaunch", false)
+}
