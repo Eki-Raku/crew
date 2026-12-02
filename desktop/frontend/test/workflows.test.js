@@ -245,3 +245,11 @@ test('quota handoffs distinguish reserved and started successors and ignore esti
   assert.equal(quotaHistory(snapshot, events, 'task')[0].next[0].started, true)
   assert.deepEqual(quotaHistory(snapshot, events, 'unrelated-task'), [])
 })
+
+test('a queued assignment supersedes an older finished run for the selected employee', async () => {
+  const { employeeActivity } = await import('../src/workflow-model.js')
+  const snap = { tasks: [{ id: 'old', employee_id: 'a', state: 'completed' }, { id: 'new', employee_id: 'a', state: 'queued' }, { id: 'other', employee_id: 'b', state: 'running' }],
+    executions: [{ id: 'done', task_id: 'old', employee_id: 'a', state: 'exited' }] }
+  assert.equal(employeeActivity(snap, [], 'a').task.id, 'new')
+  assert.equal(employeeActivity(snap, [], 'b').task.id, 'other')
+})

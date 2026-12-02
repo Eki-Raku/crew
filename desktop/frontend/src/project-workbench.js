@@ -14,6 +14,7 @@ import {
   timelineEvents,
   gitPlanRequest,
   quotaHistory,
+  employeeActivity,
 } from './workflow-model.js'
 
 const labels = {
@@ -405,16 +406,9 @@ export function projectWorkbench({
       : '<p>暂无已记录事件。</p>'
   }
   function employeeStatus(emp) {
-    const snap = cache.get(emp?.project_id)?.snap
-    if (!snap) return emp?.work_summary || '暂无工作摘要'
-    const runs = snap.executions.filter((r) => r.employee_id === emp.id)
-    const r = runs.at(-1)
-    const task =
-      snap.tasks.find((t) => t.id === r?.task_id) ||
-      snap.tasks.filter((t) => t.employee_id === emp.id).at(-1)
-    return task
-      ? title(r?.state || task.state) + ' · ' + task.instructions
-      : emp.work_summary || '暂无工作摘要'
+    const project = cache.get(emp?.project_id)
+    const activity = project && employeeActivity(project.snap, project.events, emp.id)
+    return activity ? title(activity.state) + ' · ' + activity.task.instructions : emp?.work_summary || '暂无工作摘要'
   }
   function employeeCLI(emp) {
     const snap = cache.get(emp.project_id)?.snap

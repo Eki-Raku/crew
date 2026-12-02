@@ -361,3 +361,28 @@ export function quotaHistory(snapshot, events, taskID) {
     return { original, sample, next, planned }
   })
 }
+
+export function employeeActivity(snapshot, events, employee) {
+  const priorities = [
+    ['running', 'starting', 'stop_requested'],
+    ['waiting_input', 'waiting_quota', 'waiting', 'awaiting_acceptance', 'blocked'],
+    ['reserved', 'queued'],
+  ]
+  const rank = state => {
+    const i = priorities.findIndex(group => group.includes(state))
+    return i < 0 ? priorities.length : i
+  }
+  const latest = new Map()
+  for (const event of events) {
+    for (const key of [event.data.execution_id, event.data.task_id])
+      if (key) latest.set(key, event.seq)
+  }
+  const activities = []
+  for (const task of snapshot.tasks) {
+    const add = (state, id) => activities.push({ state, task, seq: latest.get(id) || 0 })
+    if (task.employee_id === employee) add(task.state, task.id)
+    for (const run of snapshot.executions)
+      if (run.employee_id === employee && run.task_id === task.id) add(run.state, run.id)
+  }
+  return activities.sort((a, b) => rank(a.state) - rank(b.state) || b.seq - a.seq)[0]
+}
