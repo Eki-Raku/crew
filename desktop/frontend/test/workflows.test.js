@@ -135,3 +135,32 @@ test('signoff binds each condition to a completed acceptance step under the effe
     0,
   )
 })
+
+test('signoff history stays scoped to this project and exact goal revision', async () => {
+  const { goalSignoffs } = await import('../src/workflow-model.js')
+  const receipt = {
+    project_id: 'p',
+    objective: { id: 'g', revision: 1 },
+    items: [],
+  }
+  const goal = { id: 'g', revision: 2 }
+  const current = { ...receipt, objective: goal }
+  const event = { event: 'goal.accepted', project_id: 'p', data: current }
+  const data = {
+    goal_acceptances: [
+      receipt,
+      { ...current, project_id: 'other' },
+      { ...receipt, objective: { id: 'another', revision: 2 } },
+    ],
+  }
+  assert.deepEqual(goalSignoffs(data, [event], 'p', goal), {
+    history: [receipt],
+    current: undefined,
+  })
+  assert.equal(
+    goalSignoffs({ goal_acceptances: [receipt, current] }, [], 'p', goal)
+      .current,
+    current,
+  )
+  assert.equal(goalSignoffs({}, [event], 'p', goal).current, current)
+})

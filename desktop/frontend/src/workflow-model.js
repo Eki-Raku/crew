@@ -155,6 +155,29 @@ export function planRequest(
   })
 }
 
+export function goalSignoffs(snapshot, events, projectID, goal) {
+  const records =
+    snapshot.goal_acceptances ??
+    events
+      .filter(
+        (event) =>
+          event.event === 'goal.accepted' && event.project_id === projectID,
+      )
+      .map((event) => event.data)
+  const history = records
+    .filter(
+      (record) =>
+        record.project_id === projectID && record.objective.id === goal?.id,
+    )
+    .sort((a, b) => b.objective.revision - a.objective.revision)
+  return {
+    history,
+    current: history.find(
+      (record) => record.objective.revision === goal?.revision,
+    ),
+  }
+}
+
 export function signoffChoices(tasks, goal, condition) {
   const choices = []
   for (const task of tasks) {

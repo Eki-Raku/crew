@@ -3,6 +3,7 @@ import {
   objectiveRequest,
   signoffRequest,
   signoffChoices,
+  goalSignoffs,
   cycleRequest,
   waitRequest,
   latestObjectives,
@@ -404,14 +405,26 @@ export function projectWorkbench({
           (x.data.objective || x.data).id === selected,
       )
       .map((x) => x.data.objective || x.data)
-    const signed =
-      goal &&
-      data.events.find(
-        (x) =>
-          x.event === 'goal.accepted' &&
-          x.data.objective?.id === selected &&
-          x.data.objective.revision === goal.revision,
+    const { history, current: signed } = goalSignoffs(
+      data.snap,
+      data.events,
+      projectID,
+      goal,
+    )
+    const signoffHistory = history
+      .map(
+        (
+          record,
+        ) => `<details><summary>v${e(record.objective.revision)} 签收凭据</summary>
+      <p>用户确认 · ${e(record.source.ref)}</p><ul>${record.items
+        .map(
+          (item) => `<li>${e(item.condition)}
+      <small>任务 ${e(item.task_id)} · 步骤 ${e(item.step.id)} v${e(item.step.revision)} · 执行 ${e(item.execution_id)}</small>
+      <small>产物 ${e(item.artifact.locator)} · 版本 ${e(item.artifact.version)} · 证据 ${e(item.evidence_id)}</small></li>`,
+        )
+        .join('')}</ul></details>`,
       )
+      .join('')
     const objectives = latestObjectives(data.snap)
     return `${notice}<div class="project-actions">${button('fixed', '新建固定目标')}${button('loop', '新建 Loop 使命')}${button('refresh', '刷新')}</div>
       ${objectives.length ? `<nav class="objectives" aria-label="目标">${objectives.map((o) => button('select', title(o.mode) + ' · ' + o.original.slice(0, 32), o.id)).join('')}</nav>` : ''}
@@ -420,7 +433,7 @@ export function projectWorkbench({
           ? `<section class="card"><h2>${e(title(goal.mode))} · v${goal.revision}</h2><h3>当前生效原文</h3><p class="verbatim">${e(goal.original)}</p>
       ${revisions.length > 1 ? '<details><summary>历次确认原文</summary>' + revisions.map((r) => '<p class="verbatim">v' + e(r.revision) + ' · ' + e(r.original) + '</p>').join('') + '</details>' : ''}
       <h3>验收条件</h3><ul>${goal.acceptance.map((a) => `<li>${e(a)}</li>`).join('')}</ul>${goal.constraints.length ? '<h3>约束</h3><p>' + e(goal.constraints.join(' · ')) + '</p>' : ''}
-      ${button('revise', '修订目标')}${goal.mode === 'fixed' ? (signed ? '<p>已逐项签收 · ' + e(loc(signed.occurred_at || signed.recorded_at)) + '</p>' : button('plan', '规划任务') + button('accept', '逐项签收')) : l?.state === 'stopped' ? '' : !l || l.state === 'waiting' ? button('cycle', l ? '唤醒新周期' : '开始首个周期') : button('plan', '规划本轮任务') + button('wait', '记录反馈并等待')}</section>`
+      ${button('revise', '修订目标')}${goal.mode === 'fixed' ? (signed ? '<p>本版本已逐项签收</p>' : '<p>本版本待签收</p>' + button('plan', '规划任务') + button('accept', '逐项签收')) : l?.state === 'stopped' ? '' : !l || l.state === 'waiting' ? button('cycle', l ? '唤醒新周期' : '开始首个周期') : button('plan', '规划本轮任务') + button('wait', '记录反馈并等待')}${signoffHistory}</section>`
           : ''
       }
       ${l ? `<section class="card"><h2>Loop · ${e(title(l.state))}</h2>${l.cycles.map((c) => `<h3>${e(c.stage_goal)} · ${e(title(c.state))}</h3>${[...c.observations, ...c.feedback].map((v) => '<p>' + e(v.summary) + ' · ' + e(v.source.kind) + '</p>').join('')}${c.next_trigger ? '<p>唤醒条件 · ' + e(c.next_trigger) + '</p>' : ''}`).join('')}</section>` : ''}
