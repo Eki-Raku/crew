@@ -22,19 +22,25 @@ import (
 )
 
 func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
-	testProjectRun(t, false, "")
+	testProjectRun(t, false, "", false)
 }
-func TestGitWorkBindsCommittedCandidate(t *testing.T) { testProjectRun(t, true, "") }
+func TestGitWorkBindsCommittedCandidate(t *testing.T) { testProjectRun(t, true, "", false) }
 func TestUserAcceptance(t *testing.T) {
 	for _, outcome := range []string{"passed", "failed"} {
-		t.Run(outcome, func(t *testing.T) { testProjectRun(t, false, outcome) })
+		t.Run(outcome, func(t *testing.T) { testProjectRun(t, false, outcome, false) })
 	}
 }
-func testProjectRun(t *testing.T, gitWork bool, outcome string) {
+func TestLiveControllerTurns(t *testing.T) {
+	if os.Getenv("CREW_VERIFY_CONTROLLER_TURNS") != "1" {
+		t.Skip("opt-in live Codex management conversation")
+	}
+	testProjectRun(t, false, "", true)
+}
+func testProjectRun(t *testing.T, gitWork bool, outcome string, controllerOnly bool) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	live := outcome == "" && !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
+	live := controllerOnly || outcome == "" && !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
 	if live {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -136,8 +142,10 @@ printf '%s\n' '{"type":"turn.completed"}'
 		}
 		call(m)
 	}
-	if live && os.Getenv("CREW_VERIFY_CONTROLLER_TURNS") == "1" {
+	if controllerOnly {
 		verifyControllerTurns(t, ctx, s, dir, worker)
+		t.Log(dir)
+		return
 	}
 	v, err := view(ctx, s, "project-daily")
 	if err != nil {
