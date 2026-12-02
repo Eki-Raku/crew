@@ -8,14 +8,20 @@ import (
 	"time"
 )
 
-func (s *Store) recordWorkFact(ctx context.Context, kind string, f Fact, apply func(*sql.Tx) error) error {
+func (s *Store) recordWorkFact(ctx context.Context, kind string, f Fact, replay func(*sql.Tx) error, apply func(*sql.Tx) error) error {
 	if err := validFact(f, "runner", "native"); err != nil {
 		return err
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		seen, err := knownFact(ctx, tx, kind, f)
-		if err != nil || seen {
+		if err != nil {
 			return err
+		}
+		if seen {
+			if replay != nil {
+				return replay(tx)
+			}
+			return nil
 		}
 		if err = appendFact(ctx, tx, kind, f); err != nil {
 			return err
@@ -56,7 +62,7 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 	if err := decode(f.Data, &a); err != nil {
 		return err
 	}
-	return s.recordWorkFact(ctx, "execution.state", f, func(tx *sql.Tx) error {
+	return s.recordWorkFact(ctx, "execution.state", f, nil, func(tx *sql.Tx) error {
 		e, err := runByID(ctx, tx, f.ProjectID, a.Run)
 		if err != nil {
 			return err
@@ -141,6 +147,11 @@ func validateOutcome(ctx context.Context, tx *sql.Tx, t task, e execution, st st
 		}
 	}
 	if st.Kind == "work" {
+		for _, r := range t.Rework {
+			if r.Objective == t.Objective && r.Work.ID == st.ID && r.Work.Output != nil && r.Work.Output.Version == st.Output.Version {
+				return conflict("Provide a new artifact version after rejection.")
+			}
+		}
 		return nil
 	}
 	if st.Input == nil {
@@ -153,13 +164,18 @@ func validateOutcome(ctx context.Context, tx *sql.Tx, t task, e execution, st st
 		return invalid("Merge needs the original target reference.")
 	}
 	matched := slices.Contains(t.Inputs, *st.Input)
+	directOutput, matchedOutput := false, false
 	for _, id := range st.Depends {
 		d := findStep(&t, id)
 		if d == nil || d.State != "succeeded" {
 			return conflict("A step dependency changed.")
 		}
-		if d.Output != nil && *d.Output == *st.Input {
-			matched = true
+		if d.Output != nil {
+			directOutput = true
+			if *d.Output == *st.Input {
+				matched = true
+				matchedOutput = true
+			}
 		}
 		if st.Kind == "merge" && (d.Kind == "review" || d.Kind == "acceptance") {
 			if d.Input == nil || *d.Input != *st.Input {
@@ -168,7 +184,7 @@ func validateOutcome(ctx context.Context, tx *sql.Tx, t task, e execution, st st
 			matched = true
 		}
 	}
-	if !matched {
+	if !matched || directOutput && !matchedOutput {
 		return conflict("Signed candidate differs from the task's inputs and delivery prerequisites.")
 	}
 	return nil
@@ -176,9 +192,10 @@ func validateOutcome(ctx context.Context, tx *sql.Tx, t task, e execution, st st
 
 func (s *Store) RecordStep(ctx context.Context, f Fact) error {
 	var a struct {
-		Task      string     `json:"task_id"`
-		Objective versionRef `json:"objective"`
-		Step      step       `json:"step"`
+		Task         string     `json:"task_id"`
+		Objective    versionRef `json:"objective"`
+		Step         step       `json:"step"`
+		CandidateRun string     `json:"candidate_execution_id,omitempty"`
 	}
 	if err := decode(f.Data, &a); err != nil {
 		return err
@@ -187,7 +204,21 @@ func (s *Store) RecordStep(ctx context.Context, f Fact) error {
 	if st.Execution == nil || st.Actor == nil || !slices.Contains([]string{"succeeded", "failed", "uncertain"}, st.State) {
 		return invalid("Missing execution, actor or delivery outcome.")
 	}
-	return s.recordWorkFact(ctx, "step.recorded", f, func(tx *sql.Tx) error {
+	replay := func(tx *sql.Tx) error {
+		if !userReturned(st) {
+			return nil
+		}
+		t, err := taskByID(ctx, tx, f.ProjectID, a.Task)
+		if err != nil {
+			return err
+		}
+		current := findStep(&t, st.ID)
+		if t.State == "blocked" && t.Objective == a.Objective && current != nil && sameJSON(*current, st) {
+			return persistRework(ctx, tx, t, st, f, a.CandidateRun)
+		}
+		return nil
+	}
+	return s.recordWorkFact(ctx, "step.recorded", f, replay, func(tx *sql.Tx) error {
 		e, err := runByID(ctx, tx, f.ProjectID, *st.Execution)
 		if err != nil {
 			return err
@@ -219,10 +250,14 @@ func (s *Store) RecordStep(ctx context.Context, f Fact) error {
 		if err = registerEvidence(ctx, tx, t.Project, st.Evidence); err != nil {
 			return err
 		}
-		if t.Objective != a.Objective || planned.Revision != st.Revision {
+		if t.Objective == a.Objective && planned.Revision != st.Revision {
+			return conflict("Step revision has been superseded.")
+		}
+		if t.Objective != a.Objective {
 			// Evidence against a superseded goal stays in the journal; release only this
 			// old claim, so the new version can be planned without inheriting its outcome.
 			if planned.Execution != nil && *planned.Execution == e.ID && (planned.State == "claimed" || planned.Kind == "merge" && planned.State == "pending") {
+
 				*planned = step{ID: planned.ID, Kind: planned.Kind, Revision: planned.Revision + 1, Depends: planned.Depends, State: "pending", Evidence: []evidence{}}
 				t.State = "queued"
 				return saveTask(ctx, tx, t)
@@ -236,6 +271,9 @@ func (s *Store) RecordStep(ctx context.Context, f Fact) error {
 			if err = validateOutcome(ctx, tx, t, e, st); err != nil {
 				return err
 			}
+		}
+		if userReturned(st) {
+			return persistRework(ctx, tx, t, st, f, a.CandidateRun)
 		}
 		*planned = st
 		complete := true

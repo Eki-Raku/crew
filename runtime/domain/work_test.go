@@ -50,7 +50,7 @@ func makeProof(id string, a artifact, result string) evidence {
 func fact(t *testing.T, id, run string, data any) Fact {
 	return Fact{proj, id, "runner", run, nil, asJSON(t, data)}
 }
-func commitStage(t *testing.T, s *Store, task task, i int, run string, candidate artifact) step {
+func exitTestRun(t *testing.T, s *Store, task task, run string) string {
 	t.Helper()
 	ctx := context.Background()
 	intent, err := s.ExecutionIntent(ctx, proj, run)
@@ -78,6 +78,13 @@ func commitStage(t *testing.T, s *Store, task task, i int, run string, candidate
 	if err = s.RecordExecutionState(ctx, fact(t, "exit-"+run, host, object{"execution_id": run, "state": "exited", "detail": "Test process exited", "evidence": []evidence{}})); err != nil {
 		t.Fatal(err)
 	}
+	return host
+}
+func commitStage(t *testing.T, s *Store, task task, i int, run string, candidate artifact) step {
+	t.Helper()
+	ctx := context.Background()
+	host := exitTestRun(t, s, task, run)
+	var err error
 	delivered := task.Steps[i]
 	delivered.Actor = ptr(worker)
 	delivered.Execution = &run

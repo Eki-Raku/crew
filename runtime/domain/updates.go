@@ -255,7 +255,7 @@ func (s *Store) RecordUpdateReceipt(ctx context.Context, kind string, f Fact) er
 	if status != "effective" && status != "failed" {
 		return invalid("Expected a native application acknowledgment.")
 	}
-	return s.recordWorkFact(ctx, kind, f, func(tx *sql.Tx) error {
+	return s.recordWorkFact(ctx, kind, f, nil, func(tx *sql.Tx) error {
 		e, err := runByID(ctx, tx, f.ProjectID, run)
 		if err != nil {
 			return err
