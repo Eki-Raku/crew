@@ -31,8 +31,11 @@ type ProjectView struct {
 		ID       string
 		Material string `json:"material_root"`
 	}
-	Executions []struct{ ID, State string }
-	Artifacts  []struct {
+	Executions []struct {
+		ID, State string
+		Runner    *string `json:"runner_id"`
+	}
+	Artifacts []struct {
 		Run              string `json:"execution_id"`
 		ID               string `json:"artifact_id"`
 		Locator, Version string

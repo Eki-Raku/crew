@@ -105,10 +105,10 @@ func Recover(ctx context.Context, store *domain.Store, machine, worker, project 
 			}
 			continue
 		case "stop_requested":
-			root := rootFor(machine, project)
-			if err := execution.Stop(root, execution.StopRequest{Command: "domain-stop-" + key(r.ID), Run: r.ID}); err != nil {
+			if err := forwardStop(ctx, store, machine, project, r.ID); err != nil {
 				issues = append(issues, err)
 			}
+			continue
 		}
 		if err := stage(ctx, store, machine, worker, project, r.ID); err != nil {
 			issues = append(issues, fmt.Errorf("%s: %w", r.ID, err))
