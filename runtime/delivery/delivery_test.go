@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func setup(t *testing.T) (string, Plan, string) {
+func setup(t *testing.T, tracked ...string) (string, Plan, string) {
 	t.Helper()
 	root := t.TempDir()
 	ws := filepath.Join(root, "workspace")
@@ -27,6 +27,16 @@ func setup(t *testing.T) (string, Plan, string) {
 	run("init", "-q", "-b", "main")
 	run("config", "user.name", "Fixture")
 	run("config", "user.email", "fixture@example.invalid")
+	for _, name := range tracked {
+		path := filepath.Join(ws, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("already in base"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		run("add", "--", name)
+	}
 	run("commit", "-qm", "base", "--allow-empty")
 	before := run("rev-parse", "HEAD")
 	run("switch", "-qc", "feature")
@@ -203,6 +213,29 @@ func TestDeliveryRevalidatesRealRepositoryAndSignatures(t *testing.T) {
 				}
 			} else if ref != p.Before {
 				t.Fatal("unexpected ref update", ref)
+			}
+		})
+	}
+}
+
+func TestUnattachedDeliveryBlocksAlreadyTrackedMaterials(t *testing.T) {
+	for _, name := range []string{".crew/crew-v1/shared/goal", ".crew/crew-v1/local/proof"} {
+		t.Run(name, func(t *testing.T) {
+			root, p, c := setup(t, name)
+			sign(t, root, p, c, "work", "dev", 1, true)
+			sign(t, root, p, c, "review", "dev", 2, true)
+			sign(t, root, p, c, "acceptance", "checker", 3, true)
+			state, err := Advance(root, p.ID)
+			if err != nil || state.Phase != "project_material_blocked" {
+				t.Fatal(state.Phase, err)
+			}
+			head, err := git(p.Workspace, "", "rev-parse", "refs/heads/"+p.Target)
+			if err != nil || head != p.Before {
+				t.Fatal(head, err)
+			}
+			err = allowedMaterials(p, c, true)
+			if (err == nil) != (name == ".crew/crew-v1/shared/goal") {
+				t.Fatal(name, err)
 			}
 		})
 	}

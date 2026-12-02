@@ -22,14 +22,19 @@ import (
 )
 
 func TestDispatchReopenAndReadBoundProduct(t *testing.T) {
-	testProjectRun(t, false)
+	testProjectRun(t, false, "")
 }
-func TestGitWorkBindsCommittedCandidate(t *testing.T) { testProjectRun(t, true) }
-func testProjectRun(t *testing.T, gitWork bool) {
+func TestGitWorkBindsCommittedCandidate(t *testing.T) { testProjectRun(t, true, "") }
+func TestUserAcceptance(t *testing.T) {
+	for _, outcome := range []string{"passed", "failed"} {
+		t.Run(outcome, func(t *testing.T) { testProjectRun(t, false, outcome) })
+	}
+}
+func testProjectRun(t *testing.T, gitWork bool, outcome string) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	live := !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
+	live := outcome == "" && !gitWork && os.Getenv("CREW_VERIFY_LIVE_PROJECTRUN") == "1"
 	if live {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -48,7 +53,14 @@ func testProjectRun(t *testing.T, gitWork bool) {
 	}
 	native := filepath.Join(dir, "fixture-cli")
 	model := "fixture-model"
-	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo fixture-1; exit; fi\nwhile [ \"$1\" != -o ]; do shift; done\nprintf PROJECT_RUN_OK > \"$2\"\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"native-fixture\"}' '{\"type\":\"turn.completed\"}'\n"
+	script := `#!/bin/sh
+if [ "$1" = --version ]; then echo fixture-1; exit; fi
+while [ "$1" != -o ]; do shift; done
+printf PROJECT_RUN_OK > "$2"
+run=$(basename "$(dirname "$2")")
+printf '{"type":"thread.started","thread_id":"native-%s"}\n' "$run"
+printf '%s\n' '{"type":"turn.completed"}'
+`
 	if gitWork {
 		script = strings.Replace(script, "while [", "printf 'committed output' > product.txt && git add product.txt && git -c user.name=Fixture -c user.email=fixture@invalid commit -qm candidate || exit 1\nwhile [", 1)
 	}
@@ -172,6 +184,9 @@ func testProjectRun(t *testing.T, gitWork bool) {
 			call(m)
 		case "task.plan":
 			task := data["task"].(obj)
+			if outcome != "" {
+				task["steps"] = task["steps"].([]any)[:2]
+			}
 			task["project_id"] = "project-daily"
 			task["employee_id"] = "employee-coordinator"
 			task["instructions"] = "Reply exactly PROJECT_RUN_OK. Do not use tools."
@@ -267,6 +282,67 @@ func testProjectRun(t *testing.T, gitWork bool) {
 	}
 	if starts != 1 {
 		t.Fatal("native starts", starts)
+	}
+	if outcome != "" {
+		m := fixture("fixed", "start-acceptance")
+		d := m["data"].(obj)
+		d["project_id"] = "project-daily"
+		d["employee_id"] = "employee-coordinator"
+		d["execution_id"] = "accept-run"
+		raw, _ := json.Marshal(m)
+		reply, err := Dispatch(ctx, s, machine, worker, raw)
+		if err != nil || !bytes.Contains(reply, []byte(`"ok":true`)) {
+			t.Fatal(string(reply), err)
+		}
+		var accept execution.Snapshot
+		for limit := time.Now().Add(8 * time.Second); time.Now().Before(limit); time.Sleep(40 * time.Millisecond) {
+			accept, err = execution.Observe(rootFor(machine, "project-daily"), "accept-run", nil)
+			if err == nil && accept.State == "delivered" {
+				if err = Sync(ctx, s, rootFor(machine, "project-daily"), "accept-run"); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+		}
+		if accept.State != "delivered" {
+			t.Fatal(accept.State, accept.FailureCode, err)
+		}
+		a, err := s.Artifact(ctx, "project-daily", run, "reply")
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision := AcceptanceDecision{DecisionID: "sign-example", ProjectID: "project-daily", ExecutionID: "accept-run", ObjectiveID: "goal-doc", ObjectiveRevision: 1, StepID: "step-acceptance", StepRevision: 1, CandidateExecutionID: run, ArtifactID: "reply", Locator: a.Locator, Version: a.Version, Outcome: outcome, UserRef: "desktop:manual-check", Evidence: "User inspected the displayed candidate against the agreed marker.", CheckedAt: time.Now().UTC()}
+		st, err := currentAcceptance(ctx, s, decision, "task-doc")
+		if err != nil || st.State != "claimed" {
+			t.Fatalf("model reply signed an acceptance: %s %v", st.State, err)
+		}
+		for _, mutate := range []func(*AcceptanceDecision){func(d *AcceptanceDecision) { d.Version = "wrong" }, func(d *AcceptanceDecision) { d.StepRevision++ }, func(d *AcceptanceDecision) { d.ObjectiveRevision++ }, func(d *AcceptanceDecision) { d.Evidence = "" }, func(d *AcceptanceDecision) { d.ExecutionID = run }} {
+			bad := decision
+			mutate(&bad)
+			if RecordAcceptance(ctx, s, machine, bad) == nil {
+				t.Fatal("invalid user decision was admitted")
+			}
+		}
+		for i := 0; i < 2; i++ {
+			if err = RecordAcceptance(ctx, s, machine, decision); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var v struct{ Tasks []struct{ State string } }
+		if err = read(ctx, s, "project.read", map[string]string{"project_id": "project-daily"}, &v); err != nil {
+			t.Fatal(err)
+		}
+		want := "completed"
+		if outcome == "failed" {
+			want = "blocked"
+		}
+		if len(v.Tasks) != 1 || v.Tasks[0].State != want {
+			t.Fatal(v)
+		}
+		decision.Outcome = map[string]string{"failed": "passed", "passed": "failed"}[outcome]
+		if RecordAcceptance(ctx, s, machine, decision) == nil {
+			t.Fatal("conflicting replay accepted")
+		}
 	}
 	if live {
 		receipt, _ := json.MarshalIndent(snap, "", "  ")
