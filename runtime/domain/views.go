@@ -7,8 +7,8 @@ import (
 	"errors"
 )
 
-func records(ctx context.Context, tx *sql.Tx, query string, read func(*sql.Rows) (object, error)) ([]object, error) {
-	rows, err := tx.QueryContext(ctx, query)
+func records(ctx context.Context, tx *sql.Tx, query string, read func(*sql.Rows) (object, error), args ...any) ([]object, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +127,29 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, r request) (object, error)
 		for _, k := range []string{"objectives", "tasks", "executions", "sessions", "observations", "loops", "handoffs", "execution_updates"} {
 			view[k] = []any{}
 		}
+		sessions, err := records(ctx, tx, "SELECT session_id,runner_id,harness,provider_scope,native_id,owner,epoch FROM session_owners WHERE project_id=? ORDER BY rowid", func(row *sql.Rows) (object, error) {
+			var sid, runner, harness, provider, native, owner string
+			var epoch int64
+			err := row.Scan(&sid, &runner, &harness, &provider, &native, &owner, &epoch)
+			return object{"id": sid, "runner_id": runner, "harness": harness, "provider_scope": provider, "native_id": native, "owner": owner, "owner_epoch": epoch}, err
+		}, id)
+		if err != nil {
+			return nil, err
+		}
+		view["sessions"] = sessions
+		obs, err := records(ctx, tx, "SELECT body FROM observations WHERE project_id=? ORDER BY execution_id", func(row *sql.Rows) (object, error) {
+			var raw []byte
+			if err := row.Scan(&raw); err != nil {
+				return nil, err
+			}
+			var value object
+			err := json.Unmarshal(raw, &value)
+			return value, err
+		}, id)
+		if err != nil {
+			return nil, err
+		}
+		view["observations"] = obs
 		return view, nil
 	}
 	if after > high {
