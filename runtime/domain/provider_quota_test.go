@@ -179,14 +179,21 @@ func TestNamedProviderQuotaHandoffUsesCurrentModelAndWindow(t *testing.T) {
 			if _, err := s.ClaimExecution(ctx, proj, next, "next-host"); err != nil {
 				t.Fatal(err)
 			}
-			// The valid native observation expires between claim and final launch.
+			launch := func() error { t.Fatal("launched on withdrawn, expired or rebound evidence"); return nil }
+			at = time.Now().UTC()
+			if err := providerFact(t, s, "withdrawn", providerSample(meter.ExecutionID, kind, "unknown", at, at.Add(time.Minute))); err != nil {
+				t.Fatal(err)
+			}
+			reserve(false)
+			assertCode(t, s.WithExecutionAdmission(ctx, proj, next, "next-host", launch), "ineligible")
+			// A newer available sample with an expired window still cannot launch.
 			at = time.Now().UTC()
 			ended := providerSample(meter.ExecutionID, kind, "available", at, at.Add(time.Nanosecond))
 			if err := providerFact(t, s, "ended", ended); err != nil {
 				t.Fatal(err)
 			}
 			reserve(false)
-			launch := func() error { t.Fatal("launched on expired or rebound evidence"); return nil }
+
 			assertCode(t, s.WithExecutionAdmission(ctx, proj, next, "next-host", launch), "ineligible")
 			req(t, s, "rebind", "channel.reverify", reverifyArgs{ID: kind, Expected: 1}, "")
 			at = time.Now().UTC()
@@ -241,6 +248,18 @@ func TestNamedProviderQuotaOriginAndSuccessfulLaunch(t *testing.T) {
 	launched := false
 	if err = s.WithExecutionAdmission(ctx, proj, next, "next-host", func() error { launched = true; return nil }); err != nil || !launched {
 		t.Fatal("eligible native quota handoff did not launch", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openStore(t, team.dir, nil)
+	replay, err := reopened.ReserveQuotaContinuation(ctx, source)
+	if replay != next || err != nil {
+		t.Fatal("reopen changed successor", replay, next, err)
+	}
+	err = reopened.WithExecutionAdmission(ctx, proj, next, "next-host", func() error { t.Fatal("launched twice after reopen"); return nil })
+	if err == nil {
+		t.Fatal("replayed launch admitted")
 	}
 }
 
