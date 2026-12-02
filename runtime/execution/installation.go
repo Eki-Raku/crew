@@ -32,6 +32,9 @@ func NativeProfileScope(app, path, digest string) (string, error) {
 		return "", err
 	}
 	dirs := []string{app, home, os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_DATA_HOME"), os.Getenv("CODEX_HOME"), os.Getenv("ANTIGRAVITY_HOME"), os.Getenv("USERPROFILE"), os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA")}
+	if app == "claude" {
+		dirs = append(dirs, os.Getenv("CLAUDE_CONFIG_DIR"), os.Getenv("ANTHROPIC_BASE_URL"), os.Getenv("CLAUDE_CODE_USE_BEDROCK"), os.Getenv("CLAUDE_CODE_USE_VERTEX"), os.Getenv("CLAUDE_CODE_USE_FOUNDRY"))
+	}
 	profile := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q", dirs))))
 	identity := struct{ Path, Resolved, Digest, Profile string }{filepath.Clean(path), resolved, digest, profile}
 	return fmt.Sprintf("native:%x", sha256.Sum256([]byte(fmt.Sprintf("%q", identity)))), nil

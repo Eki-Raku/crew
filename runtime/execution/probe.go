@@ -22,7 +22,7 @@ type ChannelProbe struct {
 }
 
 // ProbeChannel checks only the resolved current native subscription profile.
-// No prompt is submitted; missing server evidence never upgrades a channel.
+// Claude verifies one transient tool-free turn. Other adapters use read-only queries.
 func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unknown"}
 	if c.Kind != "subscription" || c.AppID == "grokbot" {
@@ -71,19 +71,7 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 			}
 		}
 	case "claude":
-		var auth struct {
-			LoggedIn    bool
-			AuthMethod  string
-			APIProvider string
-		}
-		b, err := probeCommand(ctx, c.Executable, "auth", "status", "--json").Output()
-		if json.Unmarshal(b, &auth) == nil && auth.LoggedIn && err == nil {
-			if auth.APIProvider == "firstParty" && auth.AuthMethod == "oauth_token" {
-				p.AuthMethod = auth.AuthMethod
-			}
-			return p, failure("server_auth_unverified")
-		}
-		p.Connection = "unavailable"
+		return p, failure("model_selection_required")
 	default:
 		return p, failure("unsupported_channel_probe")
 	}

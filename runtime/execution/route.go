@@ -97,6 +97,13 @@ func verifyInstallation(ctx context.Context, r Request) error {
 		return failure("channel_reverification_required")
 	}
 	proof, err := installation(ctx, r.Harness, r.Executable, r.ProviderScope)
+	if err == nil && r.Harness == "claude" {
+		d, e := discoverClaude(ctx, Channel{ID: r.ChannelID, AppID: "claude", Kind: "subscription", Executable: r.Executable}, "", r.Workspace)
+		if e != nil {
+			return e
+		}
+		proof.ProviderScope = d.route
+	}
 	if err != nil || proof.Fingerprint != r.Fingerprint || proof.Version != r.ExecutableVersion || proof.ProviderScope != r.ProviderScope {
 		return failure("channel_reverification_required")
 	}
