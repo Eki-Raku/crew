@@ -12,6 +12,7 @@ import {
   loadProject,
   planRequest,
   timelineEvents,
+  timelineTarget,
   gitPlanRequest,
   quotaHistory,
   employeeActivity,
@@ -51,9 +52,11 @@ const labels = {
   verify_target: '核验目标',
 }
 const eventsZh = {
+  'observation.changed': '桌面观测已恢复',
   'goal.recorded': '目标已记录',
   'loop.recorded': '周期变更',
   'task.planned': '任务已规划',
+  'execution.reserved': '派发已记录',
   'execution.dispatched': '派发已记录',
   'execution.started': '执行已启动',
   'config.sync': '员工配置变更',
@@ -89,6 +92,8 @@ export function projectWorkbench({
     gitBranches = [],
     preview = null,
     review = null
+  const personalTimelines = new Set()
+  let timelineDetail = null
   let cache = new Map(),
     outbox = null
   const current = () =>
@@ -176,6 +181,7 @@ export function projectWorkbench({
     }
   }
   async function open(id) {
+    timelineDetail = null
     if (projectID !== id) {
       projectID = id
       data = cache.get(id) || null
@@ -325,6 +331,19 @@ export function projectWorkbench({
       </details>`
     }).join('')}</section>`
   }
+  function observationGaps(run) {
+    const gaps = data.snap.observations?.find(o => o.execution_id === run.id)?.gaps || []
+    if (!gaps.length) return ''
+    const firstRead = data.events.find(event => event.event === 'observation.changed' &&
+      event.source.ref === 'desktop-project-first-read' && event.data.execution_id === run.id)
+    return gaps.map(g => {
+      const first = firstRead && firstRead.data.last_sync_at === g.to
+      return `<small><strong>${first ? '首次读回 · 此前无桌面确认记录' : '桌面观测空窗'}</strong></small>
+        <small>${first ? '首条独立记录' : '上次确认'} · ${e(loc(g.from))}</small>
+        <small>重开读回 · ${e(g.to ? loc(g.to) : '待确认')}</small>
+        <small>补取来源 · ${e(g.reason)}</small>`
+    }).join('')
+  }
   function taskCards(tasks) {
     return (
       tasks
@@ -354,14 +373,30 @@ export function projectWorkbench({
                   s.kind === 'acceptance' &&
                   s.state === 'claimed' &&
                   r?.state === 'exited'
-                return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>` : ''}</span>${canStopExecution(r) ? button('stop', '停止执行', r.id) : ''}${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
+                return `<div class="channel-row"><span>${e(title(s.kind))} · ${e(title(s.state))}${r ? `<small>${e(r.id)} · ${e(title(r.state))}</small>${observationGaps(r)}` : ''}</span>${canStopExecution(r) ? button('stop', '停止执行', r.id) : ''}${ready ? button('dispatch', s.kind === 'acceptance' ? '派发验收' : '派发', JSON.stringify([t.id, s.id])) : ''}${inspect ? button('inspect', '核对候选产物', JSON.stringify([t.id, s.id])) : ''}</div>`
               })
               .join('')}${quotaPanel(t)}${gitReceipts(t)}${decisionHistory(t)}</section>`,
         )
         .join('') || '<p>暂无已规划任务。</p>'
     )
   }
+  function timelinePage(scope) {
+    if (!timelineDetail || timelineDetail.scope !== scope) return ''
+    const { target, event, text, failure } = timelineDetail
+    const { task, run, artifact } = target
+    const lines = artifact
+      ? `<h3>产物内容</h3><p class="mono">${e(artifact.locator)}</p><small class="mono">版本 ${e(artifact.version)}</small>
+        ${failure ? '<p role="alert">' + e(failure) + '</p>' : text === null ? '<p>正在读取产物。</p>' : '<pre>' + e(text) + '</pre>'}`
+      : `<p>${e(person(workspace(), task.employee_id))} · ${e(title(task.state))}</p>
+        <h4>验收条件</h4><ul>${task.acceptance.map(v => '<li>' + e(v) + '</li>').join('')}</ul>
+        <h4>任务步骤</h4><ul>${task.steps.map(s => '<li>' + e(title(s.kind)) + ' · ' + e(title(s.state)) + '</li>').join('')}</ul>`
+    return `${button('timeline-back', '返回时间线')}<section class="card"><h3>${e(task.instructions)}</h3>
+      <small>任务 ${e(task.id)}${run ? ' · 执行 ' + e(run.id) : ''}</small>
+      <small>${e(eventsZh[event.event] || event.event)} · #${e(event.seq)}</small>${lines}</section>`
+  }
   function controllerTimeline() {
+    const detail = timelinePage('controller')
+    if (detail) return detail
     const projects = workspace()?.projects || []
     const rows = projects.flatMap((p) =>
       (cache.get(p.id)?.events || []).map((x) => ({ x, project: p.name })),
@@ -374,12 +409,17 @@ export function projectWorkbench({
       (error ? '<p role="alert">' + e(error) + '</p>' : '') +
       (rows.length
         ? '<ol class="timeline">' +
-          rows.map(({ x, project }) => eventRow(x, project)).join('') +
+          rows.map(({ x, project }) => eventRow(x, project, 'controller')).join('') +
           '</ol>'
         : '')
     )
   }
-  function eventRow(x, project) {
+  function eventRow(x, project, scope) {
+    const viewer = scope.startsWith('employee-') ? scope.slice('employee-'.length) : null
+    const target = timelineTarget(cache.get(x.project_id)?.snap, x, viewer)
+    const label = target && (target.artifact ? '查看产物' : '查看任务')
+    const link = target ? button('timeline-entry', label, JSON.stringify([scope, x.project_id, x.seq])) : ''
+    const binding = target ? `<small>${e(person(workspace(), target.run?.employee_id || target.task.employee_id))} · ${e(target.task.instructions)}</small>` : ''
     const stopState =
       x.event === 'execution.state' &&
       ['stop_requested', 'stopped'].includes(x.data.state)
@@ -390,21 +430,34 @@ export function projectWorkbench({
       const status = d.field === 'duty_prompt' && d.status === 'next_execution'
         ? '已保存，本次未送达，下次新执行使用'
         : statuses[d.status] || d.status
-      return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>员工配置变更 · ${e(fields[d.field] || d.field)} · ${e(status)}</strong><small>${project ? e(project) + ' · ' : ''}执行 ${e(d.execution_id)} · 配置 v${e(d.revision)} · #${e(x.seq)}</small><p>${e(d.value)}</p></li>`
+      return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>员工配置变更 · ${e(fields[d.field] || d.field)} · ${e(status)}</strong><small>${project ? e(project) + ' · ' : ''}执行 ${e(d.execution_id)} · 配置 v${e(d.revision)} · #${e(x.seq)}</small><p>${e(d.value)}</p>${binding}${link}</li>`
     }
     const detail = stopState
       ? title(x.data.state) + ' · ' + x.data.execution_id
       : x.data.detail || title(x.data.step?.kind || x.data.state || '')
-    return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>${e(eventsZh[x.event] || x.event)}</strong><small>${project ? e(project) + ' · ' : ''}${e(detail)} · ${e(x.source.kind)} · #${x.seq}</small></li>`
+    return `<li><time>${e(loc(x.occurred_at || x.recorded_at))}</time><strong>${e(eventsZh[x.event] || x.event)}</strong><small>${project ? e(project) + ' · ' : ''}${e(detail)} · ${e(x.source.kind)} · #${x.seq}</small>${binding}${link}</li>`
   }
-  function timeRows(employee) {
+  function managerTimeline(employee) {
+    if (employee.project_id !== data?.snap.project.id) return '<p>正在读取所管项目。</p>'
+    const scope = 'manager-' + employee.id
+    const detail = timelinePage(scope)
+    if (detail) return detail
+    const self = personalTimelines.has(employee.id)
+    const choices = [['project', '所管项目', !self], ['self', '只看本人', self]]
+    const filters = choices.map(([mode, label, active]) =>
+      `<button type="button" data-proj="timeline-scope" data-id="${e(JSON.stringify([employee.id, mode]))}" aria-pressed="${active}">${label}</button>`).join('')
+    return `<div class="tabs" role="group" aria-label="时间线范围">${filters}</div>` + timeRows(self ? employee.id : null, scope)
+  }
+  function timeRows(employee, scope = employee ? 'employee-' + employee : 'project') {
+    const detail = timelinePage(scope)
+    if (detail) return detail
     if (!data)
       return error
         ? '<p role="alert">' + e(error) + '</p>'
         : '<p>正在读取项目。</p>'
     const events = timelineEvents(data.snap, data.events, employee)
     return events.length
-      ? `<ol class="timeline">${events.map((x) => eventRow(x)).join('')}</ol>`
+      ? `<ol class="timeline">${events.map((x) => eventRow(x, null, scope)).join('')}</ol>`
       : '<p>暂无已记录事件。</p>'
   }
   function employeeStatus(emp) {
@@ -641,7 +694,41 @@ export function projectWorkbench({
     }
   }
   function action(key, id) {
+    if (key === 'timeline-scope') {
+      const [employee, mode] = JSON.parse(id)
+      if (mode === 'self') personalTimelines.add(employee)
+      else personalTimelines.delete(employee)
+      timelineDetail = null
+      redraw()
+      return
+    }
+    if (key === 'timeline-back' && timelineDetail) {
+      const anchor = timelineDetail.anchor
+      timelineDetail = null
+      redraw()
+      Array.from(document.querySelectorAll('[data-proj="timeline-entry"]')).find(el => el.dataset.id === anchor)?.focus()
+      return
+    }
     return run(async () => {
+      if (key === 'timeline-entry') {
+        const [scope, project, seq] = JSON.parse(id)
+        const view = cache.get(project)
+        const event = view?.events.find(row => row.seq === seq && row.project_id === project)
+        const viewer = scope.startsWith('employee-') ? scope.slice('employee-'.length) : null
+        const target = event && timelineTarget(view.snap, event, viewer)
+        if (!target) throw Error('无法定位这条事件关联的任务。')
+        const page = { scope, anchor: id, event, target, text: null, failure: '' }
+        timelineDetail = page
+        if (target.artifact) {
+          const a = target.artifact
+          try {
+            page.text = await api().ProjectArtifact(project, a.execution_id, a.artifact_id)
+          } catch (err) {
+            page.failure = String(err.message || err)
+          }
+        }
+        return
+      }
       if (key === 'retry' && outbox) {
         const req = outbox
         await write(req)
@@ -877,6 +964,7 @@ export function projectWorkbench({
     ownerPanel,
     timeRows,
     controllerTimeline,
+    managerTimeline,
     action,
     submit,
     change: (k, v) => {
