@@ -233,17 +233,17 @@ export function projectWorkbench({
     if (!proof) throw Error('关联证据已改变，请重新选择。')
     return proof
   }
-  function evidences(tasks) {
+  function evidences(tasks, employeeID) {
     const taskIDs = new Set(tasks.map((task) => task.id))
     const runs = new Set(
       data.snap.executions
-        .filter((run) => taskIDs.has(run.task_id))
+        .filter((run) => taskIDs.has(run.task_id) && (!employeeID || run.employee_id === employeeID))
         .map((run) => run.id),
     )
     const artifacts = (data.snap.artifacts || []).filter(
       (a) => a.project_id === projectID && runs.has(a.execution_id),
     )
-    const evidence = receipts(tasks).map(
+    const evidence = receipts(tasks).filter(row => !employeeID || runs.has(row.run)).map(
       ({ proof: p }) =>
         `<div class="card"><strong>${e(p.summary)}</strong><small>${e(p.outcome)} · ${e(p.source.kind)} · ${e(p.artifact.version)}</small></div>`,
     )
@@ -342,6 +342,7 @@ export function projectWorkbench({
                   .at(-1)
                 const ready =
                   (!t.git_delivery || s.kind === 'work') &&
+                  !workspace().employees.find(emp => emp.id === t.employee_id)?.archived &&
                   s.state === 'pending' &&
                   !r &&
                   s.depends_on.every((id) =>
@@ -434,8 +435,9 @@ export function projectWorkbench({
   function employeePanel(emp, tab) {
     if (!data || (emp?.project_id && emp.project_id !== projectID))
       return '<p>请先选择该员工所属项目。</p>'
-    const tasks = data.snap.tasks.filter((t) => t.employee_id === emp.id)
-    if (tab === '产物') return evidences(tasks) + artifactView()
+    const historical = new Set(data.snap.executions.filter(r => r.employee_id === emp.id).map(r => r.task_id))
+    const tasks = data.snap.tasks.filter(t => t.employee_id === emp.id || historical.has(t.id))
+    if (tab === '产物') return evidences(tasks, emp.id) + artifactView()
     if (tab === '任务')
       return (form === 'decision' ? bodyForm() : '') + taskCards(tasks)
     return timeRows(emp.id)

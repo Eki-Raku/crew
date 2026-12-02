@@ -319,6 +319,13 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         configDraft = { ...emp.config, id: emp.id, name: emp.name, originalModel: emp.config.model, originalChannel: emp.config.channel_id }
         return
       }
+      if (key === 'archive-selected') {
+        const emp = active()
+        if (!emp?.project_id || emp.archived) return
+        await call(command('employee.archive', { employee_id: emp.id, archived: true }))
+        await refresh()
+        return
+      }
       if (key === 'add-channel') {
         apps = await api().ScanApplications()
         channelDraft = { name: '', app: '', kind: 'subscription', provider: '' }
@@ -548,10 +555,10 @@ export function createSetupFlow(api, escape, redraw, navigate) {
         (v) => v.parent_id === p.id && v.project_id === selectedProject,
       )
       const employees = ws.employees.filter(
-        (e) => e.position_id === p.id && !e.archived,
+        (e) => e.position_id === p.id,
       )
       return `<div class="tree">${btn('position-' + p.id, p.name + (selectedRoles.has(p.id) ? ' ▾' : ' ▸'))}
-      ${selectedRoles.has(p.id) ? employees.map((e) => btn('employee-' + e.id, e.name + ' · ' + employeeStatus(e))).join('') + children.map(node).join('') : ''}</div>`
+      ${selectedRoles.has(p.id) ? employees.map((e) => btn('employee-' + e.id, e.name + (e.archived ? ' · 已归档 · ' : ' · ') + employeeStatus(e))).join('') + children.map(node).join('') : ''}</div>`
     }
     const c = controller()
     return (
@@ -584,7 +591,7 @@ export function createSetupFlow(api, escape, redraw, navigate) {
     setup,
     settings,
     tree,
-    chat: () => alert() + chat(),
+    chat: () => alert() + (active()?.archived ? history() : chat()),
     alert,
     active,
     action,

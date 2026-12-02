@@ -22,6 +22,7 @@ type employeeConfig struct {
 	Duty    string `json:"duty_prompt"`
 }
 type orgEmployee struct {
+	Project  string         `json:"project_id"`
 	ID       string         `json:"id"`
 	Position string         `json:"position_id"`
 	Config   employeeConfig `json:"config"`

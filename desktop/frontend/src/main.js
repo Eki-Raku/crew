@@ -92,7 +92,7 @@ function workspace() {
   const tabs = projectMode
     ? ['目标', '时间线']
     : manager
-      ? ['对话', '时间线']
+      ? employee?.archived ? ['对话', '任务', '时间线', '产物'] : ['对话', '时间线']
       : ['任务', '进度', '产物']
   const empty = {
     任务: ['暂无任务记录', '接入执行服务后，这里显示分配给该员工的任务。'],
@@ -103,7 +103,7 @@ function workspace() {
   if (projectMode) {
     content =
       state.tab === '时间线' ? project.timeRows() : project.projectView()
-  } else if (employee && !manager) {
+  } else if (employee && (!manager || employee.archived && ['任务', '产物'].includes(state.tab))) {
     content = project.employeePanel(employee, state.tab)
   } else if (employee && state.tab === '时间线') {
     content = employee.project_id
@@ -135,7 +135,7 @@ function workspace() {
     }
     </aside><section class="middle"><div class="intro"><h1>${escape(projectMode ? project.name() : employee?.name || state.role)}</h1><p>${projectMode ? '项目工作台' : employee ? escape(project.employeeStatus(employee)) : local ? (snap ? escape(taskStatus(snap)) : '暂无执行记录') : '岗位未配置 · 暂无工作摘要'}</p></div>
     <nav class="tabs" aria-label="岗位视图">${tabs.map((t) => `<button data-tab="${t}" aria-pressed="${t === state.tab}">${t}</button>`).join('')}</nav>
-    ${content}</section><aside class="right">${employee && project.error() ? '<p role="alert">' + escape(project.error()) + '</p>' : ''}${project.ownerPanel(employee)}<h2>CLI 实况</h2>${employee?.project_id ? project.employeeCLI(employee) : `<dl>${['绑定渠道', '模型', '思考强度', '健康状态', '上下文占用'].map((k) => `<div><dt>${local && k === '绑定渠道' ? '执行上游' : k}</dt><dd>${k === '绑定渠道' ? (local ? 'Codex CLI' : escape(employee?.config.channel_id || '未绑定')) : k === '模型' && employee ? escape(employee.config.model) : '未知'}</dd></div>`).join('')}</dl>`}
+    ${content}</section><aside class="right">${employee && project.error() ? '<p role="alert">' + escape(project.error()) + '</p>' : ''}${employee?.project_id ? (employee.archived ? '<p>已归档 · 不再接收新派发</p>' : '<button data-flow="archive-selected">归档员工</button><small>归档后，进行中的执行会继续收尾。</small>') + flow.alert() : ''}${project.ownerPanel(employee)}<h2>CLI 实况</h2>${employee?.project_id ? project.employeeCLI(employee) : `<dl>${['绑定渠道', '模型', '思考强度', '健康状态', '上下文占用'].map((k) => `<div><dt>${local && k === '绑定渠道' ? '执行上游' : k}</dt><dd>${k === '绑定渠道' ? (local ? 'Codex CLI' : escape(employee?.config.channel_id || '未绑定')) : k === '模型' && employee ? escape(employee.config.model) : '未知'}</dd></div>`).join('')}</dl>`}
     <h3>原生会话</h3>${local && snap?.session ? '<p class="mono">' + escape(snap.session) + '</p>' : ''}${local && state.task?.nativeAvailable ? button('terminal', '打开原生终端') : '<p>尚无已验证的会话入口。</p><button disabled>打开原生终端</button>'}</aside></div>`
 }
 
