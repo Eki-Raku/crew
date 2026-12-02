@@ -291,7 +291,7 @@ func TestLiveGoalAndEmployeeConfigurationReceipts(t *testing.T) {
 	if err := s.WithExecutionAdmission(ctx, proj, "r", "host", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.BindSession(ctx, SessionBinding{ProjectID: proj, ExecutionID: "r", EmployeeID: worker, SessionID: "session", RunnerID: "host", Harness: "codex", ProviderScope: "account", NativeID: "n", UpstreamRef: "job"}); err != nil {
+	if err := s.BindSession(ctx, SessionBinding{ProjectID: proj, ExecutionID: "r", EmployeeID: worker, SessionID: "session", RunnerID: "host", Harness: "codex", ProviderScope: "fixture-profile", NativeID: "n", UpstreamRef: "job"}); err != nil {
 		t.Fatal(err)
 	}
 	g.Revision = 2

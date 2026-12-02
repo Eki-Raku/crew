@@ -65,23 +65,12 @@ func (s *Store) WithDispatchAdmission(ctx context.Context, projectID, employeeID
 		return invalid("Missing launch callback.")
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		var enabled, archived bool
-		var actualProject *string
-		var channel string
-		err := tx.QueryRowContext(ctx, `SELECT p.project_id,c.id,c.enabled,e.archived FROM employees e
-            JOIN positions p ON p.id=e.position_id JOIN channels c ON c.id=e.channel_id WHERE e.id=?`, employeeID).Scan(&actualProject, &channel, &enabled, &archived)
-		if errors.Is(err, sql.ErrNoRows) {
-			return reject("not_found", "Unknown employee.")
-		}
+		c, _, err := eligibility(ctx, tx, projectID, employeeID)
 		if err != nil {
 			return err
 		}
-		var project string
-		if actualProject != nil {
-			project = *actualProject
-		}
-		if project != projectID || channel != channelID || !enabled || archived {
-			return reject("ineligible", "Employee, project or channel is ineligible for a new dispatch.")
+		if c.ChannelID != channelID {
+			return reject("ineligible", "Channel does not belong to the selected employee.")
 		}
 		var occupied int
 		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped')", employeeID).Scan(&occupied); err != nil {

@@ -274,7 +274,7 @@ def main():
             verify_trace(rows)
         traces[path.stem] = rows
         print(f"{path.name}: {len(rows)} messages")
-    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery", "signoff"}, "Missing example trace")
+    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery", "signoff", "channel-reverify"}, "Missing example trace")
 
     verify_onboarding(traces["onboarding"])
     verify_trace(traces["fixed"] + traces["signoff"])
@@ -289,6 +289,9 @@ def main():
     no_signature["data"]["source"]["kind"] = "runner"
     require(not validator.is_valid(no_signature), "Runner self-signoff accepted")
 
+    supplied_route = deepcopy(traces["channel-reverify"][0])
+    supplied_route["data"]["executable_path"] = "/fixture/unverified"
+    require(not validator.is_valid(supplied_route), "Accepted user-supplied route in reverify")
     wrong_app = deepcopy(discovery)
     wrong_app[-1]["path"] = "/example/grok"
     wrong_date = deepcopy(next(m for m in traces["fixed"] if m["kind"] == "event"))
@@ -339,7 +342,7 @@ def main():
     if args.discovery_stdin:
         scan_validator.validate(json.load(sys.stdin))
         print("Native discovery array: valid")
-    print("crew.v1: schema, local references, examples and 12 rejection checks passed")
+    print("crew.v1: schema, local references, examples and 13 rejection checks passed")
 
 
 if __name__ == "__main__":

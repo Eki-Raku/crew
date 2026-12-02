@@ -9,12 +9,8 @@ import (
 	"time"
 )
 
-func (s *Store) probe(ctx context.Context, raw json.RawMessage) (ChannelProbeResult, error) {
+func (s *Store) probe(ctx context.Context, a channelArgs) (ChannelProbeResult, error) {
 	var none ChannelProbeResult
-	a, err := channelInput(raw)
-	if err != nil {
-		return none, err
-	}
 	if s.verify == nil {
 		return none, reject("unavailable", "No verifier is registered for this channel.")
 	}
@@ -80,6 +76,23 @@ func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelP
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO channels(id,app_id,kind,credential_ref,enabled,auth_method,models,verified_at)
         VALUES (?,?,?,?,?,NULLIF(?,''),?,?)`, a.ID, a.App, a.Kind, a.Ref, a.Enabled, probe.AuthMethod, string(catalog), time.Now().UTC().Format(time.RFC3339Nano))
+		if err != nil {
+			return "", err
+		}
+		return a.ID, saveBinding(ctx, tx, a, probe, 1)
+	case "channel.reverify":
+		a, rev, err := reverifyInput(ctx, tx, r.Data)
+		if err != nil {
+			return "", err
+		}
+		if err = saveBinding(ctx, tx, a, probe, rev+1); err != nil {
+			return "", err
+		}
+		catalog, err := json.Marshal(probe.Models)
+		if err != nil {
+			return "", err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE channels SET auth_method=?,models=?,verified_at=? WHERE id=?", probe.AuthMethod, string(catalog), time.Now().UTC().Format(time.RFC3339Nano), a.ID)
 		return a.ID, err
 	case "channel.enable":
 		var a struct {
@@ -143,28 +156,16 @@ func createEmployee(ctx context.Context, tx *sql.Tx, r request) (string, error) 
 	if system != (a.ProjectID == "") || a.Config.Revision != 1 || a.Confirmation.Kind != "user" {
 		return "", invalid("Initial employee requires its proper scope, configuration revision 1 and user confirmation.")
 	}
-	var app string
 	var enabled bool
-	var catalog []byte
-	err := tx.QueryRowContext(ctx, "SELECT app_id,enabled,models FROM channels WHERE id=?", a.Config.ChannelID).Scan(&app, &enabled, &catalog)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", reject("not_found", "Unknown channel.")
-	}
+	err := tx.QueryRowContext(ctx, "SELECT enabled FROM channels WHERE id=?", a.Config.ChannelID).Scan(&enabled)
 	if err != nil {
+		return "", noRows(err, "channel")
+	}
+	if !enabled {
+		return "", reject("ineligible", "Channel is disabled.")
+	}
+	if _, err = bindingForModel(ctx, tx, a.Config); err != nil {
 		return "", err
-	}
-	if !enabled || app != a.Config.Harness {
-		return "", reject("ineligible", "Channel is disabled or bound to a different application.")
-	}
-	var models []string
-	if err := json.Unmarshal(catalog, &models); err != nil {
-		return "", err
-	}
-	if models == nil {
-		return "", reject("unavailable", "Authentication verified but the model catalog is unknown.")
-	}
-	if !slices.Contains(models, a.Config.Model) {
-		return "", reject("ineligible", "Selected model was not verified for this channel.")
 	}
 	if system {
 		_, err = tx.ExecContext(ctx, "INSERT INTO positions VALUES(?,NULL,NULL,'controller',?)", a.PositionID, "controller")

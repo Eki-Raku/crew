@@ -25,12 +25,28 @@ type message struct {
 	Error *failure `json:"error"`
 }
 
+func fixtureRoute() (*VerifiedRoute, error) {
+	// The system program provides a small genuine executable for the fixture hash.
+	path, err := exec.LookPath("git")
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return &VerifiedRoute{ProviderScope: "fixture-profile", ExecutablePath: path, ExecutableVersion: "fixture-1", Fingerprint: hash(data)}, nil
+}
 func fixtureVerifier(_ context.Context, q ChannelProbeRequest) (ChannelProbeResult, error) {
+	route, err := fixtureRoute()
+	if err != nil {
+		return ChannelProbeResult{}, err
+	}
 	switch q {
 	case ChannelProbeRequest{"channel-local", "codex", "subscription", "os-profile:fixture-local"}:
-		return ChannelProbeResult{"verified", "fixture-login", []string{"fixture-model", "fixture-model-alt"}}, nil
+		return ChannelProbeResult{Connection: "verified", AuthMethod: "fixture-login", Models: []string{"fixture-model", "fixture-model-alt"}, Route: route}, nil
 	case ChannelProbeRequest{"channel-extra", "claude", "relay", "os-profile:fixture-extra"}:
-		return ChannelProbeResult{"verified", "fixture-profile", []string{"fixture-editor"}}, nil
+		return ChannelProbeResult{Connection: "verified", AuthMethod: "fixture-profile", Models: []string{"fixture-editor"}, Route: route}, nil
 	default:
 		return ChannelProbeResult{}, errors.New("no verified fixture identity")
 	}
@@ -146,6 +162,8 @@ func TestOnboardingFixtureAndReopen(t *testing.T) {
 		if got.Op == "workspace.read" {
 			for _, ch := range want.Data["channels"].([]any) {
 				// The injected adapter attests authentication and models only.
+				ch.(object)["binding_revision"] = float64(1)
+				ch.(object)["binding_status"] = "verified"
 				ch.(object)["billing_source"] = nil
 				ch.(object)["quota_group_id"] = nil
 			}
@@ -279,7 +297,8 @@ func TestVerifierAndSettings(t *testing.T) {
 	s := openStore(t, dir, nil)
 	call(t, s, byID(t, "connect-main"), "unavailable")
 	verify := func(_ context.Context, q ChannelProbeRequest) (ChannelProbeResult, error) {
-		return ChannelProbeResult{Connection: "verified", AuthMethod: "native account", Models: nil}, nil
+		route, err := fixtureRoute()
+		return ChannelProbeResult{Connection: "verified", AuthMethod: "native account", Models: nil, Route: route}, err
 	}
 	s = openStore(t, dir, verify)
 	call(t, s, byID(t, "connect-main"), "")
