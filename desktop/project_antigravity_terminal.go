@@ -58,6 +58,8 @@ func checkAntigravityResume(ctx context.Context, id string, snap execution.Snaps
 	// native presence, including windows opened outside Crew.
 	cmd := exec.CommandContext(ctx, r.Executable, "conversations", "list", "--limit", "0")
 	cmd.Dir = r.Workspace
+	// Bound pipe cleanup if a descendant keeps stdout open after agy exits.
+	cmd.WaitDelay = 250 * time.Millisecond
 	hideNativeProbe(cmd)
 	setAntigravityHome(cmd, homeOverride)
 	out, err := cmd.Output()

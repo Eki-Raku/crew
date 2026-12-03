@@ -8,12 +8,15 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"crew.local/runtime/control"
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
 )
@@ -25,6 +28,14 @@ if [ "$#" = 4 ] && [ "$1" = conversations ] && [ "$2" = list ] && [ "$3" = --lim
   [ "$CREW_AGY_FIXTURE_STATUS" = missing ] && exit 0
   printf 'ID                                    SIZE      MODIFIED          STATUS  TITLE\n'
   printf '%s  448.0 KB  2026-12-03 08:20  %s    private-title-fixture\n' "$CREW_AGY_FIXTURE_ID" "$CREW_AGY_FIXTURE_STATUS"
+  if [ -n "$CREW_AGY_FIXTURE_PIPE" ]; then
+    (
+      while [ ! -f "$CREW_AGY_FIXTURE_PIPE.release" ]; do /bin/sleep .02; done
+      : > "$CREW_AGY_FIXTURE_PIPE.closed"
+    ) &
+    : > "$CREW_AGY_FIXTURE_PIPE.ready"
+    /bin/sleep .50
+  fi
   exit 0
 fi
 [ "$#" = 2 ] && [ "$1" = --conversation ] && [ "$2" = "$CREW_AGY_FIXTURE_ID" ] || exit 91
@@ -36,7 +47,15 @@ func TestRunAntigravityWindowFixture(t *testing.T) {
 	if len(os.Args) < 4 || os.Args[len(os.Args)-4] != antigravityWindowCommand {
 		return
 	}
-	if err := runNativeWindow("antigravity", os.Args[len(os.Args)-3:]); err != nil {
+	args := os.Args[len(os.Args)-3:]
+	if os.Getenv("CREW_AGY_FIXTURE_STARTUP") == "1" {
+		// POSIX test hosts otherwise exit on a write to the closed receipt pipe.
+		signal.Ignore(syscall.SIGPIPE)
+		startup := &windowsNativeStartup{nonce: args[2], ack: os.Stdin, receipt: os.Stdout}
+		_ = runNativeWindowWithStartup("antigravity", args, startup)
+		return
+	}
+	if err := runNativeWindow("antigravity", args); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -224,6 +243,9 @@ func verifyAntigravityNativeWindow(t *testing.T, d *Desktop, home, runDir string
 	if err != nil || requests != 2 || string(got) != id+"\n"+id+"\n" {
 		t.Fatalf("want two launches with the same UUID after the first lock closes: %q %d %v", got, requests, err)
 	}
+	verifyAntigravityWindowProbeDeadline(t, d.org.root, &ticket, launches, func() error {
+		return reopen(platform, true)
+	})
 	if platform == "darwin" {
 		if err := reopen(platform, true); err != nil {
 			t.Fatal(err)
@@ -243,6 +265,92 @@ func verifyAntigravityNativeWindow(t *testing.T, d *Desktop, home, runDir string
 	}
 	if err := runNativeWindow("antigravity", []string{d.org.root, id, ticket.Nonce}); !errors.Is(err, antigravityHistoryUnavailable) {
 		t.Fatal("terminal helper did not reject history removed after the click", err)
+	}
+}
+
+func verifyAntigravityWindowProbeDeadline(t *testing.T, root string, ticket *nativeWindowTicket, launches string, reopen func() error) {
+	t.Helper()
+	if err := reopen(); err != nil {
+		t.Fatal(err)
+	}
+	old := *ticket
+	old.Until = time.Now().Add(600 * time.Millisecond)
+	dir := nativeWindowDir(root, old.Binding.Harness, old.Binding.NativeID)
+	pending := filepath.Join(dir, "pending.json")
+	if err := control.Save(pending, old); err != nil {
+		t.Fatal(err)
+	}
+	pipe := filepath.Join(t.TempDir(), "清单 管道")
+	t.Cleanup(func() {
+		if err := os.WriteFile(pipe+".release", nil, 0600); err != nil {
+			t.Error(err)
+		}
+		if _, err := os.Stat(pipe + ".ready"); err == nil {
+			for stop := time.Now().Add(time.Second); time.Now().Before(stop); {
+				if _, err := os.Stat(pipe + ".closed"); err == nil {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Error("fixture descendant did not exit")
+		}
+	})
+	cmd := func(nonce string) *exec.Cmd {
+		return exec.Command(os.Args[0], "-test.run=^TestRunAntigravityWindowFixture$", "--",
+			antigravityWindowCommand, root, old.Binding.NativeID, nonce)
+	}
+	oldHelper := cmd(old.Nonce)
+	oldHelper.Env = append(oldHelper.Environ(), "CREW_AGY_FIXTURE_STARTUP=1", "CREW_AGY_FIXTURE_PIPE="+pipe)
+	ctx, cancel := context.WithDeadline(context.Background(), old.Until)
+	defer cancel()
+	reply := make(chan error, 1)
+	go func() { reply <- startWindowsNativeHelper(ctx, old.Nonce, oldHelper) }()
+
+	for {
+		if _, err := os.Stat(pipe + ".ready"); err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("old helper did not reach the list probe")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if lock, err := lockNativeWindow(dir); !errors.Is(err, nativeWindowBusy) {
+		if lock != nil {
+			_ = lock.Close()
+		}
+		t.Fatalf("old helper did not own the session lock: %v", err)
+	}
+	if err := <-reply; !errors.Is(err, windowsWindowTimeout) {
+		t.Fatalf("old request should time out: %v", err)
+	}
+	for stop := old.Until.Add(700 * time.Millisecond); ; {
+		err := reopen()
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, nativeWindowBusy) || time.Now().After(stop) {
+			t.Fatalf("old list pipe prevented reopening: %v", err)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, err := os.Stat(pipe + ".closed"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("retry depended on the old descendant exiting")
+	}
+	if ticket.Nonce == old.Nonce {
+		t.Fatal("retry reused the timed-out ticket")
+	}
+	if _, _, err := claimNativeWindow(root, old.Binding.Harness, old.Binding.NativeID, old.Nonce, time.Now()); !errors.Is(err, nativeWindowExpired) {
+		t.Fatalf("old helper could adopt the fresh ticket: %v", err)
+	}
+	if err := cmd(ticket.Nonce).Run(); err != nil {
+		t.Fatal("fresh ticket did not reopen the same session", err)
+	}
+	if got, err := os.ReadFile(launches); err != nil || string(got) != strings.Repeat(old.Binding.NativeID+"\n", 3) {
+		t.Fatalf("expected just one fresh execution after timeout: %q %v", got, err)
+	}
+	if _, err := os.Stat(pending); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("pending ticket was left after retry")
 	}
 }
 
