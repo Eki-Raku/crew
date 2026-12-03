@@ -47,7 +47,7 @@ func checkClaudeHistory(id string, snap execution.Snapshot) error {
 		}
 		home = filepath.Join(user, ".claude")
 	}
-	if !nativeThreadID.MatchString(id) || !filepath.IsAbs(home) || !claudeTranscriptMatches(home, id, snap.Request.Workspace) {
+	if !nativeThreadID.MatchString(id) || !filepath.IsAbs(home) || (runtime.GOOS == "windows" && !windowsDrivePath(home)) || !claudeTranscriptMatches(home, id, snap.Request.Workspace) {
 		return errors.New("找不到与该执行和工作区匹配的 Claude Code 本机会话")
 	}
 	return nil
@@ -105,6 +105,9 @@ func openNativeTerminal(ctx context.Context, root string, b domain.SessionBindin
 	}
 	if runtime.GOOS == "linux" {
 		return openLinuxNativeTerminal(ctx, root, b, program)
+	}
+	if runtime.GOOS == "windows" {
+		return openWindowsNativeTerminal(ctx, root, b, program)
 	}
 	return launchNativeWindow(ctx, root, b, program, antigravityHome, func(ctx context.Context, script string, _ nativeWindowTicket) error {
 		out, err := exec.CommandContext(ctx, "/usr/bin/open", "-b", "com.apple.Terminal", script).CombinedOutput()
@@ -240,7 +243,7 @@ func claimNativeWindow(root, harness, native, nonce string, now time.Time) (nati
 }
 
 func runNativeWindow(harness string, args []string) error {
-	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || (harness == "codex" && runtime.GOOS != "linux") || len(args) != 3 || !filepath.IsAbs(args[0]) ||
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows") || (harness == "codex" && runtime.GOOS == "darwin") || len(args) != 3 || !filepath.IsAbs(args[0]) ||
 		!nativeThreadID.MatchString(args[1]) || !control.ValidID(args[2]) {
 		return nativeUnsupported
 	}
@@ -269,14 +272,19 @@ func runNativeWindow(harness string, args []string) error {
 	if (ticket.AntigravityHome != "") != (runtime.GOOS == "darwin" && harness == "antigravity") {
 		return nativeUnbound
 	}
+	if runtime.GOOS == "windows" {
+		if err := checkWindowsNativeTarget(snap.Request); err != nil {
+			return err
+		}
+	}
+	if err := initNativeWindowConsole(); err != nil {
+		return err
+	}
 	cmd, err := nativeResumeCommand(ctx, b, snap, ticket.AntigravityHome)
 	if err != nil {
 		return err
 	}
-	// Inherit the same lock so a surviving CLI process still excludes a
-	// second resume if the terminal helper dies before it can reap it.
-	cmd.ExtraFiles = []*os.File{lock}
-	return cmd.Run()
+	return runNativeWindowCLI(cmd, lock)
 }
 
 func nativeResumeCommand(ctx context.Context, b domain.SessionBinding, snap execution.Snapshot, antigravityHome string) (*exec.Cmd, error) {
@@ -290,7 +298,7 @@ func nativeResumeCommand(ctx context.Context, b domain.SessionBinding, snap exec
 		setAntigravityHome(cmd, antigravityHome)
 		return cmd, nil
 	case "codex":
-		if err := checkLinuxCodexResume(ctx, b.NativeID, snap); err != nil {
+		if err := checkCodexTerminalResume(ctx, b.NativeID, snap); err != nil {
 			return nil, err
 		}
 		// Keep the original subscription provider and prevent resume hooks or

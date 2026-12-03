@@ -5,15 +5,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 
 	"crew.local/runtime/execution"
 )
 
-func checkLinuxCodexResume(ctx context.Context, id string, snap execution.Snapshot) error {
+func checkCodexTerminalResume(ctx context.Context, id string, snap execution.Snapshot) error {
 	r := snap.Request
 	if r.ProviderRef != "" {
-		return errors.New("Linux 终端入口仅支持默认本机订阅的 Codex 会话")
+		return errors.New("终端入口仅支持默认本机订阅的 Codex 会话")
 	}
 	exited := slices.ContainsFunc(snap.Events, func(e execution.Event) bool {
 		return e.Source == "host" && e.Type == "delivered"
@@ -29,7 +30,7 @@ func checkLinuxCodexResume(ctx context.Context, id string, snap execution.Snapsh
 		}
 		home = filepath.Join(user, ".codex")
 	}
-	if !filepath.IsAbs(home) || !nativeThreadID.MatchString(id) || !codexHistoryMatches(home, id, r.Workspace) {
+	if !filepath.IsAbs(home) || (runtime.GOOS == "windows" && !windowsDrivePath(home)) || !nativeThreadID.MatchString(id) || !codexHistoryMatches(home, id, r.Workspace) {
 		return nativeHistoryUnavailable
 	}
 	scope, err := execution.NativeProfileScope("codex", r.Executable, r.Fingerprint)

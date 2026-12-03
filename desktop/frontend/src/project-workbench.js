@@ -486,27 +486,33 @@ export function projectWorkbench({
     ]
     return '<dl>' + rows.map(([label, value]) => `<div><dt>${e(label)}</dt><dd>${e(value || '未知')}</dd></div>`).join('') + '</dl>' + nativeSessionPanel(emp, snap, run)
   }
+  function canOpenWindowsNativeSession(run, session) {
+    return run?.runner_id === 'local-project-runner' &&
+      ['codex', 'claude', 'antigravity'].includes(session?.harness) &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(session?.native_id)
+  }
   function nativeSessionPanel(emp, snap, run) {
     const s = snap?.sessions.find(s => s.id === run?.session_id)
     if (!s?.native_id) return '<p>最近执行尚未确认原生会话。</p>'
     const mac = platform.startsWith('Mac')
     const linux = platform.startsWith('Linux')
-    if (!(mac || linux) || !['claude', 'codex', 'antigravity'].includes(s.harness))
+    const windows = platform.startsWith('Win')
+    if (!(mac || linux || windows) || !['claude', 'codex', 'antigravity'].includes(s.harness) ||
+        (windows && !canOpenWindowsNativeSession(run, s)))
       return '<p>当前平台或上游没有可核实的原生会话入口。</p>'
+    const terminal = mac ? 'macOS Terminal ' : windows ? 'Windows 控制台' : 'Linux 图形终端'
     const target = JSON.stringify([emp.id, run.id, s.id])
     if (s.harness === 'claude') {
       if (run.state !== 'exited') return '<p>Claude 后台执行尚未确认成功退出，暂不能重开终端会话。</p>'
-      const label = mac ? '原窗口已关闭，在 macOS Terminal 重开 Claude Code 会话' : '原窗口已关闭，在 Linux 图形终端重开 Claude Code 会话'
-      return button('reopen-claude-session', label, target)
+      return button('reopen-claude-session', `原窗口已关闭，在 ${terminal}重开 Claude Code 会话`, target)
     }
     if (s.harness === 'antigravity') {
       if (run.state !== 'exited') return '<p>Antigravity 后台执行尚未确认成功退出，暂不能重开终端会话。</p>'
-      const label = mac ? '原窗口已关闭，在 macOS Terminal 重开 Antigravity 会话' : '原窗口已关闭，在 Linux 图形终端重开 Antigravity 会话'
-      return '<p>重开使用当前本机 Antigravity 配置。</p>' + button('reopen-antigravity-session', label, target)
+      return '<p>重开使用当前本机 Antigravity 配置。</p>' + button('reopen-antigravity-session', `原窗口已关闭，在 ${terminal}重开 Antigravity 会话`, target)
     }
-    if (linux) {
+    if (linux || windows) {
       if (run.state !== 'exited') return '<p>Codex 后台执行尚未确认成功退出，暂不能重开终端会话。</p>'
-      return '<p>重开使用当前本机 Codex 配置。</p>' + button('reopen-codex-session', '原窗口已关闭，在 Linux 图形终端重开 Codex 会话', target)
+      return '<p>重开使用当前本机 Codex 配置。</p>' + button('reopen-codex-session', `原窗口已关闭，在 ${terminal}重开 Codex 会话`, target)
     }
     return button('open-native-session', '在 ChatGPT 桌面应用中打开 Codex 会话', target)
   }
@@ -793,6 +799,11 @@ export function projectWorkbench({
         const latest = data?.snap.executions.filter(r => r.employee_id === employee).at(-1)
         if (!latest || latest.id !== execution || latest.session_id !== session)
           throw Error('员工的最近执行已变化，请刷新后再打开。')
+        if (platform.startsWith('Win')) {
+          const native = data.snap.sessions.find(s => s.id === session)
+          if (!canOpenWindowsNativeSession(latest, native) || latest.state !== 'exited' || key !== `reopen-${native.harness}-session`)
+            throw Error('无法打开此 Windows 原生会话，请核对执行及会话状态。')
+        }
         await api().OpenProjectNativeSession(projectID, employee, execution, session, key !== 'open-native-session')
         return
       }

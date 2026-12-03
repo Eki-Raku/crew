@@ -1,5 +1,22 @@
 # Windows x64 原生复验
 
+## 员工页重开原生会话
+
+本轮已交叉构建真实 Wails Windows x64 桌面程序，macOS 上通过前端和路径逻辑检查。Win32 实窗、进程句柄继承、关窗和重开仍待在 Windows 实机执行。当前入口仅面向 Windows 本机盘符路径下的原工作区，以及已交付执行绑定的原生 PE `.exe`。通过 `.cmd`、`.bat`、`.ps1` 或 WSL 启动的工具、UNC 路径、设备路径、远端执行、缺失历史及其他来源的会话均不在范围内。
+
+| 上游 | Windows 准入检查 |
+| --- | --- |
+| Codex | 已绑定的本机 Codex EXE、ChatGPT 登录和默认本机订阅。核对 `%USERPROFILE%\.codex` 或可验证的绝对 `CODEX_HOME` 中的 `sessions`，确认原 UUID、工作目录及内置 OpenAI 提供方后，用 `resume` 按原 UUID 恢复。API、命名供应商、仅桌面端的会话及 WSL 历史不在此入口范围内。[Windows 资料目录](https://learn.chatgpt.com/docs/windows/windows-app) · [恢复命令](https://learn.chatgpt.com/docs/developer-commands) |
+| Claude Code | 已绑定的本机 Claude Code EXE。从 `%USERPROFILE%\.claude\projects` 或可验证的绝对 `CLAUDE_CONFIG_DIR\projects` 查核原 UUID、工作目录和渠道，再执行 `--resume <UUID>`。[Windows 配置路径](https://code.claude.com/docs/en/settings) · [会话存储与恢复](https://code.claude.com/docs/en/how-claude-code-works) |
+| Antigravity | 官方 Windows 安装的 `agy.exe` 位于 `%LOCALAPPDATA%\agy\bin`。Crew 仅在当前 Windows 用户资料的 `.gemini\antigravity-cli` 下，能够用只读 SQLite 核对工作目录、本地 UUID 与非空步骤，并且 `agy conversations list` 把同一 UUID 列为 `idle` 时，执行 `--conversation <UUID>`。其他资料布局、缺失步骤及无法匹配的 URI 会拒绝。Windows 历史路径只接受本地盘符式文件 URI，如 `file:///D:/项目%20目录`。[Windows 安装](https://antigravity.google/docs/cli/tutorial/) · [本地历史与恢复命令](https://antigravity.google/docs/cli/commands/resume/) |
+
+实机验收使用独立资料和离线夹具。工作区、Crew 数据目录和原程序路径应至少包含中文和空格。先准备已交付且与原历史匹配的执行，再从实际员工页检查以下行为。
+
+1. 进入员工页时启动数为 0。点击「原窗口已关闭，在 Windows 控制台重开」后应出现一个系统控制台，由原生 CLI 在原工作目录用同一 UUID 打开，留出空的输入行供用户操作。
+2. 核对 GUI 助手通过新控制台的 `CONIN$` 和 `CONOUT$` 向 CLI 传递真实标准输入输出，包括 GUI 启动时现有标准句柄为空或已重定向的情形。保持窗口存活时重复点击，启动数应维持为 1。关窗并确认 CLI 退出后再次点击，启动数应变为 2。核对两次的原目录、实际参数及零自动输入。[控制台句柄说明](https://learn.microsoft.com/en-us/windows/console/getstdhandle)
+3. 实机测试可从源码使用 `go -C desktop test -run TestWindowsNative`，或运行交叉编译的桌面测试可执行文件并传入 `-test.run TestWindowsNative`。再用离线夹具在 CLI 活动期间仅结束本次助手，核对 CLI 未退出时仍拒绝重复开窗，CLI 退出后锁自动释放。记录控制台关闭、正常退出和异常退出各自的结果。
+4. 核对错误员工、运行中或未绑定的执行、错误目录、未知或空历史、非原生启动器和不同渠道被拒绝。Codex 的按钮不应打开 ChatGPT 桌面应用。不要粘贴提示词或发起商业调用。
+
 在 Crew 获分配的 Windows x64 会话中，将验证包解压到 NTFS 本地磁盘。使用独立测试用户及 Python 3.9 或更新版本，记录 Windows 版本、架构和 revision.txt 中的产品版本。Crew-runtime-windows-x64.zip 用于核心进程检查，包含 crew-runtime.exe 和离线夹具 fixture.exe。另一个包含 Crew.exe 的 M0 桌面验证包还需 WebView2 Runtime。
 
 在解压目录的 PowerShell 中执行下列命令。evidence 应为全新目录。

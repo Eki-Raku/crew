@@ -120,7 +120,7 @@ func verifyAntigravityNativeWindow(t *testing.T, d *Desktop, home, runDir string
 	if err := d.openProjectNativeSession(project, "employee-coordinator", run, session, true, "darwin", nil, open); !errors.Is(err, nativeUnbound) {
 		t.Fatal("wrong employee was accepted", err)
 	}
-	if err := reopen("windows", true); !errors.Is(err, nativeUnsupported) {
+	if err := reopen("windows", true); !errors.Is(err, windowsNativeExecutableUnavailable) {
 		t.Fatal(err)
 	}
 	for _, status := range []string{"active", "missing", "unrecognized"} {

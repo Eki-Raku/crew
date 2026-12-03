@@ -32,7 +32,7 @@ func (d *Desktop) OpenProjectNativeSession(project, employee, run, session strin
 }
 
 func (d *Desktop) openProjectNativeSession(project, employee, run, session string, confirmClosed bool, platform string, openCodex func(context.Context, string) error, openTerminal func(context.Context, string, domain.SessionBinding, string) error) error {
-	if platform != "darwin" && platform != "linux" {
+	if platform != "darwin" && platform != "linux" && platform != "windows" {
 		return nativeUnsupported
 	}
 	d.org.mu.Lock()
@@ -46,6 +46,14 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 		return err
 	}
 	r := snap.Request
+	if platform == "windows" {
+		if !confirmClosed {
+			return errors.New("请确认原会话的终端窗口已关闭")
+		}
+		if err := checkWindowsNativeTarget(r); err != nil {
+			return err
+		}
+	}
 	switch b.Harness {
 	case "antigravity":
 		if !confirmClosed {
@@ -72,11 +80,11 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 		}
 		return openTerminal(d.ctx, d.org.root, b, "")
 	case "codex":
-		if platform == "linux" {
+		if platform != "darwin" {
 			if !confirmClosed {
 				return errors.New("请确认 Codex 原窗口已关闭")
 			}
-			if err := checkLinuxCodexResume(d.ctx, b.NativeID, snap); err != nil {
+			if err := checkCodexTerminalResume(d.ctx, b.NativeID, snap); err != nil {
 				return err
 			}
 			return openTerminal(d.ctx, d.org.root, b, "")

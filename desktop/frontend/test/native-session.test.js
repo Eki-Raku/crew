@@ -5,7 +5,7 @@ import { projectWorkbench } from '../src/project-workbench.js'
 test('employee native actions only navigate after a click and preserve the exact binding', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const employee = id => ({ id, project_id: 'project', config: {} })
-  const staff = ['a', 'b', 'c', 'd', 'e', 'f'].map(employee)
+  const staff = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(employee)
   const snap = {
     project: { id: 'project' },
     objectives: [], observations: [], through_seq: 0,
@@ -14,11 +14,12 @@ test('employee native actions only navigate after a click and preserve the exact
       employee_id: id,
       session_id: id === 'f' ? null : 'session-' + id,
       initial_config: {},
+      runner_id: id === 'g' ? 'remote-runner' : 'local-project-runner',
       state: ['c', 'e'].includes(id) ? 'running' : 'exited',
     })),
-    sessions: ['codex', 'claude', 'claude', 'antigravity', 'antigravity'].map((harness, index) => ({
-      id: 'session-' + staff[index].id,
-      native_id: 'native-' + staff[index].id,
+    sessions: Object.entries({ a: 'codex', b: 'claude', c: 'claude', d: 'antigravity', e: 'antigravity', g: 'codex', h: 'antigravity' }).map(([id, harness]) => ({
+      id: 'session-' + id,
+      native_id: id === 'h' ? 'native-not-a-uuid' : '019b8175-9011-71b3-b8af-dec3211ce00' + staff.findIndex(s => s.id === id),
       harness,
     })),
   }
@@ -69,8 +70,29 @@ test('employee native actions only navigate after a click and preserve the exact
   assert.deepEqual(opens.at(-1), ['project', 'd', 'run-d', 'session-d', true])
   const windows = view('Win32')
   await windows.open('project')
-  assert.match(windows.employeeCLI(staff[1]), /没有可核实的原生会话入口/)
-  assert.match(windows.employeeCLI(staff[3]), /没有可核实的原生会话入口/)
+  assert.match(windows.employeeCLI(staff[0]), /在 Windows 控制台重开 Codex 会话/)
+  assert.doesNotMatch(windows.employeeCLI(staff[0]), /open-native-session|ChatGPT 桌面应用/)
+  assert.match(windows.employeeCLI(staff[1]), /在 Windows 控制台重开 Claude Code 会话/)
+  assert.match(windows.employeeCLI(staff[3]), /在 Windows 控制台重开 Antigravity 会话/)
+  assert.match(windows.employeeCLI(staff[4]), /尚未确认成功退出/)
+  assert.match(windows.employeeCLI(staff[6]), /没有可核实的原生会话入口/)
+  assert.match(windows.employeeCLI(staff[7]), /没有可核实的原生会话入口/)
+  assert.equal(opens.length, 6)
+  await windows.action('open-native-session', JSON.stringify(['a', 'run-a', 'session-a']))
+  await windows.action('reopen-claude-session', JSON.stringify(['a', 'run-a', 'session-a']))
+  await windows.action('reopen-claude-session', JSON.stringify(['c', 'run-c', 'session-c']))
+  await windows.action('reopen-antigravity-session', JSON.stringify(['d', 'run-a', 'session-a']))
+  await windows.action('reopen-codex-session', JSON.stringify(['g', 'run-g', 'session-g']))
+  await windows.action('reopen-antigravity-session', JSON.stringify(['h', 'run-h', 'session-h']))
+  assert.equal(opens.length, 6)
+  await windows.action('reopen-codex-session', JSON.stringify(['a', 'run-a', 'session-a']))
+  await windows.action('reopen-claude-session', JSON.stringify(['b', 'run-b', 'session-b']))
+  await windows.action('reopen-antigravity-session', JSON.stringify(['d', 'run-d', 'session-d']))
+  assert.deepEqual(opens.slice(6), [
+    ['project', 'a', 'run-a', 'session-a', true],
+    ['project', 'b', 'run-b', 'session-b', true],
+    ['project', 'd', 'run-d', 'session-d', true],
+  ])
   assert.deepEqual(reads, ['project.read', 'project.read', 'project.read'])
 })
 

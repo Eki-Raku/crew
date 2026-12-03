@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -40,7 +41,7 @@ func checkAntigravityResume(ctx context.Context, id string, snap execution.Snaps
 			return antigravityHistoryUnavailable
 		}
 	}
-	if !filepath.IsAbs(home) || !nativeThreadID.MatchString(id) {
+	if !filepath.IsAbs(home) || (runtime.GOOS == "windows" && !windowsDrivePath(home)) || !nativeThreadID.MatchString(id) {
 		return antigravityHistoryUnavailable
 	}
 	scope, err := execution.NativeProfileScopeInHome("antigravity", r.Executable, r.Fingerprint, home)
@@ -56,6 +57,7 @@ func checkAntigravityResume(ctx context.Context, id string, snap execution.Snaps
 	// native presence, including windows opened outside Crew.
 	cmd := exec.CommandContext(ctx, r.Executable, "conversations", "list", "--limit", "0")
 	cmd.Dir = r.Workspace
+	hideNativeProbe(cmd)
 	setAntigravityHome(cmd, homeOverride)
 	out, err := cmd.Output()
 	if err != nil {
@@ -104,15 +106,15 @@ func antigravityHistoryMatches(ctx context.Context, dir, id, workspace string) b
 	if err != nil || json.Unmarshal([]byte(raw), &uris) != nil || len(uris) != 1 {
 		return false
 	}
-	uri, err := url.Parse(uris[0])
-	if err != nil || uri.Scheme != "file" || uri.Host != "" || !filepath.IsAbs(uri.Path) {
+	recorded := antigravityWorkspacePath(uris[0], runtime.GOOS)
+	if !filepath.IsAbs(recorded) {
 		return false
 	}
 	expected, err := os.Stat(workspace)
 	if err != nil || !expected.IsDir() {
 		return false
 	}
-	actual, err := os.Stat(uri.Path)
+	actual, err := os.Stat(recorded)
 	if err != nil || !os.SameFile(actual, expected) {
 		return false
 	}
@@ -124,6 +126,30 @@ func antigravityHistoryMatches(ctx context.Context, dir, id, workspace string) b
 	return err == nil && actualID == id
 }
 
+func antigravityWorkspacePath(raw, platform string) string {
+	uri, err := url.Parse(raw)
+	if err != nil || uri.Scheme != "file" || uri.Host != "" || uri.User != nil || uri.Opaque != "" ||
+		uri.RawQuery != "" || uri.ForceQuery || uri.Fragment != "" {
+		return ""
+	}
+	if platform == "windows" {
+		drive, rooted := strings.CutPrefix(uri.Path, "/")
+		if !rooted || !windowsDrivePath(drive) || strings.Contains(drive, `\`) {
+			return ""
+		}
+		return strings.ReplaceAll(drive, "/", `\`)
+	}
+	return uri.Path
+}
+
+func antigravityReadOnlyURI(path, platform string) string {
+	if platform == "windows" {
+		path = "/" + strings.ReplaceAll(path, `\`, "/")
+	}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	return uri.String()
+}
+
 func readAntigravityIdentity(ctx context.Context, path, query, id string, dst *string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -132,8 +158,7 @@ func readAntigravityIdentity(ctx context.Context, path, query, id string, dst *s
 	if !info.Mode().IsRegular() {
 		return antigravityHistoryUnavailable
 	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := sql.Open("sqlite", antigravityReadOnlyURI(path, runtime.GOOS))
 	if err != nil {
 		return err
 	}

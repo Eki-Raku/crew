@@ -249,7 +249,7 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 				t.Fatal(platform, err)
 			}
 		}
-		if err := d.openProjectNativeSession(project, employee, run, session, true, "windows", nil, open); !errors.Is(err, nativeUnsupported) {
+		if err := d.openProjectNativeSession(project, employee, run, session, true, "windows", nil, open); !errors.Is(err, windowsNativeExecutableUnavailable) {
 			t.Fatal(err)
 		}
 		if len(opened) != 2 || opened[0] != opened[1] || opened[0].EmployeeID != employee ||
@@ -274,7 +274,7 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 		{"darwin", "other-project", employee, run, session, nativeUnbound},
 		{"darwin", project, employee, "other-run", session, nativeUnbound},
 		{"darwin", project, employee, run, "other-session", nativeUnbound},
-		{"windows", project, employee, run, session, nativeUnsupported},
+		{"plan9", project, employee, run, session, nativeUnsupported},
 		{"darwin", project, employee, run, session, nil},
 		{"darwin", project, employee, run, session, nil},
 	} {
