@@ -122,23 +122,20 @@ func probeCommand(ctx context.Context, program string, args ...string) *exec.Cmd
 func probeCodex(ctx context.Context, program string) (ChannelProbe, error) {
 	return codexAccount(ctx, program, true)
 }
-
-type callCodexRPC func(method string, params, result any) bool
-
-func withCodexAccountRPC(ctx context.Context, program, cwd string, read func(callCodexRPC) error) error {
+func codexAccount(ctx context.Context, program string, catalog bool) (ChannelProbe, error) {
+	p := ChannelProbe{Connection: "unavailable"}
 	cmd := probeCommand(ctx, program, "app-server", "--listen", "stdio://", "-c", `model_provider="openai"`)
-	cmd.Dir = cwd
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return err
+		return p, err
 	}
 	defer in.Close()
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return p, err
 	}
 	if err = cmd.Start(); err != nil {
-		return failure("executable_unavailable")
+		return p, failure("executable_unavailable")
 	}
 	defer func() { in.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	enc := json.NewEncoder(in)
@@ -163,97 +160,50 @@ func withCodexAccountRPC(ctx context.Context, program, cwd string, read func(cal
 	}
 	var init struct{ UserAgent string }
 	if !call("initialize", map[string]any{"clientInfo": map[string]string{"name": "crew", "version": "1"}, "capabilities": struct{}{}}, &init) || init.UserAgent == "" {
-		return failure("native_probe_failed")
+		return p, failure("native_probe_failed")
 	}
 	if enc.Encode(map[string]string{"method": "initialized"}) != nil {
-		return failure("native_probe_failed")
+		return p, failure("native_probe_failed")
 	}
-	return read(call)
-}
-
-func codexAccount(ctx context.Context, program string, catalog bool) (ChannelProbe, error) {
-	p := ChannelProbe{Connection: "unavailable"}
-	err := withCodexAccountRPC(ctx, program, "", func(call callCodexRPC) error {
-		var account struct{ Account struct{ Type string } }
-		var limits codexLimits
-		if call("account/read", struct{}{}, &account) && account.Account.Type == "chatgpt" {
-			p.AuthMethod = "chatgpt"
-			if call("account/rateLimits/read", struct{}{}, &limits) && limits.RateLimits.PlanType != "" {
-				p.Connection = "verified"
-				p.Quota = limits.status()
-				p.QuotaGroupID = limits.group()
-			}
+	var account struct{ Account struct{ Type string } }
+	var limits codexLimits
+	if call("account/read", struct{}{}, &account) && account.Account.Type == "chatgpt" {
+		p.AuthMethod = "chatgpt"
+		if call("account/rateLimits/read", struct{}{}, &limits) && limits.RateLimits.PlanType != "" {
+			p.Connection = "verified"
+			p.Quota = limits.status()
+			p.QuotaGroupID = limits.group()
 		}
-		if !catalog {
-			return nil
-		}
-		var cursor *string
-		var models []string
-		for page := 0; page < 20; page++ {
-			var list struct {
-				Data       []struct{ ID string }
-				NextCursor *string
-			}
-			if !call("model/list", map[string]any{"limit": 100, "cursor": cursor, "modelProvider": "openai"}, &list) || list.Data == nil {
-				break
-			}
-			if models == nil {
-				models = []string{}
-			}
-			for _, m := range list.Data {
-				if m.ID != "" {
-					models = append(models, m.ID)
-				}
-			}
-			if list.NextCursor == nil {
-				p.Models = models
-				break
-			}
-			cursor = list.NextCursor
-		}
-		return nil
-	})
-	if err == nil && catalog && p.Connection != "verified" {
-		err = failure("channel_unavailable")
 	}
-	return p, err
-}
-
-// CheckCodexResumeSubscription asks the CLI about its current effective route
-// and auth type in this workspace. It requests neither tokens nor model turns.
-func CheckCodexResumeSubscription(ctx context.Context, program, workspace string) error {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	return withCodexAccountRPC(ctx, program, workspace, func(call callCodexRPC) error {
-		var routes struct {
-			DefaultProviderID string
-			Data              []struct {
-				ID       string
-				BaseURL  *string
-				Settings struct{ Type string }
+	if !catalog {
+		return p, nil
+	}
+	var cursor *string
+	var models []string
+	for page := 0; page < 20; page++ {
+		var list struct {
+			Data       []struct{ ID string }
+			NextCursor *string
+		}
+		if !call("model/list", map[string]any{"limit": 100, "cursor": cursor, "modelProvider": "openai"}, &list) || list.Data == nil {
+			break
+		}
+		if models == nil {
+			models = []string{}
+		}
+		for _, m := range list.Data {
+			if m.ID != "" {
+				models = append(models, m.ID)
 			}
 		}
-		if !call("modelProvider/list", struct{}{}, &routes) || routes.DefaultProviderID != "openai" {
-			return failure("codex_subscription_unverified")
+		if list.NextCursor == nil {
+			p.Models = models
+			break
 		}
-		builtin := false
-		for _, route := range routes.Data {
-			if route.ID != "openai" {
-				continue
-			}
-			if route.Settings.Type != "openai" || route.BaseURL != nil || builtin {
-				return failure("codex_subscription_unverified")
-			}
-			builtin = true
-		}
-		var account struct {
-			Account            struct{ Type string }
-			RequiresOpenaiAuth bool
-		}
-		if !builtin || !call("account/read", map[string]bool{"refreshToken": false}, &account) ||
-			account.Account.Type != "chatgpt" || !account.RequiresOpenaiAuth {
-			return failure("codex_subscription_unverified")
-		}
-		return nil
-	})
+		cursor = list.NextCursor
+	}
+	if p.Connection != "verified" {
+		return p, failure("channel_unavailable")
+	}
+	return p, nil
 }

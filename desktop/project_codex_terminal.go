@@ -40,10 +40,7 @@ func checkLinuxCodexResume(ctx context.Context, id string, snap execution.Snapsh
 	if err != nil || scope != r.ProviderScope || !matchesCodexProgram(r) {
 		return errors.New("此终端的 Codex CLI 安装或配置与原会话不符")
 	}
-	if err := execution.CheckCodexResumeSubscription(ctx, r.Executable, r.Workspace); err != nil {
-		return errors.New("无法确认当前仍使用默认本机 Codex 订阅。请核对原工作区中的 Codex 登录和渠道配置后重试")
-	}
-	return nil
+	return checkCodexLogin(ctx, r.Executable, r.Workspace)
 }
 
 func matchesCodexProgram(r execution.Request) bool {

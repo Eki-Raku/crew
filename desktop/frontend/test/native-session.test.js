@@ -51,6 +51,7 @@ test('employee native actions only navigate after a click and preserve the exact
   ])
   const linux = view('Linux x86_64')
   await linux.open('project')
+  assert.match(linux.employeeCLI(staff[0]), /重开使用当前本机 Codex 配置/)
   assert.match(linux.employeeCLI(staff[0]), /原窗口已关闭，在 Linux 图形终端重开 Codex 会话/)
   assert.match(linux.employeeCLI(staff[1]), /<button[^>]+data-proj="reopen-claude-session"[^>]*>原窗口已关闭，在 Linux 图形终端重开 Claude Code 会话<\/button>/)
   assert.match(linux.employeeCLI(staff[2]), /暂不能重开终端会话/)

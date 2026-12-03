@@ -501,7 +501,7 @@ export function projectWorkbench({
     }
     if (linux) {
       if (run.state !== 'exited') return '<p>Codex 后台执行尚未确认成功退出，暂不能重开终端会话。</p>'
-      return button('reopen-codex-session', '原窗口已关闭，在 Linux 图形终端重开 Codex 会话', target)
+      return '<p>重开使用当前本机 Codex 配置。</p>' + button('reopen-codex-session', '原窗口已关闭，在 Linux 图形终端重开 Codex 会话', target)
     }
     return button('open-native-session', '在 ChatGPT 桌面应用中打开 Codex 会话', target)
   }

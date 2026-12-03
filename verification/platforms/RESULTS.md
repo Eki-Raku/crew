@@ -1,14 +1,15 @@
 # Crew 平台实测 · 2026-12-02
 
-## Linux 员工原生会话 · Codex 退出后重开
+## Linux 员工原生会话 · Codex 精确恢复与登录核验
 
-| 验证层 | 受测版本与结果 |
+| 验证层 | 实测结果 |
 | --- | --- |
-| Debian GTK 员工页 | Audit 在候选 `1462fc52892216c0de7e2e989ea034dd35e5aba1` 上使用隔离的 Linux GTK 工作台和离线 CLI。打开员工页、首次点击、窗口存活时再次点击、关窗后再点，累计启动次数依次为 `0 → 1 → 1 → 2`。两次启动均使用真实 PTY，同一精确 UUID 和原工作目录，自动输入为 0。 |
-| 真实 Codex CLI 与回环夹具 | Codex CLI 0.172.0 用合成回环响应生成 `source=exec` 的非交互会话。在隔离 PTY 中，两次按同一 UUID 重开均显示原回复，新增生成请求为 0。Audit 另观察到 API 鉴权配置曾允许重开并在输入前发出带鉴权的回环 GET。客户端也会按配置初始化 MCP。 |
-| 鉴权修正后的离线回归 | 在打开终端前和终端助手中重新核对原工作区的内置 OpenAI 路由与 ChatGPT 鉴权。假订阅通过；API、未知鉴权及自定义 OpenAI 基础地址均拒绝。真实 Codex CLI 0.172.0 的断网协议检查另确认，可识别 API、无账号及基础地址覆盖。GTK 实窗结果对应鉴权修正前的 `1462fc5`。 |
+| Debian GTK 员工页 | Audit 在候选 `1462fc52892216c0de7e2e989ea034dd35e5aba1` 上验证。进入员工页、首次点击、窗口存活时重复点击、关窗后再点，累计启动次数为 `0 → 1 → 1 → 2`。两次都在真实 PTY 中向离线 CLI 传同一 UUID，工作目录一致，自动输入为 0。 |
+| Codex CLI 0.172.0 | 用回环合成响应生成 `source=exec` 的会话。两次按 UUID 恢复均在 PTY 显示原回复，新增生成请求为 0。Audit 在 API 鉴权配置下观察到客户端初始化的回环 GET，也观察到按配置初始化 MCP。 |
+| 本机登录状态 | 用实际 Linux ARM64 CLI 0.172.0、隔离用户目录、选定工作区和假凭据测试本候选的检查。默认设置、覆盖 `openai_base_url`、覆盖 `chatgpt_base_url` 三组均通过 ChatGPT 登录检查。API 与未登录两组均被拒绝。五组回环请求为 0，检查没有输出诊断，配置和凭据文件内容一致。 |
+| app-server 启动与有效配置 | CLI 0.172.0 使用合成 ChatGPT 登录和回环 `chatgpt_base_url` 时，在收到任何 RPC 前发出 4 个带鉴权的回环请求。完全断网后，请求为 0，`getAuthStatus` 可返回 ChatGPT 类型且不返回令牌。`modelProvider/list` 仍看不到 `chatgpt_base_url`。能返回该项的 `config/read` 也返回了夹具的内联 MCP 凭据。 |
 
-本轮未调用真实商业模型，也未改变 Codex 原生 MCP 配置。Linux 的纯 Wayland 和 Windows 原生运行仍待另验。
+候选 `c39eedc4e50c934945f75f8ea2954f529ae922d5` 的 app-server 探测已撤掉。当前入口在原工作目录使用 `codex login status` 核对 ChatGPT 登录，重开时使用原 CLI、原会话 ID、内置 OpenAI 提供方及用户当前本机配置。Crew 不重设服务地址、不发送提示词，也不改动 MCP 设置。GTK 实窗记录对应 `1462fc5`。此次仅使用离线夹具，未接入真实账号。
 
 ## Linux 员工原生会话 · Claude Code 退出后重开
 
