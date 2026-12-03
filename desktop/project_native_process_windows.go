@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
-	"time"
 
 	"crew.local/runtime/domain"
 	"golang.org/x/sys/windows"
@@ -20,27 +19,21 @@ func openWindowsNativeTerminal(ctx context.Context, root string, b domain.Sessio
 	return launchNativeWindow(ctx, root, b, "", "", func(ctx context.Context, _ string, ticket nativeWindowTicket) error {
 		args := nativeWindowArgs(program, root, ticket)
 		cmd := exec.Command(args[0], args[1:]...)
-		// The helper creates its own console after claiming the ticket. It
-		// can outlive the workbench and never runs through a command shell.
-		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, NoInheritHandles: true}
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("无法启动 Windows 原生会话助手：%w", err)
-		}
-		exited := make(chan error, 1)
-		go func() { exited <- cmd.Wait() }()
-		start := time.NewTimer(350 * time.Millisecond)
-		defer start.Stop()
-		select {
-		case err := <-exited:
-			if err != nil {
-				return fmt.Errorf("Windows 原生会话助手未能打开会话：%w", err)
-			}
-			return nil
-		case <-start.C:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		// The helper creates its own console after claiming the ticket.
+		// Its initial stdin and stdout are private to this launch.
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+		return startWindowsNativeHelper(ctx, ticket.Nonce, cmd)
+	})
+}
+
+func runNativeWindowHelper(harness string, args []string) error {
+	if len(args) != 3 {
+		return nativeUnsupported
+	}
+	// Keep the inherited handshake pipes before AllocConsole replaces
+	// the helper's Go standard files with the real console devices.
+	return runNativeWindowWithStartup(harness, args, &windowsNativeStartup{
+		nonce: args[2], ack: os.Stdin, receipt: os.Stdout,
 	})
 }
 
@@ -70,7 +63,7 @@ func hideNativeProbe(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 
-func runNativeWindowCLI(cmd *exec.Cmd, lock *os.File) error {
+func runNativeWindowCLI(cmd *exec.Cmd, lock *os.File, accept func() error) error {
 	var inherited windows.Handle
 	self := windows.CurrentProcess()
 	if err := windows.DuplicateHandle(self, windows.Handle(lock.Fd()), self, &inherited, 0, true, windows.DUPLICATE_SAME_ACCESS); err != nil {
@@ -82,5 +75,5 @@ func runNativeWindowCLI(cmd *exec.Cmd, lock *os.File) error {
 	if err != nil {
 		return err
 	}
-	return cmd.Wait()
+	return waitWindowsNativeCLI(cmd, accept)
 }

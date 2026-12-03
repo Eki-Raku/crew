@@ -45,7 +45,7 @@ func main() {
 	}
 	if len(os.Args) > 1 && windowCommands[os.Args[1]] != "" {
 		harness := windowCommands[os.Args[1]]
-		if err := runNativeWindow(harness, os.Args[2:]); err != nil {
+		if err := runNativeWindowHelper(harness, os.Args[2:]); err != nil {
 			log.Fatal(err)
 		}
 		return

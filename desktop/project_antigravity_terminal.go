@@ -19,6 +19,7 @@ import (
 )
 
 var antigravityHistoryUnavailable = errors.New("找不到与该执行和工作区匹配的 Antigravity 本机会话")
+var antigravitySessionActive = errors.New("此 Antigravity 原会话仍在打开，请关闭原窗口后重试")
 
 var antigravityListRow = regexp.MustCompile(`^(\S+)\s+[\d.]+\s+\S+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(idle|active)(?:\s|$)`)
 
@@ -67,7 +68,7 @@ func checkAntigravityResume(ctx context.Context, id string, snap execution.Snaps
 	case "idle":
 		return nil
 	case "active":
-		return errors.New("此 Antigravity 原会话仍在打开，请关闭原窗口后重试")
+		return antigravitySessionActive
 	default:
 		return antigravityHistoryUnavailable
 	}

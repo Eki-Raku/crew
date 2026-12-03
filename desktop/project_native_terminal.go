@@ -29,6 +29,8 @@ const (
 	antigravityWindowCommand = "project-antigravity-window"
 )
 
+var claudeHistoryUnavailable = errors.New("找不到与该执行和工作区匹配的 Claude Code 本机会话")
+
 func checkClaudeHistory(id string, snap execution.Snapshot) error {
 	var exited bool
 	for _, event := range snap.Events {
@@ -48,7 +50,7 @@ func checkClaudeHistory(id string, snap execution.Snapshot) error {
 		home = filepath.Join(user, ".claude")
 	}
 	if !nativeThreadID.MatchString(id) || !filepath.IsAbs(home) || (runtime.GOOS == "windows" && !windowsDrivePath(home)) || !claudeTranscriptMatches(home, id, snap.Request.Workspace) {
-		return errors.New("找不到与该执行和工作区匹配的 Claude Code 本机会话")
+		return claudeHistoryUnavailable
 	}
 	return nil
 }
@@ -133,16 +135,28 @@ var nativeWindowExpired = errors.New("此打开请求已失效，请从 Crew 重
 func launchNativeWindow(ctx context.Context, root string, b domain.SessionBinding, program, antigravityHome string, open func(context.Context, string, nativeWindowTicket) error) error {
 	now := time.Now()
 	ticket := nativeWindowTicket{Nonce: rand.Text(), Until: now.Add(nativeWindowStartTimeout), Binding: b, AntigravityHome: antigravityHome}
+	if runtime.GOOS == "windows" {
+		if callerDeadline, ok := ctx.Deadline(); ok && callerDeadline.Before(ticket.Until) {
+			ticket.Until = callerDeadline
+		}
+	}
 	script, err := prepareNativeWindow(root, ticket, program, now)
 	if err != nil {
+		if runtime.GOOS == "windows" && !errors.Is(err, nativeWindowBusy) {
+			return windowsWindowFailures[windowsWindowTicket]
+		}
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	deadline := time.Now().Add(5 * time.Second)
+	if runtime.GOOS == "windows" {
+		deadline = ticket.Until
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	if err := open(ctx, script, ticket); err != nil {
-		// The terminal may have received a request despite timing out. The
-		// pending ticket remains usable until its deadline in that case.
-		if ctx.Err() == nil {
+		// POSIX terminal launchers can receive a request despite a timeout.
+		// A Windows helper needs acceptance on its private pipe to keep the CLI.
+		if runtime.GOOS == "windows" || ctx.Err() == nil {
 			cancelNativeWindow(root, ticket)
 		}
 		return err
@@ -243,6 +257,19 @@ func claimNativeWindow(root, harness, native, nonce string, now time.Time) (nati
 }
 
 func runNativeWindow(harness string, args []string) error {
+	return runNativeWindowWithStartup(harness, args, nil)
+}
+
+func runNativeWindowWithStartup(harness string, args []string, startup *windowsNativeStartup) (result error) {
+	stage := windowsWindowTicket
+	if startup != nil {
+		defer startup.close()
+		defer func() {
+			if result != nil && !startup.reported {
+				_ = startup.report(stage)
+			}
+		}()
+	}
 	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows") || (harness == "codex" && runtime.GOOS == "darwin") || len(args) != 3 || !filepath.IsAbs(args[0]) ||
 		!nativeThreadID.MatchString(args[1]) || !control.ValidID(args[2]) {
 		return nativeUnsupported
@@ -251,14 +278,23 @@ func runNativeWindow(harness string, args []string) error {
 	root, native, nonce := args[0], args[1], args[2]
 	ticket, lock, err := claimNativeWindow(root, harness, native, nonce, time.Now())
 	if err != nil {
+		if errors.Is(err, nativeWindowBusy) {
+			stage = windowsWindowBusy
+		}
 		return err
 	}
 	defer lock.Close()
+	if startup != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, ticket.Until)
+		defer cancel()
+	}
 	// Terminal sends these signals to the foreground group. Let the CLI receive
 	// them while the wrapper keeps the claim until the child has exited.
 	notifications := make(chan os.Signal, 1)
 	signal.Notify(notifications, syscall.SIGHUP, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(notifications)
+	stage = windowsWindowBinding
 	s, err := domain.Open(root)
 	if err != nil {
 		return err
@@ -273,18 +309,37 @@ func runNativeWindow(harness string, args []string) error {
 		return nativeUnbound
 	}
 	if runtime.GOOS == "windows" {
+		stage = windowsWindowTarget
 		if err := checkWindowsNativeTarget(snap.Request); err != nil {
 			return err
 		}
 	}
+	stage = windowsWindowConsole
 	if err := initNativeWindowConsole(); err != nil {
 		return err
 	}
 	cmd, err := nativeResumeCommand(ctx, b, snap, ticket.AntigravityHome)
+	if ctx.Err() != nil {
+		stage = windowsWindowExpired
+		return windowsWindowTimeout
+	}
 	if err != nil {
+		switch {
+		case errors.Is(err, nativeHistoryUnavailable), errors.Is(err, antigravityHistoryUnavailable), errors.Is(err, claudeHistoryUnavailable):
+			stage = windowsWindowHistory
+		case errors.Is(err, antigravitySessionActive):
+			stage = windowsWindowBusy
+		default:
+			stage = windowsWindowProfile
+		}
 		return err
 	}
-	return runNativeWindowCLI(cmd, lock)
+	stage = windowsWindowCLI
+	var accept func() error
+	if startup != nil {
+		accept = startup.accept
+	}
+	return runNativeWindowCLI(cmd, lock, accept)
 }
 
 func nativeResumeCommand(ctx context.Context, b domain.SessionBinding, snap execution.Snapshot, antigravityHome string) (*exec.Cmd, error) {

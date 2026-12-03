@@ -91,7 +91,7 @@ func TestWindowsNativeLeaseSurvivesHelperHandleClose(t *testing.T) {
 	}
 	defer out.Close()
 	done := make(chan error, 1)
-	go func() { done <- runNativeWindowCLI(cmd, lock) }()
+	go func() { done <- runNativeWindowCLI(cmd, lock, nil) }()
 	ready := make(chan bool, 1)
 	go func() {
 		lines := bufio.NewScanner(out)
