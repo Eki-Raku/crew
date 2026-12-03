@@ -102,9 +102,11 @@ func antigravityHistoryMatches(ctx context.Context, dir, id, workspace string) b
 	if err != nil || !os.SameFile(actual, expected) {
 		return false
 	}
+	// The CLI still lists a trajectory after its steps have been deleted.
+	// Check for missing steps without reading their contents.
 	var actualID string
 	err = readAntigravityIdentity(ctx, filepath.Join(dir, "conversations", id+".db"),
-		"SELECT cascade_id FROM trajectory_meta WHERE cascade_id = ? LIMIT 1", id, &actualID)
+		"SELECT cascade_id FROM trajectory_meta WHERE cascade_id = ? AND EXISTS (SELECT 1 FROM steps) LIMIT 1", id, &actualID)
 	return err == nil && actualID == id
 }
 

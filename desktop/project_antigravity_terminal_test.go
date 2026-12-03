@@ -65,6 +65,8 @@ func verifyAntigravityNativeWindow(t *testing.T, d *Desktop, home, runDir string
 	setWorkspace(cwd)
 	sqliteFixture(t, dbFile, "CREATE TABLE trajectory_meta (cascade_id TEXT)")
 	sqliteFixture(t, dbFile, "INSERT INTO trajectory_meta VALUES (?)", id)
+	sqliteFixture(t, dbFile, "CREATE TABLE steps (idx INTEGER PRIMARY KEY)")
+	sqliteFixture(t, dbFile, "INSERT INTO steps VALUES (0), (1)")
 
 	f, err := os.Create(filepath.Join(runDir, "events.jsonl"))
 	if err != nil {
@@ -138,6 +140,11 @@ func verifyAntigravityNativeWindow(t *testing.T, d *Desktop, home, runDir string
 		t.Fatal("wrong UUID inside the database was accepted", err)
 	}
 	sqliteFixture(t, dbFile, "UPDATE trajectory_meta SET cascade_id = ?", id)
+	sqliteFixture(t, dbFile, "DELETE FROM steps")
+	if err := reopen("linux", true); !errors.Is(err, antigravityHistoryUnavailable) {
+		t.Fatal("the correct UUID without any conversation steps was accepted", err)
+	}
+	sqliteFixture(t, dbFile, "INSERT INTO steps VALUES (0), (1)")
 	backup := dbFile + ".fixture"
 	if err := os.Rename(dbFile, backup); err != nil {
 		t.Fatal(err)
