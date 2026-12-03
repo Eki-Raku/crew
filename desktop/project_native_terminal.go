@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -22,8 +24,9 @@ import (
 )
 
 const (
-	claudeWindowCommand = "project-claude-window"
-	codexWindowCommand  = "project-codex-window"
+	claudeWindowCommand      = "project-claude-window"
+	codexWindowCommand       = "project-codex-window"
+	antigravityWindowCommand = "project-antigravity-window"
 )
 
 func checkClaudeHistory(id string, snap execution.Snapshot) error {
@@ -184,8 +187,11 @@ func prepareNativeWindow(root string, ticket nativeWindowTicket, program string,
 
 func nativeWindowArgs(program, root string, ticket nativeWindowTicket) []string {
 	command := claudeWindowCommand
-	if ticket.Binding.Harness == "codex" {
+	switch ticket.Binding.Harness {
+	case "codex":
 		command = codexWindowCommand
+	case "antigravity":
+		command = antigravityWindowCommand
 	}
 	return []string{program, command, root, ticket.Binding.NativeID, ticket.Nonce}
 }
@@ -271,7 +277,13 @@ func runNativeWindow(harness string, args []string) error {
 
 func nativeResumeCommand(ctx context.Context, b domain.SessionBinding, snap execution.Snapshot) (*exec.Cmd, error) {
 	r := snap.Request
-	if b.Harness == "codex" {
+	switch b.Harness {
+	case "antigravity":
+		if err := checkAntigravityResume(ctx, b.NativeID, snap); err != nil {
+			return nil, err
+		}
+		return interactiveResume(r, "--conversation", b.NativeID), nil
+	case "codex":
 		if err := checkLinuxCodexResume(ctx, b.NativeID, snap); err != nil {
 			return nil, err
 		}
@@ -294,4 +306,23 @@ func interactiveResume(r execution.Request, args ...string) *exec.Cmd {
 	cmd.Dir = r.Workspace
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd
+}
+
+func matchesNativeProgram(r execution.Request) bool {
+	st, err := os.Stat(r.Executable)
+	if err != nil || !st.Mode().IsRegular() || (runtime.GOOS != "windows" && st.Mode().Perm()&0111 == 0) {
+		return false
+	}
+	f, err := os.Open(r.Executable)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(st, actual) {
+		return false
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return err == nil && fmt.Sprintf("%x", h.Sum(nil)) == r.Fingerprint
 }

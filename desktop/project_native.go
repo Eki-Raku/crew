@@ -47,6 +47,14 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 	}
 	r := snap.Request
 	switch b.Harness {
+	case "antigravity":
+		if !confirmClosed {
+			return errors.New("请确认 Antigravity 原窗口已关闭")
+		}
+		if err := checkAntigravityResume(d.ctx, b.NativeID, snap); err != nil {
+			return err
+		}
+		return openTerminal(d.ctx, d.org.root, b)
 	case "claude":
 		if !confirmClosed {
 			return errors.New("请确认 Claude Code 原窗口已关闭")
@@ -91,7 +99,7 @@ func projectNativeTarget(ctx context.Context, store *domain.Store, root, project
 	if err != nil {
 		return b, execution.Snapshot{}, nativeUnbound
 	}
-	if !slices.Contains([]string{"codex", "claude"}, b.Harness) || b.RunnerID != "local-project-runner" {
+	if !slices.Contains([]string{"codex", "claude", "antigravity"}, b.Harness) || b.RunnerID != "local-project-runner" {
 		return b, execution.Snapshot{}, nativeUnsupported
 	}
 	intent, err := store.ExecutionIntent(ctx, project, run)

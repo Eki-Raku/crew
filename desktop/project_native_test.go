@@ -42,6 +42,9 @@ func setCodexLoginFixture(t *testing.T, workspace string) {
 func TestProjectNativeSessionOpensExactBoundThread(t *testing.T) {
 	t.Run("codex", func(t *testing.T) { verifyProjectNativeSession(t, "codex") })
 	t.Run("claude", func(t *testing.T) { verifyProjectNativeSession(t, "claude") })
+	if runtime.GOOS != "windows" {
+		t.Run("antigravity", func(t *testing.T) { verifyProjectNativeSession(t, "antigravity") })
+	}
 }
 
 func verifyProjectNativeSession(t *testing.T, harness string) {
@@ -59,6 +62,9 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 	program := []byte("local stand-in")
 	if harness == "codex" {
 		program = []byte(codexLoginFixture)
+	}
+	if harness == "antigravity" {
+		program = []byte(antigravityFixture)
 	}
 	if err := os.WriteFile(executable, program, 0700); err != nil {
 		t.Fatal(err)
@@ -121,6 +127,9 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 		switch id {
 		case "connect-main":
 			a["credential_ref"] = "os-profile:codex-default"
+			if harness == "antigravity" {
+				a["app_id"], a["credential_ref"] = harness, "os-profile:antigravity-default"
+			}
 		case "connect-extra":
 			if harness != "claude" {
 				continue
@@ -135,9 +144,18 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 		default:
 			continue
 		}
+		if config, _ := a["config"].(map[string]any); config != nil && harness == "antigravity" {
+			config["harness"] = harness
+		}
 		send(id, r["op"].(string), a)
 	}
 	workspace := t.TempDir()
+	if harness == "antigravity" {
+		workspace = filepath.Join(workspace, "原工作区 with spaces")
+		if err := os.Mkdir(workspace, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, r := range fixture("fixed") {
 		id := r["request_id"].(string)
 		a := r["data"].(map[string]any)
@@ -190,6 +208,13 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 	write(filepath.Join(root, "request.json"), request)
 	read := func() []byte { return send("native-read", "project.read", obj{"project_id": project}) }
 	before := read()
+	if harness == "antigravity" {
+		verifyAntigravityNativeWindow(t, &d, home, root, request, project, employee, run, session, thread)
+		if !bytes.Equal(before, read()) {
+			t.Fatal("project or ownership changed")
+		}
+		return
+	}
 	if harness == "claude" {
 		events := []execution.Event{{Source: "claude.binding", Type: "session.bound", ID: thread}, {Source: "host", Type: "delivered"}}
 		var lines []byte
