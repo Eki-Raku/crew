@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,12 +94,7 @@ func TestInstalledClaudeChannelAndContinuation(t *testing.T) {
 		if status.Load() == 409 {
 			served = "other-model"
 		}
-		msg := map[string]any{"type": "message", "role": "assistant", "id": "msg_fixture", "model": served, "content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": 10, "output_tokens": 2}}
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, event := range []map[string]any{{"type": "message_start", "message": msg}, {"type": "content_block_start", "index": 0, "content_block": map[string]string{"type": "text", "text": ""}}, {"type": "content_block_delta", "index": 0, "delta": map[string]string{"type": "text_delta", "text": output}}, {"type": "content_block_stop", "index": 0}, {"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 2}}, {"type": "message_stop"}} {
-			b, _ := json.Marshal(event)
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], b)
-		}
+		writeClaudeFixtureReply(w, served, output)
 	}))
 	defer srv.Close()
 	t.Setenv("ANTHROPIC_BASE_URL", srv.URL)
@@ -207,6 +205,146 @@ func TestInstalledClaudeChannelAndContinuation(t *testing.T) {
 	mismatch := turn("wrong-model", "crew-check-model", "")
 	if mismatch.State != "failed" || mismatch.FailureCode != "channel_model_unverified" {
 		t.Fatal(mismatch.State, mismatch.FailureCode)
+	}
+}
+
+func writeClaudeFixtureReply(w http.ResponseWriter, served, output string) {
+	msg := map[string]any{"type": "message", "role": "assistant", "id": "msg_fixture", "model": served, "content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": 10, "output_tokens": 2}}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, event := range []map[string]any{{"type": "message_start", "message": msg}, {"type": "content_block_start", "index": 0, "content_block": map[string]string{"type": "text", "text": ""}}, {"type": "content_block_delta", "index": 0, "delta": map[string]string{"type": "text_delta", "text": output}}, {"type": "content_block_stop", "index": 0}, {"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 2}}, {"type": "message_stop"}} {
+		b, _ := json.Marshal(event)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], b)
+	}
+}
+
+func TestInstalledClaudeVerificationSendsOneRequestWithUserRetriesEnabled(t *testing.T) {
+	if os.Getenv("CREW_VERIFY_LOCAL_CLAUDE") != "1" {
+		t.Skip("requires installed Claude Code")
+	}
+	program, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type generation struct {
+		Model  string
+		Stream bool
+	}
+	var requests []generation
+	var requestMu sync.Mutex
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" {
+			http.NotFound(w, r)
+			return
+		}
+		var request generation
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, "bad fixture request", 400)
+			return
+		}
+		requestMu.Lock()
+		requests = append(requests, request)
+		requestMu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer local-synthetic-token" {
+			http.Error(w, "wrong fixture authentication", 401)
+			return
+		}
+		code := int(status.Load())
+		if code == 200 {
+			writeClaudeFixtureReply(w, request.Model, "OK")
+			return
+		}
+		category := "api_error"
+		switch code {
+		case 429:
+			category = "rate_limit_error"
+			w.Header().Set("Retry-After", "9")
+		case 529:
+			category = "overloaded_error"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		fmt.Fprintf(w, `{"type":"error","error":{"type":%q,"message":%q}}`, category, category)
+	}))
+	defer srv.Close()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+	localSettings, err := json.Marshal(map[string]any{"env": map[string]string{
+		"ANTHROPIC_BASE_URL": srv.URL, "ANTHROPIC_AUTH_TOKEN": "local-synthetic-token",
+		"CLAUDE_CODE_MAX_RETRIES": "5", "CLAUDE_CODE_RETRY_WATCHDOG": "1",
+		"CLAUDE_CODE_NO_MODEL_FALLBACK": "0", "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "0",
+		"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "0", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "0",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "settings.json")
+	if err = os.WriteFile(path, localSettings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		actual, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(actual, localSettings) {
+			t.Error("native verification changed fixture settings")
+		}
+	})
+	ctx := context.Background()
+	c := Channel{ID: "claude-retry-fixture", AppID: "claude", Kind: "relay", CredentialRef: "claude-profile:relay", Executable: program}
+	cat, err := ClaudeCandidates(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var model string
+	for _, candidate := range cat.Candidates {
+		if candidate.Value == "sonnet" {
+			model = candidate.ResolvedModel
+			break
+		}
+	}
+	if model == "" {
+		t.Fatal("no resolved sonnet candidate")
+	}
+	requestMu.Lock()
+	initial := len(requests)
+	requestMu.Unlock()
+	if initial != 0 {
+		t.Fatal("candidate discovery sent a generation request")
+	}
+	for _, tc := range []struct {
+		code int
+		want string
+	}{
+		{200, ""}, {429, "rate_limited"}, {500, "upstream_failed"}, {529, "upstream_failed"},
+	} {
+		t.Run(fmt.Sprint(tc.code), func(t *testing.T) {
+			requestMu.Lock()
+			before := len(requests)
+			requestMu.Unlock()
+			status.Store(int32(tc.code))
+			start := time.Now()
+			probe, err := VerifyClaudeModel(ctx, c, cat.CandidateScope, "sonnet")
+			duration := time.Since(start)
+			requestMu.Lock()
+			got := slices.Clone(requests[before:])
+			requestMu.Unlock()
+			t.Logf("status=%d model=%s requests=%v verified=%s error=%v elapsed=%s", tc.code, model, got, probe.Connection, err, duration.Round(time.Millisecond))
+			if !slices.Equal(got, []generation{{Model: model, Stream: true}}) {
+				t.Fatalf("expected exactly one streaming request for %s; got %v", model, got)
+			}
+			if tc.want == "" {
+				if err != nil || probe.Connection != "verified" || !slices.Equal(probe.Models, []string{model}) {
+					t.Fatal(probe, err)
+				}
+			} else if err == nil || err.Error() != tc.want || probe.Connection == "verified" {
+				t.Fatalf("want %s; got %s %v", tc.want, probe.Connection, err)
+			}
+			if tc.code == 429 && duration >= 9*time.Second {
+				t.Fatal("verification waited for Retry-After")
+			}
+		})
 	}
 }
 

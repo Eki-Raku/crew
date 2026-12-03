@@ -16,6 +16,17 @@ import (
 
 const anthropicAPI = "https://api.anthropic.com"
 
+// Claude can override inherited environment variables with its local settings.
+// Set these in the CLI's per-invocation settings, leaving the profile intact.
+const claudeVerificationSettings = `{"env":{
+	"CLAUDE_CODE_MAX_RETRIES":"0",
+	"CLAUDE_CODE_RETRY_WATCHDOG":"0",
+	"CLAUDE_CODE_NO_MODEL_FALLBACK":"1",
+	"CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK":"1",
+	"CLAUDE_CODE_DISABLE_REFUSAL_RETRY":"1",
+	"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK":"1"
+}}`
+
 var claudeModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$`)
 
 type ClaudeModelCandidate struct {
@@ -248,9 +259,8 @@ func verifyClaudeSelectionWithin(ctx context.Context, c Channel, scope, value, o
 		return p, err
 	}
 	defer os.RemoveAll(ws)
-	cmd := probeCommand(replyCtx, c.Executable, "--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--model", model, "--max-turns", "1", "--no-session-persistence")
+	cmd := probeCommand(replyCtx, c.Executable, "--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "plan", "--strict-mcp-config", "--tools", "", "--model", model, "--max-turns", "1", "--no-session-persistence", "--settings", claudeVerificationSettings)
 	cmd.Dir = ws
-	cmd.Env = append(cmd.Env, "CLAUDE_CODE_MAX_RETRIES=0")
 	cmd.Stdin = strings.NewReader("Reply with OK.")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
