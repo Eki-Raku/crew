@@ -80,12 +80,12 @@ func TestClaudeWindowHostFailureRecovery(t *testing.T) {
 	program := filepath.Join(root, "Crew fixture")
 	b := testClaudeTicket("unused", time.Now()).Binding
 	declined := errors.New("LaunchServices denied the request")
-	if err := launchNativeWindow(context.Background(), root, b, program, func(context.Context, string, nativeWindowTicket) error { return declined }); !errors.Is(err, declined) {
+	if err := launchNativeWindow(context.Background(), root, b, program, "", func(context.Context, string, nativeWindowTicket) error { return declined }); !errors.Is(err, declined) {
 		t.Fatal("host failure was lost", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := launchNativeWindow(ctx, root, b, program, func(context.Context, string, nativeWindowTicket) error { cancel(); return context.Canceled })
+	err := launchNativeWindow(ctx, root, b, program, "", func(context.Context, string, nativeWindowTicket) error { cancel(); return context.Canceled })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal("cancellation was lost", err)
 	}
@@ -197,10 +197,10 @@ func TestCodexWindowReopensOnlyAfterPreviousLockCloses(t *testing.T) {
 		return nil
 	}
 	for i := 1; i <= 2; i++ {
-		if err := launchNativeWindow(ctx, root, ticket.Binding, "", open); err != nil || starts != i {
+		if err := launchNativeWindow(ctx, root, ticket.Binding, "", "", open); err != nil || starts != i {
 			t.Fatal("could not open after prior close", starts, err)
 		}
-		if err := launchNativeWindow(ctx, root, ticket.Binding, "", open); !errors.Is(err, nativeWindowBusy) || starts != i {
+		if err := launchNativeWindow(ctx, root, ticket.Binding, "", "", open); !errors.Is(err, nativeWindowBusy) || starts != i {
 			t.Fatal("live session duplicated", starts, err)
 		}
 		_ = live.Close()

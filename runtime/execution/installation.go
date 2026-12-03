@@ -27,6 +27,12 @@ func NativeProfileScope(app, path, digest string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return NativeProfileScopeInHome(app, path, digest, home)
+}
+
+// NativeProfileScopeInHome substitutes only the home used by the child CLI.
+// The rest of the profile identity is still inherited from this process.
+func NativeProfileScopeInHome(app, path, digest, home string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", err

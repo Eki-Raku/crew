@@ -31,7 +31,7 @@ func (d *Desktop) OpenProjectNativeSession(project, employee, run, session strin
 	return d.openProjectNativeSession(project, employee, run, session, confirmClosed, runtime.GOOS, openCodexThread, openNativeTerminal)
 }
 
-func (d *Desktop) openProjectNativeSession(project, employee, run, session string, confirmClosed bool, platform string, openCodex func(context.Context, string) error, openTerminal func(context.Context, string, domain.SessionBinding) error) error {
+func (d *Desktop) openProjectNativeSession(project, employee, run, session string, confirmClosed bool, platform string, openCodex func(context.Context, string) error, openTerminal func(context.Context, string, domain.SessionBinding, string) error) error {
 	if platform != "darwin" && platform != "linux" {
 		return nativeUnsupported
 	}
@@ -51,10 +51,18 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 		if !confirmClosed {
 			return errors.New("请确认 Antigravity 原窗口已关闭")
 		}
-		if err := checkAntigravityResume(d.ctx, b.NativeID, snap); err != nil {
+		var home string
+		if platform == "darwin" {
+			// LaunchServices opens Terminal with its own environment.
+			home, err = os.UserHomeDir()
+			if err != nil || !filepath.IsAbs(home) {
+				return antigravityHistoryUnavailable
+			}
+		}
+		if err := checkAntigravityResume(d.ctx, b.NativeID, snap, home); err != nil {
 			return err
 		}
-		return openTerminal(d.ctx, d.org.root, b)
+		return openTerminal(d.ctx, d.org.root, b, home)
 	case "claude":
 		if !confirmClosed {
 			return errors.New("请确认 Claude Code 原窗口已关闭")
@@ -62,7 +70,7 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 		if err := checkClaudeHistory(b.NativeID, snap); err != nil {
 			return err
 		}
-		return openTerminal(d.ctx, d.org.root, b)
+		return openTerminal(d.ctx, d.org.root, b, "")
 	case "codex":
 		if platform == "linux" {
 			if !confirmClosed {
@@ -71,7 +79,7 @@ func (d *Desktop) openProjectNativeSession(project, employee, run, session strin
 			if err := checkLinuxCodexResume(d.ctx, b.NativeID, snap); err != nil {
 				return err
 			}
-			return openTerminal(d.ctx, d.org.root, b)
+			return openTerminal(d.ctx, d.org.root, b, "")
 		}
 		if r.ProviderRef != "" {
 			return errors.New("ChatGPT 桌面应用入口仅支持默认本机订阅的 Codex 会话")

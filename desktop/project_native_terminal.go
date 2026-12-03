@@ -98,7 +98,7 @@ func nativeWindowDir(root, harness, id string) string {
 	return filepath.Join(root, "crew-v1", "native-windows", harness+"-"+id)
 }
 
-func openNativeTerminal(ctx context.Context, root string, b domain.SessionBinding) error {
+func openNativeTerminal(ctx context.Context, root string, b domain.SessionBinding, antigravityHome string) error {
 	program, err := os.Executable()
 	if err != nil {
 		return err
@@ -106,7 +106,7 @@ func openNativeTerminal(ctx context.Context, root string, b domain.SessionBindin
 	if runtime.GOOS == "linux" {
 		return openLinuxNativeTerminal(ctx, root, b, program)
 	}
-	return launchNativeWindow(ctx, root, b, program, func(ctx context.Context, script string, _ nativeWindowTicket) error {
+	return launchNativeWindow(ctx, root, b, program, antigravityHome, func(ctx context.Context, script string, _ nativeWindowTicket) error {
 		out, err := exec.CommandContext(ctx, "/usr/bin/open", "-b", "com.apple.Terminal", script).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("macOS Terminal 未接受打开请求 (%w) %s", err, strings.TrimSpace(string(out)))
@@ -118,17 +118,18 @@ func openNativeTerminal(ctx context.Context, root string, b domain.SessionBindin
 const nativeWindowStartTimeout = 20 * time.Second
 
 type nativeWindowTicket struct {
-	Nonce   string
-	Until   time.Time
-	Binding domain.SessionBinding
+	Nonce           string
+	Until           time.Time
+	Binding         domain.SessionBinding
+	AntigravityHome string `json:",omitempty"`
 }
 
 var nativeWindowBusy = errors.New("Crew 已为此会话打开终端或正在打开，请查看该窗口")
 var nativeWindowExpired = errors.New("此打开请求已失效，请从 Crew 重新打开原会话")
 
-func launchNativeWindow(ctx context.Context, root string, b domain.SessionBinding, program string, open func(context.Context, string, nativeWindowTicket) error) error {
+func launchNativeWindow(ctx context.Context, root string, b domain.SessionBinding, program, antigravityHome string, open func(context.Context, string, nativeWindowTicket) error) error {
 	now := time.Now()
-	ticket := nativeWindowTicket{Nonce: rand.Text(), Until: now.Add(nativeWindowStartTimeout), Binding: b}
+	ticket := nativeWindowTicket{Nonce: rand.Text(), Until: now.Add(nativeWindowStartTimeout), Binding: b, AntigravityHome: antigravityHome}
 	script, err := prepareNativeWindow(root, ticket, program, now)
 	if err != nil {
 		return err
@@ -265,7 +266,10 @@ func runNativeWindow(harness string, args []string) error {
 	if err != nil || b != target {
 		return nativeUnbound
 	}
-	cmd, err := nativeResumeCommand(ctx, b, snap)
+	if (ticket.AntigravityHome != "") != (runtime.GOOS == "darwin" && harness == "antigravity") {
+		return nativeUnbound
+	}
+	cmd, err := nativeResumeCommand(ctx, b, snap, ticket.AntigravityHome)
 	if err != nil {
 		return err
 	}
@@ -275,14 +279,16 @@ func runNativeWindow(harness string, args []string) error {
 	return cmd.Run()
 }
 
-func nativeResumeCommand(ctx context.Context, b domain.SessionBinding, snap execution.Snapshot) (*exec.Cmd, error) {
+func nativeResumeCommand(ctx context.Context, b domain.SessionBinding, snap execution.Snapshot, antigravityHome string) (*exec.Cmd, error) {
 	r := snap.Request
 	switch b.Harness {
 	case "antigravity":
-		if err := checkAntigravityResume(ctx, b.NativeID, snap); err != nil {
+		if err := checkAntigravityResume(ctx, b.NativeID, snap, antigravityHome); err != nil {
 			return nil, err
 		}
-		return interactiveResume(r, "--conversation", b.NativeID), nil
+		cmd := interactiveResume(r, "--conversation", b.NativeID)
+		setAntigravityHome(cmd, antigravityHome)
+		return cmd, nil
 	case "codex":
 		if err := checkLinuxCodexResume(ctx, b.NativeID, snap); err != nil {
 			return nil, err

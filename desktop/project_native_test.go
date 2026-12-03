@@ -231,7 +231,10 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 		write(filepath.Join(root, "delivery.txt"), "fixture result")
 		write(filepath.Join(home, "projects", "fixture", thread+".jsonl"), obj{"cwd": intent.WorkspaceRoot, "sessionId": thread})
 		var opened []domain.SessionBinding
-		open := func(_ context.Context, root string, binding domain.SessionBinding) error {
+		open := func(_ context.Context, root string, binding domain.SessionBinding, home string) error {
+			if home != "" {
+				t.Fatal("Claude launcher received a home override")
+			}
 			if root != d.org.root {
 				t.Fatal("organization changed", root)
 			}
@@ -280,7 +283,10 @@ func verifyProjectNativeSession(t *testing.T, harness string) {
 		}
 	}
 	var linuxOpened []domain.SessionBinding
-	openTerminal := func(_ context.Context, root string, b domain.SessionBinding) error {
+	openTerminal := func(_ context.Context, root string, b domain.SessionBinding, home string) error {
+		if home != "" {
+			t.Fatal("Codex launcher received a home override")
+		}
 		if root != d.org.root {
 			t.Fatal("organization changed", root)
 		}
@@ -404,27 +410,27 @@ func TestCodexResumeCommandKeepsHistoryAndOmitsPrompt(t *testing.T) {
 	b := domain.SessionBinding{Harness: "codex", NativeID: id}
 	r := execution.Request{Executable: program, Workspace: cwd, Prompt: "do not submit this", ProviderScope: scope, Fingerprint: digest}
 	snap := execution.Snapshot{Request: r, State: "delivered", Events: []execution.Event{{Source: "host", Type: "delivered"}}}
-	cmd, err := nativeResumeCommand(context.Background(), b, snap)
+	cmd, err := nativeResumeCommand(context.Background(), b, snap, "")
 	want := []string{program, "resume", "-c", `model_provider="openai"`, "--disable", "hooks", "--disable", "goals", id}
 	if err != nil || !slices.Equal(cmd.Args, want) || cmd.Dir != cwd || cmd.Stdin != os.Stdin {
 		t.Fatal(cmd, err)
 	}
 	for _, status := range []string{"api", "unknown"} {
 		t.Setenv("CREW_FIXTURE_CODEX_AUTH", status)
-		if cmd, err := nativeResumeCommand(context.Background(), b, snap); err == nil || cmd != nil {
+		if cmd, err := nativeResumeCommand(context.Background(), b, snap, ""); err == nil || cmd != nil {
 			t.Fatal("terminal accepted a changed login", status, err)
 		}
 	}
 	t.Setenv("CREW_FIXTURE_CODEX_AUTH", "chatgpt")
 	snap.Request.ProviderRef = "codex-provider:relay"
-	if _, err := nativeResumeCommand(context.Background(), b, snap); err == nil {
+	if _, err := nativeResumeCommand(context.Background(), b, snap, ""); err == nil {
 		t.Fatal("named provider could be opened")
 	}
 	snap.Request = r
 	if err := os.WriteFile(program, []byte("replaced executable"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := nativeResumeCommand(context.Background(), b, snap); err == nil {
+	if _, err := nativeResumeCommand(context.Background(), b, snap, ""); err == nil {
 		t.Fatal("changed executable could be opened")
 	}
 }

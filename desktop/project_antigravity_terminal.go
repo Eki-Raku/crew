@@ -21,7 +21,7 @@ var antigravityHistoryUnavailable = errors.New("找不到与该执行和工作�
 
 var antigravityListRow = regexp.MustCompile(`^(\S+)\s+[\d.]+\s+\S+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(idle|active)(?:\s|$)`)
 
-func checkAntigravityResume(ctx context.Context, id string, snap execution.Snapshot) error {
+func checkAntigravityResume(ctx context.Context, id string, snap execution.Snapshot, homeOverride string) error {
 	r := snap.Request
 	if r.ProviderRef != "" {
 		return errors.New("Antigravity 终端入口仅支持本机默认渠道")
@@ -32,13 +32,20 @@ func checkAntigravityResume(ctx context.Context, id string, snap execution.Snaps
 	if snap.State != "delivered" || !exited {
 		return errors.New("Crew 尚未确认此 Antigravity 执行已成功退出，暂不能重开")
 	}
-	scope, err := execution.NativeProfileScope("antigravity", r.Executable, r.Fingerprint)
+	home := homeOverride
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return antigravityHistoryUnavailable
+		}
+	}
+	if !filepath.IsAbs(home) || !nativeThreadID.MatchString(id) {
+		return antigravityHistoryUnavailable
+	}
+	scope, err := execution.NativeProfileScopeInHome("antigravity", r.Executable, r.Fingerprint, home)
 	if err != nil || scope != r.ProviderScope || !matchesNativeProgram(r) {
 		return errors.New("此终端的 Antigravity CLI 安装或配置与原会话不符")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) || !nativeThreadID.MatchString(id) {
-		return antigravityHistoryUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -49,6 +56,7 @@ func checkAntigravityResume(ctx context.Context, id string, snap execution.Snaps
 	// native presence, including windows opened outside Crew.
 	cmd := exec.CommandContext(ctx, r.Executable, "conversations", "list", "--limit", "0")
 	cmd.Dir = r.Workspace
+	setAntigravityHome(cmd, homeOverride)
 	out, err := cmd.Output()
 	if err != nil {
 		return antigravityHistoryUnavailable
@@ -60,6 +68,12 @@ func checkAntigravityResume(ctx context.Context, id string, snap execution.Snaps
 		return errors.New("此 Antigravity 原会话仍在打开，请关闭原窗口后重试")
 	default:
 		return antigravityHistoryUnavailable
+	}
+}
+
+func setAntigravityHome(cmd *exec.Cmd, home string) {
+	if home != "" {
+		cmd.Env = append(cmd.Environ(), "HOME="+home)
 	}
 }
 

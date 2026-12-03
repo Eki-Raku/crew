@@ -17,7 +17,7 @@ func openLinuxNativeTerminal(ctx context.Context, root string, b domain.SessionB
 	if err != nil {
 		return err
 	}
-	return launchNativeWindow(ctx, root, b, "", func(ctx context.Context, _ string, ticket nativeWindowTicket) error {
+	return launchNativeWindow(ctx, root, b, "", "", func(ctx context.Context, _ string, ticket nativeWindowTicket) error {
 		return startLinuxTerminal(ctx, terminal, nativeWindowArgs(program, root, ticket))
 	})
 }
