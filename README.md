@@ -2,13 +2,17 @@
 
 Crew 是管理和观察本机 AI 任务的桌面工作台。在 Apple 芯片 Mac 上，将按下文构建的 `desktop/build/bin/Crew.app` 拷到「应用程序」，双击即可启动。首次打开会创建空工作区，已验证退出后替换同名应用能保留原项目、员工和任务。应用清单可查看本机 CLI 的路径、版本和检测状态。可用已登录的 Codex CLI 启动只读本机任务，重开工作台后查看交付。接入渠道后，可配置总控、协调员和执行者，在项目中查看任务、进度和交付。固定目标按验收条件签收，也可退回返工。Loop 记录每轮观察与反馈，由新事实触发下一轮。
 
-用户确认原窗口已关闭后，可从项目员工侧栏重开已确认退出且与原工作区匹配的 Claude Code 会话。macOS 使用 Terminal。Linux 需要 X11 或 XWayland 显示，以及系统安装的 `/usr/bin/x-terminal-emulator` 或 `/usr/bin/xterm`。已核实的默认本机 Codex 会话可在 macOS 的 ChatGPT 桌面应用中打开。Windows 暂未提供这些入口。
+从项目员工侧栏可以打开与该员工执行绑定、工作区匹配的原生会话。使用终端入口前，请确认原窗口已关闭且后台执行已退出。Crew 会按原会话 ID 打开，输入留给用户。
+
+| 平台 | 原生会话入口 |
+| --- | --- |
+| macOS | 默认本机订阅的 Codex 会话在 ChatGPT 桌面应用中打开。Claude Code 和 Antigravity 使用 Terminal。 |
+| Linux | 默认本机订阅的 Codex、Claude Code 和 Antigravity 使用图形终端。需要 X11 或 XWayland，以及系统安装的 `/usr/bin/x-terminal-emulator` 或 `/usr/bin/xterm`。 |
+| Windows x64 | 已实现本机 Codex、Claude Code 和 Antigravity 的控制台入口。桌面程序已交叉构建，实际窗口、控制台及原生 CLI 恢复待实机验收。[Windows 验收说明](verification/platforms/WINDOWS.md) |
 
 Codex 可使用原生订阅或已配置的 API／中转渠道，Antigravity 可使用已验证的原生订阅。Claude Code 可先读取 CLI 候选模型，再选择模型并点击「验证此模型」。这会发送一次请求，可能消耗配额。只有已验证模型可用于配置员工。
 
-macOS 已验证 Codex CLI 和 Antigravity CLI 的真实执行。Claude 此前的真实账号验证曾收到 HTTP 429。12 月 2 日的真实中转验证中，`claude-haiku-5-5` 单次请求返回 `model_not_found`，未签发验证。安装版 Claude CLI 的模型回复和同一会话续聊已在隔离服务上验证。GrokBot 云端执行暂缓。Linux 已在 Debian 13.8 arm64 验证关窗后交付与重接，Windows x64 原生运行待验。
-
-2026 年 12 月 2 日，旧中转的 Sonnet 4.5 单次请求未获可核实回执。更换中转后，服务目录与已安装的 Claude CLI 均列出 `claude-sonnet-5-5`。台北时间 21:23，Crew `4939962` 发起一次模型验证，约 35.5 秒后返回 `server_auth_unverified`。服务端是否完成未知，未重试。 用户提供的 Claude Code 2.1.332 交互界面显示，Sonnet 5.5 经当前中转实际答复，交互式中转已验证。Crew 的非交互式验证仍待取得可核实回执。
+macOS 已验证 Codex CLI 和 Antigravity CLI 的真实执行。Crew 的非交互式验证已通过 Claude Code 2.1.332 在已配置的中转上取得 Sonnet 5.5（`claude-sonnet-5-5`）的最终回执。当前正式验证入口的离线测试确认，收到限流时只发出一次生成请求。Debian 13.8 arm64 已验证关窗后交付与重接。GrokBot 云端执行暂缓。[平台与渠道验证记录](verification/platforms/RESULTS.md)
 
 ## 从源码构建
 
