@@ -23,7 +23,7 @@ Dispatch reserves the immutable request with an exclusive hard link; each host e
 
 `Poll` records the observer's last successful read. After application restart call `Reconnect` with the same two directories. It discovers all recorded runs, rebuilds their identity and last confirmed state, and persists the gap from the last poll to reconnection. Events keep source and host recording time. Native JSON events without an upstream timestamp have only their receipt time. Snapshot observation time records when the aggregate view was read. Intervening native activity without evidence stays unknown. Last confirmed state alone does not establish current process liveness.
 
-The command line exposes scan, start (request JSON on stdin), watch, observe and reconnect. It also accepts `stop ROOT` with a stop request on stdin. Windows currently returns `stop_unsupported`. The verification script uses Python's standard library to drive real OS processes. [Platform results](../verification/platforms/RESULTS.md) · [Windows stop verification](../verification/platforms/WINDOWS.md)
+The command line exposes scan, start (request JSON on stdin), watch, observe and reconnect. It also accepts `stop ROOT` with a stop request on stdin. Local process stopping is implemented on Windows and awaits native verification, while GrokBot returns `stop_unsupported`. The verification script uses Python's standard library to drive real OS processes. [Platform results](../verification/platforms/RESULTS.md) · [Windows stop verification](../verification/platforms/WINDOWS.md)
 
 ## Upstream selection
 
