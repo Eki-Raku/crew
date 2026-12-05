@@ -39,7 +39,7 @@ desktop/frontend/
 │   ├── components/             # 33 个无业务耦合的通用 UI 组件（含新增 Collapsible）
 │   ├── styles/                 # tokens.css（浅色优先）、base.css、layout.css、components.css、path.css
 │   ├── preview/                # 独立预览样例（不进入正式构建产物 dist/）
-│   ├── features/               # [前端业务负责，现为 Codex GPT-6.2 Astra Low] 真实业务页面与状态机
+│   ├── features/               # [前端业务负责，现为 Gemini-4-Hydrogen (medium)] 真实业务页面与状态机
 │   └── *.js                    # [保留] 旧行为模块，供 npm test（node --test test/*.test.js）回归验证
 ├── test/                       # 旧行为回归测试（25 个用例，直接测 src/*.js，不依赖 dist）
 └── test-ui/                    # 新架构与业务 UI 测试（Vitest + Testing Library + user-event）
@@ -112,11 +112,12 @@ desktop/frontend/
 5. `make build`（Wails）产出可运行的 `Crew.app`。
 6. 宽桌面（`1240×810`）与窄桌面（`820×630`）浅色三栏渲染截图复核，以及真实桌面窗口启动验收（从 Finder/本地打开 `Crew.app`，验证中文目录选择、读取/提交/重开恢复）。
 
-## 6. 当前分工（2026-12-05，Drive 05 的 D-075、D-077）
+## 6. 当前分工（2026-12-05，Drive 05 的 D-075、D-077、D-093）
 
 - 总控兼项目经理：Armstrong（Grok Bot）
-- 前端架构：Claude Opus 5-5（接替 MiniMax-M4），负责 `src/app/`、`src/components/`、`src/styles/` 等公共层
-- 前端业务：Codex GPT-6.2 Astra Low（Gemini 渠道达到用量上限后接替 Antigravity Gemini 4 Hydrogen），负责 `src/features/`
+- 前端架构：Gemini-4-Neon（思考强度 high，经 Antigravity CLI `agy`；接替 Claude Opus 5-5），负责 `src/app/`、`src/components/`、`src/ui/`、`src/styles/` 等公共层
+- 前端业务：Gemini-4-Hydrogen（思考强度 medium，经 `agy`；接替 Codex GPT-6.2 Astra Low），负责 `src/features/`、`src/shell/`
+- Gemini 两个 Pro 账号（CC Switch 中 Antigravity 的 EKI / XIE）轮换：每次派发前预检额度，当前账号低于 15% 时在 CC Switch 窗口切换（无命令行切换方式，Crew 不改写凭据）
 - 后端架构：Codex CLI GPT-6.2 Astra（思考强度 high）
 - 后端实现、测试与运维：Codex GPT-6.2 Sol xhigh，在后端架构师之下实施
 - 顾问：Claude opus
