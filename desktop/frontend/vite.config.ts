@@ -14,13 +14,17 @@ export default defineConfig(({ mode }) => {
   const isPreview = mode === 'preview'
   /** 框架评审：`vite build --mode frame` 只打包 frame.html（空壳），输出到 dist 并改名为 index.html 供 Wails 加载 */
   const isFrame = mode === 'frame'
+  /** 样板页：`vite build --mode specimen` 只打包 specimen.html，输出到 dist-preview/specimen */
+  const isSpecimen = mode === 'specimen'
   const root = fileURLToPath(new URL('.', import.meta.url))
-  const outDir = isPreview ? 'dist-preview' : 'dist'
+  const outDir = isPreview ? 'dist-preview' : isSpecimen ? 'dist-preview/specimen' : 'dist'
   const input: Record<string, string> = isPreview
     ? { preview: fileURLToPath(new URL('./preview.html', import.meta.url)) }
     : isFrame
       ? { frame: fileURLToPath(new URL('./frame.html', import.meta.url)) }
-      : { main: fileURLToPath(new URL('./index.html', import.meta.url)) }
+      : isSpecimen
+        ? { specimen: fileURLToPath(new URL('./specimen.html', import.meta.url)) }
+        : { main: fileURLToPath(new URL('./index.html', import.meta.url)) }
 
   return {
     base: './',
@@ -29,7 +33,7 @@ export default defineConfig(({ mode }) => {
       {
         name: 'crew-preserve-dist-keep',
         closeBundle() {
-          if (isPreview) return
+          if (isPreview || isSpecimen) return
           if (isFrame) {
             renameSync(resolve(root, outDir, 'frame.html'), resolve(root, outDir, 'index.html'))
           }
