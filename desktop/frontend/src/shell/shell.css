@@ -430,24 +430,41 @@
   margin-top: 2px;
 }
 
-/* 数字卡片网格（4 列，响应式）*/
-.cw-shell__home-stats-grid {
+.cw-shell__home-dashboard { container-type: inline-size; }
+.cw-shell__home-summary, .cw-shell__home-stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 16px;
 }
-
-@media (max-width: 1280px) {
-  .cw-shell__home-stats-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
+.cw-shell__home-summary { margin-bottom: 16px; }
+.cw-shell__pending-stat { min-width: 0; }
+.cw-shell__pending-stat > .ui-stat-card { width: 100%; height: 100%; }
+.cw-shell__pending-stat .ui-stat-card__subtitle,
+.cw-shell__activity-row > span:nth-child(2) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-
-@media (max-width: 1100px) {
-  .cw-shell__home-stats-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
+.cw-shell__chart-readings, .cw-shell__home-summary .ui-chart-panel__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.cw-shell__chart-readings button { font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.cw-shell__event-charts, .cw-shell__activity-row {
+  display: grid; align-items: center; gap: 8px;
+}
+.cw-shell__event-charts { grid-template-columns: minmax(0, 1fr) auto; }
+.cw-shell__activity-row { grid-template-columns: auto minmax(0, 1fr) auto; padding: 4px 0; }
+.cw-shell__quota-row { padding: 6px 0; }
+.cw-shell__quota-row small { color: var(--cw-text-2); }
+.cw-shell__mini-quota { width: 40px; }
+.cw-shell__employees-icon-list .ui-grouped-list__group-count::before { content: "· "; }
+.cw-shell__employees-icon-list.ui-grouped-list { display: block; }
+.cw-shell__employees-icon-list .cw-shell__employee-icon-item { width: 100%; text-align: left; }
+.cw-shell__list-container .ui-toolbar, .cw-shell__list-container .ui-toolbar__filters { flex-wrap: wrap; }
+@container (max-width: 680px) {
+  .cw-shell__home-summary { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* 数据面板区（12 栅格：第一排 7+5，第二排 7+5）*/

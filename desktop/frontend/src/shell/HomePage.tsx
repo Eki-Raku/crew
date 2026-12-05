@@ -1,13 +1,13 @@
-/** 首页：应用式仪表盘（0.6.0 修正轮）— 8 张数字卡片（4×2）+ 12 栅格面板 */
-import { StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import { BarChart, ChartLegend, ChartPanel, QuotaBar, Ring, StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
-import { channelQuota } from '@/frame/chrome'
+import { eventLegend, quotaRow, weeklyEvents } from './dashboardData'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
 import type { Selection } from './ShellApp'
 import { deskAgenda, workRows } from './deskData'
 import { deriveEmployeeStatus } from './employeeStatus'
 
 interface HomePageProps {
+  now?: Date
   project?: SnapProject
   selection: Selection
   onSelectTask?: (taskId: string) => void
@@ -23,7 +23,7 @@ export function HomePage({
   selection,
   onSelectTask,
   onPending,
-  onSelectEmployee,
+  now = new Date(),
   onNavigate,
 }: HomePageProps) {
   if (!project) {
@@ -41,7 +41,7 @@ export function HomePage({
   const employees = project.employees?.filter((e) => e.enabled) ?? []
   const channels = project.channels ?? []
 
-  // 统计（8 张卡片）
+  // 当前项目读数
   const stats = {
     pending: agenda.total,
     reply: agenda.groups.find((g) => g.kind === 'reply')?.items.length ?? 0,
@@ -55,53 +55,14 @@ export function HomePage({
     channelCount: channels.length,
   }
 
-  // 智能体健康状态
-  const employeeStatus = employees.map((emp) => {
-    const { status, statusLabel } = deriveEmployeeStatus(emp, project)
-    const channel = channels.find((c) => c.id === emp.channelId)
-    const quota = channel ? channelQuota(channel as any, new Date()) : null
-    let quotaText = '未知'
-    if (quota) {
-      if (quota.status === 'measured' && quota.windows.length > 0) {
-        const w = quota.windows[0]
-        const windowLabel = (w as any).label || (w as any).window || '当前窗口'
-        quotaText = `${windowLabel} 剩余 ${w.pct}%`
-      } else if (quota.status === 'failed') {
-        quotaText = '读取失败'
-      } else if (quota.status === 'stale') {
-        quotaText = '已过期'
-      } else if (quota.status === 'estimated') {
-        quotaText = '仅有估算'
-      } else if (quota.status === 'unsampled') {
-        quotaText = '未采样'
-      }
-    }
-    const position = project.positions?.find((p) => p.id === emp.positionId)
-    return { employee: emp, status, statusLabel, quotaText, channel, position }
-  })
-
-  // 在线/可用数
-  const availableCount = employeeStatus.filter((e) => e.status === 'running' || e.status === 'done').length
-  const totalCount = employees.length
-  const healthValue = totalCount > 0 ? `${availableCount} / ${totalCount}` : '未知'
-  const healthSubtitle = totalCount > 0 ? '可用 / 总数' : '未配置员工'
-
-  // 低额度预警
-  const lowQuotaChannels = channels.filter((ch) => {
-    const q = channelQuota(ch as any, new Date())
-    if (!q) return false
-    const isLow = q.status === 'measured' && q.windows.some((w: any) => w.pct <= 40)
-    const isFailed = q.status === 'failed' || q.status === 'stale'
-    return isLow || isFailed
-  })
-
-  const allUnsampled = channels.length > 0 && channels.every((ch) => {
-    const q = channelQuota(ch as any, new Date())
-    return q?.status === 'unsampled'
-  })
-
-  const lowQuotaValue = allUnsampled ? '未知' : lowQuotaChannels.length.toString()
-  const lowQuotaSubtitle = allUnsampled ? `${channels.length} 个渠道未采样` : lowQuotaChannels.length > 0 ? '需关注' : '充足'
+  const available = employees.filter(emp => ['running', 'done'].includes(deriveEmployeeStatus(emp, project).status))
+  const healthValue = employees.length ? `${available.length} / ${employees.length}` : '未知'
+  const healthSubtitle = employees.length ? '可用 / 总数' : '未配置员工'
+  const quotas = channels.map(channel => quotaRow(channel, now))
+  const low = quotas.filter(row => row.window && row.window.pct <= 40).length
+  const unsampled = quotas.filter(row => row.status === 'unsampled').length
+  const weekly = weeklyEvents(project.tasks, now)
+  const pendingSubtitle = `待回复 ${stats.reply} · 待派发 ${stats.dispatch} · 失败 ${stats.failed} · 待签收 ${stats.review}`
 
   // 进行中的任务
   const runningTasks = project.tasks.filter(
@@ -129,27 +90,37 @@ export function HomePage({
           </div>
         </div>
 
-        {/* 数字卡片网格（4×2，8 张卡片，有边框、有底色、圆角）*/}
-        <div className="cw-shell__home-stats-grid">
-          <StatCard label="等你处理" value={stats.pending}
-            subtitle={`待回复 ${stats.reply} · 待派发 ${stats.dispatch} · 失败 ${stats.failed} · 待签收 ${stats.review}`}
-            onClick={agenda.next ? () => openPending(agenda.next) : undefined} />
-          <StatCard label="智能体健康" value={healthValue} subtitle={healthSubtitle}
-            onClick={() => onNavigate?.('employees')} />
-          <StatCard label="低额度预警" value={lowQuotaValue} subtitle={lowQuotaSubtitle}
-            onClick={() => onNavigate?.('employees')} />
-          <StatCard label="进行中的任务" value={stats.running}
-            subtitle={stats.running > 0 ? '正在执行' : '无'} onClick={() => onNavigate?.('projects')} />
-          <StatCard label="任务总数" value={stats.totalTasks}
-            subtitle={`完成 ${stats.completed} · 失败 ${stats.failedTasks}`}
-            onClick={() => onNavigate?.('projects')} />
-          <StatCard label="待签收" value={stats.review}
-            subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
-          <StatCard label="失败" value={stats.failedTasks}
-            subtitle={stats.failedTasks > 0 ? '需处理' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'failed')?.items[0])} />
-          <StatCard label="渠道数" value={stats.channelCount}
-            subtitle={employees.length > 0 ? `员工 ${employees.length}` : '未配置员工'}
-            onClick={() => onNavigate?.('employees')} />
+        <div className="cw-shell__home-summary">
+          <div className="cw-shell__home-stats-grid">
+            <div className="cw-shell__pending-stat" title={pendingSubtitle}>
+              <StatCard label="等你处理" value={stats.pending} subtitle={pendingSubtitle}
+                onClick={agenda.next ? () => openPending(agenda.next) : undefined} />
+            </div>
+            <StatCard label="智能体健康" value={healthValue} subtitle={healthSubtitle}
+              onClick={() => onNavigate?.('employees')} />
+            <StatCard label="任务总数" value={stats.totalTasks}
+              subtitle={`完成 ${stats.completed} · 失败 ${stats.failedTasks}`}
+              onClick={() => onNavigate?.('projects')} />
+            <StatCard label="待签收" value={stats.review}
+              subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
+          </div>
+          <ChartPanel title="近 7 天任务事件" actions={<div className="cw-shell__chart-readings">
+            <button onClick={() => onNavigate?.('employees')}>低额度预警 {quotas.some(q => q.window) ? low : '未知'}</button>
+            <button onClick={() => onNavigate?.('projects')}>进行中 {stats.running}</button>
+            <button onClick={() => {
+              const failed = agenda.groups.find(g => g.kind === 'failed')?.items[0]
+              if (failed) openPending(failed)
+              else onNavigate?.('projects')
+            }}>失败 {stats.failedTasks}</button>
+            <button onClick={() => onNavigate?.('employees')}>渠道数 {stats.channelCount}</button>
+          </div>}>
+            <div className="cw-shell__event-charts">
+              <BarChart data={weekly.data} variant="stacked" height={136} emptyLabel="近 7 天没有任务事件" />
+              <Ring value={weekly.rate} size={72} centerSubLabel="成功率"
+                centerLabel={weekly.rate === null ? undefined : Math.round(weekly.rate * 100) + '%'} />
+            </div>
+            <ChartLegend items={eventLegend} />
+          </ChartPanel>
         </div>
 
         {/* 数据面板区（12 栅格：第一排 7+5，第二排 7+5）*/}
@@ -183,30 +154,17 @@ export function HomePage({
             )}
           </Panel>
 
-          <Panel title="智能体健康" className="cw-shell__home-panel-span-5">
-            {employees.length === 0 ? (
-              <div className="cw-shell__home-empty-panel">这个项目还没有员工</div>
-            ) : (
-              <DataTable items={employeeStatus.slice(0, 6)}
-                columns={[
-                  { header: '员工', render: (item) => (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <StatusSquare employeeId={item.employee.id} employeeName={item.employee.name}
-                          status={item.status} size={16} />
-                        <span className="cw-shell__health-name" title={[item.position?.name, item.channel?.name, item.employee.model, item.quotaText].filter(Boolean).join(' · ')}>
-                          {item.employee.name}<small className="cw-shell__employee-icon-meta">{item.channel?.name} · {item.employee.model ?? '未知'}</small></span>
-                      </div>
-                    ), width: '1fr' },
-                  { header: '状态', render: item => <StatusBadge status={item.statusLabel === '空闲' ? 'idle' : item.status} />, width: '62px' },
-                ]}
-                getRowId={(item) => item.employee.id}
-                selectedId={selection?.kind === 'employee' ? selection.id : undefined}
-                onRowClick={(item) => {
-                  onSelectEmployee?.(item.employee.id)
-                  onNavigate?.('employees')
-                }}
-                aria-label="智能体健康" />
-            )}
+          <Panel title="额度预警" className="cw-shell__home-panel-span-5"
+            headerAction={<span>低额度 {low} · 未采样 {unsampled}</span>}>
+            {quotas.length === 0 && <div className="cw-shell__home-empty-panel">未配置渠道</div>}
+            {quotas.map(({ channel, window, description, status }) => (
+              <div key={channel.id} className="cw-shell__quota-row" title={description}>
+                <QuotaBar label={channel.name} value={window ? window.pct / 100 : null}
+                  emptyLabel={description} showPercentage threshold={{ warning: 0.4, danger: 0.2 }} />
+                <small>{window && `${window.label} · 重置 ${window.reset ?? '未知'} · `}
+                  采样时间 {status === 'unsampled' ? '未知' : <ActivityTime value={channel.quota?.sampled_at ?? null} />}</small>
+              </div>
+            ))}
           </Panel>
 
           <Panel title="进行中的任务" className="cw-shell__home-panel-span-7">
@@ -244,7 +202,10 @@ export function HomePage({
           </Panel>
 
           <Panel title="近 7 天动态" className="cw-shell__home-panel-span-5">
-            <div className="cw-shell__home-empty-panel">近 7 天没有执行记录</div>
+            {weekly.activity.length ? weekly.activity.slice(0, 6).map((event, index) =>
+              <div key={index} className="cw-shell__activity-row">
+                <span>{event.label}</span><span title={event.title}>{event.title}</span><ActivityTime value={event.at} />
+              </div>) : <div className="cw-shell__home-empty-panel">近 7 天没有执行记录</div>}
           </Panel>
         </div>
       </div>

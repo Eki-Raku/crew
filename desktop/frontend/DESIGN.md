@@ -1,5 +1,5 @@
 ---
-version: 0.6.0
+version: 0.7.0
 name: Crew Desktop
 status: final-choices-locked
 date: 2026-12-05
@@ -48,7 +48,7 @@ motion: { fast: 100ms, base: 160ms, ease: "cubic-bezier(0.2, 0, 0, 1)" }
 > **产品定位（产品负责人原话，2026-12-05）：**「对，这是个中枢管理类应用，它需要有终端应用的信息密度，同时它还承担调度和编排功能，所以也要按照我们之前讨论的用户便利目的去设计组件编排。」
 > 设计含义：终端级信息密度（紧凑行、对齐的列、一屏看到大量对象、状态一眼可辨）；编排由「监控 + 调度/编排」工作流驱动——用户在看什么、下一步要处理什么、到管理岗办理视图的最短路径——而不是由分节标题驱动。所有页面与截图评审都以此为准。
 
-> **状态：0.6.0；四项视觉选择已锁定（正文 13px、导航行 40、新配色、等你琥珀）；首页已按参考图重做为应用式仪表盘。**
+> **状态：0.7.0；四项视觉选择已锁定（正文 13px、导航行 40、新配色、等你琥珀）；首页已按参考图重做为应用式仪表盘；新增图表与工具条组件。**
 > 作者：前端架构（Claude Opus 5-5，D-075）。总控兼项目经理：Armstrong。日期：2026-12-05。
 > 依据：D-064、D-065、D-066、D-069、D-070、D-071、D-073（第 4 项经总控确认推翻）、D-075、D-076（含 NullPointer 关于顶栏、脚栏的补充原话）、D-079（产品负责人提供的 Antumi 总览、CC Switch 设置、ChatGPT 插件列表三张参考图与当前首页反例）。D-074 已被 D-076 否决。
 
@@ -58,7 +58,7 @@ motion: { fast: 100ms, base: 160ms, ease: "cubic-bezier(0.2, 0, 0, 1)" }
 
 | 项 | 值 |
 |---|---|
-| 版本 | 0.6.0 |
+| 版本 | 0.7.0 |
 | 适用 | `desktop/frontend` 的公共层（`src/styles`、`src/components`、`src/app` 外壳、`src/frame` 顶栏脚栏的 token 迁移） |
 | 不适用 | 业务页内容编排（由前端业务 Codex GPT-6.2 Astra Low 按本文的组件接入） |
 | 主题 | 只做浅色；深色变量保留名字，取值暂等于浅色（§4.1） |
@@ -947,6 +947,215 @@ z 层：`base 0 / sticky 10 / overlay 20 / popover 30 / dialog 40 / toast 50`。
   每张卡：小标签（text-2, 12px）、大数字（28px, 600, tabular-nums）、副标签（12px text-2）；可选迷你图仅在有真实时间序列时显示。
 - 数据面板区（Panel，12 栅格网格，第一排 7+5，第二排 7+5），每个面板 = 带边框圆角容器 + 面板头（标题 13px 600 + 右侧计数/「查看全部」链接）+ 内容：
   - 「等你处理」表格（DataTable，span 7）：列 = 对象（标题）、类型、状态（StatusBadge 指示点+文字）、负责人（项目经理或员工名，查不到「未知」）、时间（ActivityTime）；行点击 = 跳转入口；最多 6 行。
+  - 「智能体健康」表格（DataTable，span 5）：列 = 员工状态方块 + 名字、岗位、当前状态、额度；行点击 → 该员工 Inspector；最多 5 行。
+  - 「进行中的任务」表格（DataTable，span 7）：列 = 标题、员工、阶段条、开始时间；最多 6 行。
+  - 「近 7 天动态」图表区（span 5）：**本期只在有真实时间序列数据时显示**，否则空状态「近 7 天没有完成记录」；有数据时显示柱状图（按天分组，堆叠：完成、失败），用 BarChart 组件，不引入图表库。
+
+**新增要求（产品负责人标注，2026-12-05）**：
+1. 左边 2×2 数字卡片保留（等你处理、智能体健康、任务总数、待签收）。
+2. **右边 2×2 改为图表区**（低额度预警、进行中的任务、失败、渠道数）：
+   - 低额度预警 → 额度预警面板，各渠道剩余额度用 QuotaBar（进度条，≤40% warning 色，≤20% danger 色）或 Ring（环形图）；未采样写「未采样」，不画假条。
+   - 进行中的任务 → 任务状态柱状图（按天堆叠：完成、失败、进行中）或不画图只显示数字 + 列表。
+   - 失败 → 失败任务数趋势（LineChart 折线图）或数字卡片。
+   - 渠道数 → 渠道用量分布（Ring 环形图或 BarChart）。
+3. 「等你处理」表右侧原「智能体健康」面板位置改为**额度预警面板**（各渠道剩余额度，QuotaBar，未采样如实显示）。
+
+### 6.26 图表组件（0.7.0，手写 SVG，不新增依赖）
+
+**通用规则**：
+- 全部用 token 着色；新增图表色 token 只能写在 `ui.css` 的组件作用域内或复用现有状态色；不许硬编码十六进制到 TSX；不许陶橙色相 10°–50°。
+- 所有图表组件必须有 `aria-label` / `role="img"` 与可读的文本替代（如 `<title>` 或视觉隐藏的数据摘要）。
+- 尺寸自适应父宽（viewBox + width 100%）。
+
+**图表选择规则**（按数据类型选组件）：
+- 剩余额度/配额 → QuotaBar（多渠道列表）或 Ring（单值）。
+- 用量随时间 → LineChart / Sparkline。
+- 任务数按状态/按天 → BarChart（堆叠）。
+- 成功率 → Ring（当前值）+ LineChart（趋势）。
+- 构成占比 → 多段 Ring。
+- **没有真实时间序列时一律显示空状态，不画示意图**。
+
+#### 6.26.1 ProgressBar / QuotaBar（进度条/额度条）
+
+- **值**：0–1 或 null；null 时画虚线空轨 + 文字「未采样」「未知」，**绝不画假值**。
+- **阈值着色**：低于阈值用 waiting（≤40%）/ failed（≤20%）状态色。
+- **标签与数值**：可带左侧标签与右侧数值（百分比或原值）。
+- **高度**：默认 4px，可调。
+- **示例**：
+  - `<QuotaBar value={0.65} label="渠道 A · 当日" threshold={{ warning: 0.4, danger: 0.2 }} showPercentage />`
+  - `<QuotaBar value={null} label="渠道 B" emptyLabel="未采样" />`
+
+#### 6.26.2 Ring（环形/甜甜圈图）
+
+- **单值环**：如剩余额度、成功率，传入 `value: number | null`。
+- **多段构成环**：传入 `value: RingSegment[]`，每段 { value, label, color }。
+- **null → 空环 + 「未知」**，不画假数据。
+- **中心大数字**：tabular-nums，28px 600；可带副标签（11px text-2）。
+- **尺寸**：默认 120px，可调；环宽默认 8px。
+- **示例**：
+  - `<Ring value={0.75} centerLabel="75%" centerSubLabel="剩余" />`
+  - `<Ring value={null} emptyLabel="未采样" />`
+  - `<Ring value={[{ value: 0.5, label: '成功', color: 'var(--cw-status-done)' }, { value: 0.3, label: '失败', color: 'var(--cw-status-failed)' }]} centerLabel="80%" />`
+
+#### 6.26.3 LineChart / Sparkline（折线图）
+
+- **数据**：`LineChartDataPoint[]`，每点 { x: number | string, y: number, label?: string }。
+- **点数 < 2 → 组件内一行空状态**（文案由调用方传入，默认「数据不足」），**不画线**。
+- **网格线**：最多 5 条横线（Y 轴刻度）、细网格线（`border` 色）。
+- **hover 显示 title 数值**（SVG `<title>`）。
+- **示例**：
+  - `<LineChart data={[{ x: 0, y: 10 }, { x: 1, y: 20 }]} height={160} showGrid />`
+  - `<Sparkline data={onePoint} emptyLabel="数据不足" />` → 显示空状态，不画图形。
+
+#### 6.26.4 BarChart（柱状图）
+
+- **变体**：单系列（`variant="single"`）、分组（`grouped`）、堆叠（`stacked`）。
+- **数据**：`BarChartDataPoint[]`，每点 { label: string, value: number | number[], color?: string | string[] }。
+- **空数据 → 空状态**，不画条。
+- **轴刻度**：Y 轴最多 5 条、细网格线；X 轴标签 11px text-2，标签过长截断。
+- **hover 显示 title 数值**。
+- **示例**：
+  - `<BarChart data={[{ label: '周一', value: [10, 5] }]} variant="stacked" height={200} />` → 堆叠柱状图。
+  - `<BarChart data={[]} emptyLabel="暂无数据" />` → 显示空状态，不画条。
+
+#### 6.26.5 ChartLegend（图例）
+
+- **项**：`ChartLegendItem[]`，每项 { label, color }。
+- **形态**：8px 圆角方块 + 11px text-2 标签，横向排列，间距 12。
+
+#### 6.26.6 ChartPanel（图表面板）
+
+- **结构**：Panel + 标题（13px 600）+ 右侧插槽（图例或分段控件）+ 内容。
+- **示例**：
+  ```tsx
+  <ChartPanel title="任务状态" actions={<ChartLegend items={[...]} />}>
+    <BarChart data={data} />
+  </ChartPanel>
+  ```
+
+### 6.27 列表工具条组件（0.7.0）
+
+**通用规则**：
+- 全部键盘可达，用现有 Menu / Popover / Button 组合，不引入新库。
+- 颜色只用 token，尺寸对齐 chrome-control（28px）或 control-sm（26px）。
+
+#### 6.27.1 Toolbar（一行工具条）
+
+- **结构**：左侧分组/筛选插槽，右侧计数与分段控件插槽。
+- **示例**：
+  ```tsx
+  <Toolbar
+    filters={<><GroupBySelect ... /><SearchInput ... /></>}
+    actions={<><span>共 {n} 个</span><SegmentedControl ... /></>}
+  />
+  ```
+
+#### 6.27.2 GroupBySelect（分组选择器）
+
+- **选项由调用方给**：如 不分组 / 按项目 / 按渠道 / 按角色。
+- **形态**：28px 高，`border-strong` 边，左侧文字「分组：{当前选项}」+ 右侧 ▾ 图标。
+- **交互**：点击打开 Popover + Menu，选中项带勾，键盘 ↑↓ / Enter。
+
+#### 6.27.3 SearchInput（搜索框）
+
+- **尺寸**：紧凑 28px，`border-control` 边。
+- **结构**：左侧搜索图标（14px）+ 输入框 + 右侧清除按钮（value 非空时显示）。
+- **焦点**：边框变 accent 色。
+- **键盘**：Tab / Enter / Esc；清除按钮 tabIndex={-1}。
+
+#### 6.27.4 FilterChips（可多选筛选芯片）
+
+- **用途**：如按模型筛选（GPT-4 / Claude / Gemini）。
+- **形态**：26px 高，`border-strong` 边，11px 文字，可选图标。
+- **选中态**：`fill-selected` 底 + `border-control` 边 + 600 字重。
+- **交互**：点击切换选中，调用方管理 Set<string>。
+
+#### 6.27.5 GroupedList（分组列表辅助）
+
+- **输入**：`GroupedListGroup<T>[]`，每组 { key, label, items }。
+- **输出**：带组头的列表（组名 · 数量），空组不显示。
+- **组头**：11px 600 text-3 大写 + letter-spacing 0.5px + 右侧数量。
+- **示例**：
+  ```tsx
+  <GroupedList
+    groups={[{ key: 'p1', label: '项目 A', items: [...] }]}
+    renderItem={(item) => <div>{item.name}</div>}
+  />
+  ```
+
+#### 6.27.6 SegmentedControl（分段控件）
+
+- **用途**：2–4 项，如「7 天 / 30 天」。
+- **尺寸**：26px 高，`border-strong` 外框，圆角 6。
+- **选中项**：`surface` 底 + `border-control` 边（canvas 上 3.12:1）+ 600 字重 + `text` 色；未选项 `text-2`、400。不用阴影。
+- **键盘**：←→ 移动并选中（`radiogroup`）。
+
+### 6.28 首页布局规格（0.7.0 更新）
+
+根据产品负责人标注（po-markup-home-layout.png）：
+
+**第一行（数字卡片网格 + 图表区，4×2）**：
+- 左半（2×2 数字卡片，保留）：
+  1. 等你处理（大数字 = 待办总数；副标签 = 「待回复 a · 待派发 b · 失败 c · 待签收 d」）
+  2. 智能体健康（大数字 = 可用数 / 总数；副标签 = 「连通性 未知」或具体状态）
+  3. 任务总数（大数字 = 任务总数；副标签 = 「完成 a · 失败 b」）
+  4. 待签收（大数字 = 待签收数；副标签 = 「需核验」或「无」）
+- 右半（2×2 图表区）：
+  1. **额度预警**：ChartPanel，内容 = 各渠道 QuotaBar（≤40% warning 色，≤20% danger 色）；未采样写「未采样」，不画假条。
+  2. **任务状态趋势**：ChartPanel，内容 = 按天堆叠柱状图（BarChart，堆叠：完成 done、失败 failed、进行中 running）；无真实时间序列数据时显示空状态「近 7 天没有完成记录」，不画示意图。
+  3. **成功率**：Ring 环形图（当前成功率，中心大数字）+ 右侧小折线图（LineChart，7 天趋势）；无数据时 Ring 显示「未知」，不画假环。
+  4. **渠道用量分布**：Ring 多段构成环（各渠道占比）或 BarChart；无数据时显示空状态。
+
+**第二行（数据面板区，12 栅格网格）**：
+- 「等你处理」表格（span 7）：保持现有规格。
+- **「额度预警」面板（span 5）**：替换原「智能体健康」面板位置；内容 = 各渠道 QuotaBar（每行：渠道名 + 进度条 + 剩余百分比）；未采样渠道显示「未采样」，不画条；全部充足时显示「所有渠道额度充足」；全部未采样时显示「N 个渠道都还没有采样额度，无法判断是否偏低」。
+
+**第三行（数据面板区）**：
+- 「进行中的任务」表格（span 7）：保持现有规格。
+- 「近 7 天动态」面板（span 5）：保持现有规格（有真实数据时显示柱状图，否则空状态）。
+
+**「智能体健康」表从首页移到员工页**（员工页顶部可放健康汇总），首页仍保留「智能体健康」数字卡片作入口。
+
+### 6.29 员工页布局规格（0.7.0 更新）
+
+**Toolbar**（工具条，页面内容区上方）：
+- 左侧筛选：GroupBySelect（分组：不分组 / 按项目 / 按渠道 / 按角色）+ SearchInput（名字搜索）+ FilterChips（模型筛选：GPT-4 / Claude / Gemini / 其他）。
+- 右侧操作：计数「共 {n} 位员工」。
+
+**员工列表**：
+- 分组用 GroupedList；数据缺失（如员工所属项目不在快照里）显示「未知」组，不编造。
+- 每行：员工状态方块 + 名字、岗位、渠道 · 模型、最近活动、额度状态。
+
+**「智能体健康」表**（从首页移到员工页顶部）：
+- 位置：员工页顶部，Toolbar 上方或下方（待前端业务工程师决定）。
+- 内容：同首页现有「智能体健康」表规格（员工列表 + 状态 + 额度）。
+
+---
+
+## 7A. 首页架构评审：图表与工具条（0.7.0）
+
+**新增组件**：6 个图表组件（ProgressBar / QuotaBar、Ring、LineChart / Sparkline、BarChart、ChartLegend、ChartPanel）+ 6 个工具条组件（Toolbar、SearchInput、GroupBySelect、FilterChips、GroupedList、SegmentedControl）。
+
+**图表色 token**（`ui.css` 组件作用域）：
+- `--ui-chart-1`: `var(--cw-accent)` → 主系列（靛）
+- `--ui-chart-2`: `var(--cw-status-running)` → 在做（青蓝）
+- `--ui-chart-3`: `var(--cw-status-done)` → 完成（绿）
+- `--ui-chart-4`: `var(--cw-status-waiting)` → 等你（琥珀棕，小面积）
+- `--ui-chart-5`: `var(--cw-status-failed)` → 失败（红）
+- `--ui-chart-6`: `var(--cw-text-2)` → 其他/未知（灰）
+
+**配色审计**：所有图表色复用现有状态色或 accent，无新增禁区色相；`--ui-chart-4` 琥珀棕（39°）仅用于小面积图形（单屏面积 < 6%），符合 §4.1 配色审计规则。
+
+**可访问性**：
+- 所有图表组件有 `role="img"` 与 `aria-label`，SVG 内有 `<title>` 或视觉隐藏的数据摘要。
+- null/空数据时渲染空态文字，不渲染数据图形元素（例如没有 `path` / `rect` 数据条）。
+- 工具条所有控件键盘可达（Tab / ↑↓ / Enter / Esc）。
+
+**测试覆盖**：
+- 每个图表组件：有值时渲染 SVG 图形；null/空数据时渲染空态文字且不渲染数据图形元素。
+- 工具条：GroupBySelect 切换回调、SearchInput 清除、FilterChips 多选。
+
+---
   - 「智能体健康」表格（span 5）：列 = 员工（身份方块 + 名字）、岗位、状态徽标（StatusBadge 指示点+文字）、渠道 · 模型、额度；未知写「未知」。
   - 「进行中的任务」表格（span 7）：任务、执行员工、开始时间；空状态文案「现在没有执行中的任务」（不是「近 7 天没有执行记录」）；无数据时面板内一行空状态，不要撑大面板。
   - 「近 7 天动态」柱状图或空状态（span 5）：**只有在快照里有真实带时间的事件时**用纯 CSS/SVG 画（不引入图表库）；没有足够数据时面板显示紧凑空状态「近 7 天没有执行记录」。
@@ -1264,7 +1473,51 @@ npm run test:ui     # UI 测试必须通过
 
 ## 16. 变更记录
 
-### 0.6.0（本版，2026-12-05）
+### 0.7.0（本版，2026-12-05）
+
+**新增图表与工具条组件**
+
+根据产品负责人要求（2026-12-05 原话：「现在还差一点的就是像什么用量监控啊、额度监控这些可以用图表或者进度条、环状图去表示，这样更加的直观。还有像成功率啊、任务数啊这些其实都可以用统计类统计图表去表达呈现。比如说用折线图、柱状图啊这些。还有几点要跟你对齐的，就是智能体它管理最好是需要有一个筛选、分组。比如我可以选择按项目分组、按渠道分组、按角色分组，也可以根据名字筛选、根据模型筛选……」）及首页标注（po-markup-home-layout.png）：
+
+1. **新增 6 个图表组件**（§6.26）：
+   - `ProgressBar` / `QuotaBar`：值 0–1 或 null；null 时画虚线空轨 + 文字「未采样」「未知」，绝不画假值；阈值着色（≤40% warning，≤20% danger）。
+   - `Ring`：单值环或多段构成环；null → 空环 + 「未知」；中心大数字 tabular-nums。
+   - `LineChart` / `Sparkline`：点数 < 2 → 组件内一行空状态，不画线。
+   - `BarChart`：单系列、分组、堆叠三种；空数据 → 空状态；轴刻度最多 5 条。
+   - `ChartLegend`、`ChartPanel`（= Panel + 标题 + 右侧图例/分段控件插槽）。
+   - 全部手写 SVG，不新增图表库依赖；全部用 token 着色（新增 `--ui-chart-1` 至 `--ui-chart-6`，复用现有状态色或 accent）；所有图表有 `aria-label` / `role="img"` 与 SVG `<title>`。
+
+2. **新增 6 个工具条组件**（§6.27）：
+   - `Toolbar`：一行，左侧分组/筛选，右侧计数与分段控件。
+   - `GroupBySelect`：选项由调用方给（如 不分组 / 按项目 / 按渠道 / 按角色），28px 高。
+   - `SearchInput`：紧凑 28px，带清除，`border-control` 边，焦点变 accent 色。
+   - `FilterChips`：可多选，如按模型；26px 高；选中态 `fill-selected` + `border-control` + 600 字重。
+   - `GroupedList`：给定分组键与渲染函数，输出带组头（组名 · 数量）的列表；空组不显示。
+   - `SegmentedControl`：2–4 项，26px 高，选中项 `surface` 底 + `border-control` 边 + 600 字重，不用阴影（§6.5）。
+   - 全部键盘可达，用现有 Menu / Popover / Button 组合，不引入新库。
+
+3. **更新首页布局规格**（§6.28）：
+   - 左边 2×2 数字卡片保留（等你处理、智能体健康、任务总数、待签收）。
+   - **右边 2×2 改为图表区**：额度预警（各渠道 QuotaBar 或 Ring）、任务状态趋势（按天堆叠柱状图）、成功率（Ring + LineChart）、渠道用量分布（Ring 或 BarChart）；无真实数据时显示空状态，不画示意图。
+   - 「等你处理」表右侧原「智能体健康」面板位置改为「额度预警」面板（各渠道 QuotaBar，未采样如实显示）。
+   - 「智能体健康」表从首页移到员工页顶部，首页仍保留「智能体健康」数字卡片作入口。
+
+4. **更新员工页布局规格**（§6.29）：
+   - Toolbar（左侧：GroupBySelect + SearchInput + FilterChips，右侧：计数）。
+   - 分组用 GroupedList；数据缺失显示「未知」组，不编造。
+   - 「智能体健康」表从首页移到员工页顶部。
+
+5. **新增图表选择规则**（§6.26）：
+   - 剩余额度/配额 → QuotaBar（多渠道列表）或 Ring（单值）。
+   - 用量随时间 → LineChart / Sparkline。
+   - 任务数按状态/按天 → BarChart（堆叠）。
+   - 成功率 → Ring（当前值）+ LineChart（趋势）。
+   - 构成占比 → 多段 Ring。
+   - 没有真实时间序列时一律显示空状态，不画示意图。
+
+6. **新增 §7A 首页架构评审**：图表与工具条（0.7.0），含图表色 token、配色审计、可访问性、测试覆盖。
+
+### 0.6.0（2026-12-05）
 
 **首页重做为应用式仪表盘（已完成）**
 

@@ -85,3 +85,42 @@ export type { StatusBadgeProps } from './StatusBadge'
 
 export { Panel } from './Panel'
 export type { PanelProps } from './Panel'
+
+// Segmented Control (0.7.0)
+export { SegmentedControl } from './SegmentedControl'
+export type { SegmentedControlProps, SegmentedControlOption } from './SegmentedControl'
+
+// Chart Components (0.7.0)
+export { ProgressBar, QuotaBar } from './charts/ProgressBar'
+export type { ProgressBarProps } from './charts/ProgressBar'
+
+export { Ring } from './charts/Ring'
+export type { RingProps, RingSegment } from './charts/Ring'
+
+export { LineChart, Sparkline } from './charts/LineChart'
+export type { LineChartProps, LineChartDataPoint } from './charts/LineChart'
+
+export { BarChart } from './charts/BarChart'
+export type { BarChartProps, BarChartDataPoint, BarChartVariant } from './charts/BarChart'
+
+export { ChartLegend } from './charts/ChartLegend'
+export type { ChartLegendProps, ChartLegendItem } from './charts/ChartLegend'
+
+export { ChartPanel } from './charts/ChartPanel'
+export type { ChartPanelProps } from './charts/ChartPanel'
+
+// Toolbar Components (0.7.0)
+export { Toolbar } from './toolbar/Toolbar'
+export type { ToolbarProps } from './toolbar/Toolbar'
+
+export { SearchInput } from './toolbar/SearchInput'
+export type { SearchInputProps } from './toolbar/SearchInput'
+
+export { GroupBySelect } from './toolbar/GroupBySelect'
+export type { GroupBySelectProps, GroupByOption } from './toolbar/GroupBySelect'
+
+export { FilterChips } from './toolbar/FilterChips'
+export type { FilterChipsProps, FilterChip } from './toolbar/FilterChips'
+
+export { GroupedList } from './toolbar/GroupedList'
+export type { GroupedListProps, GroupedListGroup } from './toolbar/GroupedList'

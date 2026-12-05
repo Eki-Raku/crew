@@ -54,7 +54,7 @@ export function ShellApp() {
     }
     return () => { active = false }
   }, [source])
-  const client = isSnapshot ? undefined : isDemo ? demoClient : mode === 'desktop' && liveClient.hasBridge() ? liveClient : undefined
+  const client = isSnapshot ? undefined : isDemo ? demoClient : mode === 'desktop' ? liveClient : undefined
   const [requestedProject, setRequestedProject] = useState('')
   const [raw, setRaw] = useState<ProjectSnapshot>()
   const [navCollapsed, setNavCollapsed] = useState(false)
@@ -62,7 +62,7 @@ export function ShellApp() {
   const [activePage, setActivePage] = useState<Page>('home')
   const [selection, setSelection] = useState<Selection>(null)
   const [project, setProject] = useState<SnapProject>()
-  const [allProjects, setAllProjects] = useState<Array<{ id: string; name: string; directory: string }>>([])
+  const [allProjects, setAllProjects] = useState<Array<{ id: string; name: string; directory: string }>>()
   const [sync, setSync] = useState<SyncState>(() =>
     isSnapshot ? { kind: 'snapshot', at: (snapshotData as any).sampledAt, source: (snapshotData as any).label } : createLiveSyncState()
   )
@@ -88,6 +88,8 @@ export function ShellApp() {
     if (!target) {
       setProject(undefined)
       setRaw(undefined)
+      lastOk.current = new Date().toISOString()
+      setSync(createLiveSyncState(lastOk.current))
       return
     }
     const snapshot = await client.readProject(target.id)
@@ -158,6 +160,10 @@ export function ShellApp() {
     }
   }, [history, historyIndex])
 
+  const disconnected = !isSnapshot && !isDemo && !client
+  const readError = sync.kind === 'live' ? sync.error : undefined
+  const empty = !disconnected && !readError && allProjects?.length === 0
+  const statusTitle = disconnected ? '未连接桌面宿主' : readError ? '读取失败' : empty ? '本机还没有项目' : '加载中'
   const agenda = deskAgenda(project)
   const desk = history[historyIndex]?.desk
   const rows = useMemo(() => project ? workRows(project) : [], [project])
@@ -173,7 +179,8 @@ export function ShellApp() {
     setHistory(entries => entries.map((entry, i) => i === historyIndex ? { ...entry, selection: next } : entry))
     if (row) setInspectorCollapsed(false)
   }
-  const baseFooter = buildFooter({ projects: project ? [project] : [], sync }, project, new Date())
+  const referenceTime = sync.kind === 'snapshot' ? new Date(sync.at) : new Date()
+  const baseFooter = buildFooter({ projects: project ? [project] : [], sync }, project, referenceTime)
 
   // 计算额外读数（运行中、待你处理、各渠道额度、数据来源）
   const runningCount = project ? project.tasks.filter((t) => t.state === 'starting' || t.state === 'running').length : 0
@@ -292,10 +299,10 @@ export function ShellApp() {
         onForward={goForward}
         canBack={historyIndex > 0}
         canForward={historyIndex < history.length - 1}
-        projectName={project?.name ?? (mode === 'browser' ? '未连接桌面宿主' : '加载中')}
+        projectName={project?.name ?? statusTitle}
         onProjectClick={handleProjectClick}
         nextAction={agenda.next ? { verb: nextVerb, title: agenda.next.title } : null}
-        pendingCount={agenda.total}
+        pendingCount={project || empty ? agenda.total : undefined}
         onNextClick={() => openDesk(rows.find(row => row.kind === agenda.next?.targetType && row.id === agenda.next.targetId))}
         onPendingClick={() => navigate('home')}
         hasSelection={!!selection}
@@ -329,7 +336,7 @@ export function ShellApp() {
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {allProjects.length === 0 ? (
+            {!allProjects?.length ? (
               <div
                 style={{
                   padding: '12px 16px',
@@ -337,7 +344,7 @@ export function ShellApp() {
                   fontSize: '13px',
                 }}
               >
-                {mode === 'browser' && !isSnapshot && !isDemo ? '未连接桌面宿主' : '无项目'}
+                {statusTitle}
               </div>
             ) : (
               allProjects.map((p) => (
@@ -394,15 +401,19 @@ export function ShellApp() {
           <Button variant="secondary" onClick={() => openDesk(selectedRow)}>去 {deskName(project, selectedRow.owner)} 办理</Button>
         </div>}
         {sync.kind === 'live' && sync.error && <div className="cw-shell__inline-error" role="alert">{sync.error}</div>}
-        {mode === 'browser' && !isSnapshot && !isDemo ? (
+        {!project ? (
           <div className="cw-shell__page-content">
-            <EmptyState
-              title="未连接桌面宿主"
-              message="在 Crew 桌面窗口中运行才能读取本机项目。"
-            />
+            <div className="ui-empty-state">
+              <strong>{statusTitle}</strong>
+              {disconnected && <div>在 Crew 桌面窗口中运行才能读取本机项目。</div>}
+              {empty && <>
+                <div>新建项目还在迁入中</div>
+                <a className="ui-button ui-button--secondary ui-button--sm" href="?legacy=1">去旧工作台创建项目</a>
+              </>}
+            </div>
           </div>
         ) : activePage === 'home' ? (
-          <HomePage
+          <HomePage now={referenceTime}
             project={project}
             selection={selection}
             onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}
@@ -413,7 +424,7 @@ export function ShellApp() {
             onNavigate={(page) => navigate(page)}
           />
         ) : activePage === 'employees' ? (
-          <EmployeesPage selectedId={selection?.id} project={project} onSelectEmployee={handleSelectEmployee} />
+          <EmployeesPage now={referenceTime} selectedId={selection?.id} project={project} onSelectEmployee={handleSelectEmployee} />
         ) : activePage === 'team' ? (
           project && desk !== undefined ? <ManagerDesk key={desk + '/' + historyIndex} name={deskName(project, desk)}
             rows={rows.filter(row => row.owner === desk)} selected={selectedRow} orphan={!desk} snapshot={isSnapshot}
@@ -480,8 +491,8 @@ export function ShellApp() {
       )}
 
       {/* 脚栏 */}
-      <FootBar readings={footerReadings} extraData={{
-        runningCount,
+      <FootBar channels={project?.channels} now={referenceTime} readings={footerReadings} extraData={{
+        runningCount: project || empty ? runningCount : undefined,
         pendingCount,
         source: dataSource,
       }} />

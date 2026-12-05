@@ -1,8 +1,12 @@
 /** 新外壳 — 脚栏组件（0.6.0 丰富读数）*/
-import { Readout } from '@/ui'
-import type { FooterReading } from '@/frame/chrome'
+import { ProgressBar, Readout } from '@/ui'
+import type { FooterReading, SnapChannel } from '@/frame/chrome'
+
+import { quotaRow } from './dashboardData'
 
 interface FootBarProps {
+  channels?: SnapChannel[]
+  now?: Date
   readings: FooterReading[]
   /** 额外数据用于显示更多读数 */
   extraData?: {
@@ -12,10 +16,17 @@ interface FootBarProps {
   }
 }
 
-export function FootBar({ readings, extraData }: FootBarProps) {
+export function FootBar({ readings, extraData, channels, now = new Date() }: FootBarProps) {
   return (
     <div className="cw-shell__foot">
       {readings.map((r) => {
+        if (r.id === 'quota' && channels) return channels.map(channel => {
+          const { window, description } = quotaRow(channel, now)
+          return <Readout key={channel.id} text={channel.name + ' · ' + (window ? window.pct + '%' : description)}
+            icon={window && <ProgressBar className="cw-shell__mini-quota" value={window.pct / 100}
+              threshold={{ warning: 0.4, danger: 0.2 }} />}
+            details={<div>{r.details.find(detail => detail.label === channel.name)?.value ?? description}</div>} />
+        })
         const details = r.details && r.details.length > 0 && (
           <div className="cw-shell__foot-details">
             <div className="cw-shell__foot-details-title">{r.title}</div>

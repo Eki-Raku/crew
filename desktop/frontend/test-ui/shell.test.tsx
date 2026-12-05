@@ -202,7 +202,7 @@ describe('新外壳', () => {
     await waitFor(() => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
-    // 快照里 2 个渠道都未采样（0.6.0：显示在数字卡片副标签）
+    // 快照里 2 个渠道都未采样
     const dashboard = document.querySelector('.cw-shell__home-dashboard')
     expect(dashboard).toHaveTextContent(/未采样/)
   })
@@ -254,13 +254,13 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 应该在首页，检查低额度区的全未采样提示（0.6.0：显示在数字卡片副标签）
+    // 应该在首页，检查低额度区的全未采样提示
     const dashboard = document.querySelector('.cw-shell__home-dashboard')
     expect(dashboard).toBeInTheDocument()
 
     const homeText = dashboard?.textContent || ''
     // 根据快照数据，渠道都未采样，应显示提示
-    expect(homeText).toMatch(/渠道未采样/)
+    expect(homeText).toContain('低额度 0 · 未采样 2')
   })
 
   it('无 [style*="border-left"] 类的左线', () => {

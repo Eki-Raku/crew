@@ -27,7 +27,7 @@ describe('HomePage (0.6.0)', () => {
     positions: [],
   }
 
-  it('首页渲染至少 8 张数字卡片', () => {
+  it('首页渲染恰好 4 张数字卡片', () => {
     render(
       <HomePage
         project={mockProject}
@@ -41,7 +41,7 @@ describe('HomePage (0.6.0)', () => {
 
     // 查找数字卡片（通过类名或测试 ID）
     const statCards = document.querySelectorAll('.ui-stat-card')
-    expect(statCards.length).toBeGreaterThanOrEqual(8)
+    expect(statCards).toHaveLength(4)
   })
 
   it('每张数字卡片有大数字元素', () => {
@@ -57,7 +57,7 @@ describe('HomePage (0.6.0)', () => {
     )
 
     const statCards = document.querySelectorAll('.ui-stat-card')
-    expect(statCards.length).toBeGreaterThanOrEqual(8)
+    expect(statCards).toHaveLength(4)
 
     statCards.forEach((card) => {
       const valueEl = card.querySelector('.ui-stat-card__value')

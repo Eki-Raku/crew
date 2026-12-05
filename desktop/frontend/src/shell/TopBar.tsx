@@ -15,7 +15,7 @@ interface TopBarProps {
   projectName: string
   onProjectClick: () => void
   nextAction?: { verb: string; title: string } | null
-  pendingCount: number
+  pendingCount?: number
   onNextClick: () => void
   onPendingClick: () => void
   hasSelection: boolean
@@ -38,7 +38,7 @@ export function TopBar({
   onNextClick,
   onPendingClick,
 }: TopBarProps) {
-  const hasNext = nextAction != null && pendingCount > 0
+  const hasNext = nextAction != null && (pendingCount ?? 0) > 0
 
   return (
     <div className="cw-shell__top">
@@ -122,7 +122,7 @@ export function TopBar({
               <ChevronRight size={14} style={{ transform: 'rotate(90deg)' }} />
             </button>
           </>
-        ) : (
+        ) : pendingCount !== undefined ? (
           <div
             style={{
               display: 'inline-flex',
@@ -141,7 +141,7 @@ export function TopBar({
             </svg>
             无待办
           </div>
-        )}
+        ) : null}
       </div>
 
       {/* Trail */}
