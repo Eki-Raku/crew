@@ -1,5 +1,4 @@
 import type { QuotaReading, QuotaSampleState, QuotaStatusResult } from './types'
-import { resolveChannelMarkKind } from '../ui/icons'
 
 export const QUOTA_ERROR_LABELS: Record<string, string> = {
   auth_expired: '登录已过期',
@@ -33,16 +32,17 @@ export interface ChannelSampleSummary {
   latestSuccessText: string
   activeErrorCode: string | null
   activeErrorText: string | null
-  antigravityWebUnavailableNote: string | null
+  webUnavailableNote: string | null
 }
 
-export const ANTIGRAVITY_WEB_UNAVAILABLE_NOTE =
-  '网页读取不可用：登录信息缺少所需字段，当前通过 agy usage 读取'
+export function formatWebUnavailableNote(sourceLabel: string): string {
+  return `网页读取不可用：未找到可用于网页读取的登录信息，当前通过 ${sourceLabel} 读取`
+}
 
-/** 从 channel_sample_state 汇总最近成功（含来源）、有效错误（过滤过期错误）与 Antigravity 网页不可用提示 */
+/** 从 channel_sample_state 汇总最近成功（含来源）、有效错误（过滤过期错误）与网页不可用回退提示 */
 export function resolveChannelSampleSummary(
   sampleStates: QuotaSampleState[],
-  channel?: { id?: string; provider?: string },
+  _channel?: { id?: string; provider?: string },
 ): ChannelSampleSummary {
   const latestSuccessState = sampleStates
     .filter((s) => Boolean(s.last_success_at) && Number.isFinite(Date.parse(s.last_success_at!)))
@@ -65,19 +65,26 @@ export function resolveChannelSampleSummary(
     Boolean(webState?.last_error_code) &&
     (!Number.isFinite(webOkMs) || (Number.isFinite(webErrMs) && webErrMs > webOkMs))
 
-  const hasNewerFallbackSuccess = sampleStates.some(
-    (s) =>
-      s.source !== 'web' &&
-      Boolean(s.last_success_at) &&
-      Number.isFinite(Date.parse(s.last_success_at!)) &&
-      (!Number.isFinite(webErrMs) || Date.parse(s.last_success_at!) > webErrMs),
-  )
+  const latestNonWebSuccessState = sampleStates
+    .filter(
+      (s) =>
+        s.source !== 'web' &&
+        Boolean(s.last_success_at) &&
+        Number.isFinite(Date.parse(s.last_success_at!)),
+    )
+    .sort((a, b) => Date.parse(b.last_success_at!) - Date.parse(a.last_success_at!))[0]
 
-  const isAntigravity = resolveChannelMarkKind(channel?.id, channel?.provider) === 'antigravity'
-  const showWebUnavailableNote =
-    webErrorIsActive &&
-    (webState?.last_error_code === 'credential_incomplete' ||
-      (isAntigravity && webState?.last_error_code === 'not_signed_in' && hasNewerFallbackSuccess))
+  const hasFallbackSuccess =
+    Boolean(latestNonWebSuccessState) &&
+    (!Number.isFinite(webErrMs) || Date.parse(latestNonWebSuccessState.last_success_at!) >= webErrMs)
+
+  const isWebFallbackCode =
+    webState?.last_error_code === 'not_signed_in' ||
+    webState?.last_error_code === 'credential_incomplete'
+  const showWebUnavailableNote = webErrorIsActive && isWebFallbackCode && hasFallbackSuccess
+  const fallbackSourceLabel = latestNonWebSuccessState
+    ? (quotaSourceLabel(latestNonWebSuccessState.source) ?? latestNonWebSuccessState.source)
+    : null
 
   const activeErrorState = sampleStates
     .filter((s) => {
@@ -87,8 +94,8 @@ export function resolveChannelSampleSummary(
       const ownOkMs = s.last_success_at ? Date.parse(s.last_success_at) : NaN
       if (Number.isFinite(errMs)) {
         const laterThanOwnSuccess = !Number.isFinite(ownOkMs) || errMs > ownOkMs
-        const noNewerChannelSuccess = latestSuccessMs === null || errMs >= latestSuccessMs
-        return laterThanOwnSuccess && noNewerChannelSuccess
+        const strictlyNewerThanAllSuccess = latestSuccessMs === null || errMs > latestSuccessMs
+        return laterThanOwnSuccess && strictlyNewerThanAllSuccess
       }
       return !Number.isFinite(ownOkMs) && latestSuccessMs === null
     })
@@ -103,7 +110,8 @@ export function resolveChannelSampleSummary(
     latestSuccessText,
     activeErrorCode,
     activeErrorText,
-    antigravityWebUnavailableNote: showWebUnavailableNote ? ANTIGRAVITY_WEB_UNAVAILABLE_NOTE : null,
+    webUnavailableNote:
+      showWebUnavailableNote && fallbackSourceLabel ? formatWebUnavailableNote(fallbackSourceLabel) : null,
   }
 }
 

@@ -124,9 +124,9 @@ export function SettingsPage({
                       <span>最近成功：{summary.latestSuccessText}</span>
                       {summary.activeErrorText && <span>最近错误：{summary.activeErrorText}</span>}
                     </div>
-                    {summary.antigravityWebUnavailableNote && (
+                    {summary.webUnavailableNote && (
                       <div className="cw-shell__quota-muted-note">
-                        {summary.antigravityWebUnavailableNote}
+                        {summary.webUnavailableNote}
                       </div>
                     )}
                     {isClaude && (

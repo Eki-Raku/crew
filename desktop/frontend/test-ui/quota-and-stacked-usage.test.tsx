@@ -374,11 +374,11 @@ describe('D. Settings page quota controls', () => {
       screen.getByText('首次读取会请求访问钥匙串中的 Claude Code 登录信息，请在系统弹窗中点“允许”。Crew 只在读取时使用，不保存。'),
     ).toBeVisible()
     expect(screen.getByText('最近错误：钥匙串访问被拒绝，可在系统弹窗中重新允许')).toBeVisible()
-    expect(screen.getByText('网页读取不可用：登录信息缺少所需字段，当前通过 agy usage 读取')).toBeVisible()
+    expect(screen.getByText('网页读取不可用：未找到可用于网页读取的登录信息，当前通过 agy usage 读取')).toBeVisible()
     expect(screen.queryByText('最近错误：登录信息缺少网页读取所需字段，已改用 agy usage')).toBeNull()
   })
 
-  it('shows Antigravity muted line when web is not_signed_in and fallback agy-usage has newer success', () => {
+  it('shows muted fallback note for web not_signed_in at equal timestamp with agy-usage success and hides 最近错误', () => {
     const noopUpdate = vi.fn(async (channelId: string, webReadEnabled: boolean): Promise<QuotaStatusResult> => ({
       channel_id: channelId,
       settings: { web_read_enabled: webReadEnabled, disabled_reason: null },
@@ -386,20 +386,33 @@ describe('D. Settings page quota controls', () => {
       channel_sample_state: [],
     }))
     const noopRefresh = vi.fn(async () => null)
+    const sameInstant = '2026-12-05T18:08:46.27828Z'
 
     render(
       <UiProvider>
         <SettingsPage
           projectId="p1"
-          channels={[{ id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity' }]}
+          channels={[
+            { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity' },
+            { id: 'codex', name: 'Codex 订阅', provider: 'codex' },
+          ]}
           quotaByChannel={{
             'p1:antigravity': {
               channel_id: 'p1:antigravity',
               settings: { web_read_enabled: true, disabled_reason: null },
               readings: [],
               channel_sample_state: [
+                { source: 'web', last_error_code: 'not_signed_in', last_error_at: sameInstant },
+                { source: 'agy-usage', last_success_at: sameInstant },
+              ],
+            },
+            'p1:codex': {
+              channel_id: 'p1:codex',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
                 { source: 'web', last_error_code: 'not_signed_in', last_error_at: '2026-12-05T17:40:00Z' },
-                { source: 'agy-usage', last_success_at: '2026-12-05T17:45:00Z' },
+                { source: 'app-server', last_success_at: '2026-12-05T17:45:00Z' },
               ],
             },
           }}
@@ -409,8 +422,69 @@ describe('D. Settings page quota controls', () => {
       </UiProvider>,
     )
 
-    expect(screen.getByText('网页读取不可用：登录信息缺少所需字段，当前通过 agy usage 读取')).toBeVisible()
+    expect(screen.getByText('网页读取不可用：未找到可用于网页读取的登录信息，当前通过 agy usage 读取')).toBeVisible()
+    expect(screen.getByText('网页读取不可用：未找到可用于网页读取的登录信息，当前通过 官方 CLI 读取')).toBeVisible()
     expect(screen.queryByText('最近错误：未登录')).toBeNull()
+  })
+
+  it('hides non-web error at equal timestamp with success, and shows strictly newer error', () => {
+    const noopUpdate = vi.fn(async (channelId: string, webReadEnabled: boolean): Promise<QuotaStatusResult> => ({
+      channel_id: channelId,
+      settings: { web_read_enabled: webReadEnabled, disabled_reason: null },
+      readings: [],
+      channel_sample_state: [],
+    }))
+    const noopRefresh = vi.fn(async () => null)
+    const sameInstant = '2026-12-05T18:08:46.27828Z'
+    const strictlyNewer = '2026-12-05T18:08:47.00000Z'
+
+    const { rerender } = render(
+      <UiProvider>
+        <SettingsPage
+          projectId="p1"
+          channels={[{ id: 'codex', name: 'Codex 订阅', provider: 'codex' }]}
+          quotaByChannel={{
+            'p1:codex': {
+              channel_id: 'p1:codex',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'web', last_success_at: sameInstant },
+                { source: 'app-server', last_error_code: 'request_failed', last_error_at: sameInstant },
+              ],
+            },
+          }}
+          onUpdateQuotaSettings={noopUpdate}
+          onRefreshQuota={noopRefresh}
+        />
+      </UiProvider>,
+    )
+
+    expect(screen.queryByText('最近错误：请求失败')).toBeNull()
+
+    rerender(
+      <UiProvider>
+        <SettingsPage
+          projectId="p1"
+          channels={[{ id: 'codex', name: 'Codex 订阅', provider: 'codex' }]}
+          quotaByChannel={{
+            'p1:codex': {
+              channel_id: 'p1:codex',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'web', last_success_at: sameInstant },
+                { source: 'app-server', last_error_code: 'request_failed', last_error_at: strictlyNewer },
+              ],
+            },
+          }}
+          onUpdateQuotaSettings={noopUpdate}
+          onRefreshQuota={noopRefresh}
+        />
+      </UiProvider>,
+    )
+
+    expect(screen.getByText('最近错误：请求失败')).toBeVisible()
   })
 
   it('Switch component exposes role="switch", aria-checked, disabled state, and toggles on Space and Enter', async () => {
