@@ -385,6 +385,131 @@
   padding: 24px 16px;
 }
 
+/* 首页容器*/
+.cw-shell__home-container {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+/* 首页区块*/
+.cw-shell__home-section {
+  margin-bottom: 32px;
+}
+
+.cw-shell__home-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cw-text-3);
+  margin-bottom: 12px;
+}
+
+.cw-shell__home-hero {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cw-text);
+  margin-bottom: 8px;
+}
+
+.cw-shell__home-summary {
+  font-size: 13px;
+  color: var(--cw-text-2);
+  margin-bottom: 16px;
+}
+
+.cw-shell__home-empty {
+  font-size: 13px;
+  color: var(--cw-text-2);
+}
+
+.cw-shell__home-more {
+  all: unset;
+  display: block;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--cw-accent);
+  cursor: pointer;
+  transition: color var(--cw-motion-fast) var(--cw-motion-ease);
+}
+
+.cw-shell__home-more:hover {
+  color: var(--cw-accent-hover);
+}
+
+.cw-shell__home-stats {
+  font-size: 12px;
+  color: var(--cw-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.cw-shell__home-stats-sep {
+  color: var(--cw-text-3);
+  margin: 0 8px;
+}
+
+/* 状态文字颜色辅助类 */
+.cw-shell__status-failed {
+  color: var(--cw-status-failed);
+}
+
+.cw-shell__status-waiting {
+  color: var(--cw-status-waiting);
+}
+
+.cw-shell__status-secondary {
+  color: var(--cw-text-2);
+}
+
+/* 分组区块间距 */
+.cw-shell__group-block {
+  margin-bottom: 24px;
+}
+
+/* 菜单触发按钮 */
+.cw-shell__menu-trigger {
+  all: unset;
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+}
+
+/* 团队页共享上下文空间 */
+.cw-shell__team-context {
+  margin-bottom: 24px;
+}
+
+.cw-shell__team-context-intro {
+  font-size: 13px;
+  color: var(--cw-text);
+  margin-bottom: 12px;
+}
+
+.cw-shell__team-context-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cw-text);
+}
+
+.cw-shell__team-materials {
+  font-size: 12px;
+  color: var(--cw-text-2);
+}
+
+.cw-shell__team-material-item {
+  margin-bottom: 4px;
+}
+
+/* 员工标签（项目经理）*/
+.cw-shell__employee-badge {
+  font-size: 11px;
+  color: var(--cw-text-2);
+  padding: 2px 6px;
+  background: var(--cw-fill-selected);
+  border-radius: 4px;
+}
+
 .cw-shell__home-container {
   max-width: 960px;
   margin: 0 auto;

@@ -1,8 +1,7 @@
 /** 团队页：按岗位分组列员工 + 共享上下文空间（0.4.0）*/
 import { List, Row, StatusSquare, EmptyState, Button } from '@/ui'
-import type { StageStatus } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
-import { latestOf, executionAt } from '@/frame/overview'
+import { deriveEmployeeStatus } from './employeeStatus'
 
 interface TeamPageProps {
   project?: SnapProject
@@ -23,43 +22,34 @@ export function TeamPage({ project, onSelectEmployee }: TeamPageProps) {
 
   const employees = project.employees?.filter((e) => e.enabled) ?? []
   const positions = project.positions ?? []
+  const materials = project.materials ?? []
+  const channels = project.channels ?? []
+
+  // 标记项目经理（任务书的 managerId）
+  const managerIds = new Set(
+    project.cases?.map((c) => c.managerId).filter(Boolean) ?? []
+  )
 
   // 按岗位分组
   const groups = positions.map((pos) => {
     const posEmployees = employees
       .filter((e) => e.positionId === pos.id)
       .map((emp) => {
-        // 推导状态
-        const empTasks = project.tasks.filter((t) => {
-          const latest = latestOf(t)
-          return latest?.employeeId === emp.id || latest?.employee === emp.name
-        })
+        const { status } = deriveEmployeeStatus(emp, project)
+        const isManager = managerIds.has(emp.id)
 
-        let status: StageStatus = 'done'
+        // 渠道·模型
+        const channel = channels.find((c) => c.id === emp.channelId)
+        const channelModel = [channel?.name, emp.model].filter(Boolean).join(' · ')
 
-        if (empTasks.length > 0) {
-          const sortedTasks = empTasks.sort((a, b) => {
-            const aAt = executionAt(latestOf(a))
-            const bAt = executionAt(latestOf(b))
-            if (!aAt) return 1
-            if (!bAt) return -1
-            return bAt.localeCompare(aAt)
-          })
-          const latestTask = sortedTasks[0]
-          const latest = latestOf(latestTask)
+        // 当前状态标签
+        let statusLabel = '空闲'
+        if (status === 'running') statusLabel = '执行中'
+        else if (status === 'waiting') statusLabel = '等你签收'
+        else if (status === 'failed') statusLabel = '失败'
+        else if (status === 'done') statusLabel = '空闲'
 
-          if (latest?.state === 'starting' || latest?.state === 'running') {
-            status = 'running'
-          } else if (latestTask.state === 'awaiting_review') {
-            status = 'waiting'
-          } else if (latestTask.state === 'failed' || latestTask.state === 'stopped') {
-            status = 'failed'
-          } else if (latestTask.state === 'accepted') {
-            status = 'done'
-          }
-        }
-
-        return { employee: emp, status }
+        return { employee: emp, status, isManager, channelModel, statusLabel }
       })
 
     return { position: pos, employees: posEmployees }
@@ -67,11 +57,9 @@ export function TeamPage({ project, onSelectEmployee }: TeamPageProps) {
 
   return (
     <>
-      {/* 操作条 */}
+      {/* 操作条空，页面标题在内容区 */}
       <div className="cw-shell__page-header">
-        <div className="cw-shell__page-header-status">
-          <span className="cw-shell__meta">团队</span>
-        </div>
+        <div className="cw-shell__page-header-status" />
         <div className="cw-shell__page-header-actions">
           <Button
             variant="secondary"
@@ -88,10 +76,26 @@ export function TeamPage({ project, onSelectEmployee }: TeamPageProps) {
         <div className="cw-shell__list-container">
           <h1 className="cw-shell__page-title">团队</h1>
 
-          {/* 共享上下文空间提示 */}
-          <div className="cw-shell__meta" style={{ marginBottom: '24px' }}>
-            共享上下文空间：待接入
-          </div>
+          {/* 共享上下文空间 */}
+          <section className="cw-shell__team-context">
+            <p className="cw-shell__team-context-intro">
+              项目成员共享的资料与记忆会放在这里
+            </p>
+            <div className="cw-shell__team-context-title">
+              项目材料（只读）
+            </div>
+            {materials.length === 0 ? (
+              <p className="cw-shell__team-materials">暂无</p>
+            ) : (
+              <div className="cw-shell__team-materials">
+                {materials.map((m) => (
+                  <div key={m.path} className="cw-shell__team-material-item">
+                    {m.path} · {m.bytes} 字节 · {m.version.substring(0, 8)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
           {employees.length === 0 ? (
             <EmptyState message="这个项目还没有员工" />
@@ -99,9 +103,9 @@ export function TeamPage({ project, onSelectEmployee }: TeamPageProps) {
             <>
               {groups.map((group) =>
                 group.employees.length > 0 ? (
-                  <div key={group.position.id} style={{ marginBottom: '24px' }}>
+                  <div key={group.position.id} className="cw-shell__group-block">
                     <div className="cw-shell__home-section-title">
-                      {group.position.name} ({group.employees.length})
+                      <span>{group.position.name} · {group.employees.length} 人</span>
                     </div>
                     <List aria-label={group.position.name}>
                       {group.employees.map((item) => (
@@ -109,6 +113,7 @@ export function TeamPage({ project, onSelectEmployee }: TeamPageProps) {
                           key={item.employee.id}
                           id={item.employee.id}
                           onClick={() => onSelectEmployee?.(item.employee.id)}
+                          twoLine
                           title={
                             <div className="cw-shell__meta">
                               <StatusSquare
@@ -118,6 +123,18 @@ export function TeamPage({ project, onSelectEmployee }: TeamPageProps) {
                                 size={16}
                               />
                               <span>{item.employee.name}</span>
+                              {item.isManager && (
+                                <span className="cw-shell__employee-badge">
+                                  项目经理
+                                </span>
+                              )}
+                            </div>
+                          }
+                          secondary={
+                            <div className="cw-shell__meta">
+                              <span>{item.channelModel}</span>
+                              <span>·</span>
+                              <span>{item.statusLabel}</span>
                             </div>
                           }
                         />

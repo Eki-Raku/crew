@@ -1,19 +1,22 @@
 import { Fragment } from 'react'
-/** 新外壳 — 右栏 Inspector 组件（支持任务、员工、渠道）*/
+/** 新外壳 — 右栏 Inspector 组件（支持任务、任务书、员工、渠道）*/
 import { EmptyState, FactTable, InspectorSection, StatusSquare, ActivityTime } from '@/ui'
 import type { FactTableRow } from '@/ui'
 import type { SnapProject, SnapTask, SnapEmployee } from '@/frame/chrome'
 import { latestOf, executionAt, employeeOf, positionName } from '@/frame/overview'
 import { channelQuota } from '@/frame/chrome'
+import type { Selection } from './ShellApp'
+import { CaseInspector } from './CaseInspector'
+import type { Page } from './LeftNav'
 
 interface InspectorProps {
   project?: SnapProject
-  selectedTaskId?: string
-  selectedEmployeeId?: string
-  selectedChannelId?: string
+  selection: Selection
+  onSelectTask?: (taskId: string) => void
+  activePage: Page
 }
 
-export function Inspector({ project, selectedTaskId, selectedEmployeeId, selectedChannelId }: InspectorProps) {
+export function Inspector({ project, selection, onSelectTask, activePage }: InspectorProps) {
   if (!project) {
     return (
       <div className="cw-shell__inspector-empty">
@@ -22,8 +25,36 @@ export function Inspector({ project, selectedTaskId, selectedEmployeeId, selecte
     )
   }
 
-  if (selectedEmployeeId) {
-    const employee = project.employees?.find((e) => e.id === selectedEmployeeId)
+  // 根据页面和选中状态确定空状态文案
+  const getEmptyMessage = () => {
+    if (activePage === 'employees' || activePage === 'team') {
+      return '选中一位员工查看详情'
+    }
+    return '在左侧列表里选中一项，这里显示它的详情'
+  }
+
+  if (!selection) {
+    return (
+      <div className="cw-shell__inspector-empty">
+        <EmptyState message={getEmptyMessage()} />
+      </div>
+    )
+  }
+
+  if (selection.kind === 'case') {
+    const caseItem = project.cases?.find((c) => c.id === selection.id)
+    if (!caseItem) {
+      return (
+        <div className="cw-shell__inspector-empty">
+          <EmptyState message="该任务书已被删除或不可访问" />
+        </div>
+      )
+    }
+    return <CaseInspector project={project} caseItem={caseItem} onSelectTask={onSelectTask} />
+  }
+
+  if (selection.kind === 'employee') {
+    const employee = project.employees?.find((e) => e.id === selection.id)
     if (!employee) {
       return (
         <div className="cw-shell__inspector-empty">
@@ -34,8 +65,8 @@ export function Inspector({ project, selectedTaskId, selectedEmployeeId, selecte
     return <EmployeeInspector project={project} employee={employee} />
   }
 
-  if (selectedChannelId) {
-    const channel = project.channels?.find((c) => c.id === selectedChannelId)
+  if (selection.kind === 'channel') {
+    const channel = project.channels?.find((c) => c.id === selection.id)
     if (!channel) {
       return (
         <div className="cw-shell__inspector-empty">
@@ -46,15 +77,8 @@ export function Inspector({ project, selectedTaskId, selectedEmployeeId, selecte
     return <ChannelInspector project={project} channel={channel} />
   }
 
-  if (!selectedTaskId) {
-    return (
-      <div className="cw-shell__inspector-empty">
-        <EmptyState message="在左侧列表里选中一项，这里显示它的详情" />
-      </div>
-    )
-  }
-
-  const task = project.tasks.find((t) => t.id === selectedTaskId)
+  // kind === 'task'
+  const task = project.tasks.find((t) => t.id === selection.id)
   if (!task) {
     return (
       <div className="cw-shell__inspector-empty">

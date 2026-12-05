@@ -72,11 +72,9 @@ export function EmployeesPage({ project, onSelectEmployee }: EmployeesPageProps)
 
   return (
     <>
-      {/* 操作条 */}
+      {/* 操作条空，页面标题在内容区 */}
       <div className="cw-shell__page-header">
-        <div className="cw-shell__page-header-status">
-          <span className="cw-shell__meta">员工</span>
-        </div>
+        <div className="cw-shell__page-header-status" />
       </div>
 
       <div className="cw-shell__page-content">

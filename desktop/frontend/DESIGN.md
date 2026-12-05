@@ -1,5 +1,5 @@
 ---
-version: 0.4.0
+version: 0.4.1
 name: Crew Desktop
 status: final-choices-locked
 date: 2026-12-05
@@ -1078,9 +1078,106 @@ z 层：`base 0 / sticky 10 / overlay 20 / popover 30 / dialog 40 / toast 50`。
 
 ---
 
+## 17. 业务页接入指南（给前端业务工程师）
+
+### 17.1 可用公用组件
+
+从 `src/ui` 导出的组件：
+
+- **Button**：主次操作按钮。props: `variant`（primary/secondary/ghost/danger）、`size`（sm/md）、`disabled`、`onClick`、`children`
+- **List**：列表容器（`max-width: 960px` 居中）。props: `children`
+- **Row**：列表行（单行 40 / 双行 56）。props: `title`（主信息）、`secondary`（次级信息，12px text-2）、`twoLine`（是否双行）、`trailing`（最右列，如阶段条，固定 120px）、`selected`（选中状态）、`disabled`、`onClick`
+- **StatusSquare**：员工身份方块（16×16，状态色底 + 大写首字母）。props: `employeeId`、`employeeName`、`status`（running/waiting/done/failed/unknown）、`size`
+- **StageBar**：阶段条（4 段，宽 64 + 段名 96）。props: `stages`（4 个 stage 对象数组，含 key/label/status）
+- **ActivityTime**：相对时间（刚刚/几分钟前/昨天/日期）。props: `at`（ISO 时间字符串）
+- **FactTable**：事实表（Inspector 专用，最多 6 行）。props: `rows`（key/label/value 对象数组）
+- **InspectorSection**：Inspector 区块（标题 + 内容）。props: `title`、`children`
+- **EmptyState**：空状态（居中，图标 + 标题 + 说明）。props: `title`、`message`
+- **Menu**：弹出菜单。props: `trigger`（触发按钮）、`items`（label/onClick/variant 对象数组）
+- **Dialog**：确认对话框（破坏性操作必用）。props: `trigger`、`title`、`description`、`confirmLabel`、`onConfirm`、`variant`（danger）
+
+### 17.2 shell 层工具
+
+- **`joinMeta`**（`src/shell/meta.ts`）：用「·」分隔多个元信息，自动过滤空值
+- **`labels`**（`src/shell/labels.ts`）：状态标签映射（`caseStateLabel`、`taskStateLabel`、`executionStateLabel`）
+- **`employeeStatus`**（`src/shell/employeeStatus.ts`）：员工状态推导（`deriveEmployeeStatus(employee, tasks)` → running/waiting/done/failed/unknown）
+- **`pins`**（`src/shell/pins.ts`）：置顶项管理（`loadPins`、`savePins`、`addPin`、`removePin`、`reorderPins`）
+
+### 17.3 页面结构约定
+
+- 页面组件放 `src/shell/`，文件名 `{PageName}Page.tsx`
+- 页面结构固定为 3 层：
+  1. **中栏顶部操作条**（`cw-shell__page-header`）：由 `ShellApp` 渲染时插入。左侧 `cw-shell__page-header-status` 写当前选中对象的上下文（如「等你 · 某任务」），未选中时为空；右侧 `cw-shell__page-header-actions` 放主次操作按钮（1 主 2 次）。页面组件自己的 JSX 顶部写一个空操作条或仅含按钮的操作条。
+  2. **内容区 h1**：页面标题只在内容区出现一次（`cw-shell__page-title`），不在操作条重复。
+  3. **主体内容**：用 `cw-shell__list-container` 或 `cw-shell__home-container` 包裹（最大 960px 居中）
+
+### 17.4 操作条规则
+
+- **按钮数量**：每页最多 1 主操作（primary）+ 2 次操作（secondary/ghost）
+- **主操作动词**：随选中对象状态变化（待签收 → 签收；失败 → 处理；待派发 → 派发；沟通中 → 回复）
+- **危险操作确认**：退回、关闭、派发等不可逆动作必须先用 `Dialog` 确认，确认框的 `description` 写清后果（如「派发后该任务书进入执行阶段，不可撤回」），`confirmLabel` 写动词（如「派发」），`variant` 设为 `danger`
+- **执行中状态**：点击后按钮 `disabled` + 显示 loading，禁止重复提交
+- **失败处理**：用行内错误条（`cw-shell__inline-error`）写真实错误信息，不吞错误，不写「操作失败」
+- **办理后刷新**：操作成功后刷新数据并保持当前选中对象
+
+### 17.5 Inspector 用法
+
+- 按选中对象类型切换 Inspector：task/case/employee/channel 各对应一个 Inspector 组件
+- **FactTable 规则**：最多 6 行；每行 key 唯一、label 写中文、value 写实际值或「未知」（不写 — / N/A）
+- **未知值处理**：字段查不到或为 null 时写「未知」，不编造数据（如「项目经理 未知」）
+- **区块**：用 `InspectorSection` 分块（如「任务书原文」「分工任务」「沟通记录」），每块标题写功能名，内容写实际数据或「暂无{数据名}」
+
+### 17.6 数据与真实性原则
+
+- **不伪造数据**：没有数据时显示「暂无」「未知」「未采样」，不画假进度条、不显示假数字
+- **无宿主时不显示办理按钮**：用 `if (!project)` 判断，无宿主只显示 `EmptyState`
+- **计数规则**：导航行计数只在有真实数据时显示，不显示 0（如「员工 0」）
+- **时间显示**：用 `ActivityTime` 组件自动转换为相对时间
+- **额度条**：未采样或估算值不画条，只写「未采样」或「估算值」
+
+### 17.7 样式规则
+
+- **只用 token**：颜色、间距、字号全用 CSS 变量（`--cw-*`），禁止内联十六进制色（`#xxx`）
+- **只用 `src/ui` 组件**：不引入新组件库，不直接用 Radix 原语（已封装在 `src/ui`）
+- **新样式写 `shell.css`**：页面特有样式写 `src/shell/shell.css`，类名前缀 `cw-shell__`
+- **不改其他层**：`src/features/**`、`src/components/**`、`src/frame/**`、`src/specimen/**`、`src/styles/**` 只读
+
+### 17.8 保留的兼容性入口
+
+- **`?legacy=1`**：旧工作台入口保留到功能对齐，不删除 `src/features` 旧代码
+- **`?data=snapshot`**：本地快照数据，测试时可用（`src/frame/snapshot.json`）
+
+### 17.9 验收自检
+
+页面完成后运行以下命令：
+
+```bash
+npm run typecheck   # 类型检查必须通过
+npm run test:ui     # UI 测试必须通过
+```
+
+在浏览器中检查：
+- 窄窗（960px 以下）和宽窗（1280px 以上）下布局正常
+- 操作条按钮在未选中对象时正确禁用
+- Inspector 在选中对象时显示真实数据，未选中时显示空状态文案
+- 所有颜色都来自 token（开发工具审查元素时不应出现 `rgb()` / `#` 内联值）
+
+---
+
 ## 16. 变更记录
 
-### 0.4.0（本版，2026-12-05）
+### 0.4.1（本版，2026-12-05）
+
+**阶段 5-A：打磨 + 业务接入指南**
+
+1. **右栏能显示任务书（case）**：ShellApp 的选中状态改为可辨类型（`{ kind, id }`）；新增 `CaseInspector`；首页默认选中 `agenda.next`（任务或任务书），首页「等你处理」行点击任务书 → 右栏显示任务书；项目空间任务书行点击 → 右栏显示任务书。
+2. **重复的「首页」标题**：中栏顶部条只放操作条（左侧写当前选中对象的上下文，未选中时为空），页面名只在内容区 h1 出现一次。所有页面统一。
+3. **团队页不再空**：用现有数据只读呈现组织结构（按岗位分组，员工行写身份方块 + 名字 + 渠道·模型 + 当前状态，标出项目经理）；顶部「共享上下文空间」：说明 + 现有项目材料（路径、大小、版本前 8 位）作为只读列表。
+4. **小毛病**：项目空间与首页的阶段条行最大宽 840（content flex:1，trailing 120 紧跟）；右栏空状态文案按页面区分；HomePage 额度块、ProjectsPage 中内联 style 改为 shell.css 类。
+5. **业务接入指南**：新增 §17，写清可用组件、shell 工具、页面结构约定、操作条规则、Inspector 用法、数据真实性原则、样式规则、兼容性入口、验收自检。
+6. **测试**：首页默认右栏显示任务书；页面名在中栏只出现一次（h1）；团队页出现「项目材料（只读）」；顶栏下一件按钮包含与首页一致的动词。
+
+### 0.4.0（上版，2026-12-05）
 
 **产品负责人明确方向（t11u，2026-12-05）**
 

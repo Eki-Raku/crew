@@ -504,4 +504,127 @@ describe('新外壳', () => {
 
     consoleErrorSpy.mockRestore()
   })
+
+  it('首页默认右栏显示任务书（标题为 agenda.next 的标题、出现「任务书原文」区块）', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 等待首页加载和默认选中
+    await waitFor(() => {
+      const inspector = document.querySelector('.cw-shell__inspector')
+      expect(inspector).toBeInTheDocument()
+
+      // 应显示任务书标题
+      const inspectorText = inspector?.textContent || ''
+      expect(inspectorText).toMatch(/白鹭项目安全审计任务书|白鹭安全审计/)
+
+      // 应出现「任务书原文」区块
+      expect(inspectorText).toContain('任务书原文')
+    })
+  })
+
+  it('页面标题在中栏只出现一次（h1）', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 点击员工页
+    const navRows = Array.from(document.querySelectorAll('.cw-shell__nav-row'))
+    const employeesRow = navRows.find((row) => row.textContent?.includes('员工') && !row.textContent?.includes('智能体健康'))
+    if (employeesRow) {
+      fireEvent.click(employeesRow)
+    }
+
+    await waitFor(() => {
+      const pageContent = document.querySelector('.cw-shell__page-content')
+      expect(pageContent).toBeInTheDocument()
+
+      // 只有一个 h1 页面标题
+      const h1Elements = document.querySelectorAll('h1')
+      expect(h1Elements.length).toBe(1)
+
+      // 操作条不应出现页面名
+      const operationsBar = document.querySelector('.cw-shell__page-header-status')
+      const operationsText = operationsBar?.textContent || ''
+      // 操作条为空或只有上下文文字（非页面名）
+      expect(operationsText).not.toContain('员工')
+    })
+  })
+
+  it('团队页出现「项目材料（只读）」和快照里的材料路径', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 点击团队页
+    const navRows = Array.from(document.querySelectorAll('.cw-shell__nav-row'))
+    const teamRow = navRows.find((row) => row.textContent?.includes('团队'))
+    expect(teamRow).toBeTruthy()
+    if (teamRow) {
+      fireEvent.click(teamRow)
+    }
+
+    await waitFor(() => {
+      const pageContent = document.querySelector('.cw-shell__list-container')
+      const pageText = pageContent?.textContent || ''
+
+      // 应出现「项目材料（只读）」标题
+      expect(pageText).toContain('项目材料（只读）')
+
+      // 应出现材料路径（如果快照有材料）或「暂无」
+      expect(pageText).toMatch(/暂无|\.md|\.json/)
+    })
+  })
+
+  it('顶栏下一件按钮包含与首页一致的动词', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 读取顶栏下一件按钮文字
+    const topBar = document.querySelector('.cw-shell__top')
+    const topBarText = topBar?.textContent || ''
+
+    // 读取首页第一眼句
+    const homeContainer = document.querySelector('.cw-shell__home-container')
+    const homeText = homeContainer?.textContent || ''
+
+    // 提取首页动词（回复/派发/处理/签收）
+    const homeVerbMatch = homeText.match(/现在最需要你处理：(回复|派发|处理|签收)/)
+    const homeVerb = homeVerbMatch ? homeVerbMatch[1] : null
+
+    if (homeVerb) {
+      // 顶栏应包含相同的动词
+      expect(topBarText).toContain(homeVerb)
+    }
+  })
 })

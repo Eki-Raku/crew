@@ -124,11 +124,9 @@ export function ProjectsPage({ project, selectedId, onSelect }: ProjectsPageProp
 
   return (
     <>
-      {/* 操作条 */}
+      {/* 操作条空，页面标题在内容区 */}
       <div className="cw-shell__page-header">
-        <div className="cw-shell__page-header-status">
-          <span className="cw-shell__meta">项目空间</span>
-        </div>
+        <div className="cw-shell__page-header-status" />
       </div>
 
       <div className="cw-shell__page-content">
@@ -141,7 +139,7 @@ export function ProjectsPage({ project, selectedId, onSelect }: ProjectsPageProp
             <>
               {/* 任务书 */}
               {cases.length > 0 && (
-                <div style={{ marginBottom: '24px' }}>
+                <div className="cw-shell__group-block">
                   <div className="cw-shell__home-section-title">
                     任务书 ({cases.length})
                   </div>
@@ -180,13 +178,7 @@ export function ProjectsPage({ project, selectedId, onSelect }: ProjectsPageProp
                               trigger={
                                 <button
                                   aria-label={`${caseItem.title} 菜单`}
-                                  style={{
-                                    all: 'unset',
-                                    cursor: 'pointer',
-                                    padding: '4px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                  }}
+                                  className="cw-shell__menu-trigger"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   ⋯
@@ -208,7 +200,7 @@ export function ProjectsPage({ project, selectedId, onSelect }: ProjectsPageProp
                 if (groupTasks.length === 0) return null
 
                 return (
-                  <div key={kind} style={{ marginBottom: '24px' }}>
+                  <div key={kind} className="cw-shell__group-block">
                     <div className="cw-shell__home-section-title">
                       {GROUP_LABELS[kind]} ({groupTasks.length})
                     </div>

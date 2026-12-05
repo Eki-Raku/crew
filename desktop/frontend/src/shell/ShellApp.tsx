@@ -19,9 +19,16 @@ import { useShortcuts } from './useShortcuts'
 import './shell.css'
 import snapshotData from '@/frame/snapshot.json'
 
+export type Selection =
+  | { kind: 'task'; id: string }
+  | { kind: 'case'; id: string }
+  | { kind: 'employee'; id: string }
+  | { kind: 'channel'; id: string }
+  | null
+
 interface NavigationHistory {
   page: Page
-  selection?: string
+  selection?: Selection
 }
 
 export function ShellApp() {
@@ -31,9 +38,7 @@ export function ShellApp() {
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
   const [activePage, setActivePage] = useState<Page>('home')
-  const [selectedTaskId, setSelectedTaskId] = useState<string>()
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>()
-  const [selectedChannelId, setSelectedChannelId] = useState<string>()
+  const [selection, setSelection] = useState<Selection>(null)
   const [project, setProject] = useState<SnapProject>()
   const [allProjects, setAllProjects] = useState<Array<{ id: string; name: string; directory: string }>>([])
   const [sync, setSync] = useState<SyncState>(() =>
@@ -106,15 +111,15 @@ export function ShellApp() {
   }, [mode, isSnapshot])
 
   // 导航历史
-  const navigate = useCallback((page: Page, selection?: string) => {
+  const navigate = useCallback((page: Page, newSelection?: Selection) => {
     setHistory((prev) => {
-      const newEntry = { page, selection }
+      const newEntry = { page, selection: newSelection }
       const current = prev.slice(0, historyIndex + 1)
       return [...current, newEntry]
     })
     setHistoryIndex((prev) => prev + 1)
     setActivePage(page)
-    setSelectedTaskId(selection)
+    setSelection(newSelection ?? null)
     // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
   }, [historyIndex])
 
@@ -123,7 +128,7 @@ export function ShellApp() {
       const prev = history[historyIndex - 1]
       setHistoryIndex(historyIndex - 1)
       setActivePage(prev.page)
-      setSelectedTaskId(prev.selection)
+      setSelection(prev.selection ?? null)
       // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
     }
   }, [history, historyIndex])
@@ -133,7 +138,7 @@ export function ShellApp() {
       const next = history[historyIndex + 1]
       setHistoryIndex(historyIndex + 1)
       setActivePage(next.page)
-      setSelectedTaskId(next.selection)
+      setSelection(next.selection ?? null)
       // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
     }
   }, [history, historyIndex])
@@ -146,19 +151,17 @@ export function ShellApp() {
       ? [{ id: 'sync', short: '未连接桌面宿主', tone: 'neutral', title: '同步状态', details: [{ label: '说明', value: '在 Crew 桌面窗口中运行才能读取本机项目。' }] }]
       : baseFooter
 
-  // 默认选中「等你」组第一条
+  // 默认选中「等你处理」的第一件（任务或任务书）
   useEffect(() => {
-    if (!selectedTaskId && agenda.next && activePage === 'home') {
-      const items = agenda.groups.flatMap((g) => g.items)
-      // 优先选「等你签收/处理」的任务，与中栏列表和操作条一致；没有再退到其他任务待办
-      const firstTask =
-        items.find((item) => item.targetType === 'task' && (item.kind === 'review' || item.kind === 'failed')) ??
-        items.find((item) => item.targetType === 'task')
-      if (firstTask) {
-        setSelectedTaskId(firstTask.targetId)
-        if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
-          setInspectorCollapsed(false)
-        }
+    if (!selection && agenda.next && activePage === 'home') {
+      const next = agenda.next
+      if (next.targetType === 'case') {
+        setSelection({ kind: 'case', id: next.targetId })
+      } else {
+        setSelection({ kind: 'task', id: next.targetId })
+      }
+      if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
+        setInspectorCollapsed(false)
       }
     }
     // Only run when agenda changes (project data loaded)
@@ -167,10 +170,19 @@ export function ShellApp() {
 
   const handleSelectTask = useCallback(
     (taskId: string) => {
-      navigate(activePage, taskId)
-      setSelectedTaskId(taskId)
-      setSelectedEmployeeId(undefined)
-      setSelectedChannelId(undefined)
+      const newSelection: Selection = { kind: 'task', id: taskId }
+      navigate(activePage, newSelection)
+      setSelection(newSelection)
+      setInspectorCollapsed(false)
+    },
+    [activePage, navigate]
+  )
+
+  const handleSelectCase = useCallback(
+    (caseId: string) => {
+      const newSelection: Selection = { kind: 'case', id: caseId }
+      navigate(activePage, newSelection)
+      setSelection(newSelection)
       setInspectorCollapsed(false)
     },
     [activePage, navigate]
@@ -178,9 +190,8 @@ export function ShellApp() {
 
   const handleSelectEmployee = useCallback(
     (employeeId: string) => {
-      setSelectedEmployeeId(employeeId)
-      setSelectedTaskId(undefined)
-      setSelectedChannelId(undefined)
+      const newSelection: Selection = { kind: 'employee', id: employeeId }
+      setSelection(newSelection)
       setInspectorCollapsed(false)
     },
     []
@@ -188,9 +199,8 @@ export function ShellApp() {
 
   const handleSelectChannel = useCallback(
     (channelId: string) => {
-      setSelectedChannelId(channelId)
-      setSelectedTaskId(undefined)
-      setSelectedEmployeeId(undefined)
+      const newSelection: Selection = { kind: 'channel', id: channelId }
+      setSelection(newSelection)
       setInspectorCollapsed(false)
     },
     []
@@ -219,6 +229,13 @@ export function ShellApp() {
     onToggleInspector: () => setInspectorCollapsed((prev) => !prev),
   })
 
+  // 顶栏「下一件」动词，与首页第一眼句一致
+  const nextVerb =
+    agenda.next?.kind === 'review' ? '签收'
+    : agenda.next?.kind === 'dispatch' ? '派发'
+    : agenda.next?.kind === 'failed' ? '处理'
+    : '回复'
+
   const isWide = typeof window !== 'undefined' && window.innerWidth >= 960
 
   return (
@@ -235,11 +252,11 @@ export function ShellApp() {
         canForward={historyIndex < history.length - 1}
         projectName={project?.name ?? (mode === 'browser' ? '未连接桌面宿主' : '加载中')}
         onProjectClick={handleProjectClick}
-        nextAction={agenda.next ? { verb: '处理', title: agenda.next.title } : null}
+        nextAction={agenda.next ? { verb: nextVerb, title: agenda.next.title } : null}
         pendingCount={agenda.total}
         onNextClick={() => {}}
         onPendingClick={() => {}}
-        hasSelection={!!selectedTaskId}
+        hasSelection={!!selection}
       />
 
       {/* 项目切换菜单 */}
@@ -338,8 +355,9 @@ export function ShellApp() {
         ) : activePage === 'home' ? (
           <HomePage
             project={project}
-            selectedTaskId={selectedTaskId}
+            selection={selection}
             onSelectTask={handleSelectTask}
+            onSelectCase={handleSelectCase}
             onSelectEmployee={handleSelectEmployee}
             onSelectChannel={handleSelectChannel}
             onOpenProjects={() => navigate('projects')}
@@ -351,13 +369,12 @@ export function ShellApp() {
         ) : activePage === 'projects' ? (
           <ProjectsPage
             project={project}
-            selectedId={selectedTaskId}
+            selectedId={selection?.id}
             onSelect={(id, type) => {
               if (type === 'task') {
                 handleSelectTask(id)
               } else {
-                // Case selection - implement if needed
-                handleSelectTask(id)
+                handleSelectCase(id)
               }
             }}
           />
@@ -410,9 +427,9 @@ export function ShellApp() {
           >
             <Inspector
               project={project}
-              selectedTaskId={selectedTaskId}
-              selectedEmployeeId={selectedEmployeeId}
-              selectedChannelId={selectedChannelId}
+              selection={selection}
+              onSelectTask={handleSelectTask}
+              activePage={activePage}
             />
           </div>
         </>

@@ -1,16 +1,18 @@
 /** 首页：等你处理、智能体健康、低额度预警、进行中的任务、统计（0.4.0）*/
 import { List, Row, StatusSquare, StageBar, Button, EmptyState } from '@/ui'
-import type { StageStatus } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
 import { buildAgenda, channelQuota } from '@/frame/chrome'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
 import { ActivityTime } from '@/ui'
 import { joinMeta } from './meta'
+import type { Selection } from './ShellApp'
+import { deriveEmployeeStatus } from './employeeStatus'
 
 interface HomePageProps {
   project?: SnapProject
-  selectedTaskId?: string
+  selection: Selection
   onSelectTask?: (taskId: string) => void
+  onSelectCase?: (caseId: string) => void
   onSelectEmployee?: (employeeId: string) => void
   onSelectChannel?: (channelId: string) => void
   onOpenProjects?: () => void
@@ -18,8 +20,9 @@ interface HomePageProps {
 
 export function HomePage({
   project,
-  selectedTaskId,
+  selection,
   onSelectTask,
+  onSelectCase,
   onSelectEmployee,
   onSelectChannel,
   onOpenProjects,
@@ -54,42 +57,7 @@ export function HomePage({
 
   // 2. 智能体健康：推导每位员工当前状态
   const employeeStatus = employees.map((emp) => {
-    // 从该员工最近一次执行推导状态
-    const empTasks = project.tasks.filter((t) => {
-      const latest = latestOf(t)
-      return latest?.employeeId === emp.id || latest?.employee === emp.name
-    })
-    let status: StageStatus = 'done'
-    let statusLabel = '空闲'
-    let lastAt: string | null = null
-
-    if (empTasks.length > 0) {
-      // 取最新任务
-      const sortedTasks = empTasks.sort((a, b) => {
-        const aAt = executionAt(latestOf(a))
-        const bAt = executionAt(latestOf(b))
-        if (!aAt) return 1
-        if (!bAt) return -1
-        return bAt.localeCompare(aAt)
-      })
-      const latestTask = sortedTasks[0]
-      const latest = latestOf(latestTask)
-      lastAt = executionAt(latest)
-
-      if (latest?.state === 'starting' || latest?.state === 'running') {
-        status = 'running'
-        statusLabel = '执行中'
-      } else if (latestTask.state === 'awaiting_review') {
-        status = 'waiting'
-        statusLabel = '等你签收'
-      } else if (latestTask.state === 'failed' || latestTask.state === 'stopped') {
-        status = 'failed'
-        statusLabel = '失败'
-      } else if (latestTask.state === 'accepted') {
-        status = 'done'
-        statusLabel = '已完成'
-      }
-    }
+    const { status, statusLabel, lastAt } = deriveEmployeeStatus(emp, project)
 
     // 渠道额度状态
     const channel = channels.find((c) => c.id === emp.channelId)
@@ -155,11 +123,9 @@ export function HomePage({
 
   return (
     <>
-      {/* 操作条 */}
+      {/* 操作条：主操作是处理第一件待办 */}
       <div className="cw-shell__page-header">
-        <div className="cw-shell__page-header-status">
-          <span className="cw-shell__meta">首页</span>
-        </div>
+        <div className="cw-shell__page-header-status" />
         <div className="cw-shell__page-header-actions">
           <Button
             variant="primary"
@@ -193,25 +159,36 @@ export function HomePage({
                 </p>
                 {pendingItems.length > 0 && (
                   <List aria-label="等你处理">
-                    {pendingItems.map((item) => (
-                      <Row
-                        key={item.targetId}
-                        id={item.targetId}
-                        selected={item.targetType === 'task' && item.targetId === selectedTaskId}
-                        onClick={() => (item.targetType === 'task' ? onSelectTask?.(item.targetId) : onOpenProjects?.())}
-                        title={item.title}
-                        twoLine
-                        secondary={
-                          <div className="cw-shell__meta">
-                            {joinMeta([
-                              <span className="cw-shell__meta-kind">{KIND_LABEL[item.kind] ?? item.kind}</span>,
-                              item.source,
-                              item.at && <ActivityTime value={item.at} />,
-                            ])}
-                          </div>
-                        }
-                      />
-                    ))}
+                    {pendingItems.map((item) => {
+                      const isSelected =
+                        (item.targetType === 'task' && selection?.kind === 'task' && selection.id === item.targetId) ||
+                        (item.targetType === 'case' && selection?.kind === 'case' && selection.id === item.targetId)
+                      return (
+                        <Row
+                          key={item.targetId}
+                          id={item.targetId}
+                          selected={isSelected}
+                          onClick={() =>
+                            item.targetType === 'task'
+                              ? onSelectTask?.(item.targetId)
+                              : onSelectCase?.(item.targetId)
+                          }
+                          title={item.title}
+                          twoLine
+                          secondary={
+                            <div className="cw-shell__meta">
+                              {joinMeta([
+                                <span key="kind" className="cw-shell__meta-kind">
+                                  {KIND_LABEL[item.kind] ?? item.kind}
+                                </span>,
+                                item.source,
+                                item.at && <ActivityTime key="time" value={item.at} />,
+                              ])}
+                            </div>
+                          }
+                        />
+                      )
+                    })}
                   </List>
                 )}
                 {agenda.total > 5 && (
@@ -298,15 +275,16 @@ export function HomePage({
                             joinMeta([
                               window.label || window.window,
                               <span
-                                style={{ color: tone === 'failed' ? 'var(--cw-status-failed)' : 'var(--cw-status-waiting)' }}
+                                key="pct"
+                                className={tone === 'failed' ? 'cw-shell__status-failed' : 'cw-shell__status-waiting'}
                               >
                                 剩余 {window.pct}%
                               </span>
                             ])
                           ) : q.status === 'failed' ? (
-                            <span style={{ color: 'var(--cw-status-failed)' }}>读取失败</span>
+                            <span className="cw-shell__status-failed">读取失败</span>
                           ) : q.status === 'stale' ? (
-                            <span style={{ color: 'var(--cw-status-waiting)' }}>已过重置时间，需重新采样</span>
+                            <span className="cw-shell__status-waiting">已过重置时间，需重新采样</span>
                           ) : (
                             <span>未采样</span>
                           )}
@@ -359,7 +337,7 @@ export function HomePage({
                             ) : (
                               <span>开始时间 未知</span>
                             ),
-                            <span style={{ color: 'var(--cw-text-2)' }}>暂无进度汇报</span>
+                            <span key="progress" className="cw-shell__status-secondary">暂无进度汇报</span>
                           ])}
                         </div>
                       }

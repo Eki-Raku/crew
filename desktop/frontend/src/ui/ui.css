@@ -247,6 +247,22 @@
   transition: background var(--cw-motion-fast) var(--cw-motion-ease);
 }
 
+/* 有 trailing 时：整行最大宽 840，content flex:1，trailing 固定 120 紧跟 */
+.ui-row:has(.ui-row__trailing) {
+  max-width: 840px;
+}
+
+.ui-row:has(.ui-row__trailing) .ui-row__content {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-row:has(.ui-row__trailing) .ui-row__trailing {
+  flex-shrink: 0;
+  width: 120px;
+}
+
+
 .ui-row:hover:not([aria-disabled="true"]) {
   background: var(--cw-fill-hover);
 }
