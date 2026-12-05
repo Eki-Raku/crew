@@ -1,31 +1,30 @@
-/** 首页：等你处理、智能体健康、低额度预警、进行中的任务、统计（0.4.0）*/
-import { List, Row, StatusSquare, StageBar, EmptyState } from '@/ui'
+/** 首页：应用式仪表盘（0.6.0 修正轮）— 8 张数字卡片（4×2）+ 12 栅格面板 */
+import { StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
-import { buildAgenda, channelQuota } from '@/frame/chrome'
+import { channelQuota } from '@/frame/chrome'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
-import { ActivityTime } from '@/ui'
-import { joinMeta } from './meta'
 import type { Selection } from './ShellApp'
+import { deskAgenda, workRows } from './deskData'
 import { deriveEmployeeStatus } from './employeeStatus'
 
 interface HomePageProps {
   project?: SnapProject
   selection: Selection
   onSelectTask?: (taskId: string) => void
+  onPending?: (kind: 'case' | 'task', id: string) => void
   onSelectCase?: (caseId: string) => void
   onSelectEmployee?: (employeeId: string) => void
   onSelectChannel?: (channelId: string) => void
-  onOpenProjects?: () => void
+  onNavigate?: (page: 'employees' | 'team' | 'projects') => void
 }
 
 export function HomePage({
   project,
   selection,
   onSelectTask,
-  onSelectCase,
+  onPending,
   onSelectEmployee,
-  onSelectChannel,
-  onOpenProjects,
+  onNavigate,
 }: HomePageProps) {
   if (!project) {
     return (
@@ -38,35 +37,35 @@ export function HomePage({
     )
   }
 
-  const agenda = buildAgenda(project)
+  const agenda = deskAgenda(project)
   const employees = project.employees?.filter((e) => e.enabled) ?? []
   const channels = project.channels ?? []
 
-  // 1. 等你处理
-  const pendingItems = agenda.groups.flatMap((g) => g.items).slice(0, 5)
-  const nextVerb =
-    agenda.next?.kind === 'review' ? '签收'
-    : agenda.next?.kind === 'dispatch' ? '派发'
-    : agenda.next?.kind === 'failed' ? '处理'
-    : '回复'
-  const KIND_LABEL: Record<string, string> = { reply: '待回复', dispatch: '待派发', failed: '失败待处理', review: '待签收' }
-  const kindSummary = agenda.groups
-    .filter((g) => g.items.length > 0)
-    .map((g) => `${KIND_LABEL[g.kind] ?? g.kind} ${g.items.length}`)
-    .join(' · ')
+  // 统计（8 张卡片）
+  const stats = {
+    pending: agenda.total,
+    reply: agenda.groups.find((g) => g.kind === 'reply')?.items.length ?? 0,
+    dispatch: agenda.groups.find((g) => g.kind === 'dispatch')?.items.length ?? 0,
+    failed: agenda.groups.find((g) => g.kind === 'failed')?.items.length ?? 0,
+    review: agenda.groups.find((g) => g.kind === 'review')?.items.length ?? 0,
+    totalTasks: project.tasks.length,
+    running: project.tasks.filter((t) => t.state === 'starting' || t.state === 'running').length,
+    completed: project.tasks.filter((t) => t.state === 'accepted').length,
+    failedTasks: project.tasks.filter((t) => t.state === 'stopped' || t.state === 'failed').length,
+    channelCount: channels.length,
+  }
 
-  // 2. 智能体健康：推导每位员工当前状态
+  // 智能体健康状态
   const employeeStatus = employees.map((emp) => {
-    const { status, statusLabel, lastAt } = deriveEmployeeStatus(emp, project)
-
-    // 渠道额度状态
+    const { status, statusLabel } = deriveEmployeeStatus(emp, project)
     const channel = channels.find((c) => c.id === emp.channelId)
     const quota = channel ? channelQuota(channel as any, new Date()) : null
     let quotaText = '未知'
     if (quota) {
       if (quota.status === 'measured' && quota.windows.length > 0) {
         const w = quota.windows[0]
-        quotaText = `${w.label || w.pct} 剩余 ${w.pct}%`
+        const windowLabel = (w as any).label || (w as any).window || '当前窗口'
+        quotaText = `${windowLabel} 剩余 ${w.pct}%`
       } else if (quota.status === 'failed') {
         quotaText = '读取失败'
       } else if (quota.status === 'stale') {
@@ -77,282 +76,178 @@ export function HomePage({
         quotaText = '未采样'
       }
     }
-
-    return {
-      employee: emp,
-      status,
-      statusLabel,
-      lastAt,
-      quotaText,
-    }
+    const position = project.positions?.find((p) => p.id === emp.positionId)
+    return { employee: emp, status, statusLabel, quotaText, channel, position }
   })
 
-  // 3. 低额度预警
-  const lowQuotaChannels = channels
-    .map((ch) => {
-      const q = channelQuota(ch as any, new Date())
-      if (!q) return null
-      const isLow = q.status === 'measured' && q.windows.some((w: any) => w.pct <= 40)
-      const isFailed = q.status === 'failed' || q.status === 'stale'
-      if (!isLow && !isFailed) return null
-      return { channel: ch, quota: q }
-    })
-    .filter((x): x is { channel: any; quota: any } => x !== null)
+  // 在线/可用数
+  const availableCount = employeeStatus.filter((e) => e.status === 'running' || e.status === 'done').length
+  const totalCount = employees.length
+  const healthValue = totalCount > 0 ? `${availableCount} / ${totalCount}` : '未知'
+  const healthSubtitle = totalCount > 0 ? '可用 / 总数' : '未配置员工'
+
+  // 低额度预警
+  const lowQuotaChannels = channels.filter((ch) => {
+    const q = channelQuota(ch as any, new Date())
+    if (!q) return false
+    const isLow = q.status === 'measured' && q.windows.some((w: any) => w.pct <= 40)
+    const isFailed = q.status === 'failed' || q.status === 'stale'
+    return isLow || isFailed
+  })
 
   const allUnsampled = channels.length > 0 && channels.every((ch) => {
     const q = channelQuota(ch as any, new Date())
     return q?.status === 'unsampled'
   })
 
-  // 4. 进行中的任务
+  const lowQuotaValue = allUnsampled ? '未知' : lowQuotaChannels.length.toString()
+  const lowQuotaSubtitle = allUnsampled ? `${channels.length} 个渠道未采样` : lowQuotaChannels.length > 0 ? '需关注' : '充足'
+
+  // 进行中的任务
   const runningTasks = project.tasks.filter(
     (t) => t.state === 'starting' || t.state === 'running'
-  )
+  ).slice(0, 6)
 
-  // 5. 统计
-  const stats = {
-    total: project.tasks.length,
-    pending: project.tasks.filter(
-      (t) => t.state === 'awaiting_review'
-    ).length,
-    done: project.tasks.filter((t) => t.state === 'accepted').length,
-    failed: project.tasks.filter((t) => t.state === 'failed' || t.state === 'stopped').length,
-    employees: employees.length,
-    channels: channels.length,
+  // 等你处理（取前 6 条）
+  const pendingItems = agenda.groups.flatMap((g) => g.items).slice(0, 6)
+  const KIND_LABEL: Record<string, string> = { reply: '待回复', dispatch: '待派发', failed: '失败', review: '待签收' }
+
+  const syncTime: string | null = null
+
+  const rows = workRows(project)
+  function openPending(item?: typeof agenda.next) {
+    if (item) onPending?.(item.targetType, item.targetId)
   }
 
   return (
-    <>
-      {/* 操作条：主操作是处理第一件待办 */}
-      <div className="cw-shell__page-content">
-        <div className="cw-shell__home-container">
-          {/* 页面标题 */}
-          <h1 className="cw-shell__page-title">首页</h1>
+    <div className="cw-shell__page-content">
+      <div className="cw-shell__home-dashboard">
+        <div className="cw-shell__home-header">
+          <div>
+            <h1 className="cw-shell__home-h1">首页</h1>
+            {syncTime && <div className="cw-shell__home-timestamp">更新于 {syncTime}</div>}
+          </div>
+        </div>
 
-          {/* 1. 等你处理 */}
-          <section className="cw-shell__home-section">
-            <h2 className="cw-shell__home-section-title">等你处理</h2>
-            {agenda.total === 0 ? (
-              <p className="cw-shell__home-empty">现在没有需要你处理的事</p>
+        {/* 数字卡片网格（4×2，8 张卡片，有边框、有底色、圆角）*/}
+        <div className="cw-shell__home-stats-grid">
+          <StatCard label="等你处理" value={stats.pending}
+            subtitle={`待回复 ${stats.reply} · 待派发 ${stats.dispatch} · 失败 ${stats.failed} · 待签收 ${stats.review}`}
+            onClick={agenda.next ? () => openPending(agenda.next) : undefined} />
+          <StatCard label="智能体健康" value={healthValue} subtitle={healthSubtitle}
+            onClick={() => onNavigate?.('employees')} />
+          <StatCard label="低额度预警" value={lowQuotaValue} subtitle={lowQuotaSubtitle}
+            onClick={() => onNavigate?.('employees')} />
+          <StatCard label="进行中的任务" value={stats.running}
+            subtitle={stats.running > 0 ? '正在执行' : '无'} onClick={() => onNavigate?.('projects')} />
+          <StatCard label="任务总数" value={stats.totalTasks}
+            subtitle={`完成 ${stats.completed} · 失败 ${stats.failedTasks}`}
+            onClick={() => onNavigate?.('projects')} />
+          <StatCard label="待签收" value={stats.review}
+            subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
+          <StatCard label="失败" value={stats.failedTasks}
+            subtitle={stats.failedTasks > 0 ? '需处理' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'failed')?.items[0])} />
+          <StatCard label="渠道数" value={stats.channelCount}
+            subtitle={employees.length > 0 ? `员工 ${employees.length}` : '未配置员工'}
+            onClick={() => onNavigate?.('employees')} />
+        </div>
+
+        {/* 数据面板区（12 栅格：第一排 7+5，第二排 7+5）*/}
+        <div className="cw-shell__home-panels">
+          <Panel title="等你处理" className="cw-shell__home-panel-span-7"
+            headerAction={agenda.total > 6 && (
+              <button type="button" className="cw-shell__home-panel-link"
+                onClick={() => onNavigate?.('projects')}>查看全部 {agenda.total} 件</button>
+            )}>
+            {pendingItems.length === 0 ? (
+              <div className="cw-shell__home-empty-panel">现在没有需要你处理的事</div>
             ) : (
-              <>
-                <div className="cw-shell__home-hero">
-                  现在最需要你处理：{nextVerb}「{agenda.next?.title}」
-                </div>
-                <p className="cw-shell__home-summary">
-                  {agenda.total > 1 ? `还有 ${agenda.total - 1} 件在等你` : '只有这一件在等你'}
-                  {kindSummary ? `（共 ${agenda.total} 件：${kindSummary}）` : ''}
-                </p>
-                {pendingItems.length > 0 && (
-                  <List aria-label="等你处理">
-                    {pendingItems.map((item) => {
-                      const isSelected =
-                        (item.targetType === 'task' && selection?.kind === 'task' && selection.id === item.targetId) ||
-                        (item.targetType === 'case' && selection?.kind === 'case' && selection.id === item.targetId)
-                      return (
-                        <Row
-                          key={item.targetId}
-                          id={item.targetId}
-                          selected={isSelected}
-                          onClick={() =>
-                            item.targetType === 'task'
-                              ? onSelectTask?.(item.targetId)
-                              : onSelectCase?.(item.targetId)
-                          }
-                          title={item.title}
-                          twoLine
-                          secondary={
-                            <div className="cw-shell__meta">
-                              {joinMeta([
-                                <span key="kind" className="cw-shell__meta-kind">
-                                  {KIND_LABEL[item.kind] ?? item.kind}
-                                </span>,
-                                item.source,
-                                item.at && <ActivityTime key="time" value={item.at} />,
-                              ])}
-                            </div>
-                          }
-                        />
-                      )
-                    })}
-                  </List>
-                )}
-                {agenda.total > 5 && (
-                  <button type="button" className="cw-shell__home-more" onClick={() => onOpenProjects?.()}>
-                    查看全部 {agenda.total} 件
-                  </button>
-                )}
-              </>
+              <DataTable items={pendingItems}
+                columns={[
+                  { header: '对象', render: (item) => <span title={item.title}>{item.title}</span>, width: 'minmax(0, 1fr)' },
+                  { header: '类型', render: (item) => KIND_LABEL[item.kind] ?? item.kind, width: '64px' },
+                  { header: '状态', render: (item) => {
+                      const statusMap: Record<string, 'running' | 'waiting' | 'done' | 'failed' | 'unknown'> = {
+                        reply: 'waiting', dispatch: 'waiting', failed: 'failed', review: 'waiting' }
+                      return <StatusBadge status={statusMap[item.kind] || 'unknown'} />
+                    }, width: '60px', align: 'center' as const },
+                  { header: '负责人', render: item => rows.find(row => row.id === item.targetId && row.kind === item.targetType)?.employee ?? '未知', width: '72px' },
+                  { header: '时间', render: (item) => item.at ? <ActivityTime value={item.at} /> : '未知',
+                    width: '88px', align: 'right' as const },
+                ]}
+                getRowId={(item) => item.targetId}
+                selectedId={selection?.kind === 'task' ? selection.id
+                  : selection?.kind === 'case' ? selection.id : undefined}
+                onRowClick={openPending}
+                aria-label="等你处理" />
             )}
-          </section>
+          </Panel>
 
-          {/* 2. 智能体健康 */}
-          <section className="cw-shell__home-section">
-            <h2 className="cw-shell__home-section-title">智能体健康</h2>
+          <Panel title="智能体健康" className="cw-shell__home-panel-span-5">
             {employees.length === 0 ? (
-              <p className="cw-shell__home-empty">这个项目还没有员工</p>
+              <div className="cw-shell__home-empty-panel">这个项目还没有员工</div>
             ) : (
-              <List aria-label="智能体健康">
-                {employeeStatus.map((item) => {
-                  const position = project.positions?.find(
-                    (p) => p.id === item.employee.positionId
-                  )
-                  return (
-                    <Row
-                      key={item.employee.id}
-                      id={item.employee.id}
-                      onClick={() => onSelectEmployee?.(item.employee.id)}
-                      twoLine
-                      title={
-                        <div className="cw-shell__meta">
-                          <StatusSquare
-                            employeeId={item.employee.id}
-                            employeeName={item.employee.name}
-                            status={item.status}
-                            size={16}
-                          />
-                          <span>{item.employee.name}</span>
-                        </div>
-                      }
-                      secondary={
-                        <div className="cw-shell__meta">
-                          {joinMeta([
-                            position?.name ?? '未知岗位',
-                            item.statusLabel,
-                            item.lastAt && <ActivityTime value={item.lastAt} />,
-                            item.quotaText,
-                            '连通性 未知',
-                          ])}
-                        </div>
-                      }
-                    />
-                  )
-                })}
-              </List>
+              <DataTable items={employeeStatus.slice(0, 6)}
+                columns={[
+                  { header: '员工', render: (item) => (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <StatusSquare employeeId={item.employee.id} employeeName={item.employee.name}
+                          status={item.status} size={16} />
+                        <span className="cw-shell__health-name" title={[item.position?.name, item.channel?.name, item.employee.model, item.quotaText].filter(Boolean).join(' · ')}>
+                          {item.employee.name}<small className="cw-shell__employee-icon-meta">{item.channel?.name} · {item.employee.model ?? '未知'}</small></span>
+                      </div>
+                    ), width: '1fr' },
+                  { header: '状态', render: item => <StatusBadge status={item.statusLabel === '空闲' ? 'idle' : item.status} />, width: '62px' },
+                ]}
+                getRowId={(item) => item.employee.id}
+                selectedId={selection?.kind === 'employee' ? selection.id : undefined}
+                onRowClick={(item) => {
+                  onSelectEmployee?.(item.employee.id)
+                  onNavigate?.('employees')
+                }}
+                aria-label="智能体健康" />
             )}
-          </section>
+          </Panel>
 
-          {/* 3. 低额度预警 */}
-          <section className="cw-shell__home-section">
-            <h2 className="cw-shell__home-section-title">低额度预警</h2>
-            {allUnsampled ? (
-              <p className="cw-shell__home-empty">
-                {channels.length} 个渠道都还没有采样额度，无法判断是否偏低
-              </p>
-            ) : lowQuotaChannels.length === 0 ? (
-              <p className="cw-shell__home-empty">所有渠道额度充足</p>
-            ) : (
-              <List aria-label="低额度预警">
-                {lowQuotaChannels.map((item) => {
-                  const ch = item.channel
-                  const q = item.quota
-                  const window = q.windows[0]
-                  const tone = window && window.pct <= 20 ? 'failed' : 'waiting'
-                  return (
-                    <Row
-                      key={ch.id}
-                      id={ch.id}
-                      onClick={() => onSelectChannel?.(ch.id)}
-                      title={ch.name}
-                      twoLine
-                      secondary={
-                        <div className="cw-shell__meta">
-                          {q.status === 'measured' && window ? (
-                            joinMeta([
-                              window.label || window.window,
-                              <span
-                                key="pct"
-                                className={tone === 'failed' ? 'cw-shell__status-failed' : 'cw-shell__status-waiting'}
-                              >
-                                剩余 {window.pct}%
-                              </span>
-                            ])
-                          ) : q.status === 'failed' ? (
-                            <span className="cw-shell__status-failed">读取失败</span>
-                          ) : q.status === 'stale' ? (
-                            <span className="cw-shell__status-waiting">已过重置时间，需重新采样</span>
-                          ) : (
-                            <span>未采样</span>
-                          )}
-                        </div>
-                      }
-                    />
-                  )
-                })}
-              </List>
-            )}
-          </section>
-
-          {/* 4. 进行中的任务 */}
-          <section className="cw-shell__home-section">
-            <h2 className="cw-shell__home-section-title">进行中的任务</h2>
+          <Panel title="进行中的任务" className="cw-shell__home-panel-span-7">
             {runningTasks.length === 0 ? (
-              <p className="cw-shell__home-empty">现在没有正在执行的任务</p>
+              <div className="cw-shell__home-empty-panel">现在没有执行中的任务</div>
             ) : (
-              <List aria-label="进行中的任务">
-                {runningTasks.map((task) => {
-                  const latest = latestOf(task)
-                  const employee = latest ? employeeOf(project, latest.employeeId) : undefined
-                  const at = executionAt(latest)
-                  return (
-                    <Row
-                      key={task.id}
-                      id={task.id}
-                      onClick={() => onSelectTask?.(task.id)}
-                      title={task.title}
-                      twoLine
-                      secondary={
-                        <div className="cw-shell__meta">
-                          {joinMeta([
-                            employee && (
-                              <>
-                                <StatusSquare
-                                  employeeId={employee.id}
-                                  employeeName={employee.name}
-                                  status="running"
-                                  size={16}
-                                />
-                                <span>{employee.name}</span>
-                              </>
-                            ),
-                            at ? (
-                              <>
-                                <span>开始于</span>
-                                <ActivityTime value={at} />
-                              </>
-                            ) : (
-                              <span>开始时间 未知</span>
-                            ),
-                            <span key="progress" className="cw-shell__status-secondary">暂无进度汇报</span>
-                          ])}
+              <DataTable items={runningTasks}
+                columns={[
+                  { header: '任务', render: (item) => item.title, width: '1fr' },
+                  { header: '执行员工', render: (item) => {
+                      const latest = latestOf(item)
+                      const employee = latest ? employeeOf(project, latest.employeeId) : undefined
+                      return employee ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <StatusSquare employeeId={employee.id} employeeName={employee.name}
+                            status="running" size={16} />
+                          <span>{employee.name}</span>
                         </div>
-                      }
-                      trailing={<StageBar current={2} status="running" />}
-                    />
-                  )
-                })}
-              </List>
+                      ) : '未知'
+                    }, width: '140px' },
+                  { header: '开始时间', render: (item) => {
+                      const latest = latestOf(item)
+                      const at = executionAt(latest)
+                      return at ? <ActivityTime value={at} /> : '未知'
+                    }, width: '100px', align: 'right' as const },
+                ]}
+                getRowId={(item) => item.id}
+                selectedId={selection?.kind === 'task' ? selection.id : undefined}
+                onRowClick={(item) => {
+                  onSelectTask?.(item.id)
+                  onNavigate?.('projects')
+                }}
+                aria-label="进行中的任务" />
             )}
-          </section>
+          </Panel>
 
-          {/* 5. 统计 */}
-          <section className="cw-shell__home-section">
-            <div className="cw-shell__home-stats">
-              <span>任务 {stats.total}</span>
-              <span className="cw-shell__home-stats-sep">·</span>
-              <span>等你签收 {stats.pending}</span>
-              <span className="cw-shell__home-stats-sep">·</span>
-              <span>完成 {stats.done}</span>
-              <span className="cw-shell__home-stats-sep">·</span>
-              <span>失败 {stats.failed}</span>
-              <span className="cw-shell__home-stats-sep">·</span>
-              <span>员工 {stats.employees}</span>
-              <span className="cw-shell__home-stats-sep">·</span>
-              <span>渠道 {stats.channels}</span>
-            </div>
-          </section>
+          <Panel title="近 7 天动态" className="cw-shell__home-panel-span-5">
+            <div className="cw-shell__home-empty-panel">近 7 天没有执行记录</div>
+          </Panel>
         </div>
       </div>
-    </>
+    </div>
   )
 }

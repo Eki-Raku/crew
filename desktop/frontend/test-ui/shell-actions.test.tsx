@@ -18,15 +18,31 @@ function setup(query = '') {
   return fixture
 }
 async function select(title: string) {
-  fireEvent.click(await screen.findByRole('option', { name: new RegExp(title) }))
+  await projects()
+  fireEvent.click(await screen.findByRole('row', { name: new RegExp(title) }))
+  expect(document.querySelector('.cw-shell__page-header-actions')).toBeNull()
+  fireEvent.click(buttonMatchingDesk())
+  expect(await screen.findByRole('table', { name: '管理岗待办' })).toBeVisible()
+}
+function buttonMatchingDesk() {
+  return screen.getByRole('button', { name: /^去 .+ 办理$/ })
 }
 function button(name: string) { return screen.getByRole('button', { name }) }
 async function projects() {
   fireEvent.click(await screen.findByRole('button', { name: /项目空间/ }))
 }
-it('签收回读后保持任务选中，并能查看对应版本的正文', async () => {
+it('项目空间将阶段条和负责人放在各自的列', async () => {
   setup()
   await projects()
+  const table = within(await screen.findByRole('table', { name: '等你签收或处理' }))
+  const headers = table.getAllByRole('columnheader')
+  const cells = within(table.getByRole('row', { name: /签收项目说明/ })).getAllByRole('cell')
+  expect(within(cells[headers.indexOf(table.getByRole('columnheader', { name: '阶段' }))])
+    .getByLabelText('阶段 4/4：核验，等你')).toBeVisible()
+  expect(cells[headers.indexOf(table.getByRole('columnheader', { name: '负责人' }))]).toHaveTextContent(/^林安$/)
+})
+it('签收回读后保持任务选中，并能查看对应版本的正文', async () => {
+  setup()
   await select('签收项目说明')
   fireEvent.click(button('查看产物'))
   expect(await screen.findByText('已核对项目说明，目标和验收条件齐全。')).toBeVisible()
@@ -34,11 +50,10 @@ it('签收回读后保持任务选中，并能查看对应版本的正文', asyn
   fireEvent.click(button('签收'))
   fireEvent.click(button('确认签收'))
   await waitFor(() => expect(document.querySelector('.cw-shell__page-header-status')).toHaveTextContent('已签收 · 签收项目说明'))
-  expect(screen.getByRole('option', { name: /签收项目说明/ })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('row', { name: /签收项目说明/ })).toHaveClass('ui-data-table__row--selected')
 })
 it('退回需确认并填写具体意见', async () => {
   const { state } = setup()
-  await projects()
   await select('签收项目说明')
   fireEvent.click(button('退回'))
   expect(button('确认退回')).toBeDisabled()
@@ -51,7 +66,6 @@ it('退回需确认并填写具体意见', async () => {
 })
 it('按状态提供一个主操作，确认员工后派发或改派', async () => {
   const { state } = setup()
-  await projects()
   for (const [title, label] of [['签收项目说明','签收'], ['修订项目说明','处理'], ['整理交付目录','派发'], ['审查任务书','回复']]) {
     await select(title)
     await screen.findByRole('button', { name: label })
@@ -71,7 +85,6 @@ it('按状态提供一个主操作，确认员工后派发或改派', async () =
 })
 it('回复经理后按回读的方案版本确认派发', async () => {
   const { state } = setup()
-  await projects()
   await select('审查任务书')
   fireEvent.click(await screen.findByRole('button', { name: '回复' }))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '使用 Markdown' } })
@@ -94,7 +107,6 @@ it('提交期间锁定，桥报错保留真实原因并可重试', async () => {
     }
     return call(raw)
   }
-  await projects()
   await select('签收项目说明')
   fireEvent.click(button('签收'))
   fireEvent.click(button('确认签收'))
@@ -108,6 +120,12 @@ it('提交期间锁定，桥报错保留真实原因并可重试', async () => {
 })
 it('快照即使有桌面宿主也禁止办理', async () => {
   const { state } = setup('?data=snapshot')
+  const pending = await screen.findByRole('table', { name: '等你处理' })
+  fireEvent.click(within(pending).getAllByRole('row').find(row => row.textContent?.includes('待签收'))!)
+  expect(await screen.findByRole('table', { name: '管理岗待办' })).toBeVisible()
+  const heading = screen.getByRole('heading', { name: /办理$/ })
+  expect(within(heading.parentElement!).getByText('只读快照', { selector: 'span' })).toBeVisible()
+  expect(screen.queryByText(/只读快照/, { selector: 'p' })).toBeNull()
   const buttons = await screen.findAllByRole('button', { name: /只读快照，不能办理/ })
   for (const b of buttons) { expect(b).toBeDisabled(); fireEvent.click(b) }
   expect(state.dispatchCalls).toEqual([])
@@ -115,10 +133,39 @@ it('快照即使有桌面宿主也禁止办理', async () => {
 it('演示模式隔离真实宿主', async () => {
   const { state } = setup('?data=demo')
   expect(await screen.findByText('演示数据 · 操作只改内存，不会真正执行')).toBeVisible()
-  await projects()
   await select('签收项目说明')
   fireEvent.click(button('签收'))
   fireEvent.click(within(screen.getByRole('dialog')).getByText('确认签收'))
   await waitFor(() => expect(document.querySelector('.cw-shell__page-header-status')).toHaveTextContent('已签收'))
   expect(state.dispatchCalls).toEqual([])
+})
+
+it('首页按执行员工显示负责人，点击交付进入项目经理岗位并保留同一对象', async () => {
+  setup()
+  const home = await screen.findByRole('table', { name: '等你处理' })
+  expect(screen.queryByRole('button', { name: /^(签收|退回|回复|派发)$/ })).toBeNull()
+  const row = within(home).getByRole('row', { name: /签收项目说明/ })
+  expect(row).toHaveTextContent('林安')
+  expect(within(home).getByRole('row', { name: /审查任务书/ })).toHaveTextContent('周宁')
+  fireEvent.click(row)
+  expect(screen.getByRole('heading', { name: '项目经理 · 办理' })).toBeVisible()
+  expect(screen.getByRole('row', { name: /签收项目说明/ })).toHaveClass('ui-data-table__row--selected')
+  expect(document.querySelector('.cw-shell__inspector')).toHaveTextContent('签收项目说明')
+  expect(screen.queryByRole('row', { name: /整理交付目录/ })).toBeNull()
+})
+
+it('团队按岗位统计待办，未归属任务单列，后退回到团队', async () => {
+  setup()
+  await screen.findByRole('table', { name: '等你处理' })
+  fireEvent.click(button('团队'))
+  fireEvent.click(button('待办 1'))
+  expect(screen.getByRole('heading', { name: '未归属管理岗 · 办理' })).toBeVisible()
+  expect(screen.getByText('数据里没有负责的项目经理')).toBeVisible()
+  expect(screen.getByRole('row', { name: /整理交付目录/ })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /后退/ }))
+  expect(screen.getByRole('heading', { name: '团队' })).toBeVisible()
+  fireEvent.click(button('待办 3'))
+  fireEvent.click(screen.getByRole('button', { name: /失败待处理/ }))
+  expect(screen.getByRole('row', { name: /修订项目说明/ })).toBeVisible()
+  expect(screen.queryByRole('row', { name: /签收项目说明/ })).toBeNull()
 })

@@ -13,10 +13,16 @@ export function createDemoBridge() {
   return createFixtureBridge({
     projects: [{ id: 'demo', name: '演示项目', directory: '内存' }],
     channelsByProject: { demo: [{ id: 'codex', name: '演示渠道', enabled: true, provider: 'codex' }] },
-    positionsByProject: { demo: [{ id: 'writer', name: '编辑' }] },
-    employeesByProject: { demo: [employee, { ...employee, id: 'editor', name: '周宁' }] },
+    positionsByProject: { demo: [{ id: 'writer', name: '编辑' }, { id: 'management', name: '项目经理' }] },
+    employeesByProject: { demo: [employee, { ...employee, id: 'editor', name: '周宁', position_id: 'management' }] },
     tasksByProject: { demo: tasks },
     artifacts: { 'demo:review:delivery:report': '已核对项目说明，目标和验收条件齐全。' },
-    casesByProject: { demo: [{ id: 'brief', title: '审查任务书', state: 'discussing', manager_id: 'editor', employee_ids: ['author'], brief: { name: '任务书.md', markdown: '请审查项目说明。' }, turns: [{ id: 'first', text: '请确认交付格式', action: 'discuss', reply: '是否使用 Markdown？', execution }] }] },
+    casesByProject: { demo: [{
+      id: 'production', title: '项目说明制作', state: 'dispatched', manager_id: 'editor', employee_ids: ['author'],
+      brief: { name: '制作.md', markdown: '核对并修订说明。' }, turns: [],
+      plan: { version: 1, trigger: 'user_instruction', objective: '核对说明', constraints: [], acceptance: [],
+        assignments: tasks.slice(0, 2).map(task => ({ employee_id: 'author', task_id: task.id, title: task.title,
+          scope: task.title, objective: task.objective, brief_excerpt: '', constraints: [], acceptance: task.acceptance })) },
+    }, { id: 'brief', title: '审查任务书', state: 'discussing', manager_id: 'editor', employee_ids: ['author'], brief: { name: '任务书.md', markdown: '请审查项目说明。' }, turns: [{ id: 'first', text: '请确认交付格式', action: 'discuss', reply: '是否使用 Markdown？', execution }] }] },
   })
 }

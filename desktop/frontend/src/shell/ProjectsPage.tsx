@@ -1,19 +1,8 @@
-/** 项目空间：任务书 + 任务列表（从 OverviewPage 迁移分组列表，0.4.0）*/
-import { useState } from 'react'
-import { List, Row, StageBar, WaitingLine, EmptyState, Menu } from '@/ui'
-import type { StageStatus, MenuItem } from '@/ui'
-import type { SnapProject, SnapTask, SnapCase } from '@/frame/chrome'
-import { latestOf, executionAt, employeeOf } from '@/frame/overview'
-import { ActivityTime } from '@/ui'
+import { ActivityTime, DataTable, EmptyState, Menu, Panel, StageBar, type StageStatus } from '@/ui'
+import type { SnapProject, SnapTask } from '@/frame/chrome'
 import { usePins } from './pins'
-import { joinMeta } from './meta'
-import { caseStateLabel } from './labels'
-
-interface ProjectsPageProps {
-  project?: SnapProject
-  selectedId?: string
-  onSelect?: (id: string, type: 'case' | 'task') => void
-}
+import { WorkStatus } from './ManagerDesk'
+import { workRows, type WorkRow } from './deskData'
 
 type GroupKind = 'waiting' | 'running' | 'failed' | 'done' | 'other'
 
@@ -59,209 +48,41 @@ function deriveStageStatus(task: SnapTask): StageStatus {
   return 'waiting'
 }
 
-export function ProjectsPage({ project, selectedId, onSelect }: ProjectsPageProps) {
+export function ProjectsPage({ project, selectedId, selectedKind, onSelect }: {
+  project?: SnapProject; selectedId?: string; selectedKind?: string; onSelect?: (id: string, type: 'case' | 'task') => void
+}) {
   const { addPin, removePin, isPinned, canAddMore } = usePins()
-  const [focusedId, setFocusedId] = useState<string | undefined>(selectedId)
-
-  if (!project) {
-    return (
-      <div className="cw-shell__page-content">
-        <EmptyState
-          title="未连接桌面宿主"
-          message="在 Crew 桌面窗口中运行才能读取本机项目。"
-        />
-      </div>
-    )
+  if (!project) return <EmptyState message="未连接桌面宿主" />
+  const rows = workRows(project)
+  const tasks = new Map(project.tasks.map(task => [task.id, task]))
+  function table(title: string, items: WorkRow[]) {
+    if (!items.length) return null
+    return <Panel key={title} className="cw-shell__group-block" title={title} headerAction={items.length}>
+      <DataTable items={items} aria-label={title} getRowId={row => row.kind + ':' + row.id}
+        selectedId={selectedKind + ':' + selectedId} onRowClick={row => onSelect?.(row.id, row.kind)} columns={[
+          { header: '标题', width: '2fr', render: row => <div className="cw-shell__meta">{row.title}
+            {row.kind === 'case' && <span onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}><Menu
+              trigger={<button aria-label={row.title + ' 菜单'} className="cw-shell__menu-trigger">⋯</button>}
+              items={[{ id: 'pin', label: isPinned('conversation', row.id) ? '取消置顶' : '置顶到左栏', onSelect: () => {
+                if (isPinned('conversation', row.id)) removePin('conversation', row.id)
+                else if (canAddMore) addPin({ kind: 'conversation', id: row.id, label: row.title })
+                else alert('最多置顶 8 项，取消一项后再置顶')
+              } }]} /></span>}</div> },
+          { header: '状态', render: row => <WorkStatus row={row} /> },
+          { header: '阶段', width: '80px', render: row => {
+            const task = row.kind === 'task' ? tasks.get(row.id) : undefined
+            const stage = task && deriveStage(task)
+            return task && stage != null ? <div className="cw-shell__project-stage"><StageBar current={stage} status={deriveStageStatus(task)} /></div> : null
+          } },
+          { header: '负责人', render: row => row.employee },
+          { header: '更新时间', render: row => row.at ? <ActivityTime value={row.at} /> : '未知' },
+        ]} /></Panel>
   }
-
-  const cases = project.cases ?? []
-  const tasks = project.tasks ?? []
-
-  // 任务按分组
-  const groups: Record<GroupKind, SnapTask[]> = {
-    waiting: [],
-    running: [],
-    failed: [],
-    done: [],
-    other: [],
-  }
-
-  tasks.forEach((task) => {
-    const kind = groupTask(task)
-    groups[kind].push(task)
-  })
-
-  const handlePinCase = (caseItem: SnapCase) => {
-    if (isPinned('conversation', caseItem.id)) {
-      removePin('conversation', caseItem.id)
-    } else {
-      if (!canAddMore) {
-        alert('最多置顶 8 项，取消一项后再置顶')
-        return
-      }
-      addPin({ kind: 'conversation', id: caseItem.id, label: caseItem.title })
-    }
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      const allIds = [...cases.map((c) => c.id), ...Object.values(groups).flat().map((t) => t.id)]
-      if (allIds.length === 0) return
-      const currentIndex = focusedId ? allIds.indexOf(focusedId) : -1
-      let nextIndex = currentIndex
-      if (e.key === 'ArrowDown') {
-        nextIndex = currentIndex < allIds.length - 1 ? currentIndex + 1 : 0
-      } else {
-        nextIndex = currentIndex > 0 ? currentIndex - 1 : allIds.length - 1
-      }
-      const nextId = allIds[nextIndex]
-      setFocusedId(nextId)
-      const isCase = cases.some((c) => c.id === nextId)
-      onSelect?.(nextId, isCase ? 'case' : 'task')
-      e.preventDefault()
-    }
-  }
-
-  return (
-    <>
-      {/* 操作条空，页面标题在内容区 */}
-      <div className="cw-shell__page-content">
-        <div className="cw-shell__list-container" onKeyDown={handleKeyDown} tabIndex={0}>
-          <h1 className="cw-shell__page-title">项目空间</h1>
-
-          {cases.length === 0 && tasks.length === 0 ? (
-            <EmptyState message="这个项目还没有任务书" />
-          ) : (
-            <>
-              {/* 任务书 */}
-              {cases.length > 0 && (
-                <div className="cw-shell__group-block">
-                  <div className="cw-shell__home-section-title">
-                    任务书 ({cases.length})
-                  </div>
-                  <List aria-label="任务书">
-                    {cases.map((caseItem) => {
-                      const menuItems: MenuItem[] = [
-                        {
-                          id: 'pin',
-                          label: isPinned('conversation', caseItem.id) ? '取消置顶' : '置顶到左栏',
-                          onSelect: () => handlePinCase(caseItem),
-                        },
-                      ]
-
-                      return (
-                        <Row
-                          key={caseItem.id}
-                          id={caseItem.id}
-                          selected={caseItem.id === selectedId}
-                          onClick={() => {
-                            setFocusedId(caseItem.id)
-                            onSelect?.(caseItem.id, 'case')
-                          }}
-                          twoLine
-                          title={caseItem.title}
-                          secondary={
-                            <div className="cw-shell__meta">
-                              {joinMeta([
-                                caseStateLabel(caseItem.state),
-                                caseItem.planVersion !== null && `方案 v${caseItem.planVersion}`,
-                                caseItem.lastTurn?.at && <ActivityTime value={caseItem.lastTurn.at} />
-                              ])}
-                            </div>
-                          }
-                          actions={
-                            <Menu
-                              trigger={
-                                <button
-                                  aria-label={`${caseItem.title} 菜单`}
-                                  className="cw-shell__menu-trigger"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  ⋯
-                                </button>
-                              }
-                              items={menuItems}
-                            />
-                          }
-                        />
-                      )
-                    })}
-                  </List>
-                </div>
-              )}
-
-              {/* 任务列表 */}
-              {(['waiting', 'running', 'failed', 'done', 'other'] as GroupKind[]).map((kind) => {
-                const groupTasks = groups[kind]
-                if (groupTasks.length === 0) return null
-
-                return (
-                  <div key={kind} className="cw-shell__group-block">
-                    <div className="cw-shell__home-section-title">
-                      {GROUP_LABELS[kind]} ({groupTasks.length})
-                    </div>
-
-                    <List aria-label={GROUP_LABELS[kind]}>
-                      {groupTasks.map((task) => {
-                        const latest = latestOf(task)
-                        const employee = latest ? employeeOf(project, latest.employeeId) : undefined
-                        const at = executionAt(latest)
-                        const stage = deriveStage(task)
-                        const stageStatus = deriveStageStatus(task)
-                        const isWaitingGroup = kind === 'waiting'
-                        const showStageBar = stage !== null
-
-                        return (
-                          <Row
-                            key={task.id}
-                            id={task.id}
-                            selected={task.id === selectedId}
-                            onClick={() => {
-                              setFocusedId(task.id)
-                              onSelect?.(task.id, 'task')
-                            }}
-                            twoLine
-                            title={task.title}
-                            secondary={
-                              isWaitingGroup ? (
-                                <div className="cw-shell__meta">
-                                  <WaitingLine
-                                    employeeId={employee?.id ?? 'unknown'}
-                                    employeeName={employee?.name ?? null}
-                                    object={
-                                      task.state === 'awaiting_review' ? '签收'
-                                      : task.state === 'failed' ? '处理失败'
-                                      : '处理'
-                                    }
-                                    isWaitingYou={true}
-                                  />
-                                  {joinMeta([
-                                    latest && `v${latest.ordinal}`,
-                                    at && <ActivityTime value={at} />
-                                  ])}
-                                </div>
-                              ) : (
-                                <div className="cw-shell__meta">
-                                  {joinMeta([
-                                    employee?.name,
-                                    latest && `v${latest.ordinal}`,
-                                    at && <ActivityTime value={at} />
-                                  ])}
-                                </div>
-                              )
-                            }
-                            trailing={showStageBar ? <StageBar current={stage} status={stageStatus} /> : undefined}
-                          />
-                        )
-                      })}
-                    </List>
-                  </div>
-                )
-              })}
-            </>
-          )}
-        </div>
-      </div>
-    </>
-  )
+  return <div className="cw-shell__page-content"><div className="cw-shell__list-container">
+    <h1 className="cw-shell__page-title">项目空间</h1>
+    {!rows.length && <EmptyState message="这个项目还没有任务书" />}
+    {table('任务书', rows.filter(row => row.kind === 'case'))}
+    {(Object.keys(GROUP_LABELS) as GroupKind[]).map(kind => table(GROUP_LABELS[kind],
+      rows.filter(row => row.kind === 'task' && groupTask(tasks.get(row.id)!) === kind)))}
+  </div></div>
 }

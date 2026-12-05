@@ -1,138 +1,44 @@
-/** 团队页：按岗位分组列员工 + 共享上下文空间（0.4.0）*/
-import { List, Row, StatusSquare, EmptyState } from '@/ui'
+import { Button, DataTable, EmptyState, Panel, SettingsGroup, SettingsRow, StatusBadge, StatusSquare } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
 import { deriveEmployeeStatus } from './employeeStatus'
+import { type WorkRow, unassigned } from './deskData'
 
-interface TeamPageProps {
-  project?: SnapProject
-  onSelectEmployee?: (employeeId: string) => void
-}
-
-export function TeamPage({ project, onSelectEmployee }: TeamPageProps) {
-  if (!project) {
-    return (
-      <div className="cw-shell__page-content">
-        <EmptyState
-          title="未连接桌面宿主"
-          message="在 Crew 桌面窗口中运行才能读取本机项目。"
-        />
-      </div>
-    )
+export function TeamPage({ project, rows = [], onDesk, onSelectEmployee }: {
+  project?: SnapProject; rows?: WorkRow[]; onDesk?: (id: string) => void; onSelectEmployee?: (id: string) => void
+}) {
+  if (!project) return <EmptyState message="未连接桌面宿主" />
+  const employees = project.employees ?? []
+  const managers = new Set(project.cases.map(c => c.managerId))
+  const pending = rows.filter(row => row.pending)
+  function entry(id: string) {
+    return <span className="cw-shell__desk-entry"><Button size="sm" variant="secondary" onClick={() => onDesk?.(id)}>
+      待办 {pending.filter(row => row.owner === id).length}</Button></span>
   }
-
-  const employees = project.employees?.filter((e) => e.enabled) ?? []
-  const positions = project.positions ?? []
-  const materials = project.materials ?? []
-  const channels = project.channels ?? []
-
-  // 标记项目经理（任务书的 managerId）
-  const managerIds = new Set(
-    project.cases?.map((c) => c.managerId).filter(Boolean) ?? []
-  )
-
-  // 按岗位分组
-  const groups = positions.map((pos) => {
-    const posEmployees = employees
-      .filter((e) => e.positionId === pos.id)
-      .map((emp) => {
-        const { status } = deriveEmployeeStatus(emp, project)
-        const isManager = managerIds.has(emp.id)
-
-        // 渠道·模型
-        const channel = channels.find((c) => c.id === emp.channelId)
-        const channelModel = [channel?.name, emp.model].filter(Boolean).join(' · ')
-
-        // 当前状态标签
-        let statusLabel = '空闲'
-        if (status === 'running') statusLabel = '执行中'
-        else if (status === 'waiting') statusLabel = '等你签收'
-        else if (status === 'failed') statusLabel = '失败'
-        else if (status === 'done') statusLabel = '空闲'
-
-        return { employee: emp, status, isManager, channelModel, statusLabel }
-      })
-
-    return { position: pos, employees: posEmployees }
-  })
-
-  return (
-    <>
-      {/* 操作条空，页面标题在内容区 */}
-      <div className="cw-shell__page-content">
-        <div className="cw-shell__list-container">
-          <h1 className="cw-shell__page-title">团队</h1>
-
-          {/* 共享上下文空间 */}
-          <section className="cw-shell__team-context">
-            <p className="cw-shell__team-context-intro">
-              项目成员共享的资料与记忆会放在这里
-            </p>
-            <div className="cw-shell__team-context-title">
-              项目材料（只读）
-            </div>
-            {materials.length === 0 ? (
-              <p className="cw-shell__team-materials">暂无</p>
-            ) : (
-              <div className="cw-shell__team-materials">
-                {materials.map((m) => (
-                  <div key={m.path} className="cw-shell__team-material-item">
-                    {m.path} · {m.bytes} 字节 · {m.version.substring(0, 8)}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {employees.length === 0 ? (
-            <EmptyState message="这个项目还没有员工" />
-          ) : (
-            <>
-              {groups.map((group) =>
-                group.employees.length > 0 ? (
-                  <div key={group.position.id} className="cw-shell__group-block">
-                    <div className="cw-shell__home-section-title">
-                      <span>{group.position.name} · {group.employees.length} 人</span>
-                    </div>
-                    <List aria-label={group.position.name}>
-                      {group.employees.map((item) => (
-                        <Row
-                          key={item.employee.id}
-                          id={item.employee.id}
-                          onClick={() => onSelectEmployee?.(item.employee.id)}
-                          twoLine
-                          title={
-                            <div className="cw-shell__meta">
-                              <StatusSquare
-                                employeeId={item.employee.id}
-                                employeeName={item.employee.name}
-                                status={item.status}
-                                size={16}
-                              />
-                              <span>{item.employee.name}</span>
-                              {item.isManager && (
-                                <span className="cw-shell__employee-badge">
-                                  项目经理
-                                </span>
-                              )}
-                            </div>
-                          }
-                          secondary={
-                            <div className="cw-shell__meta">
-                              <span>{item.channelModel}</span>
-                              <span>·</span>
-                              <span>{item.statusLabel}</span>
-                            </div>
-                          }
-                        />
-                      ))}
-                    </List>
-                  </div>
-                ) : null
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    </>
-  )
+  return <div className="cw-shell__page-content"><div className="cw-shell__list-container">
+    <h1 className="cw-shell__page-title">团队</h1>
+    {!employees.some(person => person.enabled) && <EmptyState message="这个项目还没有员工" />}
+    {project.positions?.map(position => {
+      const members = employees.filter(e => e.positionId === position.id)
+      const visible = members.filter(e => e.enabled)
+      const management = members.some(e => managers.has(e.id)) || /项目经理|协调员/.test(position.name)
+      return <section key={position.id} className="cw-shell__position">
+        <SettingsGroup title={position.name + ' · ' + visible.length + ' 人'}>{visible.map(person => {
+          const { status, statusLabel } = deriveEmployeeStatus(person, project)
+          return <SettingsRow key={person.id} label="" className="cw-shell__member"><button onClick={() => onSelectEmployee?.(person.id)}>
+            <StatusSquare employeeId={person.id} employeeName={person.name} status={status} size={16} />
+            <strong>{person.name}</strong>{managers.has(person.id) && <span>项目经理</span>}
+            <span className="cw-shell__member-status"><StatusBadge status={statusLabel === '空闲' ? 'idle' : status} /></span>
+            {project.channels.find(c => c.id === person.channelId)?.name ?? '未知渠道'} · {person.model ?? '未知模型'}
+          </button></SettingsRow>
+        })}</SettingsGroup>{management && entry(position.id)}
+      </section>
+    })}
+    {pending.some(row => row.owner === unassigned) && <section className="cw-shell__position">
+      <SettingsGroup title="未归属管理岗"><SettingsRow label="归属原因">数据里没有负责的项目经理</SettingsRow></SettingsGroup>
+      {entry(unassigned)}</section>}
+    <Panel title="项目材料（只读）"><DataTable items={project.materials ?? []} aria-label="项目材料（只读）"
+      getRowId={m => m.path} columns={[{ header: '路径', render: m => m.path, width: '2fr' },
+        { header: '大小', render: m => m.bytes + ' 字节' }, { header: '版本', render: m => m.version.slice(0, 8) }]} />
+      {!project.materials?.length && <p>暂无</p>}</Panel>
+  </div></div>
 }

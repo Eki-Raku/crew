@@ -3,8 +3,11 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { bridgeMode } from '@/app/bridge'
 import { createMVPClient } from '@/features/bridge'
 import type { SnapProject, SyncState } from '@/frame/chrome'
-import { buildAgenda, buildFooter } from '@/frame/chrome'
+import { buildFooter } from '@/frame/chrome'
 import { adaptCase, adaptProjectSnapshot, createLiveSyncState } from './data'
+import { ManagerDesk } from './ManagerDesk'
+import { deskAgenda, deskName, workRows, type WorkRow } from './deskData'
+import { Button } from '@/ui'
 import { ActionBar } from './ActionBar'
 import type { ProjectSnapshot } from '@/features/types'
 import { TopBar } from './TopBar'
@@ -30,6 +33,7 @@ export type Selection =
 
 interface NavigationHistory {
   page: Page
+  desk?: string
   selection?: Selection
 }
 
@@ -66,7 +70,6 @@ export function ShellApp() {
   const [historyIndex, setHistoryIndex] = useState(0)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
 
-  const caseId = selection?.kind === 'case' ? selection.id : undefined
   const sequence = useRef(0)
   const lastOk = useRef<string>(undefined)
   const refresh = useCallback(async () => {
@@ -90,21 +93,14 @@ export function ShellApp() {
     const snapshot = await client.readProject(target.id)
     const next = adaptProjectSnapshot(snapshot)
     if (revision !== sequence.current) return
-    let detailError: unknown
-    // 首页待办需要经理最后一轮回复和方案分工；其他页只读取选中的任务书。
-    next.cases = await Promise.all(next.cases.map(async summary => {
-      const neededForAgenda = activePage === 'home' && ['discussing', 'ready_to_dispatch'].includes(summary.state)
-      if (summary.id !== caseId && !neededForAgenda) return summary
-      try { return adaptCase(await client.readCase(target.id, summary.id)) }
-      catch (error) { detailError = error; return summary }
-    }))
+    next.cases = await Promise.all(next.cases.map(async summary =>
+      adaptCase(await client.readCase(target.id, summary.id))))
     if (revision !== sequence.current) return
     setRaw(snapshot)
     setProject(next)
-    if (detailError) throw detailError
     lastOk.current = new Date().toISOString()
     setSync(createLiveSyncState(lastOk.current))
-  }, [client, requestedProject, caseId, activePage, isSnapshot])
+  }, [client, requestedProject, isSnapshot])
   const currentRefresh = useRef(refresh)
   currentRefresh.current = refresh
   const manualRead = useRef(false)
@@ -130,9 +126,9 @@ export function ShellApp() {
   }, [client, refresh])
 
   // 导航历史
-  const navigate = useCallback((page: Page, newSelection?: Selection) => {
+  const navigate = useCallback((page: Page, newSelection?: Selection, desk?: string) => {
     setHistory((prev) => {
-      const newEntry = { page, selection: newSelection }
+      const newEntry = { page, selection: newSelection, desk }
       const current = prev.slice(0, historyIndex + 1)
       return [...current, newEntry]
     })
@@ -162,8 +158,28 @@ export function ShellApp() {
     }
   }, [history, historyIndex])
 
-  const agenda = project ? buildAgenda(project) : { groups: [], total: 0 }
+  const agenda = deskAgenda(project)
+  const desk = history[historyIndex]?.desk
+  const rows = useMemo(() => project ? workRows(project) : [], [project])
+  const selectedRow = rows.find(row => row.kind === selection?.kind && row.id === selection.id)
+  function openDesk(row?: WorkRow) {
+    if (!row) return
+    navigate('team', { kind: row.kind, id: row.id }, row.owner)
+    setInspectorCollapsed(false)
+  }
+  function selectDeskRow(row?: WorkRow) {
+    const next = row ? { kind: row.kind, id: row.id } : null
+    setSelection(next)
+    setHistory(entries => entries.map((entry, i) => i === historyIndex ? { ...entry, selection: next } : entry))
+    if (row) setInspectorCollapsed(false)
+  }
   const baseFooter = buildFooter({ projects: project ? [project] : [], sync }, project, new Date())
+
+  // 计算额外读数（运行中、待你处理、各渠道额度、数据来源）
+  const runningCount = project ? project.tasks.filter((t) => t.state === 'starting' || t.state === 'running').length : 0
+  const pendingCount = agenda.total
+  const dataSource = isSnapshot ? '演示快照' : isDemo ? '演示数据' : mode === 'desktop' ? '本机' : '未连接'
+
   // 浏览器模式且非快照：明确告知未连接桌面宿主（不改共享的 buildFooter 口径）
   const footerReadings: typeof baseFooter =
     mode === 'browser' && !isSnapshot && !isDemo && baseFooter.length === 0
@@ -280,7 +296,7 @@ export function ShellApp() {
         onProjectClick={handleProjectClick}
         nextAction={agenda.next ? { verb: nextVerb, title: agenda.next.title } : null}
         pendingCount={agenda.total}
-        onNextClick={() => agenda.next && navigate('home', { kind: agenda.next.targetType === 'case' ? 'case' : 'task', id: agenda.next.targetId })}
+        onNextClick={() => openDesk(rows.find(row => row.kind === agenda.next?.targetType && row.id === agenda.next.targetId))}
         onPendingClick={() => navigate('home')}
         hasSelection={!!selection}
       />
@@ -371,8 +387,12 @@ export function ShellApp() {
 
       {/* 中栏 */}
       <div className="cw-shell__main">
-        {project && <ActionBar key={[project.id, selection?.kind, selection?.id].join('/')}
+        {/* 首页不显示 ActionBar（办理归属管理岗，见 DESIGN.md 0.5.0）*/}
+        {project && activePage === 'team' && desk !== undefined && selectedRow?.owner === desk && (client || isSnapshot) && <ActionBar key={[project.id, selection?.kind, selection?.id].join('/')}
           project={project} raw={raw} selection={selection} client={client} snapshot={isSnapshot} refresh={afterWrite} />}
+        {project && activePage === 'projects' && selectedRow?.pending && <div className="cw-shell__page-header">
+          <Button variant="secondary" onClick={() => openDesk(selectedRow)}>去 {deskName(project, selectedRow.owner)} 办理</Button>
+        </div>}
         {sync.kind === 'live' && sync.error && <div className="cw-shell__inline-error" role="alert">{sync.error}</div>}
         {mode === 'browser' && !isSnapshot && !isDemo ? (
           <div className="cw-shell__page-content">
@@ -385,20 +405,24 @@ export function ShellApp() {
           <HomePage
             project={project}
             selection={selection}
+            onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}
             onSelectTask={handleSelectTask}
             onSelectCase={handleSelectCase}
             onSelectEmployee={handleSelectEmployee}
             onSelectChannel={handleSelectChannel}
-            onOpenProjects={() => navigate('projects')}
+            onNavigate={(page) => navigate(page)}
           />
         ) : activePage === 'employees' ? (
-          <EmployeesPage project={project} onSelectEmployee={handleSelectEmployee} />
+          <EmployeesPage selectedId={selection?.id} project={project} onSelectEmployee={handleSelectEmployee} />
         ) : activePage === 'team' ? (
-          <TeamPage project={project} onSelectEmployee={handleSelectEmployee} />
+          project && desk !== undefined ? <ManagerDesk key={desk + '/' + historyIndex} name={deskName(project, desk)}
+            rows={rows.filter(row => row.owner === desk)} selected={selectedRow} orphan={!desk} snapshot={isSnapshot}
+            onSelect={selectDeskRow} /> :
+          <TeamPage rows={rows} onDesk={id => navigate('team', null, id)} project={project} onSelectEmployee={handleSelectEmployee} />
         ) : activePage === 'projects' ? (
           <ProjectsPage
             project={project}
-            selectedId={selection?.id}
+            selectedKind={selection?.kind} selectedId={selection?.id}
             onSelect={(id, type) => {
               if (type === 'task') {
                 handleSelectTask(id)
@@ -446,7 +470,7 @@ export function ShellApp() {
             <Inspector
               project={project}
               selection={selection}
-              onSelectTask={handleSelectTask}
+              onSelectTask={id => desk !== undefined ? openDesk(rows.find(row => row.kind === 'task' && row.id === id)) : handleSelectTask(id)}
               activePage={activePage}
             />
           </div>
@@ -456,7 +480,11 @@ export function ShellApp() {
       )}
 
       {/* 脚栏 */}
-      <FootBar readings={footerReadings} />
+      <FootBar readings={footerReadings} extraData={{
+        runningCount,
+        pendingCount,
+        source: dataSource,
+      }} />
     </div>
   )
 }

@@ -69,3 +69,19 @@ export * from './icons'
 
 // Re-export StatusType
 export type { StatusType } from './StatusIcon'
+
+// New Components (0.6.0)
+export { DataTable } from './DataTable'
+export type { DataTableProps, DataTableColumn } from './DataTable'
+
+export { StatCard } from './StatCard'
+export type { StatCardProps } from './StatCard'
+
+export { SettingsGroup, SettingsRow } from './SettingsGroup'
+export type { SettingsGroupProps, SettingsRowProps } from './SettingsGroup'
+
+export { StatusBadge } from './StatusBadge'
+export type { StatusBadgeProps } from './StatusBadge'
+
+export { Panel } from './Panel'
+export type { PanelProps } from './Panel'

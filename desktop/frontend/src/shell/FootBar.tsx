@@ -1,21 +1,27 @@
-/** 新外壳 — 脚栏组件 */
+/** 新外壳 — 脚栏组件（0.6.0 丰富读数）*/
 import { Readout } from '@/ui'
 import type { FooterReading } from '@/frame/chrome'
 
 interface FootBarProps {
   readings: FooterReading[]
+  /** 额外数据用于显示更多读数 */
+  extraData?: {
+    runningCount?: number
+    pendingCount?: number
+    source?: string
+  }
 }
 
-export function FootBar({ readings }: FootBarProps) {
+export function FootBar({ readings, extraData }: FootBarProps) {
   return (
     <div className="cw-shell__foot">
       {readings.map((r) => {
         const details = r.details && r.details.length > 0 && (
-          <div style={{ padding: '8px', fontSize: '11px' }}>
-            <div style={{ fontWeight: 600, marginBottom: '4px' }}>{r.title}</div>
+          <div className="cw-shell__foot-details">
+            <div className="cw-shell__foot-details-title">{r.title}</div>
             {r.details.map((d, i) => (
-              <div key={i} style={{ marginBottom: '2px' }}>
-                <span style={{ color: 'var(--cw-text-2)' }}>{d.label}:</span> {d.value}
+              <div key={i} className="cw-shell__foot-details-row">
+                <span className="cw-shell__foot-details-label">{d.label}:</span> {d.value}
               </div>
             ))}
           </div>
@@ -29,6 +35,24 @@ export function FootBar({ readings }: FootBarProps) {
           />
         )
       })}
+      {extraData?.runningCount !== undefined && (
+        <Readout
+          text={`运行中 ${extraData.runningCount}`}
+          tone="neutral"
+        />
+      )}
+      {extraData?.pendingCount !== undefined && extraData.pendingCount > 0 && (
+        <Readout
+          text={`待你处理 ${extraData.pendingCount}`}
+          tone="warning"
+        />
+      )}
+      {extraData?.source && (
+        <Readout
+          text={`数据来源: ${extraData.source}`}
+          tone="neutral"
+        />
+      )}
     </div>
   )
 }
