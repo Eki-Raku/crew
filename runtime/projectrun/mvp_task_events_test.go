@@ -139,10 +139,7 @@ func TestMVPTaskEventsReconcilesLocalJournal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db, err := sql.Open("sqlite", filepath.Join(machine, "crew-v1", "control.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestControlDB(t, machine)
 	defer db.Close()
 	for _, tc := range []struct{ run, occurred, basis, offset string }{
 		{failed, at.Format(time.RFC3339), "host_confirmed", ""},

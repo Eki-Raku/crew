@@ -7,15 +7,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"crew.local/runtime/domain"
+	"crew.local/runtime/execution"
 )
 
 const mvpFixtureProgram = `#!/usr/bin/env python3
@@ -205,6 +208,60 @@ func (f *mvpFixture) wait(label string, fetch func() mvpObject, ready func(mvpOb
 	return nil
 }
 
+// openTestControlDB opens a second handle on the control database with the
+// same lock semantics as production handles (busy_timeout), instead of failing
+// immediately with SQLITE_BUSY while another connection holds the write lock.
+func openTestControlDB(t *testing.T, machine string) *sql.DB {
+	t.Helper()
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(machine, "crew-v1", "control.sqlite3"))}
+	q := u.Query()
+	q.Add("_pragma", "busy_timeout(8000)")
+	q.Add("_pragma", "foreign_keys(1)")
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// hostsExited waits until every detached execution host of the fixture project
+// has exited. A task can already read as failed or delivered from the desktop
+// side while its host is still in Finish, writing metering, receipts and quota
+// rows to the control database; snapshots of the database must wait for it.
+func (f *mvpFixture) hostsExited() {
+	f.t.Helper()
+	root := rootFor(f.machine, f.project)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, entry.Name(), "events.jsonl")); err != nil {
+			continue
+		}
+		snap, err := execution.Observe(root, entry.Name(), nil)
+		if err != nil {
+			f.t.Fatalf("observe %s: %v", entry.Name(), err)
+		}
+		pid := 0
+		for _, e := range snap.Events {
+			if e.Source == "host" && e.Type == "started" {
+				pid = e.PID
+			}
+		}
+		if pid <= 0 {
+			continue
+		}
+		f.wait("host "+entry.Name()+" exit", func() mvpObject { return mvpObject{} }, func(mvpObject) bool {
+			return syscall.Kill(pid, 0) == syscall.ESRCH
+		})
+	}
+}
+
 func (f *mvpFixture) task(id string) mvpObject {
 	f.t.Helper()
 	view := f.op("project.read", "", mvpObject{}, "")
@@ -332,14 +389,12 @@ func TestMVPOfflineFixedGoal(t *testing.T) {
 
 	// Simulate a historical snapshot with a retained review row and artifact
 	// binding, but without the matching timing events for the first execution.
+	f.hostsExited()
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(f.machine, "crew-v1", "control.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`DELETE FROM events WHERE project_id=? AND
+	db := openTestControlDB(t, f.machine)
+	_, err := db.Exec(`DELETE FROM events WHERE project_id=? AND
 		((json_extract(body,'$.event')='task.reviewed' AND json_extract(body,'$.data.step.execution_id')=?) OR
 		(json_extract(body,'$.event')='execution.state' AND json_extract(body,'$.data.state')='exited' AND json_extract(body,'$.data.execution_id')=?))`, f.project, first, first)
 	if closeErr := db.Close(); err != nil || closeErr != nil {
@@ -389,10 +444,8 @@ func TestMVPRecoveryPreservesReturnedAndFailedRunsAndContinues(t *testing.T) {
 	if failed["id"] != duplicate || failed["artifact"] != nil || !strings.Contains(failed["error"].(string), "与已退回版本相同") {
 		t.Fatalf("fresh execution must still reject the repeated output: %+v", failed)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(f.machine, "crew-v1", "control.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.hostsExited()
+	db := openTestControlDB(t, f.machine)
 	t.Cleanup(func() { _ = db.Close() })
 	counts := func() [3]int {
 		t.Helper()
