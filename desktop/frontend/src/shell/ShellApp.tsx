@@ -8,14 +8,16 @@ import { adaptProjectSnapshot, createLiveSyncState } from './data'
 import { TopBar } from './TopBar'
 import { FootBar } from './FootBar'
 import { LeftNav } from './LeftNav'
-import { OverviewPage } from './OverviewPage'
+import type { Page } from './LeftNav'
+import { HomePage } from './HomePage'
+import { EmployeesPage } from './EmployeesPage'
+import { TeamPage } from './TeamPage'
+import { ProjectsPage } from './ProjectsPage'
 import { Inspector } from './Inspector'
 import { EmptyState } from '@/ui'
 import { useShortcuts } from './useShortcuts'
 import './shell.css'
 import snapshotData from '@/frame/snapshot.json'
-
-type Page = 'overview' | 'briefs' | 'team' | 'dialogs' | 'delivery'
 
 interface NavigationHistory {
   page: Page
@@ -28,14 +30,16 @@ export function ShellApp() {
 
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
-  const [activePage, setActivePage] = useState<Page>('overview')
+  const [activePage, setActivePage] = useState<Page>('home')
   const [selectedTaskId, setSelectedTaskId] = useState<string>()
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>()
+  const [selectedChannelId, setSelectedChannelId] = useState<string>()
   const [project, setProject] = useState<SnapProject>()
   const [allProjects, setAllProjects] = useState<Array<{ id: string; name: string; directory: string }>>([])
   const [sync, setSync] = useState<SyncState>(() =>
     isSnapshot ? { kind: 'snapshot', at: (snapshotData as any).sampledAt, source: (snapshotData as any).label } : createLiveSyncState()
   )
-  const [history, setHistory] = useState<NavigationHistory[]>([{ page: 'overview' }])
+  const [history, setHistory] = useState<NavigationHistory[]>([{ page: 'home' }])
   const [historyIndex, setHistoryIndex] = useState(0)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
 
@@ -111,9 +115,7 @@ export function ShellApp() {
     setHistoryIndex((prev) => prev + 1)
     setActivePage(page)
     setSelectedTaskId(selection)
-    if (!selection) {
-      setInspectorCollapsed(true)
-    }
+    // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
   }, [historyIndex])
 
   const goBack = useCallback(() => {
@@ -122,9 +124,7 @@ export function ShellApp() {
       setHistoryIndex(historyIndex - 1)
       setActivePage(prev.page)
       setSelectedTaskId(prev.selection)
-      if (!prev.selection) {
-        setInspectorCollapsed(true)
-      }
+      // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
     }
   }, [history, historyIndex])
 
@@ -134,9 +134,7 @@ export function ShellApp() {
       setHistoryIndex(historyIndex + 1)
       setActivePage(next.page)
       setSelectedTaskId(next.selection)
-      if (!next.selection) {
-        setInspectorCollapsed(true)
-      }
+      // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
     }
   }, [history, historyIndex])
 
@@ -150,12 +148,12 @@ export function ShellApp() {
 
   // 默认选中「等你」组第一条
   useEffect(() => {
-    if (!selectedTaskId && agenda.next && activePage === 'overview') {
-      const items = agenda.groups.flatMap(g => g.items)
+    if (!selectedTaskId && agenda.next && activePage === 'home') {
+      const items = agenda.groups.flatMap((g) => g.items)
       // 优先选「等你签收/处理」的任务，与中栏列表和操作条一致；没有再退到其他任务待办
       const firstTask =
-        items.find(item => item.targetType === 'task' && (item.kind === 'review' || item.kind === 'failed')) ??
-        items.find(item => item.targetType === 'task')
+        items.find((item) => item.targetType === 'task' && (item.kind === 'review' || item.kind === 'failed')) ??
+        items.find((item) => item.targetType === 'task')
       if (firstTask) {
         setSelectedTaskId(firstTask.targetId)
         if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
@@ -167,10 +165,36 @@ export function ShellApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agenda.total, activePage])
 
-  const handleSelectTask = useCallback((taskId: string) => {
-    navigate(activePage, taskId)
-    setInspectorCollapsed(false)
-  }, [activePage, navigate])
+  const handleSelectTask = useCallback(
+    (taskId: string) => {
+      navigate(activePage, taskId)
+      setSelectedTaskId(taskId)
+      setSelectedEmployeeId(undefined)
+      setSelectedChannelId(undefined)
+      setInspectorCollapsed(false)
+    },
+    [activePage, navigate]
+  )
+
+  const handleSelectEmployee = useCallback(
+    (employeeId: string) => {
+      setSelectedEmployeeId(employeeId)
+      setSelectedTaskId(undefined)
+      setSelectedChannelId(undefined)
+      setInspectorCollapsed(false)
+    },
+    []
+  )
+
+  const handleSelectChannel = useCallback(
+    (channelId: string) => {
+      setSelectedChannelId(channelId)
+      setSelectedTaskId(undefined)
+      setSelectedEmployeeId(undefined)
+      setInspectorCollapsed(false)
+    },
+    []
+  )
 
   const handleProjectClick = useCallback(() => {
     if (mode === 'browser' && !isSnapshot) {
@@ -304,24 +328,71 @@ export function ShellApp() {
 
       {/* 中栏 */}
       <div className="cw-shell__main">
-        {activePage === 'overview' ? (
-          <OverviewPage project={project} selectedTaskId={selectedTaskId} onSelectTask={handleSelectTask} />
+        {mode === 'browser' && !isSnapshot ? (
+          <div className="cw-shell__page-content">
+            <EmptyState
+              title="未连接桌面宿主"
+              message="在 Crew 桌面窗口中运行才能读取本机项目。"
+            />
+          </div>
+        ) : activePage === 'home' ? (
+          <HomePage
+            project={project}
+            selectedTaskId={selectedTaskId}
+            onSelectTask={handleSelectTask}
+            onSelectEmployee={handleSelectEmployee}
+            onSelectChannel={handleSelectChannel}
+            onOpenProjects={() => navigate('projects')}
+          />
+        ) : activePage === 'employees' ? (
+          <EmployeesPage project={project} onSelectEmployee={handleSelectEmployee} />
+        ) : activePage === 'team' ? (
+          <TeamPage project={project} onSelectEmployee={handleSelectEmployee} />
+        ) : activePage === 'projects' ? (
+          <ProjectsPage
+            project={project}
+            selectedId={selectedTaskId}
+            onSelect={(id, type) => {
+              if (type === 'task') {
+                handleSelectTask(id)
+              } else {
+                // Case selection - implement if needed
+                handleSelectTask(id)
+              }
+            }}
+          />
         ) : (
           <>
             <div className="cw-shell__page-header">
               <div className="cw-shell__page-header-status">
-                {activePage === 'briefs' ? '任务书'
-                : activePage === 'team' ? '团队'
-                : activePage === 'dialogs' ? '对话'
-                : '交付'}
+                <span style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>
+                  {activePage === 'conversations' ? '对话'
+                  : activePage === 'delivery' ? '交付'
+                  : activePage === 'channels' ? '渠道与额度'
+                  : activePage === 'settings' ? '设置'
+                  : ''}
+                </span>
               </div>
             </div>
             <div className="cw-shell__page-content">
-              <EmptyState
-                message="此页还没迁入新外壳。业务页面迁移完成前可使用旧版工作台"
-                actionLabel="打开旧版工作台"
-                onAction={() => window.location.href = '?legacy=1'}
-              />
+              <div className="cw-shell__list-container">
+                <h1 className="cw-shell__page-title">
+                  {activePage === 'conversations' ? '对话'
+                  : activePage === 'delivery' ? '交付'
+                  : activePage === 'channels' ? '渠道与额度'
+                  : activePage === 'settings' ? '设置'
+                  : ''}
+                </h1>
+                <EmptyState
+                  message={
+                    activePage === 'conversations' ? '与经理和员工的会话历史会放在这里'
+                    : activePage === 'delivery' ? '所有交付产物与版本会放在这里'
+                    : activePage === 'channels' ? '各渠道的订阅、模型与额度采样会放在这里'
+                    : activePage === 'settings' ? '项目设置、成员权限、通知会放在这里'
+                    : ''
+                  }
+                />
+              </div>
             </div>
           </>
         )}
@@ -337,7 +408,12 @@ export function ShellApp() {
             className={isWide ? 'cw-shell__inspector' : 'cw-shell__inspector-overlay'}
             data-collapsed={inspectorCollapsed}
           >
-            <Inspector project={project} selectedTaskId={selectedTaskId} />
+            <Inspector
+              project={project}
+              selectedTaskId={selectedTaskId}
+              selectedEmployeeId={selectedEmployeeId}
+              selectedChannelId={selectedChannelId}
+            />
           </div>
         </>
       ) : (

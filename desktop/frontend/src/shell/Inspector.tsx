@@ -1,27 +1,55 @@
-/** 新外壳 — 右栏 Inspector 组件 */
+import { Fragment } from 'react'
+/** 新外壳 — 右栏 Inspector 组件（支持任务、员工、渠道）*/
 import { EmptyState, FactTable, InspectorSection, StatusSquare, ActivityTime } from '@/ui'
 import type { FactTableRow } from '@/ui'
-import type { SnapProject, SnapTask } from '@/frame/chrome'
+import type { SnapProject, SnapTask, SnapEmployee } from '@/frame/chrome'
 import { latestOf, executionAt, employeeOf, positionName } from '@/frame/overview'
+import { channelQuota } from '@/frame/chrome'
 
 interface InspectorProps {
   project?: SnapProject
   selectedTaskId?: string
+  selectedEmployeeId?: string
+  selectedChannelId?: string
 }
 
-export function Inspector({ project, selectedTaskId }: InspectorProps) {
+export function Inspector({ project, selectedTaskId, selectedEmployeeId, selectedChannelId }: InspectorProps) {
   if (!project) {
     return (
-      <div style={{ padding: '16px' }}>
+      <div className="cw-shell__inspector-empty">
         <EmptyState message="没有可查看的对象" />
       </div>
     )
   }
 
+  if (selectedEmployeeId) {
+    const employee = project.employees?.find((e) => e.id === selectedEmployeeId)
+    if (!employee) {
+      return (
+        <div className="cw-shell__inspector-empty">
+          <EmptyState message="该员工已被删除或不可访问" />
+        </div>
+      )
+    }
+    return <EmployeeInspector project={project} employee={employee} />
+  }
+
+  if (selectedChannelId) {
+    const channel = project.channels?.find((c) => c.id === selectedChannelId)
+    if (!channel) {
+      return (
+        <div className="cw-shell__inspector-empty">
+          <EmptyState message="该渠道已被删除或不可访问" />
+        </div>
+      )
+    }
+    return <ChannelInspector project={project} channel={channel} />
+  }
+
   if (!selectedTaskId) {
     return (
-      <div style={{ padding: '16px' }}>
-        <EmptyState message="选中一条任务书查看详情" />
+      <div className="cw-shell__inspector-empty">
+        <EmptyState message="在左侧列表里选中一项，这里显示它的详情" />
       </div>
     )
   }
@@ -29,7 +57,7 @@ export function Inspector({ project, selectedTaskId }: InspectorProps) {
   const task = project.tasks.find((t) => t.id === selectedTaskId)
   if (!task) {
     return (
-      <div style={{ padding: '16px' }}>
+      <div className="cw-shell__inspector-empty">
         <EmptyState message="该任务已被删除或不可访问" />
       </div>
     )
@@ -102,13 +130,13 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   const relatedCase = task.caseId ? project.cases.find((c) => c.id === task.caseId) : undefined
 
   return (
-    <div style={{ padding: '16px' }}>
+    <div className="cw-shell__inspector-empty">
       {/* 头部 */}
-      <div style={{ marginBottom: '16px' }}>
-        <div style={{ fontSize: '11px', color: 'var(--cw-text-3)', marginBottom: '4px' }}>
+      <div className="cw-shell__inspector-header">
+        <div className="cw-shell__inspector-header-label">
           {task.caseId ? '任务书' : '固定目标'}
         </div>
-        <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--cw-text)', lineHeight: 1.3 }}>
+        <div className="cw-shell__inspector-header-title">
           {task.title}
         </div>
       </div>
@@ -119,30 +147,32 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
       {/* 折叠区块 1: 沟通记录 */}
       <InspectorSection title="沟通记录" defaultOpen={false}>
         {relatedCase && relatedCase.turns && relatedCase.turns.length > 0 ? (
-          <div style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>
+          <div className="cw-shell__inspector-turn-text">
             {relatedCase.turns.slice(-5).map((turn, idx) => (
-              <div key={turn.id} style={{ marginBottom: '8px', paddingBottom: '8px', borderBottom: idx < Math.min(5, relatedCase.turns!.length) - 1 ? '1px solid var(--cw-border)' : 'none' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                  {turn.at && <ActivityTime value={turn.at} />}
-                  <span style={{ color: 'var(--cw-text-3)' }}>·</span>
-                  <span style={{ color: 'var(--cw-text)' }}>{turn.reply ? '经理' : '你'}</span>
+              <div key={turn.id} className="cw-shell__inspector-turn" style={{ borderBottom: idx < Math.min(5, relatedCase.turns!.length) - 1 ? '1px solid var(--cw-border)' : 'none' }}>
+                <div className="cw-shell__inspector-turn-header">
+                  {[
+                    turn.at && <ActivityTime key="time" value={turn.at} />,
+                    <span key="role" className="cw-shell__inspector-turn-role">{turn.reply ? '经理' : '你'}</span>
+                  ].filter(Boolean).map((item, i) => (
+                    <Fragment key={i}>{i > 0 && <span className="cw-shell__inspector-turn-sep">·</span>}{item}</Fragment>
+                  ))}
                 </div>
-                <div style={{ color: 'var(--cw-text-2)' }}>
+                <div className="cw-shell__inspector-turn-text">
                   {turn.reply ? turn.reply.substring(0, 60) + (turn.reply.length > 60 ? '…' : '') : turn.text.substring(0, 60) + (turn.text.length > 60 ? '…' : '')}
                 </div>
               </div>
             ))}
           </div>
         ) : (
-          <div style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>暂无沟通记录</div>
+          <div className="cw-shell__inspector-turn-text">暂无沟通记录</div>
         )}
       </InspectorSection>
 
       {/* 折叠区块 2: 执行版本 */}
       <InspectorSection title="执行版本" defaultOpen={true}>
         {task.executions && task.executions.length > 0 ? (
-          <div style={{ position: 'relative' }}>
-            {/* 时间线 */}
+          <div className="cw-shell__inspector-timeline">
             {[...task.executions].reverse().map((exec, idx) => {
               const isLatest = idx === 0
               const emp = employeeOf(project, exec.employeeId)
@@ -163,31 +193,29 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
               }
 
               return (
-                <div key={exec.id} style={{ display: 'flex', gap: '8px', marginBottom: idx < task.executions!.length - 1 ? '12px' : '0' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '16px', flexShrink: 0 }}>
+                <div key={exec.id} className="cw-shell__inspector-timeline-node">
+                  <div className="cw-shell__inspector-timeline-icon">
                     {emp ? (
                       <StatusSquare employeeId={emp.id} employeeName={emp.name} status={status} size={16} />
                     ) : (
                       <div style={{ width: '14px', height: '14px', borderRadius: '50%', background: 'var(--cw-fill-selected)' }} />
                     )}
                     {idx < task.executions!.length - 1 && (
-                      <div style={{ width: '1px', background: 'var(--cw-border)', flex: 1, minHeight: '8px', marginTop: '4px' }} />
+                      <div className="cw-shell__inspector-timeline-line" />
                     )}
                   </div>
-                  <div style={{ flex: 1, fontSize: '12px', paddingBottom: '4px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '2px' }}>
-                      <span style={{ fontWeight: 600, color: 'var(--cw-text)' }}>v{exec.ordinal}</span>
-                      <span style={{ color: 'var(--cw-text-3)' }}>·</span>
-                      <span style={{ color: 'var(--cw-text-2)' }}>{statusText}</span>
-                      {isLatest && (
-                        <>
-                          <span style={{ color: 'var(--cw-text-3)' }}>·</span>
-                          <span style={{ fontSize: '11px', color: 'var(--cw-text-3)' }}>最新</span>
-                        </>
-                      )}
+                  <div className="cw-shell__inspector-timeline-content">
+                    <div className="cw-shell__inspector-timeline-row">
+                      {[
+                        <span key="v" className="cw-shell__inspector-timeline-title">v{exec.ordinal}</span>,
+                        <span key="status">{statusText}</span>,
+                        isLatest && <span key="latest" style={{ fontSize: '11px', color: 'var(--cw-text-3)' }}>最新</span>
+                      ].filter(Boolean).map((item, i) => (
+                        <Fragment key={i}>{i > 0 && <span className="cw-shell__meta-sep">·</span>}{item}</Fragment>
+                      ))}
                     </div>
                     {time && (
-                      <div style={{ color: 'var(--cw-text-3)' }}>
+                      <div className="cw-shell__inspector-timeline-time">
                         <ActivityTime value={time} />
                       </div>
                     )}
@@ -197,27 +225,120 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
             })}
           </div>
         ) : (
-          <div style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>暂无执行版本</div>
+          <div className="cw-shell__inspector-turn-text">暂无执行版本</div>
         )}
       </InspectorSection>
 
       {/* 折叠区块 3: 产物 */}
       <InspectorSection title="产物" defaultOpen={false}>
         {latest?.artifactVersion ? (
-          <div style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>
+          <div className="cw-shell__inspector-turn-text">
             产物版本：{latest.artifactVersion}
           </div>
         ) : task.executions && task.executions.some((e) => e.artifactVersion) ? (
-          <div style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>
+          <div className="cw-shell__inspector-turn-text">
             {task.executions
               .filter((e) => e.artifactVersion)
               .map((e) => `v${e.ordinal}: ${e.artifactVersion}`)
               .join(', ')}
           </div>
         ) : (
-          <div style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>暂无产物</div>
+          <div className="cw-shell__inspector-turn-text">暂无产物</div>
         )}
       </InspectorSection>
+    </div>
+  )
+}
+
+function EmployeeInspector({ project, employee }: { project: SnapProject; employee: SnapEmployee }) {
+  const position = project.positions?.find((p) => p.id === employee.positionId)
+  const channel = project.channels?.find((c) => c.id === employee.channelId)
+
+  // 推导最近执行
+  const empTasks = project.tasks.filter((t) => {
+    const latest = latestOf(t)
+    return latest?.employeeId === employee.id || latest?.employee === employee.name
+  })
+
+  const sortedTasks = empTasks.sort((a, b) => {
+    const aAt = executionAt(latestOf(a))
+    const bAt = executionAt(latestOf(b))
+    if (!aAt) return 1
+    if (!bAt) return -1
+    return bAt.localeCompare(aAt)
+  })
+
+  const latestTask = sortedTasks[0]
+  const latestAt = latestTask ? executionAt(latestOf(latestTask)) : null
+
+  const facts: FactTableRow[] = [
+    { label: '岗位', value: position?.name ?? '未知' },
+    {
+      label: '渠道·模型',
+      value: [channel?.name, employee.model].filter(Boolean).join(' · ') || '未知',
+    },
+    { label: '启用', value: employee.enabled ? '是' : '否' },
+    { label: '职责', value: employee.duty || '未知' },
+    {
+      label: '最近执行',
+      value: latestAt ? <ActivityTime value={latestAt} /> : '未知',
+    },
+  ]
+
+  return (
+    <div className="cw-shell__inspector-empty">
+      <div className="cw-shell__inspector-header">
+        <div className="cw-shell__inspector-header-label">员工</div>
+        <div className="cw-shell__inspector-header-title">
+          <StatusSquare employeeId={employee.id} employeeName={employee.name} status="unknown" size={16} />
+          {employee.name}
+        </div>
+      </div>
+
+      <FactTable facts={facts} />
+    </div>
+  )
+}
+
+function ChannelInspector({
+  channel,
+}: {
+  project: SnapProject
+  channel: { id: string; name: string }
+}) {
+  const quota = channelQuota(channel as any, new Date())
+
+  let statusText = '未知'
+  if (quota) {
+    if (quota.status === 'measured' && quota.windows.length > 0) {
+      const w = quota.windows[0]
+      statusText = `${w.label} 剩余 ${w.pct}%`
+    } else if (quota.status === 'failed') {
+      statusText = '读取失败'
+    } else if (quota.status === 'stale') {
+      statusText = '已过期'
+    } else if (quota.status === 'estimated') {
+      statusText = '仅有估算'
+    } else if (quota.status === 'unsampled') {
+      statusText = '未采样'
+    }
+  }
+
+  const facts: FactTableRow[] = [
+    { label: '额度状态', value: statusText },
+    { label: '采样方式', value: '待接入' },
+  ]
+
+  return (
+    <div className="cw-shell__inspector-empty">
+      <div className="cw-shell__inspector-header">
+        <div className="cw-shell__inspector-header-label">渠道</div>
+        <div className="cw-shell__inspector-header-title">
+          {channel.name}
+        </div>
+      </div>
+
+      <FactTable facts={facts} />
     </div>
   )
 }

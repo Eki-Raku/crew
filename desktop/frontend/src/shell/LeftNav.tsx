@@ -1,10 +1,20 @@
-/** 新外壳 — 左栏导航组件 */
-import { StatusSquare } from '@/ui'
-import { FileText, Users, Package, MessageSquare, FolderOpen } from '@/ui/icons'
-import type { SnapProject, SnapEmployee } from '@/frame/chrome'
-import { latestOf } from '@/frame/overview'
+/** 新外壳 — 左栏导航组件（0.4.0：核心 4 项 + 置顶 + 更多）*/
+import { FileText, Users, Package, IconMoreHorizontal } from '@/ui/icons'
+import { Menu } from '@/ui'
+import type { MenuItem } from '@/ui'
+import type { SnapProject } from '@/frame/chrome'
+import { usePins } from './pins'
+import type { Pin } from './pins'
 
-type Page = 'overview' | 'briefs' | 'team' | 'dialogs' | 'delivery'
+export type Page =
+  | 'home'
+  | 'employees'
+  | 'team'
+  | 'projects'
+  | 'conversations'
+  | 'delivery'
+  | 'channels'
+  | 'settings'
 
 interface LeftNavProps {
   activePage: Page
@@ -13,60 +23,112 @@ interface LeftNavProps {
 }
 
 export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
-  // 计算页面数量（真实数据，算不出不显示）
-  const briefsCount = project?.cases.length ?? 0
-  const teamCount = project?.employees?.filter((e) => e.enabled).length ?? 0
+  const { pins, addPin, removePin, moveUp, moveDown, isPinned, canAddMore } = usePins()
 
-  // 团队员工列表，推导状态
-  const employees = project?.employees?.filter((e) => e.enabled) ?? []
+  // 项目空间的「等你处理」计数
+  const pendingCount =
+    project?.tasks.filter(
+      (t) =>
+        t.state === 'awaiting_review' || t.state === 'returned' || t.state === 'failed'
+    ).length ?? 0
+
+  // 更多菜单
+  const morePages: Array<{ page: Page; label: string }> = [
+    { page: 'conversations', label: '对话' },
+    { page: 'delivery', label: '交付' },
+    { page: 'channels', label: '渠道与额度' },
+    { page: 'settings', label: '设置' },
+  ]
 
   return (
     <div className="cw-shell__nav" data-collapsed={false}>
-      {/* 页面导航 */}
+      {/* 核心导航 4 项 */}
       <div className="cw-shell__nav-pages">
         <NavRow
           icon={FileText}
-          label="总览"
-          active={activePage === 'overview'}
-          onClick={() => onPageChange('overview')}
+          label="首页"
+          active={activePage === 'home'}
+          onClick={() => onPageChange('home')}
         />
         <NavRow
-          icon={MessageSquare}
-          label="任务书"
-          count={briefsCount || undefined}
-          active={activePage === 'briefs'}
-          onClick={() => onPageChange('briefs')}
+          icon={Users}
+          label="员工"
+          active={activePage === 'employees'}
+          onClick={() => onPageChange('employees')}
         />
         <NavRow
           icon={Users}
           label="团队"
-          count={teamCount || undefined}
           active={activePage === 'team'}
           onClick={() => onPageChange('team')}
         />
         <NavRow
           icon={Package}
-          label="对话"
-          active={activePage === 'dialogs'}
-          onClick={() => onPageChange('dialogs')}
-        />
-        <NavRow
-          icon={FolderOpen}
-          label="交付"
-          active={activePage === 'delivery'}
-          onClick={() => onPageChange('delivery')}
+          label="项目空间"
+          count={pendingCount > 0 ? pendingCount : undefined}
+          active={activePage === 'projects'}
+          onClick={() => onPageChange('projects')}
         />
       </div>
 
-      {/* 团队分组 */}
-      {project && employees.length > 0 && (
-        <div className="cw-shell__nav-team">
-          <div className="cw-shell__nav-group">团队</div>
-          {employees.map((emp) => (
-            <EmployeeRow key={emp.id} employee={emp} project={project} />
-          ))}
-        </div>
-      )}
+      {/* 置顶区 */}
+      <div className="cw-shell__nav-pins">
+        {pins.length === 0 ? (
+          <div className="cw-shell__nav-pins-empty">
+            在「更多」或对话里选「置顶」，常用的会出现在这里
+          </div>
+        ) : (
+          pins.map((pin, index) => (
+            <PinRow
+              key={`${pin.kind}-${pin.id}`}
+              pin={pin}
+              active={pin.kind === 'page' && activePage === pin.id}
+              exists={pin.kind === 'page' || !project || project.cases.some((c) => c.id === pin.id)}
+              onClick={() => {
+                // 页面直接打开；对话目前进入项目空间（对话页迁入后改为直接打开该对话）
+                onPageChange(pin.kind === 'page' ? (pin.id as Page) : 'projects')
+              }}
+              onMoveUp={index > 0 ? () => moveUp(index) : undefined}
+              onMoveDown={index < pins.length - 1 ? () => moveDown(index) : undefined}
+              onRemove={() => removePin(pin.kind, pin.id)}
+            />
+          ))
+        )}
+      </div>
+
+      {/* 更多入口 */}
+      <div className="cw-shell__nav-more">
+        <Menu
+          trigger={
+            <button className="cw-shell__nav-more-btn" aria-label="更多功能">
+              <IconMoreHorizontal size={16} />
+              <span>更多</span>
+            </button>
+          }
+          groups={[
+            {
+              items: morePages.map((item): MenuItem => ({
+                id: item.page,
+                label: item.label,
+                onSelect: () => onPageChange(item.page),
+              })),
+            },
+            {
+              label: canAddMore ? '置顶到左栏' : '置顶已满 8 项，请先取消一项',
+              items: morePages.map((item): MenuItem => {
+                const pinned = isPinned('page', item.page)
+                return {
+                  id: `pin-${item.page}`,
+                  label: pinned ? `取消置顶「${item.label}」` : `置顶「${item.label}」`,
+                  disabled: !pinned && !canAddMore,
+                  onSelect: () =>
+                    pinned ? removePin('page', item.page) : addPin({ kind: 'page', id: item.page, label: item.label }),
+                }
+              }),
+            },
+          ]}
+        />
+      </div>
     </div>
   )
 }
@@ -94,50 +156,64 @@ function NavRow({ icon: Icon, label, count, active, onClick }: NavRowProps) {
         }
       }}
     >
-      <Icon />
+      <Icon size={16} />
       <span className="cw-shell__nav-label">{label}</span>
       {count !== undefined && <span className="cw-shell__nav-count">{count}</span>}
     </div>
   )
 }
 
-interface EmployeeRowProps {
-  employee: SnapEmployee
-  project?: SnapProject
+interface PinRowProps {
+  pin: Pin
+  exists: boolean
+  active: boolean
+  onClick: () => void
+  onMoveUp?: () => void
+  onMoveDown?: () => void
+  onRemove: () => void
 }
 
-function EmployeeRow({ employee, project }: EmployeeRowProps) {
-  // 推导员工状态：从该员工最新执行推导
-  let status: 'running' | 'waiting' | 'done' | 'failed' | 'unknown' = 'unknown'
-  if (project) {
-    const tasks = project.tasks.filter((t) => {
-      const latest = latestOf(t)
-      return latest?.employeeId === employee.id || latest?.employee === employee.name
-    })
-    if (tasks.length > 0) {
-      const latestTask = tasks[tasks.length - 1]
-      const latest = latestOf(latestTask)
-      if (latest) {
-        if (latest.state === 'starting' || latest.state === 'running') status = 'running'
-        else if (latestTask.state === 'awaiting_review') status = 'waiting'
-        else if (latestTask.state === 'accepted') status = 'done'
-        else if (latestTask.state === 'failed' || latestTask.state === 'stopped') status = 'failed'
-      }
-    }
-  }
+function PinRow({ pin, exists, active, onClick, onMoveUp, onMoveDown, onRemove }: PinRowProps) {
+  const menuItems: MenuItem[] = []
+  if (onMoveUp) menuItems.push({ id: 'up', label: '上移', onSelect: onMoveUp })
+  if (onMoveDown) menuItems.push({ id: 'down', label: '下移', onSelect: onMoveDown })
+  menuItems.push({ id: 'remove', label: '取消置顶', onSelect: onRemove })
 
-  const statusWord =
-    status === 'running' ? '执行中'
-    : status === 'waiting' ? '待签收'
-    : status === 'done' ? '已完成'
-    : status === 'failed' ? '失败'
-    : '未知'
 
   return (
-    <div className="cw-shell__nav-row" role="button" tabIndex={0}>
-      <StatusSquare employeeId={employee.id} employeeName={employee.name} status={status} size={16} />
-      <span className="cw-shell__nav-label">{employee.name}</span>
-      <span className="cw-shell__nav-count">{statusWord}</span>
+    <div
+      className="cw-shell__nav-row"
+      data-active={active}
+      onClick={exists ? onClick : undefined}
+      role="button"
+      tabIndex={0}
+      onKeyDown={
+        exists
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onClick()
+              }
+            }
+          : undefined
+      }
+    >
+      <span className="cw-shell__nav-label">{pin.label}</span>
+      {!exists && <span className="cw-shell__nav-notfound">已不存在</span>}
+      <div className="cw-shell__nav-row-menu">
+        <Menu
+          trigger={
+            <button
+              className="cw-shell__nav-row-menu-btn"
+              aria-label={`${pin.label} 菜单`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <IconMoreHorizontal size={14} />
+            </button>
+          }
+          items={menuItems}
+        />
+      </div>
     </div>
   )
 }

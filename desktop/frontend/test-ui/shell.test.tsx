@@ -1,7 +1,14 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { UiProvider } from '../src/ui'
 import { ShellApp } from '../src/shell/ShellApp'
+import { reloadPins } from '../src/shell/pins'
+
+beforeEach(() => {
+  // 清理 localStorage
+  localStorage.clear()
+  reloadPins()
+})
 
 afterEach(() => {
   delete window.go
@@ -20,9 +27,6 @@ describe('新外壳', () => {
     await waitFor(() => {
       expect(screen.getByText(/在 Crew 桌面窗口中运行才能读取本机项目/)).toBeInTheDocument()
     })
-
-    // 脚栏同步读数显示"未连接"不存在（因为浏览器模式不显示读数）
-    // 或者如果显示，应该包含相关信息
   })
 
   it('?data=snapshot 时列表出现快照里的任务标题、下一件按钮显示 buildAgenda 第一项', async () => {
@@ -41,7 +45,7 @@ describe('新外壳', () => {
       expect(title.length).toBeGreaterThan(0)
     })
 
-    // 脚栏应显示"脱敏快照 · 只读"
+    // 脚栏应显示"只读快照"
     expect(screen.getByText(/只读快照/)).toBeInTheDocument()
   })
 
@@ -92,7 +96,8 @@ describe('新外壳', () => {
     expect(document.querySelector('.cw-shell')).toHaveAttribute('data-inspector-collapsed', 'true')
   })
 
-  it('其他页面显示「此页还没迁入新外壳」', async () => {
+  it('左栏显示 4 个核心导航项并按顺序排列', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
         <ShellApp />
@@ -103,17 +108,160 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 点击其他页面导航
-    const teamBtn = screen.getByText('团队')
-    fireEvent.click(teamBtn)
+    // 核心 4 项按顺序（使用 textContent 查找）
+    const leftNav = document.querySelector('.cw-shell__nav')
+    expect(leftNav).toBeInTheDocument()
+
+    const navText = leftNav?.textContent || ''
+    expect(navText).toContain('首页')
+    expect(navText).toContain('员工')
+    expect(navText).toContain('团队')
+    expect(navText).toContain('项目空间')
+
+    // 验证顺序
+    const homeIdx = navText.indexOf('首页')
+    const empIdx = navText.indexOf('员工')
+    const teamIdx = navText.indexOf('团队')
+    const projIdx = navText.indexOf('项目空间')
+
+    expect(homeIdx).toBeLessThan(empIdx)
+    expect(empIdx).toBeLessThan(teamIdx)
+    expect(teamIdx).toBeLessThan(projIdx)
+  })
+
+  it('置顶功能：置顶后出现在置顶区、刷新后仍在、取消置顶', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    const { unmount } = render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+    const pinsArea = () => document.querySelector('.cw-shell__nav-pins') as HTMLElement
+    expect(pinsArea()).toHaveTextContent('在「更多」或对话里选「置顶」')
+
+    // 打开「更多」，置顶「交付」
+    const more = screen.getByRole('button', { name: '更多功能' })
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '置顶「交付」' }))
+    await waitFor(() => expect(pinsArea()).toHaveTextContent('交付'))
+    expect(JSON.parse(localStorage.getItem('crew.shell.pins.v1') || '[]')).toEqual([
+      { kind: 'page', id: 'delivery', label: '交付' },
+    ])
+
+    // 重新挂载（模拟重开）后仍在
+    unmount()
+    reloadPins()
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+    await waitFor(() => expect(pinsArea()).toHaveTextContent('交付'))
+
+    // 取消置顶
+    fireEvent.pointerDown(screen.getByRole('button', { name: '交付 菜单' }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '取消置顶' }))
+    await waitFor(() => expect(pinsArea()).toHaveTextContent('在「更多」或对话里选「置顶」'))
+  })
+
+  it('首页 5 块标题都在（snapshot 下）', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
 
     await waitFor(() => {
-      expect(screen.getByText(/此页还没迁入新外壳/)).toBeInTheDocument()
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 应该有"打开旧版工作台"按钮
-    const legacyBtn = screen.getByText(/打开旧版工作台/)
-    expect(legacyBtn).toBeInTheDocument()
+    // 应该在首页，检查 5 块的标题
+    const pageContent = document.querySelector('.cw-shell__home-container')
+    expect(pageContent).toBeInTheDocument()
+
+    const pageText = pageContent?.textContent || ''
+    expect(pageText).toContain('等你处理')
+    expect(pageText).toContain('智能体健康')
+    expect(pageText).toContain('低额度预警')
+    expect(pageText).toContain('进行中的任务')
+    // 统计不是块标题，是数字列表
+    expect(pageText).toMatch(/任务\s*\d+/)
+  })
+
+  it('低额度块在全未采样时出现那句话', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+    // 快照里 2 个渠道都未采样
+    expect(document.querySelector('.cw-shell__home-container')).toHaveTextContent(
+      '2 个渠道都还没有采样额度，无法判断是否偏低',
+    )
+  })
+
+  it('员工页列出快照里 3 名员工', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 点击左栏「员工」
+    const leftNav = document.querySelector('.cw-shell__nav')
+    const employeesNavText = leftNav?.textContent || ''
+    expect(employeesNavText).toContain('员工')
+
+    // 通过 textContent 找到员工导航项并点击
+    const navRows = Array.from(document.querySelectorAll('.cw-shell__nav-row'))
+    const employeesRow = navRows.find((row) => row.textContent?.includes('员工') && !row.textContent?.includes('智能体健康'))
+    expect(employeesRow).toBeTruthy()
+    if (employeesRow) {
+      fireEvent.click(employeesRow)
+    }
+
+    // 等待页面切换，应看到 3 名员工（使用更宽松的匹配）
+    await waitFor(() => {
+      const pageContent = document.querySelector('.cw-shell__list-container')
+      const pageText = pageContent?.textContent || ''
+      expect(pageText).toMatch(/权限审查甲/)
+      expect(pageText).toMatch(/审查乙/)
+      expect(pageText).toMatch(/项目经理/)
+    })
+  })
+
+  it('低额度块在全未采样时出现提示文字', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 应该在首页，检查低额度区的全未采样提示
+    const homeContainer = document.querySelector('.cw-shell__home-container')
+    expect(homeContainer).toBeInTheDocument()
+
+    const homeText = homeContainer?.textContent || ''
+    // 根据快照数据，渠道都未采样，应显示提示
+    expect(homeText).toMatch(/渠道都还没有采样额度|无法判断是否偏低/)
   })
 
   it('无 [style*="border-left"] 类的左线', () => {
@@ -229,18 +377,19 @@ describe('新外壳', () => {
 
     // 读取顶栏数字
     const topBarElements = screen.getAllByText(/待办/)
-    const topBarText = topBarElements.find(el => el.textContent?.match(/待办\s+\d+/))
+    const topBarText = topBarElements.find((el) => el.textContent?.match(/待办\s+\d+/))
     const topBarMatch = topBarText?.textContent?.match(/待办\s+(\d+)/)
     const topBarCount = topBarMatch ? parseInt(topBarMatch[1], 10) : 0
 
-    // 读取首屏「还有 N 件」
-    const heroText = document.body.textContent?.match(/还有\s+(\d+)\s+件在等你/)
-    const heroCount = heroText ? parseInt(heroText[1], 10) : 0
+    // 读取首屏「还有 N 件」（如果存在）
+    const bodyText = document.body.textContent || ''
+    const heroMatch = bodyText.match(/还有\s+(\d+)\s+件/)
+    const heroCount = heroMatch ? parseInt(heroMatch[1], 10) : 0
 
     // 应该是 topBarCount - 1
-    if (topBarCount > 1) {
-      expect(heroCount).toBe(topBarCount - 1)
-    }
+    expect(topBarCount).toBeGreaterThan(1)
+    expect(heroMatch).not.toBeNull()
+    expect(heroCount).toBe(topBarCount - 1)
   })
 
   it('无宿主时无办理/签收按钮', async () => {
@@ -255,8 +404,104 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 应无任何名为「办理」或「签收」的按钮
-    expect(screen.queryByRole('button', { name: /办理/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /签收/ })).not.toBeInTheDocument()
+    // 无宿主时不显示任何办理类按钮（禁用的也不显示）
+    expect(screen.queryByRole('button', { name: /办理|签收|处理|派发|退回/ })).not.toBeInTheDocument()
+  })
+
+  it('项目空间任务书行不显示英文状态，显示中文映射', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 打开项目空间页
+    const navRows = Array.from(document.querySelectorAll('.cw-shell__nav-row'))
+    const projectsRow = navRows.find((row) => row.textContent?.includes('项目空间'))
+    expect(projectsRow).toBeTruthy()
+    if (projectsRow) {
+      fireEvent.click(projectsRow)
+    }
+
+    await waitFor(() => {
+      const pageContent = document.querySelector('.cw-shell__list-container')
+      expect(pageContent).toBeInTheDocument()
+    })
+
+    // 断言不出现英文状态
+    const pageText = document.querySelector('.cw-shell__list-container')?.textContent || ''
+    expect(pageText).not.toContain('dispatched')
+    expect(pageText).not.toContain('ready_to_dispatch')
+    expect(pageText).not.toContain('discussing')
+
+    // 断言出现中文状态
+    expect(pageText).toMatch(/已派发|待派发|沟通中|已结束/)
+  })
+
+  it('首页「等你处理」列表中恰有 1 行 aria-selected="true"', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 等待首页渲染，找到「等你处理」列表
+    await waitFor(() => {
+      const homeContainer = document.querySelector('.cw-shell__home-container')
+      expect(homeContainer).toBeInTheDocument()
+      expect(homeContainer?.textContent).toContain('等你处理')
+    })
+
+    // 查找所有 aria-selected="true" 的行
+    const selectedRows = document.querySelectorAll('[aria-selected="true"]')
+    expect(selectedRows.length).toBe(1)
+  })
+
+  it('渲染首页和项目空间时 console.error 未被调用（无 key 警告和嵌套按钮）', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+
+    // 检查首页
+    await waitFor(() => {
+      const homeContainer = document.querySelector('.cw-shell__home-container')
+      expect(homeContainer).toBeInTheDocument()
+    })
+
+    // 切换到项目空间
+    const navRows = Array.from(document.querySelectorAll('.cw-shell__nav-row'))
+    const projectsRow = navRows.find((row) => row.textContent?.includes('项目空间'))
+    if (projectsRow) {
+      fireEvent.click(projectsRow)
+    }
+
+    await waitFor(() => {
+      const pageContent = document.querySelector('.cw-shell__list-container')
+      expect(pageContent?.textContent).toContain('项目空间')
+    })
+
+    // 断言 console.error 未被调用
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+
+    consoleErrorSpy.mockRestore()
   })
 })

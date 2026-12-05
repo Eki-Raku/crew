@@ -388,7 +388,7 @@ const QUOTA_SHORT: Record<Exclude<QuotaStatus, 'measured'>, string> = {
   unsampled: '额度未采样',
 }
 
-function channelQuota(channel: SnapChannel, now: Date): ChannelQuotaView {
+export function channelQuota(channel: SnapChannel, now: Date): ChannelQuotaView {
   const q = channel.quota
   const status = q?.status?.toLowerCase() ?? ''
   if (!q || status === '' || status === 'unknown') return { channel, status: 'unsampled', windows: [] }
