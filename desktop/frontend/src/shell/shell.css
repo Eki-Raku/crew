@@ -1041,6 +1041,25 @@
   white-space: nowrap;
 }
 
+.cw-shell__employee-icon-meta svg {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
+.cw-shell__channel-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: -2px;
+}
+
+.cw-shell__channel-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
 /* 团队页分组（使用 SettingsGroup 样式，0.6.0 修正轮）*/
 .cw-shell__group-block {
   margin-bottom: 24px;

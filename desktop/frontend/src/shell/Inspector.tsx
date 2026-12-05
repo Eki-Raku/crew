@@ -1,8 +1,8 @@
 import { Fragment } from 'react'
 /** 新外壳 — 右栏 Inspector 组件（支持任务、任务书、员工、渠道）*/
-import { EmptyState, FactTable, InspectorSection, StatusSquare, ActivityTime } from '@/ui'
+import { ActivityTime, ChannelIcon, channelShortName, EmptyState, FactTable, InspectorSection, StatusSquare } from '@/ui'
 import type { FactTableRow, StatusType } from '@/ui'
-import type { SnapProject, SnapTask, SnapEmployee } from '@/frame/chrome'
+import type { SnapChannel, SnapProject, SnapTask, SnapEmployee } from '@/frame/chrome'
 import { latestOf, executionAt, employeeOf, positionName } from '@/frame/overview'
 import { channelQuota } from '@/frame/chrome'
 import type { Selection } from './ShellApp'
@@ -122,7 +122,7 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   // 获取岗位和渠道·模型信息
   const position = employee ? positionName(project, employee) : undefined
   const channel = employee ? project.channels.find((c) => c.id === employee.channelId) : undefined
-  const channelModel = [channel?.name, employee?.model].filter(Boolean).join(' · ')
+  const channelModelValue = renderChannelModel(channel, employee?.model)
 
   const latestStatus: StatusType = !latest
     ? 'unknown'
@@ -166,8 +166,8 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   if (position) {
     facts.push({ label: '岗位', value: position })
   }
-  if (channelModel) {
-    facts.push({ label: '渠道·模型', value: channelModel })
+  if (channelModelValue) {
+    facts.push({ label: '渠道·模型', value: channelModelValue })
   }
 
   // 获取关联的 Case（用于任务书名称与沟通记录）
@@ -326,7 +326,7 @@ function EmployeeInspector({ project, employee, showProject }: { project: SnapPr
     { label: '岗位', value: position?.name ?? '未知' },
     {
       label: '渠道·模型',
-      value: [channel?.name, employee.model].filter(Boolean).join(' · ') || '未知',
+      value: renderChannelModel(channel, employee.model) ?? '未知',
     },
     { label: '启用', value: employee.enabled ? '是' : '否' },
     { label: '职责', value: employee.duty || '未知' },
@@ -348,6 +348,22 @@ function EmployeeInspector({ project, employee, showProject }: { project: SnapPr
 
       <FactTable facts={facts} />
     </div>
+  )
+}
+
+function renderChannelModel(channel: SnapChannel | undefined, model: string | null | undefined) {
+  if (!channel && !model) return null
+  return (
+    <span className="cw-shell__channel-model">
+      {channel && (
+        <span className="cw-shell__channel-inline" title={channel.name}>
+          <ChannelIcon id={channel.id} provider={channel.provider} size={14} />
+          {channelShortName(channel)}
+        </span>
+      )}
+      {channel && model ? ' · ' : null}
+      {model}
+    </span>
   )
 }
 

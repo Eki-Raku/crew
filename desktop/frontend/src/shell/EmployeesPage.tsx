@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityTime, EmptyState, FilterChips, GroupBySelect, GroupedList, SearchInput, StatusBadge, StatusSquare, Toolbar } from '@/ui'
+import { ActivityTime, ChannelIcon, channelShortName, EmptyState, FilterChips, GroupBySelect, GroupedList, SearchInput, StatusBadge, StatusSquare, Toolbar } from '@/ui'
 import { channelQuotaText, type SnapProject } from '@/frame/chrome'
 import type { EmployeePage, QuotaStatusResult } from '@/features/types'
 import { lowestPctFromStatus, physicalChannelId } from '@/features/quota'
@@ -16,28 +16,51 @@ export function EmployeesPage({ project, directory, quotaByChannel, preview, onS
   const [group, setGroup] = useState('none')
   const [query, setQuery] = useState('')
   const [models, setModels] = useState(new Set<string>())
-  const people = directory ? directory.employees.map(person => ({
-    ...person, projectName: person.project_name, projectId: person.project_id,
-    channelId: person.channel_id, channelName: person.channel_name, positionName: person.position_name,
-    modelLabel: person.model ?? '未知模型', snapshot: undefined,
-  })) : (project?.employees ?? []).filter(person => person.enabled).map(person => ({
-    ...person, projectName: project?.name || '未知', projectId: project?.id,
-    channelName: project?.channels.find(c => c.id === person.channelId)?.name || '未知',
-    positionName: project?.positions?.find(p => p.id === person.positionId)?.name || '未知',
-    modelLabel: person.model || '未知', snapshot: person,
-  }))
+  const people = directory ? directory.employees.map(person => {
+    const channel = person.project_id === project?.id
+      ? project?.channels.find(c => c.id === person.channel_id)
+      : undefined
+    const channelFullName = person.channel_name || channel?.name || '未知'
+    const channelProvider = channel?.provider
+    const channelShort = channelFullName === '未知' && !person.channel_id
+      ? '未知'
+      : channelShortName({ id: person.channel_id, name: channelFullName, provider: channelProvider })
+    return {
+      ...person, projectName: person.project_name, projectId: person.project_id,
+      channelId: person.channel_id, channelName: channelFullName, channelShort, channelProvider,
+      positionName: person.position_name, modelLabel: person.model ?? '未知模型', snapshot: undefined,
+    }
+  }) : (project?.employees ?? []).filter(person => person.enabled).map(person => {
+    const channel = project?.channels.find(c => c.id === person.channelId)
+    const channelFullName = channel?.name || '未知'
+    const channelProvider = channel?.provider
+    const channelShort = channelFullName === '未知' && !person.channelId
+      ? '未知'
+      : channelShortName({ id: person.channelId, name: channelFullName, provider: channelProvider })
+    return {
+      ...person, projectName: project?.name || '未知', projectId: project?.id,
+      channelName: channelFullName, channelShort, channelProvider,
+      positionName: project?.positions?.find(p => p.id === person.positionId)?.name || '未知',
+      modelLabel: person.model || '未知', snapshot: person,
+    }
+  })
   const chips = [...new Set(people.map(person => person.modelLabel))].map(id => ({ id, label: id }))
   const filtered = people.filter(person => person.name.toLowerCase().includes(query.trim().toLowerCase())
     && (!models.size || models.has(person.modelLabel)))
-  const groups = new Map<string, (typeof people)[number][]>()
+  const groups = new Map<string, { items: (typeof people)[number][]; channelId?: string; channelProvider?: string; channelName?: string }>()
   for (const person of filtered) {
     let label = '全部员工'
     if (group === 'project') label = person.projectName
-    if (group === 'channel') label = person.channelName
+    if (group === 'channel') label = person.channelShort
     if (group === 'position') label = person.positionName
-    const items = groups.get(label)
-    if (items) items.push(person)
-    else groups.set(label, [person])
+    const entry = groups.get(label)
+    if (entry) entry.items.push(person)
+    else groups.set(label, {
+      items: [person],
+      channelId: person.channelId,
+      channelProvider: person.channelProvider,
+      channelName: person.channelName,
+    })
   }
   return <div className="cw-shell__page-content"><div className="cw-shell__list-container">
     <div className="cw-shell__page-header-row">
@@ -50,7 +73,13 @@ export function EmployeesPage({ project, directory, quotaByChannel, preview, onS
         <SearchInput value={query} onChange={setQuery} placeholder="按名字搜索" />
         <FilterChips chips={chips} selected={models} onChange={setModels} />
       </>} actions={<span>{filtered.length} / {directory?.total ?? people.length}</span>} />
-      <GroupedList itemKey={person => person.id} groups={Array.from(groups, ([label, items]) => ({ key: label, label, items }))}
+      <GroupedList itemKey={person => person.id} groups={Array.from(groups, ([label, entry]) => ({
+        key: label,
+        label,
+        labelIcon: group === 'channel' && entry.channelId ? <ChannelIcon id={entry.channelId} provider={entry.channelProvider} size={14} /> : undefined,
+        labelTitle: group === 'channel' ? entry.channelName : undefined,
+        items: entry.items,
+      }))}
         className="cw-shell__employees-icon-list" emptyLabel={people.length ? '没有匹配的员工' : directory ? '员工目录为空' : '这个项目还没有员工'}
         renderItem={person => {
           const local = person.snapshot
@@ -64,13 +93,19 @@ export function EmployeesPage({ project, directory, quotaByChannel, preview, onS
             quotaByChannel?.[person.channelId] ??
             (person.projectId ? quotaByChannel?.[physicalChannelId(person.projectId, person.channelId)] : undefined)
           const livePct = lowestPctFromStatus(liveQuota)
-          const meta = [person.positionName, person.channelName, person.modelLabel]
-          if (directory && group !== 'project') meta.push(person.projectName)
           return <button className="cw-shell__employee-icon-item" aria-pressed={person.id === selectedId}
             onClick={() => onSelectEmployee?.(person.id, person.projectId)}>
             {activity && <StatusSquare employeeId={person.id} employeeName={person.name} status={activity.status} size={16} />}
             <span className="cw-shell__employee-icon-info"><strong className="cw-shell__employee-icon-name">{person.name}</strong>
-              <span className="cw-shell__employee-icon-meta">{meta.join(' · ')}</span></span>
+              <span className="cw-shell__employee-icon-meta" title={person.channelName}>
+                {person.positionName}
+                {' · '}
+                {person.channelId && <ChannelIcon id={person.channelId} provider={person.channelProvider} size={14} />}
+                {person.channelShort}
+                {' · '}
+                {person.modelLabel}
+                {directory && group !== 'project' ? ` · ${person.projectName}` : null}
+              </span></span>
             {activity && <><small>最近活动 <ActivityTime value={activity.lastAt} /></small>
             <small>额度 {livePct !== null ? `${livePct}%` : channel ? channelQuotaText(channel, now) : '未知'}</small>
             <StatusBadge status={activity.status} /></>}

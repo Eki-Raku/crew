@@ -4,6 +4,8 @@ import type { ReactNode } from 'react'
 export interface GroupedListGroup<T> {
   key: string
   label: string
+  labelIcon?: ReactNode
+  labelTitle?: string
   items: T[]
 }
 
@@ -27,7 +29,10 @@ export function GroupedList<T>({ groups, itemKey, renderItem, emptyLabel = 'æš‚æ
       {nonEmptyGroups.map((group) => (
         <div key={group.key} className="ui-grouped-list__group">
           <div className="ui-grouped-list__group-header">
-            <span className="ui-grouped-list__group-label">{group.label}</span>
+            <span className="ui-grouped-list__group-label" title={group.labelTitle}>
+              {group.labelIcon}
+              {group.label}
+            </span>
             <span className="ui-grouped-list__group-count">{group.items.length}</span>
           </div>
           <div className="ui-grouped-list__group-items">

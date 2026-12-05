@@ -1,4 +1,4 @@
-import { Button, DataTable, EmptyState, Panel, SettingsGroup, SettingsRow, StatusBadge, StatusSquare } from '@/ui'
+import { Button, ChannelIcon, channelShortName, DataTable, EmptyState, Panel, SettingsGroup, SettingsRow, StatusBadge, StatusSquare } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
 import { deriveEmployeeStatus } from './employeeStatus'
 import { type WorkRow, unassigned } from './deskData'
@@ -24,12 +24,19 @@ export function TeamPage({ project, rows = [], onDesk, onSelectEmployee }: {
       return <section key={position.id} className="cw-shell__position">
         <SettingsGroup title={position.name + ' · ' + visible.length + ' 人'}>{visible.map(person => {
           const { status } = deriveEmployeeStatus(person, project)
+          const channel = project.channels.find(c => c.id === person.channelId)
+          const channelFullName = channel?.name ?? '未知渠道'
           return <SettingsRow key={person.id} label="" className="cw-shell__member"><button onClick={() => onSelectEmployee?.(person.id)}>
             <StatusSquare employeeId={person.id} employeeName={person.name} status={status} size={16} />
             <strong>{person.name}</strong>{managers.has(person.id) && <span className="cw-shell__role-badge">项目经理</span>}
             <span className="cw-shell__member-status"><StatusBadge status={status} /></span>
             <span className="cw-shell__member-meta">
-              {project.channels.find(c => c.id === person.channelId)?.name ?? '未知渠道'} · {person.model ?? '未知模型'}
+              <span className="cw-shell__channel-inline" title={channelFullName}>
+                {channel && <ChannelIcon id={channel.id} provider={channel.provider} size={14} />}
+                {channel ? channelShortName(channel) : '未知渠道'}
+              </span>
+              {' · '}
+              {person.model ?? '未知模型'}
             </span>
           </button></SettingsRow>
         })}</SettingsGroup>{management && entry(position.id)}

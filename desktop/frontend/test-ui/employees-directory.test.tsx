@@ -59,12 +59,14 @@ it('十页仍有游标时报错', async () => {
 })
 
 const metadata = () => Array.from(document.querySelectorAll('.cw-shell__employee-icon-meta'), row => row.textContent)
-const both = ['审查 · Codex 订阅 · atlas · 审计项目', '复查 · Antigravity 订阅 · 未知模型 · 复核项目']
+const both = ['审查 · Codex · atlas · 审计项目', '复查 · Antigravity · 未知模型 · 复核项目']
 
 it('按员工自身项目分组，精确显示组名和人数', async () => {
   render(<UiProvider><EmployeesPage directory={page} /></UiProvider>)
   expect(screen.getAllByText('Alice 林')).toHaveLength(2)
   expect(metadata()).toEqual(both)
+  expect(screen.getByTitle('Codex 订阅')).toHaveTextContent('Codex')
+  expect(screen.getByTitle('Antigravity 订阅')).toHaveTextContent('Antigravity')
   expect(screen.getAllByText('额度未知')).toHaveLength(2)
   expect(screen.queryByText(/最近活动/)).toBeNull()
   const user = userEvent.setup()
@@ -72,7 +74,7 @@ it('按员工自身项目分组，精确显示组名和人数', async () => {
   await user.click(screen.getByRole('menuitem', { name: '按项目' }))
   expect(Array.from(document.querySelectorAll('.ui-grouped-list__group-header'), h =>
     Array.from(h.children, child => child.textContent))).toEqual([['审计项目', '1'], ['复核项目', '1']])
-  expect(metadata()).toEqual(['审查 · Codex 订阅 · atlas', '复查 · Antigravity 订阅 · 未知模型'])
+  expect(metadata()).toEqual(['审查 · Codex · atlas', '复查 · Antigravity · 未知模型'])
 })
 
 it('按未知模型筛选，姓名搜索忽略大小写和两端空白', () => {

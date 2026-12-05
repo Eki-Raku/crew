@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import snapshot from '../src/frame/snapshot.json'
 import { ShellApp } from '../src/shell/ShellApp'
 import { EmployeesPage } from '../src/shell/EmployeesPage'
+import { TeamPage } from '../src/shell/TeamPage'
+import { Inspector } from '../src/shell/Inspector'
 import { snapshotWeeklyEvents } from '../src/shell/dashboardData'
 import { FootBar } from '../src/shell/FootBar'
 import { UiProvider, channelShortName } from '../src/ui'
@@ -58,13 +60,45 @@ describe('首页监控与员工筛选', () => {
     await user.click(screen.getByRole('button', { name: /不分组/ }))
     await user.click(screen.getByRole('menuitem', { name: '按渠道' }))
     const headers = () => Array.from(container.querySelectorAll('.ui-grouped-list__group-header'), h => h.textContent)
-    expect(headers()).toEqual(['Codex 订阅2', 'Antigravity 订阅1', '未知1'])
+    expect(headers()).toEqual(['Codex2', 'Antigravity1', '未知1'])
+    const groupLabels = Array.from(container.querySelectorAll('.ui-grouped-list__group-label'))
+    expect(groupLabels.map(el => el.getAttribute('title'))).toEqual(['Codex 订阅', 'Antigravity 订阅', '未知'])
     const search = screen.getByRole('textbox', { name: '按名字搜索' })
     await user.type(search, '审查')
-    expect(headers()).toEqual(['Codex 订阅1', 'Antigravity 订阅1'])
+    expect(headers()).toEqual(['Codex1', 'Antigravity1'])
     await user.click(within(screen.getByRole('group', { name: '筛选' })).getByText('gpt-6.2-sol'))
-    expect(headers()).toEqual(['Codex 订阅1'])
+    expect(headers()).toEqual(['Codex1'])
     expect(screen.getByRole('button', { name: /权限审查甲/ })).toBeVisible()
     expect(screen.getByText('1 / 4')).toBeVisible()
+  })
+
+  it('TeamPage 与 Inspector 渠道·模型行显示短名与图标，title 保留完整渠道名，渠道详情头保留全名', () => {
+    const team = render(<UiProvider><TeamPage project={project} /></UiProvider>)
+    const memberMetas = Array.from(team.container.querySelectorAll('.cw-shell__member-meta'), el => el.textContent)
+    expect(memberMetas).toEqual([
+      'Codex · gpt-6.2-sol',
+      'Antigravity · gemini-4-hydrogen-high',
+      'Codex · gpt-6.2-sol',
+    ])
+    const teamTitles = Array.from(team.container.querySelectorAll('.cw-shell__member-meta .cw-shell__channel-inline'), el => el.getAttribute('title'))
+    expect(teamTitles).toEqual(['Codex 订阅', 'Antigravity 订阅', 'Codex 订阅'])
+    team.unmount()
+
+    const empInspector = render(
+      <UiProvider>
+        <Inspector project={project} selection={{ kind: 'employee', id: project.employees[0].id }} activePage="employees" />
+      </UiProvider>,
+    )
+    expect(empInspector.container.querySelector('.cw-shell__channel-model')?.textContent).toBe('Codex · gpt-6.2-sol')
+    expect(empInspector.getByTitle('Codex 订阅')).toHaveTextContent('Codex')
+    empInspector.unmount()
+
+    const chInspector = render(
+      <UiProvider>
+        <Inspector project={project} selection={{ kind: 'channel', id: project.channels[0].id }} activePage="home" />
+      </UiProvider>,
+    )
+    expect(chInspector.container.querySelector('.cw-shell__inspector-header-title')?.textContent).toBe('Codex 订阅')
+    chInspector.unmount()
   })
 })
