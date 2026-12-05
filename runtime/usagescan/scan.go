@@ -25,8 +25,11 @@ type candidate struct {
 
 var rolloutPrefix = regexp.MustCompile(`^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-`)
 
-func (r scannerRoot) walk(visit func(path, native string) error) error {
+func (r scannerRoot) walk(ctx context.Context, visit func(path, native string) error) error {
 	return filepath.WalkDir(r.dir, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if path == r.dir && errors.Is(err, fs.ErrNotExist) {
 				return nil
@@ -70,9 +73,6 @@ func (r scannerRoot) walk(visit func(path, native string) error) error {
 		}
 		name, zstd := strings.CutSuffix(base, ".zst")
 		native, jsonl := strings.CutSuffix(name, ".jsonl")
-		if r.provider == Codex && zstd {
-			jsonl = true
-		}
 		if !jsonl || zstd && r.provider != Codex {
 			return nil
 		}
@@ -121,32 +121,33 @@ func scan(ctx context.Context, store Store, roots Roots, now func() time.Time) (
 		if root.dir == "" {
 			continue
 		}
+		counts := stats.Sources.forProvider(root.provider)
 		root.dir, err = filepath.Abs(root.dir)
 		if err != nil {
+			counts.Errors++
 			failures = append(failures, err)
 			continue
 		}
 		rootKey := digest([]byte(root.provider + "\x00" + root.dir))
 		present := make(map[string]bool)
-		err := root.walk(func(path, native string) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
+		err := root.walk(ctx, func(path, native string) error {
+			counts.Seen++
 			key := digest([]byte(root.provider + "\x00" + path))
 			present[key] = true
 			session := Session{root.provider, native}
 			if _, known := sessions[session]; !known {
 				stats.Unattributed++
-				return nil
-			}
-			if strings.HasSuffix(path, ".zst") {
-				stats.CompressedSkipped++
+				counts.Skipped++
 				return nil
 			}
 			files = append(files, candidate{session, path, key, rootKey})
 			return nil
 		})
+		if ctx.Err() != nil {
+			return stats, ctx.Err()
+		}
 		if err != nil {
+			counts.Errors++
 			failures = append(failures, err)
 			continue
 		}
@@ -160,27 +161,52 @@ func scan(ctx context.Context, store Store, roots Roots, now func() time.Time) (
 		if err := ctx.Err(); err != nil {
 			return stats, err
 		}
-		written, long, retired, err := scanFile(ctx, store, file, sessions[file.session], byIdentity, byPath, missing, now())
-		if stats.applied(err, &failures) == nil {
-			stats.Imported += written
-			stats.LongLines += long
-			stats.Tombstoned += retired
+		result, err := scanFile(ctx, store, file, sessions[file.session], byIdentity, byPath, missing, now())
+		counts := stats.Sources.forProvider(file.session.Provider)
+		if result.decoded {
+			stats.CompressedDecoded++
+		}
+		switch stats.applied(err, &failures) {
+		case nil:
+			stats.Imported += result.written
+			stats.LongLines += result.long
+			stats.Tombstoned += result.retired
+			if result.written > 0 {
+				counts.Imported++
+			} else {
+				counts.Skipped++
+			}
+		default:
+			if scanDeferred(err) {
+				counts.Skipped++
+			} else {
+				counts.Errors++
+			}
 		}
 	}
 	for _, prior := range missing {
+		if err := ctx.Err(); err != nil {
+			return stats, err
+		}
 		next := prior
 		next.Tombstone = true
 		_, err := store.ApplyUsageScan(ctx, Change{Prior: prior, Next: next})
 		if stats.applied(err, &failures) == nil {
 			stats.Tombstoned++
+		} else if !scanDeferred(err) {
+			stats.Sources.forProvider(prior.Provider).Errors++
 		}
 	}
 	return stats, errors.Join(failures...)
 }
 
+func scanDeferred(err error) bool {
+	return errors.Is(err, ErrFileChanged) || errors.Is(err, ErrOutdated) || errors.Is(err, fs.ErrNotExist)
+}
+
 func (s *Stats) applied(err error, failures *[]error) error {
 	switch {
-	case errors.Is(err, ErrFileChanged), errors.Is(err, ErrOutdated), errors.Is(err, fs.ErrNotExist):
+	case scanDeferred(err):
 		s.Changed++
 	case err != nil:
 		*failures = append(*failures, err)
@@ -205,27 +231,32 @@ func sameSnapshot(a, b os.FileInfo) bool {
 	return b.Mode().IsRegular() && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
+type fileResult struct {
+	written, long, retired int
+	decoded                bool
+}
+
 func scanFile(ctx context.Context, store Store, file candidate, target Target,
-	byIdentity map[[2]string]Checkpoint, byPath, missing map[string]Checkpoint, now time.Time) (int, int, int, error) {
+	byIdentity map[[2]string]Checkpoint, byPath, missing map[string]Checkpoint, now time.Time) (fileResult, error) {
 	pathInfo, err := os.Lstat(file.path)
 	if err != nil {
-		return 0, 0, 0, err
+		return fileResult{}, err
 	}
 	if !pathInfo.Mode().IsRegular() {
-		return 0, 0, 0, ErrFileChanged
+		return fileResult{}, ErrFileChanged
 	}
 	f, err := openLog(file.path)
 	if err != nil {
-		return 0, 0, 0, err
+		return fileResult{}, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !sameSnapshot(pathInfo, info) {
-		return 0, 0, 0, ErrFileChanged
+		return fileResult{}, ErrFileChanged
 	}
 	identity, err := fileIdentity(f, info)
 	if err != nil {
-		return 0, 0, 0, err
+		return fileResult{}, err
 	}
 	key := [2]string{file.session.Provider, identity}
 	prior := byIdentity[key]
@@ -234,95 +265,115 @@ func scanFile(ctx context.Context, store Store, file candidate, target Target,
 	// move observed in one pass retains its cursor. Once tombstoned, it
 	// cannot be reactivated under any path.
 	if prior.Tombstone || relocated && (file.session.Provider != Codex || prior.Root == file.root || missing[prior.Path].Revision == 0) {
-		return 0, 0, 0, nil
-	}
-	next := Checkpoint{Provider: file.session.Provider, Identity: identity, Root: file.root, Path: file.key,
-		Size: info.Size(), Mtime: info.ModTime().UnixNano(), Revision: prior.Revision + 1}
-	var header parserState
-	headerOffset := int64(0)
-	if file.session.Provider == Codex {
-		var ok bool
-		headerOffset, ok = readCodexHeader(f, next.Size, file.session.NativeID, &header, now)
-		if !ok {
-			return 0, 0, 0, nil
-		}
+		return fileResult{}, nil
 	}
 	if relocated {
 		delete(missing, prior.Path)
 	}
-	var state parserState
-	if prior.Revision > 0 && next.Size >= prior.Size {
-		head, err := windowDigest(f, min(prior.Size, digestBytes))
-		if err != nil {
-			return 0, 0, 0, ErrFileChanged
-		}
-		tail, err := windowDigest(f, prior.Offset)
-		if err != nil {
-			return 0, 0, 0, ErrFileChanged
-		}
-		if head == prior.Head && tail == prior.BeforeOffset && (next.Size > prior.Size || next.Mtime == prior.Mtime) {
-			if !relocated && next.Size == prior.Size {
-				return 0, 0, 0, nil
-			}
-			if err := json.Unmarshal([]byte(prior.ParserState), &state); err != nil {
-				return 0, 0, 0, err
-			}
-			next.Offset = prior.Offset
-		}
+	next := Checkpoint{Provider: file.session.Provider, Identity: identity, Root: file.root, Path: file.key,
+		Size: info.Size(), Mtime: info.ModTime().UnixNano(), Revision: prior.Revision + 1}
+	change := Change{Prior: prior, Session: file.session, Target: target}
+	var result fileResult
+	var spool recordSpool
+	defer spool.close()
+	if strings.HasSuffix(file.path, ".zst") {
+		result.long, result.decoded, err = readCompressed(ctx, f, info, file.path, next, relocated, now, &change, &spool)
+	} else {
+		result.long, err = readPlain(ctx, f, next, relocated, now, &change)
+		change.Verify = func() error { return verifySnapshot(f, file.path, info, change.Next) }
 	}
-
-	if file.session.Provider == Codex && next.Offset == 0 {
-		next.Offset, state = headerOffset, header
+	if err != nil || change.Next.Revision == 0 {
+		return result, err
 	}
-	next.Head, err = windowDigest(f, min(next.Size, digestBytes))
-	if err != nil {
-		return 0, 0, 0, ErrFileChanged
-	}
-	var records []Record
-	offset, long, err := readLines(ctx, io.NewSectionReader(f, next.Offset, next.Size-next.Offset), next.Offset, &state.DiscardLine, state.gap, func(line []byte) bool {
-		if record := state.parse(file.session, line, now); record != nil {
-			records = append(records, *record)
-		}
-		return state.Codex == nil || !state.Codex.Invalid
-	})
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	if state.Codex != nil && state.Codex.Invalid {
-		return 0, 0, 0, nil
-	}
-	next.Offset = offset
-	next.BeforeOffset, err = windowDigest(f, next.Offset)
-	if err != nil {
-		return 0, 0, 0, ErrFileChanged
-	}
-	parser, err := json.Marshal(state)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	next.ParserState = string(parser)
 	var retire Checkpoint
 	pathPrior := byPath[file.key]
 	if pathPrior.Identity != "" && pathPrior.Identity != identity {
 		retire = pathPrior
 	}
-	change := Change{Prior: prior, Next: next, Retire: retire, Session: file.session, Target: target, Records: records,
-		Verify: func() error { return verifySnapshot(f, file.path, info, next) }}
+	change.Retire = retire
 	written, err := store.ApplyUsageScan(ctx, change)
 	if err != nil {
-		return 0, 0, 0, err
+		return result, err
 	}
-	byIdentity[key] = next
+	result.written = written
+	byIdentity[key] = change.Next
 	if relocated {
 		delete(byPath, prior.Path)
 	}
-	byPath[file.key] = next
+	byPath[file.key] = change.Next
 	if retire.Identity != "" {
 		retire.Tombstone = true
 		byIdentity[[2]string{retire.Provider, retire.Identity}] = retire
-		return written, long, 1, nil
+		result.retired = 1
 	}
-	return written, long, 0, nil
+	return result, nil
+}
+
+func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool, now time.Time, change *Change) (int, error) {
+	prior, session := change.Prior, change.Session
+	var header parserState
+	headerOffset := int64(0)
+	if session.Provider == Codex {
+		var ok bool
+		headerOffset, ok = readCodexHeader(f, next.Size, session.NativeID, &header, now)
+		if !ok {
+			return 0, nil
+		}
+	}
+	var state parserState
+	var err error
+	if prior.Revision > 0 && !isCompressedCheckpoint(prior) && next.Size >= prior.Size {
+		head, err := windowDigest(f, min(prior.Size, digestBytes))
+		if err != nil {
+			return 0, ErrFileChanged
+		}
+		tail, err := windowDigest(f, prior.Offset)
+		if err != nil {
+			return 0, ErrFileChanged
+		}
+		if head == prior.Head && tail == prior.BeforeOffset && (next.Size > prior.Size || next.Mtime == prior.Mtime) {
+			if !relocated && next.Size == prior.Size {
+				return 0, nil
+			}
+			if err := json.Unmarshal([]byte(prior.ParserState), &state); err != nil {
+				return 0, err
+			}
+			next.Offset = prior.Offset
+		}
+	}
+
+	if session.Provider == Codex && next.Offset == 0 {
+		next.Offset, state = headerOffset, header
+	}
+	next.Head, err = windowDigest(f, min(next.Size, digestBytes))
+	if err != nil {
+		return 0, ErrFileChanged
+	}
+
+	offset, long, err := readLines(ctx, io.NewSectionReader(f, next.Offset, next.Size-next.Offset), next.Offset, &state.DiscardLine, state.gap, func(line []byte) bool {
+		if record := state.parse(session, line, now); record != nil {
+			change.Records = append(change.Records, *record)
+		}
+		return state.Codex == nil || !state.Codex.Invalid
+	})
+	if err != nil {
+		return 0, err
+	}
+	if state.Codex != nil && state.Codex.Invalid {
+		return 0, nil
+	}
+	next.Offset = offset
+	next.BeforeOffset, err = windowDigest(f, next.Offset)
+	if err != nil {
+		return 0, ErrFileChanged
+	}
+	parser, err := json.Marshal(state)
+	if err != nil {
+		return 0, err
+	}
+	next.ParserState = string(parser)
+	change.Next = next
+	return long, nil
 }
 
 func readCodexHeader(f *os.File, size int64, native string, state *parserState, now time.Time) (int64, bool) {
@@ -346,10 +397,16 @@ func readCodexHeader(f *os.File, size int64, native string, state *parserState, 
 func verifySnapshot(f *os.File, path string, before os.FileInfo, cp Checkpoint) error {
 	head, headErr := windowDigest(f, min(cp.Size, digestBytes))
 	tail, tailErr := windowDigest(f, cp.Offset)
+	if headErr != nil || tailErr != nil || head != cp.Head || tail != cp.BeforeOffset {
+		return ErrFileChanged
+	}
+	return verifyFileInfo(f, path, before)
+}
+
+func verifyFileInfo(f *os.File, path string, before os.FileInfo) error {
 	after, fdErr := f.Stat()
 	pathAfter, pathErr := os.Lstat(path)
-	if headErr != nil || tailErr != nil || fdErr != nil || pathErr != nil ||
-		head != cp.Head || tail != cp.BeforeOffset || !sameSnapshot(before, after) || !sameSnapshot(before, pathAfter) {
+	if fdErr != nil || pathErr != nil || !sameSnapshot(before, after) || !sameSnapshot(before, pathAfter) {
 		return ErrFileChanged
 	}
 	return nil

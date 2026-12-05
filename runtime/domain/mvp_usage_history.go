@@ -21,9 +21,11 @@ var usageHistoryDatedSQL = `SELECT json_extract(body,'$.data.sampled_at'),c.app_
 	FROM events INDEXED BY resource_history_instant` + usageHistoryChannelJoin + ` WHERE project_id=? AND ` + resourceHistoryPredicate + ` AND ` +
 	resourceHistoryInstant + `>=? AND ` + resourceHistoryInstant + `<? AND ` + usageHistoryRequestPredicate
 
-const usageHistoryUndatedSQL = `SELECT c.app_id,c.id,json_extract(body,'$.data.request_usage.native_session_id')
-	FROM events` + usageHistoryChannelJoin + ` WHERE project_id=? AND json_extract(body,'$.event')='resource.observed'
-	AND json_type(body,'$.data.sampled_at')='null' AND ` + usageHistoryRequestPredicate + ` GROUP BY c.app_id,c.id,3`
+const usageHistoryUndatedFrom = `SELECT c.app_id,c.id,json_extract(body,'$.data.request_usage.native_session_id')
+	FROM events` + usageHistoryChannelJoin + ` WHERE json_extract(body,'$.event')='resource.observed'
+	AND json_type(body,'$.data.sampled_at')='null' AND ` + usageHistoryRequestPredicate
+
+const usageHistoryUndatedSQL = usageHistoryUndatedFrom + ` AND project_id=? GROUP BY c.app_id,c.id,3`
 
 type usageHistoryQuery struct {
 	From     string   `json:"from"`

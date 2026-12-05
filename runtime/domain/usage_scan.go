@@ -11,8 +11,19 @@ import (
 const usageScanBindings = `SELECT provider,native,min(project),min(channel) FROM (` + usageSessionBindings + `)`
 
 // UsageScanSessions selects only native IDs with one Crew attribution.
+type usageScanQueries interface {
+	queryer
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+type usageScanReader struct{ q usageScanQueries }
+
 func (s *Store) UsageScanSessions(ctx context.Context) (map[usagescan.Session]usagescan.Target, error) {
-	rows, err := s.db.QueryContext(ctx, usageScanBindings+` WHERE provider IN ('claude','codex','antigravity')
+	return (usageScanReader{s.db}).UsageScanSessions(ctx)
+}
+
+func (r usageScanReader) UsageScanSessions(ctx context.Context) (map[usagescan.Session]usagescan.Target, error) {
+	rows, err := r.q.QueryContext(ctx, usageScanBindings+` WHERE provider IN ('claude','codex','antigravity')
 		AND native<>'' GROUP BY provider,native HAVING count(*)=1`)
 	if err != nil {
 		return nil, err
@@ -31,7 +42,11 @@ func (s *Store) UsageScanSessions(ctx context.Context) (map[usagescan.Session]us
 }
 
 func (s *Store) UsageScanCheckpoints(ctx context.Context) ([]usagescan.Checkpoint, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT provider,file_identity,root_key,path_key,size,mtime_ns,byte_offset,
+	return (usageScanReader{s.db}).UsageScanCheckpoints(ctx)
+}
+
+func (r usageScanReader) UsageScanCheckpoints(ctx context.Context) ([]usagescan.Checkpoint, error) {
+	rows, err := r.q.QueryContext(ctx, `SELECT provider,file_identity,root_key,path_key,size,mtime_ns,byte_offset,
 		head_digest,offset_digest,parser_state,revision,tombstone FROM usage_scan_checkpoints`)
 	if err != nil {
 		return nil, err
@@ -52,46 +67,64 @@ func (s *Store) UsageScanCheckpoints(ctx context.Context) ([]usagescan.Checkpoin
 // ApplyUsageScan commits the file's facts and cursor together. The revision
 // check also protects concurrent scans using separate Store instances.
 func (s *Store) ApplyUsageScan(ctx context.Context, change usagescan.Change) (int, error) {
-	written := 0
+	var written int
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		if change.Next.Tombstone {
-			return retireUsageFile(ctx, tx, change.Prior)
-		}
-		var provider, native string
-		var target usagescan.Target
-		err := tx.QueryRowContext(ctx, usageScanBindings+` WHERE provider=? AND native=? GROUP BY provider,native HAVING count(*)=1`,
-			change.Session.Provider, change.Session.NativeID).Scan(&provider, &native, &target.ProjectID, &target.ChannelID)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && target != change.Target {
-			return usagescan.ErrOutdated
-		}
-		if err != nil {
-			return err
-		}
-		if change.Retire.Revision > 0 {
-			if err := retireUsageFile(ctx, tx, change.Retire); err != nil {
-				return err
-			}
-		}
-		if err := saveUsageCheckpoint(ctx, tx, change.Prior, change.Next); err != nil {
-			return err
-		}
-		for _, r := range change.Records {
-			added, err := recordRequestUsage(ctx, tx, NativeRequestUsage{
-				ProjectID: target.ProjectID, ChannelID: target.ChannelID, NativeSessionID: native,
-				ReceiptID: r.ReceiptID, Source: r.Source, Model: r.Model, OccurredAt: r.OccurredAt, SourceOffset: r.SourceOffset,
-				InputTokens: r.Input, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite, Output: r.Output,
-				TotalTokens: r.Total, OutputIncludesReasoning: r.OutputIncludesReasoning,
-			}, true)
-			if err != nil {
-				return err
-			}
-			if added {
-				written++
-			}
-		}
-		return change.Verify()
+		var err error
+		written, err = applyUsageScan(ctx, tx, change)
+		return err
 	})
 	if err != nil {
+		return 0, err
+	}
+	return written, nil
+}
+
+func applyUsageScan(ctx context.Context, tx *sql.Tx, change usagescan.Change) (int, error) {
+	if change.Next.Tombstone {
+		return 0, retireUsageFile(ctx, tx, change.Prior)
+	}
+	var provider, native string
+	var target usagescan.Target
+	err := tx.QueryRowContext(ctx, usageScanBindings+` WHERE provider=? AND native=? GROUP BY provider,native HAVING count(*)=1`,
+		change.Session.Provider, change.Session.NativeID).Scan(&provider, &native, &target.ProjectID, &target.ChannelID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && target != change.Target {
+		return 0, usagescan.ErrOutdated
+	}
+	if err != nil {
+		return 0, err
+	}
+	if change.Retire.Revision > 0 {
+		if err := retireUsageFile(ctx, tx, change.Retire); err != nil {
+			return 0, err
+		}
+	}
+	if err := saveUsageCheckpoint(ctx, tx, change.Prior, change.Next); err != nil {
+		return 0, err
+	}
+	written := 0
+	add := func(r usagescan.Record) error {
+		added, err := recordRequestUsage(ctx, tx, NativeRequestUsage{
+			ProjectID: target.ProjectID, ChannelID: target.ChannelID, NativeSessionID: native,
+			ReceiptID: r.ReceiptID, Source: r.Source, Model: r.Model, OccurredAt: r.OccurredAt, SourceOffset: r.SourceOffset,
+			InputTokens: r.Input, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite, Output: r.Output,
+			TotalTokens: r.Total, OutputIncludesReasoning: r.OutputIncludesReasoning,
+		}, true)
+		if added {
+			written++
+		}
+		return err
+	}
+	for _, r := range change.Records {
+		if err := add(r); err != nil {
+			return 0, err
+		}
+	}
+	if change.Replay != nil {
+		if err := change.Replay(add); err != nil {
+			return 0, err
+		}
+	}
+	if err := change.Verify(); err != nil {
 		return 0, err
 	}
 	return written, nil

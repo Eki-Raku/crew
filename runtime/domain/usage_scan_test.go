@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"crew.local/runtime/usagescan"
+	"github.com/klauspost/compress/zstd"
 )
 
 const usageScanFrom = "2026-07-01T10:00:00+08:00"
@@ -91,10 +93,16 @@ func TestUsageScanHistory(t *testing.T) {
 	// A continuation in a separate file repeats the counter history and adds a new per-request delta.
 	const continuation = `{"timestamp":"2026-07-01T02:30:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":32,"cached_input_tokens":8,"output_tokens":9,"reasoning_output_tokens":3,"total_tokens":41}}}}` + "\n"
 	putUsageLog(t, filepath.Join(roots.CodexArchived, "rollout-2026-07-01T02-00-00-codex-fixture.jsonl"), append(parent, continuation...))
-	putUsageLog(t, filepath.Join(roots.CodexArchived, "rollout-2026-07-01T02-00-00-codex-fixture.jsonl.zst"), []byte("compressed fixture is deliberately skipped"))
+	putUsageLog(t, filepath.Join(roots.CodexArchived, "rollout-2026-07-01T02-00-00-codex-fixture.jsonl.zst"), zstdUsageFixture(t, parent))
 
 	stats := runUsageScan(t, f.store, roots)
-	if stats != (usagescan.Stats{Imported: 9, Unattributed: 1, CompressedSkipped: 1}) {
+	wantStats := usagescan.Stats{Imported: 9, Unattributed: 1, CompressedDecoded: 1,
+		Sources: usagescan.Sources{
+			Claude:      usagescan.SourceStats{Seen: 2, Skipped: 1, Imported: 1},
+			Codex:       usagescan.SourceStats{Seen: 5, Skipped: 1, Imported: 4},
+			Antigravity: usagescan.SourceStats{Seen: 1, Imported: 1},
+		}}
+	if stats != wantStats {
 		t.Fatalf("scan: %+v", stats)
 	}
 	if stats := runUsageScan(t, f.store, roots); stats.Imported != 0 {
@@ -295,5 +303,102 @@ func TestUsageScanResumesCodexArchiveMove(t *testing.T) {
 	history := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", nil)
 	if len(history.Buckets) != 1 || history.Buckets[0].Requests != 2 || history.Buckets[0].FreshInput.Int64() != 22 {
 		t.Fatalf("archive lost the prior cumulative baseline: %+v", history)
+	}
+}
+
+func zstdUsageFixture(t *testing.T, data []byte) []byte {
+	t.Helper()
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderCRC(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer encoder.Close()
+	return encoder.EncodeAll(data, nil)
+}
+
+func TestUsageScanResumesCodexAppend(t *testing.T) {
+	for _, ext := range []string{".jsonl", ".jsonl.zst"} {
+		t.Run(ext, func(t *testing.T) {
+			f := newTaskEventFixture(t)
+			f.bindScanSession("codex", "codex-fixture")
+			roots := usagescan.HomeRoots(t.TempDir())
+			name := "rollout-2026-07-01T02-00-00-codex-fixture" + ext
+			log := filepath.Join(roots.CodexSessions, name)
+			parts := strings.SplitAfter(string(usageLogFixture(t, "codex")), "\n")
+			initial := []byte(strings.Join(parts[:len(parts)-2], ""))
+			appended := []byte(parts[len(parts)-2])
+			decoded := 0
+			if ext == ".jsonl.zst" {
+				initial, appended = zstdUsageFixture(t, initial), zstdUsageFixture(t, appended)
+				decoded = 1
+			}
+			putUsageLog(t, log, initial)
+			if got := runUsageScan(t, f.store, roots); got.Imported != 1 || got.CompressedDecoded != decoded {
+				t.Fatal(got)
+			}
+			appendUsageLog(t, log, string(appended))
+			reopened := monitorOpen(t, filepath.Dir(f.store.dir))
+			if got := runUsageScan(t, reopened, roots); got.Imported != 1 || got.CompressedDecoded != decoded {
+				t.Fatal(got)
+			}
+			if got := runUsageScan(t, reopened, roots); got.Imported != 0 || got.CompressedDecoded != 0 {
+				t.Fatal(got)
+			}
+			history := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", nil)
+			if len(history.Buckets) != 1 || history.Buckets[0].Requests != 2 || history.Buckets[0].FreshInput.Int64() != 22 {
+				t.Fatalf("append lost the previous baseline: %+v", history)
+			}
+		})
+	}
+}
+
+func TestUsageScanCountsCorruptZstdAndContinues(t *testing.T) {
+	f := newTaskEventFixture(t)
+	f.bindScanSession("codex", "bad-fixture")
+	f.bindScanSession("codex", "codex-fixture")
+	roots := usagescan.HomeRoots(t.TempDir())
+	log := usageLogFixture(t, "codex")
+	bad := zstdUsageFixture(t, []byte(strings.ReplaceAll(string(log), "codex-fixture", "bad-fixture")))
+	bad[len(bad)-1] ^= 1 // Keep all decoded records intact and break the frame checksum.
+	putUsageLog(t, filepath.Join(roots.CodexSessions, "bad-fixture.jsonl.zst"), bad)
+	putUsageLog(t, filepath.Join(roots.CodexArchived, "codex-fixture.jsonl.zst"), zstdUsageFixture(t, log))
+	got, err := usagescan.Scan(context.Background(), f.store, roots)
+	want := usagescan.SourceStats{Seen: 2, Imported: 1, Errors: 1}
+	if !errors.Is(err, usagescan.ErrCompressed) || got.Imported != 2 || got.CompressedDecoded != 1 || got.Sources.Codex != want {
+		t.Fatalf("corrupt scan: %+v, %v", got, err)
+	}
+	if n := monitorScalar[int](t, f.store.db, "SELECT count(*) FROM usage_scan_checkpoints"); n != 1 {
+		t.Fatalf("corrupt file left a checkpoint: %d total", n)
+	}
+	if events := displayEvents(t, f.store); events != 2 {
+		t.Fatalf("corrupt file left usage records: %d total", events)
+	}
+}
+
+func TestUsageScanCompressedDigestDetectsSameSizeRewrite(t *testing.T) {
+	f := newTaskEventFixture(t)
+	f.bindScanSession("codex", "codex-fixture")
+	roots := usagescan.HomeRoots(t.TempDir())
+	path := filepath.Join(roots.CodexArchived, "codex-fixture.jsonl.zst")
+	body := string(usageLogFixture(t, "codex"))
+	frame := zstdUsageFixture(t, []byte(body))
+	putUsageLog(t, path, frame)
+	if got := runUsageScan(t, f.store, roots); got.Imported != 2 {
+		t.Fatal(got)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Change only the fixed-width checksum. The new scan must notice the
+	// digest differs despite unchanged inode, mtime, and size.
+	frame[len(frame)-1] ^= 1
+	putUsageLog(t, path, frame)
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := usagescan.Scan(context.Background(), f.store, roots)
+	if !errors.Is(err, usagescan.ErrCompressed) || got.Sources.Codex.Errors != 1 {
+		t.Fatalf("same-size rewrite: %+v, %v", got, err)
 	}
 }

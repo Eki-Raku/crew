@@ -57,11 +57,13 @@ type Change struct {
 	Session     Session
 	Target      Target
 	Records     []Record
-	Verify      func() error // Check the source again before committing.
+	Replay      func(func(Record) error) error // Stream a validated batch into the store.
+	Verify      func() error                   // Check the source again before committing.
 }
 
 var (
 	ErrFileChanged = errors.New("native usage log changed during scan")
+	ErrCompressed  = errors.New("invalid zstd usage log")
 	ErrOutdated    = errors.New("native usage checkpoint or attribution changed")
 )
 
@@ -72,5 +74,30 @@ type Store interface {
 }
 
 type Stats struct {
-	Imported, Unattributed, CompressedSkipped, LongLines, Changed, Tombstoned int
+	Imported, Unattributed, CompressedDecoded, LongLines, Changed, Tombstoned int
+	Sources                                                                   Sources
+}
+
+type SourceStats struct {
+	Seen     int `json:"files_seen"`
+	Skipped  int `json:"files_skipped"`
+	Imported int `json:"files_imported"`
+	Errors   int `json:"errors"`
+}
+
+type Sources struct {
+	Claude      SourceStats `json:"claude"`
+	Codex       SourceStats `json:"codex"`
+	Antigravity SourceStats `json:"antigravity"`
+}
+
+func (s *Sources) forProvider(provider string) *SourceStats {
+	switch provider {
+	case Claude:
+		return &s.Claude
+	case Codex:
+		return &s.Codex
+	default:
+		return &s.Antigravity
+	}
 }

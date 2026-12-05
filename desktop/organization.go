@@ -14,14 +14,16 @@ import (
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
 	"crew.local/runtime/projectrun"
+	"crew.local/runtime/usagescan"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type organization struct {
-	opened time.Time
-	mu     sync.Mutex
-	store  *domain.Store
-	root   string
+	opened    time.Time
+	mu        sync.Mutex
+	store     *domain.Store
+	root      string
+	usageScan *usagescan.Scheduler
 }
 
 func machineRoot() (string, error) {
@@ -144,9 +146,28 @@ func (d *Desktop) PickProjectDirectory() (string, error) {
 
 func (d *Desktop) shutdown(_ context.Context) {
 	d.org.mu.Lock()
-	defer d.org.mu.Unlock()
-	if d.org.store != nil {
-		d.org.store.Close()
+	scan, store := d.org.usageScan, d.org.store
+	d.org.usageScan = nil
+	d.org.mu.Unlock()
+	if scan != nil {
+		done := scan.Stop()
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			log.Print("usage_scan code=shutdown_timeout")
+			if store != nil {
+				go func() {
+					<-done
+					store.Close()
+				}()
+			}
+			return
+		}
+	}
+	if store != nil {
+		store.Close()
 	}
 }
 

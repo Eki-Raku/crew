@@ -22,16 +22,18 @@ func TestSchedulerHomeFloorAndSingleFlight(t *testing.T) {
 	clock := fakeScanClock{base: time.Unix(100, 0)}
 	started, release := make(chan struct{}), make(chan struct{})
 	ticks := make(chan time.Time)
-	s := newScheduler(context.Background(), clock.now, ticks, func(ctx context.Context) {
+	s := newScheduler(context.Background(), clock.now, ticks, 0, func(ctx context.Context) error {
 		select {
 		case started <- struct{}{}:
 		case <-ctx.Done():
-			return
+			return ctx.Err()
 		}
 		select {
 		case <-release:
 		case <-ctx.Done():
+			return ctx.Err()
 		}
+		return nil
 	})
 	t.Cleanup(s.Close)
 

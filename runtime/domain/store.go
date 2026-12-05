@@ -102,6 +102,10 @@ func OpenWithVerifier(machineDir string, verify ChannelVerifier) (*Store, error)
 }
 
 func openControlDB(path string) (*sql.DB, error) {
+	return openControlDBMode(path, "")
+}
+
+func openControlDBMode(path, mode string) (*sql.DB, error) {
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return nil, errors.New("control database must be a regular file")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -116,6 +120,9 @@ func openControlDB(path string) (*sql.DB, error) {
 	q.Add("_pragma", "busy_timeout(8000)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Set("_txlock", "immediate")
+	if mode != "" {
+		q.Set("mode", mode)
+	}
 	u.RawQuery = q.Encode()
 	return sql.Open("sqlite", u.String())
 }
@@ -133,25 +140,27 @@ func (s *Store) initialize() error {
 	if err != nil || ready {
 		return err
 	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
-		// Another process may have upgraded the database while we were waiting.
-		version, ready, err := initializedControl(tx)
-		if err != nil || ready {
+	return s.transaction(ctx, initializeControl)
+}
+
+func initializeControl(tx *sql.Tx) error {
+	// Another process may have upgraded the database while we were waiting.
+	version, ready, err := initializedControl(tx)
+	if err != nil || ready {
+		return err
+	}
+	if version < 9 {
+		if err := upgradeControlToV9(tx, version); err != nil {
 			return err
 		}
-		if version < 9 {
-			if err := upgradeControlToV9(tx, version); err != nil {
-				return err
-			}
+	}
+	for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL} {
+		if _, err := tx.Exec(statement); err != nil {
+			return err
 		}
-		for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL} {
-			if _, err := tx.Exec(statement); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
-		return err
-	})
+	}
+	_, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
+	return err
 }
 
 // Some development stores already ran the branch-only v10 migration.

@@ -18,11 +18,16 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if !errors.Is(err, errUsageScanFailed) {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
 }
 func run(a []string) error {
+	if len(a) > 0 && a[0] == "usage-scan" {
+		return usageScanCommand(context.Background(), a[1:], os.Stdout)
+	}
 	if handled, err := projectrun.WorkerCommand(context.Background(), a); handled {
 		return err
 	}
@@ -115,7 +120,7 @@ func run(a []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(s)
 	}
-	return errors.New("usage: crew-runtime scan | mvp ABSOLUTE_STORE < request.json | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
+	return errors.New("usage: crew-runtime scan | usage-scan --machine-dir DIR --home DIR [--dry-run] | mvp ABSOLUTE_STORE < request.json | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
 }
 
 func mvpCommand(machine string) error {

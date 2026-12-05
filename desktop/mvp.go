@@ -47,6 +47,9 @@ func (d *Desktop) CallMVP(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if d.org.usageScan != nil && (req.Op == "usage.history.read" || req.Op == "workspace.read") {
+		defer d.org.usageScan.HomeOpened()
+	}
 	reply, err := projectrun.CallMVP(d.ctx, store, d.org.root, worker, req, func(provider string) (string, error) {
 		d.pathsMu.Lock()
 		selected := d.paths[provider]
