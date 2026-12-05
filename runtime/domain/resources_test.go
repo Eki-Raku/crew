@@ -33,7 +33,7 @@ func newQuotaTeam(t *testing.T) quotaTeam {
 	initializeTeam(t, s)
 	for _, ch := range []channelArgs{{ID: "sibling", App: "codex", Kind: "relay", Ref: "profile:sibling", Enabled: true}, {ID: "alternate", App: "codex", Kind: "api", Ref: "profile:alternate", Enabled: true}} {
 		req(t, s, "add-"+ch.ID, "channel.connect", ch, "")
-		req(t, s, "hire-"+ch.ID, "employee.hire", employeeArgs{proj, ch.ID, "pos-coordinator", ch.ID, config{1, "fixture-model", "codex", ch.ID, "verify results"}, source{"user", "hire-" + ch.ID}}, "")
+		req(t, s, "hire-"+ch.ID, "employee.hire", employeeArgs{proj, ch.ID, "pos-coordinator", ch.ID, config{1, "fixture-model", "codex", ch.ID, "verify results", ""}, source{"user", "hire-" + ch.ID}}, "")
 	}
 	g := makeGoal("target", "fixed", "Original target with platform constraints")
 	putGoal(t, s, "goal", g, 0, "")
@@ -270,7 +270,7 @@ func TestConfigHandoffCarriesOriginalGoalAndArtifact(t *testing.T) {
 	req(t, s, "work", "execution.dispatch", dispatchRequest(job, 0, "original"), "")
 	a := artifactFile(t, dir, "original version")
 	committed := commitStage(t, s, job, 0, "original", a)
-	req(t, s, "new-config", "employee.configure", object{"employee_id": worker, "expected_revision": 1, "config": config{2, "fixture-model-alt", "codex", "channel-local", "check both systems"}}, "")
+	req(t, s, "new-config", "employee.configure", object{"employee_id": worker, "expected_revision": 1, "config": config{2, "fixture-model-alt", "codex", "channel-local", "check both systems", ""}}, "")
 	args := dispatchRequest(job, 1, "new-run")
 	args.ConfigRevision = 2
 	req(t, s, "next", "execution.dispatch", args, "")

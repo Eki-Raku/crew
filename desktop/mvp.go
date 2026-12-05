@@ -1,0 +1,115 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"unicode/utf8"
+
+	"crew.local/runtime/discovery"
+	"crew.local/runtime/domain"
+	"crew.local/runtime/projectrun"
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+func (d *Desktop) CallMVP(raw string) (string, error) {
+	var req domain.MVPRequest
+	if len(raw) > 1<<20 || json.Unmarshal([]byte(raw), &req) != nil {
+		reply, err := json.Marshal(domain.MVPFailure("invalid_request", "工作台请求不是有效 JSON。"))
+		return string(reply), err
+	}
+	if req.Op == "channel.inspect" || req.Op == "channel.refresh" {
+		var reply domain.MVPReply
+		var err error
+		if req.Op == "channel.refresh" {
+			reply, err = d.mvpRefreshChannels(req)
+		} else {
+			reply, err = d.mvpChannelDetails(req)
+		}
+		if err != nil {
+			return "", err
+		}
+		out, err := json.Marshal(reply)
+		return string(out), err
+	}
+	d.org.mu.Lock()
+	defer d.org.mu.Unlock()
+	store, err := d.domainStore()
+	if err != nil {
+		return "", err
+	}
+	worker, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	reply, err := projectrun.CallMVP(d.ctx, store, d.org.root, worker, req, func(provider string) (string, error) {
+		d.pathsMu.Lock()
+		selected := d.paths[provider]
+		d.pathsMu.Unlock()
+		return discovery.LocalExecutable(provider, selected)
+	})
+	if err != nil {
+		return "", err
+	}
+	if req.Op == "project.read" && reply.OK {
+		var data struct {
+			Project string `json:"project_id"`
+		}
+		if json.Unmarshal(req.Data, &data) == nil {
+			d.mvpProjectChannelDetails(data.Project, reply.Data)
+		}
+	}
+	out, err := json.Marshal(reply)
+	return string(out), err
+}
+
+func (d *Desktop) PickMVPBrief() (string, error) {
+	path, err := wruntime.OpenFileDialog(d.ctx, wruntime.OpenDialogOptions{
+		Title:   "选择 Markdown 任务书",
+		Filters: []wruntime.FileFilter{{DisplayName: "Markdown (*.md)", Pattern: "*.md"}},
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".md") {
+		return "", errors.New("请选择 .md 任务书")
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 128<<10 {
+		return "", errors.New("任务书必须是 128 KiB 以内的普通文件")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, (128<<10)+1))
+	if err != nil || len(body) > 128<<10 || !utf8.Valid(body) || strings.TrimSpace(string(body)) == "" {
+		return "", errors.New("任务书必须是 128 KiB 以内的非空 UTF-8 文件")
+	}
+	out, err := json.Marshal(domain.MVPBrief{Name: filepath.Base(path), Markdown: string(body)})
+	return string(out), err
+}
+
+func (d *Desktop) OpenMVPProjectDirectory(projectID string) error {
+	if runtime.GOOS != "darwin" {
+		return errors.New("当前系统不支持在 Finder 中打开")
+	}
+	d.org.mu.Lock()
+	store, err := d.domainStore()
+	if err != nil {
+		d.org.mu.Unlock()
+		return err
+	}
+	directory, err := store.MVPProjectDirectory(d.ctx, projectID)
+	d.org.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return exec.CommandContext(d.ctx, "/usr/bin/open", "-a", "Finder", directory).Run()
+}

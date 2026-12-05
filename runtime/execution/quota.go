@@ -96,6 +96,17 @@ func quotaDenial(raw json.RawMessage) bool {
 	return strings.HasPrefix(msg, "you've hit your usage limit") || strings.HasPrefix(msg, "you have hit your usage limit")
 }
 
+// ReadAntigravityUsage is the native account usage command. It sends no prompt
+// and uses the same environment filtering as other local channel probes.
+func ReadAntigravityUsage(ctx context.Context, program, directory string) ([]byte, error) {
+	if program == "" {
+		return nil, failure("executable_unavailable")
+	}
+	cmd := probeCommand(ctx, program, "usage", "--json")
+	cmd.Dir = directory
+	return cmd.Output()
+}
+
 // The usage response names its model pools. Never transfer a Gemini reading to
 // a third-party model, or use a reset timestamp as proof of recovered capacity.
 func agyQuota(data []byte, model string) string {

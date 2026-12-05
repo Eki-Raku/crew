@@ -22,9 +22,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/frontend/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install frontend dependencies from lockfile
+        run: npm --prefix desktop/frontend ci
       - name: Install contract validator and desktop build tool
         run: |
           python3 -m pip install 'jsonschema>=4,<5'

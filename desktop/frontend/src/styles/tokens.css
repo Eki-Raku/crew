@@ -1,0 +1,169 @@
+/* Crew 设计令牌：浅色优先（:root 默认浅色，[data-theme='dark'] 为深色）。所有通用样式只引用这里的变量，业务代码不写死颜色与尺寸。 */
+:root {
+  color-scheme: light;
+
+  /* 字体 */
+  --cw-font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
+  --cw-font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono',
+    monospace;
+
+  --cw-font-size-xs: 12px;
+  --cw-font-size-sm: 13px;
+  --cw-font-size-md: 14px;
+  --cw-font-size-lg: 16px;
+  --cw-font-size-xl: 20px;
+  --cw-font-size-2xl: 24px;
+
+  --cw-line-tight: 1.25;
+  --cw-line-base: 1.55;
+  --cw-line-loose: 1.7;
+
+  --cw-weight-regular: 400;
+  --cw-weight-medium: 500;
+  --cw-weight-semibold: 600;
+
+  /* 间距 */
+  --cw-space-1: 4px;
+  --cw-space-2: 8px;
+  --cw-space-3: 12px;
+  --cw-space-4: 16px;
+  --cw-space-5: 20px;
+  --cw-space-6: 24px;
+  --cw-space-8: 32px;
+  --cw-space-10: 40px;
+
+  /* 圆角：克制的桌面应用尺度 */
+  --cw-radius-sm: 5px;
+  --cw-radius-md: 8px;
+  --cw-radius-lg: 10px;
+  --cw-radius-pill: 999px;
+
+  /* 层级 */
+  --cw-z-base: 0;
+  --cw-z-sticky: 100;
+  --cw-z-drawer: 200;
+  --cw-z-modal: 300;
+  --cw-z-toast: 400;
+
+  /* 动效 */
+  --cw-duration-fast: 120ms;
+  --cw-duration-base: 180ms;
+  --cw-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* 颜色：浅色桌面工作台（左石板侧栏 + 中纯白画布 + 右微灰检查器） */
+  --cw-bg-app: #ffffff;
+  --cw-bg-sidebar: #f4f6f9;
+  --cw-bg-inspector: #f8fafc;
+  --cw-bg-surface: #ffffff;
+  --cw-bg-raised: #ffffff;
+  --cw-bg-inset: #f1f4f9;
+  --cw-bg-hover: rgba(15, 23, 42, 0.045);
+  --cw-bg-active: rgba(15, 23, 42, 0.085);
+  --cw-bg-overlay: rgba(15, 23, 42, 0.36);
+
+  --cw-border: #e2e7ef;
+  --cw-border-strong: #c7d0dd;
+
+  --cw-text: #0f172a;
+  --cw-text-secondary: #475569;
+  --cw-text-muted: #64748b;
+  --cw-text-inverse: #ffffff;
+
+  --cw-accent: #2563eb;
+  --cw-accent-hover: #1d4ed8;
+  --cw-accent-weak: rgba(37, 99, 235, 0.1);
+  --cw-accent-text: #1d4ed8;
+
+  --cw-success: #15803d;
+  --cw-success-weak: rgba(21, 128, 61, 0.11);
+  --cw-success-text: #166534;
+
+  --cw-warning: #b45309;
+  --cw-warning-weak: rgba(180, 83, 9, 0.11);
+  --cw-warning-text: #92400e;
+
+  --cw-danger: #dc2626;
+  --cw-danger-weak: rgba(220, 38, 38, 0.1);
+  --cw-danger-text: #b91c1c;
+
+  --cw-info: #0284c7;
+  --cw-info-weak: rgba(2, 132, 199, 0.11);
+  --cw-info-text: #0369a1;
+
+  --cw-neutral-weak: rgba(15, 23, 42, 0.06);
+  --cw-neutral-text: #475569;
+
+  --cw-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --cw-shadow-md: 0 6px 18px rgba(15, 23, 42, 0.1);
+  --cw-shadow-lg: 0 18px 48px rgba(15, 23, 42, 0.16);
+
+  --cw-focus-ring: 0 0 0 2px var(--cw-bg-surface), 0 0 0 4px var(--cw-accent);
+
+  /* 布局尺度 */
+  --cw-titlebar-height: 44px;
+  --cw-nav-width: 204px;
+  --cw-nav-width-compact: 64px;
+  --cw-aside-width: 332px;
+  --cw-aside-width-compact: 288px;
+  --cw-content-max: 1440px;
+  --cw-page-padding: var(--cw-space-4);
+
+  /* 断点（供文档与 JS 引用，CSS 用媒体查询） */
+  --cw-bp-compact: 1180px;
+  --cw-bp-aside-collapse: 960px;
+  --cw-bp-narrow: 860px;
+  --cw-bp-min: 560px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --cw-bg-app: #111318;
+  --cw-bg-sidebar: #0c0e12;
+  --cw-bg-inspector: #14171e;
+  --cw-bg-surface: #181c24;
+  --cw-bg-raised: #1d2129;
+  --cw-bg-inset: #0b0d10;
+  --cw-bg-hover: rgba(255, 255, 255, 0.06);
+  --cw-bg-active: rgba(255, 255, 255, 0.1);
+  --cw-bg-overlay: rgba(4, 6, 9, 0.62);
+
+  --cw-border: #272c35;
+  --cw-border-strong: #39404c;
+
+  --cw-text: #e6e9ee;
+  --cw-text-secondary: #a9b0bb;
+  --cw-text-muted: #7a828e;
+  --cw-text-inverse: #0f1115;
+
+  --cw-accent: #4c8dff;
+  --cw-accent-hover: #6ba0ff;
+  --cw-accent-weak: rgba(76, 141, 255, 0.16);
+  --cw-accent-text: #9cc0ff;
+
+  --cw-success: #3fb950;
+  --cw-success-weak: rgba(63, 185, 80, 0.16);
+  --cw-success-text: #7ee08c;
+
+  --cw-warning: #d29922;
+  --cw-warning-weak: rgba(210, 153, 34, 0.16);
+  --cw-warning-text: #e8c56b;
+
+  --cw-danger: #f85149;
+  --cw-danger-weak: rgba(248, 81, 73, 0.16);
+  --cw-danger-text: #ff9a94;
+
+  --cw-info: #58a6ff;
+  --cw-info-weak: rgba(88, 166, 255, 0.16);
+  --cw-info-text: #9ccaff;
+
+  --cw-neutral-weak: rgba(255, 255, 255, 0.08);
+  --cw-neutral-text: #a9b0bb;
+
+  --cw-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --cw-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --cw-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
+
+  --cw-focus-ring: 0 0 0 2px var(--cw-bg-app), 0 0 0 4px var(--cw-accent);
+}

@@ -92,6 +92,7 @@ type config struct {
 	Harness   string `json:"harness"`
 	ChannelID string `json:"channel_id"`
 	Duty      string `json:"duty_prompt"`
+	Effort    string `json:"effort,omitempty"`
 }
 
 type source struct {

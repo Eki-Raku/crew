@@ -3,8 +3,35 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
-    "watch": "node --watch-path=src build.mjs",
-    "test": "node --test test/*.test.js"
+    "build": "tsc --noEmit && vite build",
+    "watch": "vite build --watch",
+    "test": "node --test test/*.test.js",
+    "dev": "vite",
+    "dev:preview": "vite --open /preview.html",
+    "build:ui": "npm run build",
+    "build:preview": "vite build --mode preview",
+    "dev:frame": "vite --open /frame.html",
+    "build:frame": "tsc --noEmit && vite build --mode frame",
+    "preview:ui": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test:ui": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^29.1.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

@@ -103,7 +103,7 @@ func TestDutyUpdateUsesOriginalLaunchMode(t *testing.T) {
 
 func saveDutyEdit(t *testing.T, s *Store, rev int) {
 	t.Helper()
-	c := config{rev, "fixture-model", "codex", "channel-local", fmt.Sprintf("duties-%d", rev)}
+	c := config{rev, "fixture-model", "codex", "channel-local", fmt.Sprintf("duties-%d", rev), ""}
 	req(t, s, fmt.Sprintf("edit-%d", rev), "employee.configure", object{"employee_id": worker, "expected_revision": rev - 1, "config": c}, "")
 }
 

@@ -1,0 +1,117 @@
+# Crew Mac MVP 前端桥契约 v1
+
+使用 `window.go.main.Desktop.PickProjectDirectory(): Promise<string>` 和 `window.go.main.Desktop.CallMVP(request: string): Promise<string>`。前者复用系统目录选择框，取消返回 `""`。后者是薄桥，沿用 Go domain/projectrun 持久化、执行和产物，前端无需构造旧三层组织或旧 `crew.v1` 信封。无需调用 `ReadSetupDraft`、`ScanApplications` 或验证接口解锁保存。Go 方法已接入，验收结果请看交付回执。
+
+`request = JSON.stringify({op, request_id, data})`。读请求可省略 `request_id`。每次用户写操作提供字符串 UUID（如 `crypto.randomUUID()`）；同一操作在通信异常后重发时保留原 ID 及相同 `data`，修改内容后生成新 ID。Wails Promise rejection 表示桥接或系统错误，建议回读确认写入状态。ID 使用后端返回的字符串。
+
+| `op` | `data` | 成功 `data` |
+|---|---|---|
+| `workspace.read` | `{}` | `{projects: Project[]}`，空工作区返回 `{"projects":[]}` |
+| `project.create` | `{name, directory}`，必须为可访问的绝对目录，支持中文及空格 | `{project_id}` |
+| `project.read` | `{project_id}` | `{project, channels: Channel[], positions: Position[], employees: Employee[], tasks: Task[]}`，空数组返回 `[]` |
+| `position.create` | `{project_id, name}` | `{position_id}` |
+| `employee.save` | `{project_id, employee_id?, position_id, name, channel_id, model?, effort?, instructions?, enabled?}`；新建省略 `employee_id`，更新传完整配置；空模型或强度使用渠道默认；`enabled` 默认 `true` | `{employee_id}` |
+| `channel.enable` | `{project_id, channel_id, enabled}` | `{channel_id}` |
+| `task.create` | `{project_id, title, objective, acceptance: string[]}`，至少一条非空验收条件 | `{task_id}` |
+| `task.dispatch` | `{project_id, task_id, employee_id}`；用于首次派发及同任务接续，绑定所选员工及当前独立配置 | `{execution_id}`，表示已记录派发请求；显示真实启动或交付须等待 `project.read` |
+| `artifact.read` | `{project_id, task_id, execution_id, artifact_id}` | `{text, artifact}` |
+| `task.review` | `{project_id, task_id, execution_id, artifact_id, version, outcome, note?}`；`outcome` 为 `accepted` 或 `returned`，退回须填原因 | `{task_id}` |
+
+```ts
+type Project = { id: string; name: string; directory: string };
+type Channel = { id: string; name: string; provider: 'codex' | 'antigravity'; enabled: boolean;
+  quota?: {status: string; remaining?: string; sampled_at?: string; source?: string} };
+type Position = { id: string; name: string };
+type Employee = { id: string; position_id: string; name: string; channel_id: string; model: string; effort: string; instructions: string; enabled: boolean };
+type Artifact = { id: string; version: string };
+type Claim = { state: 'pending' | 'claimed' | 'failed'; case_id: string; task_id: string; employee_id: string;
+  plan_version: number; context_digest: string;
+  evidence?: {kind: 'structured_ack'; session_id: string; artifact_id: string; version: string; at: string} };
+type ExecutionReview = { outcome: 'accepted' | 'returned'; note: string; execution_id: string };
+type Execution = { id: string; employee_id: string; channel_id: string; state: string; session_id?: string;
+  model?: string; effort?: string; artifact?: Artifact; error?: string; claim?: Claim; review?: ExecutionReview };
+type Task = { id: string; title: string; objective: string; acceptance: string[]; state: string; executions: Execution[]; case_id?: string; case_title?: string; case_version?: number; review?: ExecutionReview };
+```
+
+每个项目默认提供本机订阅渠道 `codex`、`antigravity`。保存员工无需已登录、CLI 安装或验证模型。派发检查所选员工、相应渠道、CLI 和工作目录。`session_id` 为该执行的实际原生会话标识。`artifact` 仅来自已注册的实际产物。`executions` 按创建时间排序，接续生成新执行并保留原 `task_id`、目标、验收要求、既有交付和退回记录；切员工或渠道可产生新的 `session_id`。
+
+`project.read` 的每条执行可携带 `review`，其中 `execution_id` 等于该执行的 `id`，`outcome` 与 `note` 保留原签收或退回结论。轨迹按 `executions` 的顺序读取各自的 `review`，产物版本沿用同一执行的 `artifact.version`。无历史验收记录时省略执行级 `review`，验收记录未保存专用时间字段。`task.review` 仍汇总最后一条已有验收结论的执行，后续执行待验收时可以继续指向前一条。
+
+任务状态为 `queued` 待派发、`starting` 等待上游回执、`running` 已取得上游回执、`awaiting_review` 已交付、`accepted` 已签收、`returned` 已退回、`failed` 执行失败。其他运行端状态原样返回。执行状态另有 `delivered`，表示产物可读取。建议每秒轮询 `project.read`，窗口启动及每次写操作后回读；回读会对账，退出时无需主动停止。状态未知时等待回读，避免重复派发。旧桥入口仍保留。
+
+```json
+{"op":"task.dispatch","request_id":"af827a87-f31f-409a-b4a9-35d187964e2e","data":{"project_id":"project-01","task_id":"task-01","employee_id":"employee-02"}}
+```
+```json
+{"ok":true,"data":{"execution_id":"mvp-run-…"}}
+```
+```json
+{"ok":false,"error":{"code":"channel_disabled","message":"所选员工的订阅渠道已停用。"}}
+```
+
+界面使用 `error.message`，分支可用 `code`。可能返回 `invalid_request`、`not_found`、`conflict`、`employee_unavailable`、`channel_disabled`、`cli_unavailable`、`directory_unavailable`、`launch_unconfirmed`、`unavailable`。失败后回读项目，继续显示原任务和已保存配置。
+
+## 安全审计任务书与项目经理沟通（18:17 正式验收增量）
+
+沿用 `CallMVP`。新增 `window.go.main.Desktop.PickMVPBrief(): Promise<string>`。系统文件选择框限本地 `.md`，取消返回空字符串，成功返回 JSON 字符串 `{"name":"安全审计任务书.md","markdown":"# 任务书\n..."}`，由 `case.create` 持久化原文。普通文本错误以 Promise rejection 返回。用 Unicode UTF-8，文件上限 128 KiB。
+
+| `op` | `data` | 成功 `data` |
+|---|---|---|
+| `case.create` | `{project_id, title, manager_id, employee_ids, brief: {name, markdown}}`；允许先留空并保存任务书；执行员工身份唯一，经理可来自任意自建岗位并与执行员工分开 | `{case_id}`，保存原始任务书并停在讨论状态 |
+| `case.roster` | `{project_id, case_id, employee_ids}`；在讨论状态下补选或修改执行员工 | `{case_id}` |
+| `case.read` | `{project_id, case_id}` | `Case`，窗口重开及讨论期间轮询 |
+| `case.message` | `{project_id, case_id, text, action:"discuss" | "dispatch"}`。第一轮可传空 `text`，经理读取已保存任务书。显式请求结束讨论时使用 `"dispatch"`；普通消息使用 `"discuss"` | `{case_id, execution_id}`；执行由指定经理的实际配置启动 |
+| `case.dispatch` | `{project_id, case_id, version}`。派发当前经理方案；相同方案版本、员工组合唯一，重复提交复用原执行，未入队的分工可修复配置后另发请求 | `{case_id, assignments: [{employee_id, task_id, execution_id?, error?:{code,message}}]}` |
+
+`project.read` 增加 `cases: {id,title,state}[]`，普通项目返回空数组。讨论期间的信息及已经派发的上下文通过 `case.read` 回读。
+
+```ts
+type Case = {
+  id: string; title: string; manager_id: string; employee_ids: string[];
+  brief: {name: string; markdown: string};
+  state: 'discussing' | 'manager_running' | 'ready_to_dispatch' | 'dispatched';
+  turns: {id: string; text: string; action: 'discuss' | 'dispatch'; execution: Execution;
+    reply?: string; questions?: string[]; error?: string}[];
+  plan?: {version: number; trigger: 'requirements_clear' | 'user_instruction';
+    objective: string; constraints: string[]; acceptance: string[];
+    assignments: {employee_id: string; task_id: string; title: string; scope: string;
+      objective: string; brief_excerpt: string; constraints: string[]; acceptance: string[]; context_digest: string; input_files?: string[];
+      sources?: {path: string; version: string; text: string}[]}[]};
+};
+```
+
+`discussing` 可继续澄清，`manager_running` 显示真实执行进度，`ready_to_dispatch` 可按当前版本向经理方案中的执行员工派单。普通沟通中需求不足时，经理须给出澄清问题，状态回到 `discussing`；经理明确完整时记录 `requirements_clear`。用户显式要求结束讨论的轮次记录 `user_instruction`，同样需要经理实际回执及结构完整的分工。员工只接自己的任务上下文。分工下对应的 `task_id` 在 `project.read` 中回读执行、原生会话和产物。各执行用 session_id 表示原生启动。领取单独读取 claim.state；仅 claimed 可显示已领取，pending 显示等待领取，failed 显示领取未确认。claimed 来自该员工原生回复中与本人、任务、版本和上下文摘要匹配的结构化确认。claim.evidence 的 artifact_id 可用 artifact.read 查看原始回执，工作产物使用 execution.artifact，二者版本独立。员工先在原生会话回复结构化领取。通过身份验证后，Crew 立即登记领取，再从同一原生会话继续正式工作；工作回复单独存为产物。在领取回复抵达前可先显示已启动且等待领取。用户可用原有 `artifact.read`、`task.review`、`task.dispatch` 签收、退回或接续这些子任务。
+
+显式结束沟通时，若经理仍发现关键资料不足，会返回澄清问题并恢复 discussing，保留本轮 action 和真实执行。经理完成版分工生成为不可变快照，使用同一 case_id + version + employee_id 去重。收到派单后，任一员工的失败不影响其他合格员工启动。
+
+一位执行员工也可沟通并派发。尚未选执行员工时任务书仍可保存和回读，发起经理沟通返回 employee_unavailable。补选用 case.roster。经理方案的首次派单走 case.dispatch；已开始过的分工可通过固定目标重新指派。
+
+## 右栏系统能力
+
+`window.go.main.Desktop.OpenMVPProjectDirectory(projectId: string): Promise<void>` 从已登记项目 ID 解析工作目录，在 macOS Finder 中打开。只传项目 ID。目录已移走、被重定向或无法访问时，Promise rejection 说明原因，界面保留原路径。
+
+`Channel.quota.status` 为 `unknown` 时显示当前额度未知。默认项目读回无需外部请求，返回未知；右栏可按下方方法获得实际模型说明和额度采样。
+
+经理可从已登记工作目录中的 Markdown 相对路径选出各员工所需文件。Crew 限定于工作目录内的普通文本，固化选择的原始字节、路径和 SHA-256 并纳入对应派单摘要。该员工只收到本分工的原文快照，可直接阅读与引用。
+
+### 模型说明及渠道额度
+
+`CallMVP({op:"channel.inspect",data:{project_id,channel_id,model?,refresh?}})` 为右栏回读接口（沿用 JSON 字符串信封，不需要 request_id）。将当前编辑或正在查看的配置传入，模型说明来自该模型自身的供应商来源。仅用户点击「刷新额度」时传 `refresh:true`；无有效缓存时 Antigravity 执行一次零模型轮次的 `agy usage --json`。缓存有效期 5 分钟。普通回读不调用供应商。
+
+```ts
+type ChannelDetails = {
+  model: {status: 'known' | 'unknown'; slug?: string; description?: string; source?: string; source_url?: string; fetched_at?: string};
+  quota: {status: 'sampled' | 'unknown'; group?: string; source?: string; sampled_at?: string;
+    windows?: {group: string; label: string; window: string; remaining_fraction: number; reset_time?: string}[]};
+};
+```
+
+Codex 模型说明返回本机供应商模型缓存的原始描述及抓取时间。Antigravity 的 Gemini 4 Hydrogen 和 Neon 返回已核对的官网用途、原始链接与核对日期。其他型号没有可回查说明时返回 unknown。Antigravity 的 Gemini 与 Claude/GPT 额度组分别展示，已明确模型类别时只回对应组，每条周期保留实测比例与重置时间。Codex 当前额度无可核验采样时保持 unknown。
+
+`project.read` 的 Codex 渠道可附 `model_catalog`（已配置模型的真实供应商说明）、`fetched_at` 和 `source_label`。查询编辑中的新模型可使用 channel.inspect。
+
+`project.read` 中的分工任务可返回 case_id、case_title、case_version。其 objective 为经理给出的业务目标，完整的来源及工作说明通过同一 case.read 的方案版本查看。
+
+右栏「刷新模型与额度」使用 `channel.refresh`，数据为 `{project_id, channel_id?}`，返回 `{channels: Channel[]}`；后续 project.read 复用同一缓存。传 codex 时只回读模型源，传 antigravity 或省略渠道时可主动采样一次，两种额度组及其各自时窗均保留。
+
+经理页核对原分工时，用 assignment.task_id 找到任务，按 execution.employee_id 等于 assignment.employee_id 筛选该员工自己的记录。已换人时旧运行、旧领取和旧产物跟随原员工保留。执行总览可独立使用同一任务的最新执行展示继任者。

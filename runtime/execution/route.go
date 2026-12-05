@@ -17,6 +17,18 @@ import (
 )
 
 func ApplyBinding(r Request, b domain.ChannelBinding) (Request, error) {
+	if b.LocalSubscription {
+		if (b.AppID != "codex" && b.AppID != "antigravity") || b.AppID != r.upstream() ||
+			r.ChannelID != b.ChannelID || b.Kind != "subscription" || !filepath.IsAbs(b.ExecutablePath) ||
+			b.ProviderScope != "os-profile:"+b.AppID+"-default" {
+			return r, failure("channel_mismatch")
+		}
+		r.LocalSubscription = true
+		r.Executable = b.ExecutablePath
+		r.ProviderScope = b.ProviderScope
+		r.ProviderRef = ""
+		return r, nil
+	}
 	named := selectedProvider(b.AppID, b.Kind, b.CredentialRef) || claudeProfile(b.AppID, b.Kind, b.CredentialRef)
 	if b.Revision < 1 || b.AppID != r.upstream() || r.ChannelID != b.ChannelID || (!named && b.Kind != "subscription") || !filepath.IsAbs(b.ExecutablePath) || len(b.Fingerprint) != 64 || b.ExecutableVersion == "" || b.ProviderScope == "" {
 		return r, failure("channel_reverification_required")
@@ -44,7 +56,7 @@ func pinnedRequest(ctx context.Context, root string, s *domain.Store, r Request)
 		if err != nil {
 			return r, err
 		}
-		if intent.Harness != r.Harness || intent.Model != r.Model || intent.EmployeeID != r.Managed.Employee || intent.ChannelID != r.ChannelID || intent.WorkspaceRoot != r.Workspace || intent.Instructions != r.Prompt || intent.DutyPrompt != r.DutyPrompt {
+		if intent.Harness != r.Harness || intent.Model != r.Model || intent.Effort != r.Effort || intent.EmployeeID != r.Managed.Employee || intent.ChannelID != r.ChannelID || intent.WorkspaceRoot != r.Workspace || intent.Instructions != r.Prompt || intent.DutyPrompt != r.DutyPrompt {
 			return r, failure("intent_binding_conflict")
 		}
 		binding = intent.Binding

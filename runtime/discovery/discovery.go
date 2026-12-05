@@ -26,6 +26,33 @@ type Application struct {
 
 func Scan(ctx context.Context) []Application { return ScanWithPaths(ctx, nil) }
 
+// LocalExecutable locates one executable without probing an account or model.
+func LocalExecutable(app, selected string) (string, error) {
+	name := "codex"
+	switch app {
+	case "codex":
+	case "antigravity":
+		name = "agy"
+	default:
+		return "", errors.New("unsupported local CLI")
+	}
+	if selected != "" {
+		if !filepath.IsAbs(selected) {
+			return "", errors.New("selected CLI path is not absolute")
+		}
+		return exec.LookPath(selected)
+	}
+	if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
+		return path, nil
+	}
+	for _, dir := range knownDirs() {
+		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return path, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
 // ScanWithPaths gives an explicitly selected executable precedence over discovery.
 // An invalid selection stays visible so the user can repair it.
 func ScanWithPaths(ctx context.Context, selected map[string]string) []Application {

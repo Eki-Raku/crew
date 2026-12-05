@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 const maxArtifact = 1 << 20
@@ -82,7 +84,7 @@ func ReadArtifact(ctx context.Context, s *domain.Store, project, run, id string)
 	if id == "candidate" || id == "target" {
 		return readCandidate(ctx, s, a)
 	}
-	if id != "reply" || a.Locator != "crew:reply:"+digest([]byte(run)) {
+	if (id != "reply" && id != "native-reply") || a.Locator != "crew:"+id+":"+digest([]byte(run)) {
 		return nil, errors.New("unsupported artifact binding")
 	}
 	path, err := objectPath(ctx, s, project, run, a.Version, false)
@@ -162,11 +164,68 @@ func readCandidate(ctx context.Context, s *domain.Store, a domain.ArtifactBindin
 }
 
 func Archive(ctx context.Context, store *domain.Store, project, run, path string) (domain.ArtifactBinding, error) {
-	a := domain.ArtifactBinding{ProjectID: project, ExecutionID: run, ArtifactID: "reply", Locator: "crew:reply:" + digest([]byte(run))}
 	b, err := bounded(path)
 	if err != nil {
-		return a, err
+		return domain.ArtifactBinding{}, err
 	}
+	return archiveBytes(ctx, store, project, run, "reply", b)
+}
+
+func ArchiveMVPText(ctx context.Context, store *domain.Store, project, run, path string) (domain.ArtifactBinding, string, error) {
+	body, err := bounded(path)
+	if err != nil {
+		return domain.ArtifactBinding{}, "", err
+	}
+	if !utf8.Valid(body) || strings.TrimSpace(string(body)) == "" {
+		return domain.ArtifactBinding{}, "native_product_unreadable", nil
+	}
+	product, err := archiveBytes(ctx, store, project, run, "reply", body)
+	return product, "", err
+}
+
+func ArchiveAssignment(ctx context.Context, store *domain.Store, project, run, session, path string, at time.Time) (domain.ArtifactBinding, string, error) {
+	body, err := bounded(path)
+	if err != nil {
+		return domain.ArtifactBinding{}, "", err
+	}
+	confirmed, err := archiveAcknowledgement(ctx, store, project, run, session, body, at)
+	if err != nil {
+		return domain.ArtifactBinding{}, "", err
+	}
+	if !confirmed {
+		return domain.ArtifactBinding{}, "employee_claim_unconfirmed", nil
+	}
+	result, err := domain.ParseMVPAssignmentOutput(string(body))
+	if err != nil || strings.TrimSpace(result.Deliverable) == "" {
+		return domain.ArtifactBinding{}, "employee_deliverable_missing", nil
+	}
+	product, err := archiveBytes(ctx, store, project, run, "reply", []byte(result.Deliverable))
+	return product, "", err
+}
+
+func ArchiveAcknowledgement(ctx context.Context, store *domain.Store, project, run, session, path string, at time.Time) (bool, error) {
+	body, err := bounded(path)
+	if err != nil {
+		return false, err
+	}
+	return archiveAcknowledgement(ctx, store, project, run, session, body, at)
+}
+
+func archiveAcknowledgement(ctx context.Context, store *domain.Store, project, run, session string, body []byte, at time.Time) (bool, error) {
+	if !utf8.Valid(body) || strings.TrimSpace(string(body)) == "" {
+		return false, nil
+	}
+	native, err := archiveBytes(ctx, store, project, run, "native-reply", body)
+	if err != nil {
+		return false, err
+	}
+	return store.RecordMVPClaim(ctx, project, run, string(body), domain.MVPClaimEvidence{
+		Kind: "structured_ack", Session: session, Ref: native.ArtifactID, Version: native.Version, At: at,
+	})
+}
+
+func archiveBytes(ctx context.Context, store *domain.Store, project, run, id string, b []byte) (domain.ArtifactBinding, error) {
+	a := domain.ArtifactBinding{ProjectID: project, ExecutionID: run, ArtifactID: id, Locator: "crew:" + id + ":" + digest([]byte(run))}
 	a.Version = digest(b)
 	dest, err := objectPath(ctx, store, project, run, a.Version, true)
 	if err != nil {

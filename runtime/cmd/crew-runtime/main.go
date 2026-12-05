@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"crew.local/runtime/discovery"
+	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
 	"crew.local/runtime/projectrun"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +38,9 @@ func run(a []string) error {
 	}
 	if len(a) == 3 && a[0] == "attach-control" {
 		return execution.AttachControl(a[1], a[2])
+	}
+	if len(a) == 2 && a[0] == "mvp" {
+		return mvpCommand(a[1])
 	}
 	if len(a) == 2 && a[0] == "stop" {
 		var r execution.StopRequest
@@ -110,5 +115,31 @@ func run(a []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(s)
 	}
-	return errors.New("usage: crew-runtime scan | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
+	return errors.New("usage: crew-runtime scan | mvp ABSOLUTE_STORE < request.json | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
+}
+
+func mvpCommand(machine string) error {
+	if !filepath.IsAbs(machine) {
+		return errors.New("mvp requires an explicit absolute machine store")
+	}
+	var req domain.MVPRequest
+	if err := readInput(&req); err != nil {
+		return err
+	}
+	store, err := domain.Open(machine)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	worker, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	reply, err := projectrun.CallMVP(context.Background(), store, machine, worker, req, func(provider string) (string, error) {
+		return discovery.LocalExecutable(provider, "")
+	})
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(reply)
 }

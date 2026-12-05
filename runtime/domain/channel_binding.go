@@ -25,6 +25,9 @@ type VerifiedRoute struct {
 // ChannelBinding is one immutable machine-local verification. Its revision is
 // independent of the employee configuration revision.
 type ChannelBinding struct {
+	// LocalSubscription pins an executable selected for launch. It is not
+	// an authentication, model or quota verification.
+	LocalSubscription                                            bool `json:",omitempty"`
 	BillingSource, QuotaGroupID                                  string
 	ChannelID, AppID, Kind, CredentialRef, ProviderScope         string
 	ExecutablePath, ResolvedPath, ExecutableVersion, Fingerprint string

@@ -1,0 +1,429 @@
+/* 三稿工作区骨架：对象选择 → 当前工作 → 按需辅助。集中于此，不改动既有组件样式。 */
+
+/* 启用工作模式时，中栏滚动交给工作区内部，保证 ActionBar 与吸底输入始终可见 */
+.cw-app[data-mode] .cw-main__content {
+  overflow: hidden;
+}
+
+/* 业务页外包一层容器（如 .cw-page）时，也让它撑满并把高度传给 Workspace */
+.cw-app[data-mode] .cw-main__content > * {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.cw-ws {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  background: var(--cw-bg-app);
+}
+
+.cw-ws__body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--cw-space-4) var(--cw-page-padding);
+}
+
+/* ---------- arrange：画布占满 ---------- */
+.cw-ws--arrange .cw-ws__body > .cw-org {
+  min-height: 100%;
+}
+
+/* ---------- converse：头部 / 对话流 / 吸底 ActionBar ---------- */
+.cw-ws__header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--cw-space-3);
+  min-height: 44px;
+  padding: var(--cw-space-1) var(--cw-page-padding);
+  border-bottom: 1px solid var(--cw-border);
+  background: var(--cw-bg-surface);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cw-ws__stream {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cw-space-3);
+  padding: var(--cw-space-4) var(--cw-page-padding);
+}
+
+/* ---------- review：对象栏 ｜ 当前工作 ---------- */
+.cw-ws--review {
+  flex-direction: row;
+}
+
+.cw-ws__objects {
+  flex: none;
+  width: 248px;
+  min-height: 0;
+  overflow: auto;
+  border-right: 1px solid var(--cw-border);
+  background: var(--cw-bg-sidebar);
+}
+
+.cw-ws__work {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------- ActionBar：每页唯一主操作位置 ---------- */
+.cw-actionbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cw-space-2);
+  padding: var(--cw-space-2) var(--cw-page-padding);
+  background: var(--cw-bg-surface);
+  min-width: 0;
+}
+
+.cw-actionbar--top {
+  border-bottom: 1px solid var(--cw-border);
+}
+
+.cw-actionbar--bottom {
+  border-top: 1px solid var(--cw-border);
+  background: var(--cw-bg-inspector);
+  padding-top: var(--cw-space-3);
+  padding-bottom: var(--cw-space-3);
+}
+
+.cw-actionbar__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cw-space-3);
+  min-height: 32px;
+  min-width: 0;
+}
+
+.cw-actionbar__state {
+  display: flex;
+  align-items: center;
+  gap: var(--cw-space-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.cw-actionbar__context {
+  font-size: var(--cw-font-size-sm);
+  color: var(--cw-text-secondary);
+  min-width: 0;
+}
+
+.cw-actionbar__ops {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--cw-space-2);
+  flex: none;
+  min-width: 0;
+}
+
+.cw-actionbar__reason {
+  max-width: 220px;
+  font-size: var(--cw-font-size-xs);
+  color: var(--cw-text-muted);
+}
+
+.cw-actionbar__extra {
+  min-width: 0;
+}
+
+.cw-actionbar__extra textarea {
+  width: 100%;
+  min-height: 56px;
+  max-height: 120px;
+  resize: vertical;
+}
+
+/* ---------- Inspector：身份 → 事实 → 分节 / 披露 → 编辑底栏 ---------- */
+.cw-insp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cw-space-3);
+  min-width: 0;
+  min-height: 100%;
+}
+
+.cw-insp__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cw-insp__kind {
+  font-size: 11px;
+  font-weight: var(--cw-weight-medium);
+  color: var(--cw-text-muted);
+}
+
+.cw-insp__title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--cw-space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cw-insp__title {
+  margin: 0;
+  font-size: var(--cw-font-size-lg);
+  font-weight: var(--cw-weight-semibold);
+  color: var(--cw-text);
+  overflow-wrap: anywhere;
+}
+
+.cw-insp__facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--cw-space-3);
+  row-gap: 6px;
+  margin: 0;
+  padding-bottom: var(--cw-space-3);
+  border-bottom: 1px solid var(--cw-border);
+  font-size: var(--cw-font-size-sm);
+}
+
+.cw-insp__fact {
+  display: contents;
+}
+
+.cw-insp__fact dt {
+  color: var(--cw-text-muted);
+}
+
+.cw-insp__fact dd {
+  margin: 0;
+  color: var(--cw-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cw-insp__sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cw-space-3);
+  min-width: 0;
+}
+
+.cw-insp__footer {
+  position: sticky;
+  bottom: calc(-1 * var(--cw-space-3));
+  margin-top: auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--cw-space-2);
+  padding: var(--cw-space-3) 0;
+  border-top: 1px solid var(--cw-border);
+  background: var(--cw-bg-inspector);
+}
+
+.cw-disclosure {
+  border: 0;
+  border-bottom: 1px solid var(--cw-border);
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 右栏标题旁的当前对象 */
+.cw-aside__context {
+  font-size: var(--cw-font-size-xs);
+  color: var(--cw-text-muted);
+  min-width: 0;
+}
+
+/* 顶栏项目名可点击切换 */
+.cw-titlebar__switch {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: var(--cw-space-2);
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: var(--cw-radius-sm);
+  cursor: pointer;
+}
+
+.cw-titlebar__switch:hover {
+  background: var(--cw-bg-hover);
+}
+
+.cw-titlebar__switch:focus-visible {
+  box-shadow: var(--cw-focus-ring);
+}
+
+.cw-titlebar__caret {
+  font-size: 10px;
+  color: var(--cw-text-muted);
+}
+
+/* ---------- 顶栏待办跳转（只做导航） ---------- */
+.cw-jumps {
+  display: flex;
+  align-items: center;
+  gap: var(--cw-space-1);
+  min-width: 0;
+  margin-left: var(--cw-space-3);
+  overflow: hidden;
+}
+
+.cw-jump {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--cw-border);
+  border-radius: var(--cw-radius-pill);
+  background: var(--cw-bg-surface);
+  font-size: var(--cw-font-size-xs);
+  color: var(--cw-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+
+.cw-jump:hover {
+  background: var(--cw-bg-hover);
+}
+
+.cw-jump:focus-visible {
+  box-shadow: var(--cw-focus-ring);
+}
+
+.cw-jump__count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: var(--cw-radius-pill);
+  background: var(--cw-bg-inset);
+  color: var(--cw-text);
+  font-weight: var(--cw-weight-semibold);
+  text-align: center;
+}
+
+.cw-jump--accent .cw-jump__count {
+  background: var(--cw-accent);
+  color: var(--cw-text-inverse);
+}
+
+.cw-jump--warning .cw-jump__count {
+  background: var(--cw-warning);
+  color: var(--cw-text-inverse);
+}
+
+.cw-jump--danger .cw-jump__count {
+  background: var(--cw-danger);
+  color: var(--cw-text-inverse);
+}
+
+.cw-jump--success .cw-jump__count {
+  background: var(--cw-success);
+  color: var(--cw-text-inverse);
+}
+
+/* ---------- 底部状态栏（只读读数） ---------- */
+.cw-statusbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--cw-space-4);
+  height: 26px;
+  padding: 0 var(--cw-space-4);
+  border-top: 1px solid var(--cw-border);
+  background: var(--cw-bg-sidebar);
+  font-size: 11px;
+  color: var(--cw-text-muted);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.cw-statusbar__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cw-statusbar__label {
+  color: var(--cw-text-muted);
+}
+
+.cw-statusbar__value {
+  color: var(--cw-text-secondary);
+  font-weight: var(--cw-weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cw-statusbar__item--warning .cw-statusbar__value {
+  color: var(--cw-warning-text);
+}
+
+.cw-statusbar__item--danger .cw-statusbar__value {
+  color: var(--cw-danger-text);
+}
+
+/* ---------- 窄桌面 ---------- */
+@media (max-width: 960px) {
+  .cw-ws__objects {
+    width: 208px;
+  }
+}
+
+@media (max-width: 860px) {
+  .cw-actionbar__context {
+    display: none;
+  }
+
+  .cw-actionbar__reason {
+    max-width: 140px;
+  }
+
+  /* 820 宽：待办只留计数，文字放 title */
+  .cw-jump__label {
+    display: none;
+  }
+
+  .cw-statusbar {
+    gap: var(--cw-space-3);
+    padding: 0 var(--cw-space-3);
+  }
+
+  .cw-ws__body,
+  .cw-ws__stream {
+    padding: var(--cw-space-3) var(--cw-page-padding);
+  }
+}
+
+@media (max-width: 680px) {
+  .cw-ws--review {
+    flex-direction: column;
+  }
+
+  .cw-ws__objects {
+    width: auto;
+    max-height: 168px;
+    border-right: 0;
+    border-bottom: 1px solid var(--cw-border);
+  }
+}

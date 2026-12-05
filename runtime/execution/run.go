@@ -22,6 +22,8 @@ import (
 )
 
 type Request struct {
+	ClaimBeforeWork   bool   `json:"claim_before_work,omitempty"`
+	LocalSubscription bool   `json:"local_subscription,omitempty"`
 	ProviderRef       string `json:"provider_ref,omitempty"`
 	provider          providerRoute
 	claudeKeySource   string
@@ -39,6 +41,7 @@ type Request struct {
 	Prompt            string      `json:"prompt"`
 	Harness           string      `json:"harness,omitempty"`
 	Model             string      `json:"model,omitempty"`
+	Effort            string      `json:"effort,omitempty"`
 	RoutineID         string      `json:"routine_id,omitempty"`
 	DutyPrompt        string      `json:"duty_prompt,omitempty"`
 	ChannelID         string      `json:"channel_id,omitempty"`
@@ -256,7 +259,11 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			return failure("channel_reverification_required")
 		}
 	}
-	if store != nil || r.ChannelRevision != 0 {
+	if r.LocalSubscription {
+		if _, err := exec.LookPath(r.Executable); err != nil {
+			return failure("executable_unavailable")
+		}
+	} else if store != nil || r.ChannelRevision != 0 {
 		if err := verifyInstallation(ctx, &r); err != nil {
 			return err
 		}
@@ -276,9 +283,10 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			return failure("executable_unavailable")
 		}
 	}
-	output := filepath.Join(dir, "final.txt")
+	var intent domain.DispatchIntent
 	if r.Managed != nil && r.Managed.Intent {
-		intent, err := store.ExecutionIntent(ctx, r.Managed.Project, r.Run)
+		var err error
+		intent, err = store.ExecutionIntent(ctx, r.Managed.Project, r.Run)
 		if err != nil {
 			return err
 		}
@@ -287,10 +295,30 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			return err
 		}
 	}
-	cmd, dutyMode := localCommand(r, program, output)
-	diagnostics, err := os.OpenFile(filepath.Join(dir, "stderr"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+	if r.ClaimBeforeWork && intent.MVPAssignment != nil {
+		return runMVPAssignment(ctx, root, dir, program, r, intent, store, emit)
+	}
+	if intent.MVPAssignment != nil {
+		template, err := json.Marshal(domain.MVPAssignmentOutput{Claim: *intent.MVPAssignment, Deliverable: "你实际完成的 Markdown 工作产物"})
+		if err != nil {
+			return err
+		}
+		r.Prompt += "\n\n以一个 JSON 对象返回真实领取确认和 Markdown 产物：\n" + string(template)
+	}
+	_, complete, err := runLocalTurn(ctx, root, dir, program, filepath.Join(dir, "final.txt"), "stderr", r, store, true, emit)
+	if err != nil || !complete {
 		return err
+	}
+	return publishLocalDelivery(dir, emit)
+}
+
+func runLocalTurn(ctx context.Context, root, dir, program, output, stderr string, r Request, store *domain.Store,
+	first bool, emit func(string, string, string, int) error) (nativeStream, bool, error) {
+	run := r.Run
+	cmd, dutyMode := localCommand(r, program, output)
+	diagnostics, err := os.OpenFile(filepath.Join(dir, stderr), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nativeStream{}, false, err
 	}
 	defer diagnostics.Close()
 	cmd.Stderr = diagnostics
@@ -298,35 +326,48 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	defer tree.close()
 	pipe, err := tree.stdoutPipe()
 	if err != nil {
-		return err
+		return nativeStream{}, false, err
 	}
 	defer pipe.Close()
-	if err = admitted(ctx, store, r, dutyMode, tree.start); err != nil {
+	if first {
+		err = admitted(ctx, store, r, dutyMode, tree.start)
+	} else {
+		owner, ownerErr := store.SessionOwner(ctx, r.Managed.Project, r.Managed.Session)
+		if ownerErr != nil {
+			return nativeStream{}, false, ownerErr
+		}
+		err = store.WithAutomaticInput(ctx, r.Managed.Project, r.Run, r.Managed.Session, owner.Epoch, tree.start)
+	}
+	if err != nil {
 		if tree.pid() != 0 {
 			_ = tree.stop()
-			return failure("launch_outcome_uncertain")
+			return nativeStream{}, false, failure("launch_outcome_uncertain")
 		}
 		if errors.Is(err, domain.ErrStoppedBeforeLaunch) {
 			stop := ProjectStopRequest(run)
 			if err := Stop(root, stop); err != nil {
-				return err
+				return nativeStream{}, false, err
 			}
-			return emit("host", "stopped_before_launch", stop.Command, 0)
+			return nativeStream{}, false, emit("host", "stopped_before_launch", stop.Command, 0)
 		}
 		var problem *Failure
 		if errors.As(err, &problem) {
-			return err
+			return nativeStream{}, false, err
 		}
-		return failure("upstream_launch_failed")
+		return nativeStream{}, false, failure("upstream_launch_failed")
 	}
 	finishStop := watchStop(dir, tree.stop)
 	defer finishStop()
-	if err = emit("host", "upstream_started", "", tree.pid()); err != nil {
-		return err
+	startup := "upstream_started"
+	if !first {
+		startup = "work_phase_started"
+	}
+	if err = emit("host", startup, "", tree.pid()); err != nil {
+		return nativeStream{}, false, err
 	}
 	scanner := bufio.NewScanner(pipe)
 	scanner.Buffer(make([]byte, 8192), 16<<20)
-	stream := nativeStream{provider: r.upstream(), workspace: r.Workspace}
+	stream := nativeStream{provider: r.upstream(), workspace: r.Workspace, requireText: r.LocalSubscription}
 	source := r.upstream() + ".stream_json"
 	if r.upstream() == "codex" {
 		source = "codex.exec.json"
@@ -334,61 +375,72 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 	for scanner.Scan() {
 		kind, id, err := stream.read(scanner.Bytes())
 		if err != nil {
-			return err
+			if r.LocalSubscription && stream.session == "" {
+				err = localStartupFailure(r, diagnostics.Name(), err)
+			}
+			return nativeStream{}, false, err
 		}
 		if id != "" && r.ResumeSession != "" && id != r.ResumeSession {
-			return failure("resume_identity_mismatch")
+			return nativeStream{}, false, failure("resume_identity_mismatch")
 		}
-		if id != "" {
+		if id != "" && first {
 			if err = bindNative(ctx, store, r, id, tree.pid()); err != nil {
-				return err
+				return nativeStream{}, false, err
 			}
 		}
 		if id != "" && kind != "thread.started" {
 			if err = emit(r.upstream()+".binding", "session.bound", id, 0); err != nil {
-				return err
+				return nativeStream{}, false, err
 			}
 		}
 		if err = emit(source, kind, id, 0); err != nil {
-			return err
+			return nativeStream{}, false, err
 		}
 	}
 	if scanner.Err() != nil {
-		return failure("native_stream_read_failed")
+		return nativeStream{}, false, failure("native_stream_read_failed")
 	}
 	stoppedBy, waitErr := tree.wait(finishStop)
 	if stoppedBy != "" && tree.confirmed() {
-		return emit("host", "stopped", stoppedBy, tree.pid())
+		return nativeStream{}, false, emit("host", "stopped", stoppedBy, tree.pid())
 	}
-	if stream.problem == "quota_denial" && r.Managed != nil && r.Managed.Intent && stream.session != "" {
+	if stream.problem == "quota_denial" && r.Managed != nil && r.Managed.Intent && stream.session != "" && !r.LocalSubscription {
 		snap, _ := Observe(root, r.Run, nil)
 		observed, _ := ObserveQuota(ctx, snap)
 		if observed.Status == "exhausted" && tree.quotaExitObserved() {
-			return emit("host", "waiting_quota", "source_exit_observed", tree.pid())
+			return nativeStream{}, false, emit("host", "waiting_quota", "source_exit_observed", tree.pid())
 		}
 	}
 	if stream.problem != "" {
-		return failure(stream.problem)
+		return nativeStream{}, false, failure(stream.problem)
 	}
 	if waitErr != nil {
-		return failure("upstream_exit_failed")
+		problem := error(failure("upstream_exit_failed"))
+		if r.LocalSubscription && stream.session == "" {
+			problem = localStartupFailure(r, diagnostics.Name(), problem)
+		}
+		return nativeStream{}, false, problem
 	}
 	if stream.session == "" || !stream.complete {
-		return failure("native_completion_unverified")
+		return nativeStream{}, false, failure("native_completion_unverified")
 	}
 	if r.upstream() == "claude" && r.ChannelRevision > 0 && (stream.keySource != r.claudeKeySource || !stream.serviceTurn) {
-		return failure("native_source_unknown")
+		return nativeStream{}, false, failure("native_source_unknown")
 	}
 	if r.upstream() == "claude" && r.ChannelRevision > 0 && (stream.actualModel != r.Model || stream.actualModel == "" || r.ProviderRef != "" && (!stream.serviceOnActualModel || stream.answer == "" || stream.answer != stream.assistantText)) {
-		return failure("channel_model_unverified")
+		return nativeStream{}, false, failure("channel_model_unverified")
 	}
 	if r.upstream() != "codex" {
 		if err = publish(output, []byte(stream.answer)); err != nil {
-			return err
+			return nativeStream{}, false, err
 		}
 	}
+	return stream, true, nil
+}
+
+func publishLocalDelivery(dir string, emit func(string, string, string, int) error) error {
 	// Commit a single local inbox item. Reconciliation only reads it.
-	if err = os.Link(output, filepath.Join(dir, "delivery.txt")); err != nil {
+	if err := os.Link(filepath.Join(dir, "final.txt"), filepath.Join(dir, "delivery.txt")); err != nil {
 		return err
 	}
 	return emit("host", "delivered", "", 0)

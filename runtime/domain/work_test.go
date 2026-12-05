@@ -319,7 +319,7 @@ func TestLiveGoalAndEmployeeConfigurationReceipts(t *testing.T) {
 	g.Revision = 2
 	g.Constraints = append(g.Constraints, "User clarified target")
 	putGoal(t, s, "g2", g, 1, "")
-	c := config{2, "fixture-model-alt", "codex", "channel-local", "New duties"}
+	c := config{2, "fixture-model-alt", "codex", "channel-local", "New duties", ""}
 	req(t, s, "configure", "employee.configure", object{"employee_id": worker, "expected_revision": 1, "config": c}, "")
 	req(t, s, "take", "session.takeover", object{"project_id": proj, "session_id": "session", "expected_epoch": 1}, "")
 	if err := s.DeliverPendingUpdates(ctx, proj, "r", "session", 2, func(u PendingUpdate) error { t.Fatal("sent while human owned"); return nil }); err == nil {

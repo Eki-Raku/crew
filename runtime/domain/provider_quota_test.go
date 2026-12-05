@@ -11,7 +11,7 @@ func (team quotaTeam) addNamedQuotaEmployee(t *testing.T, id, kind string) {
 	t.Helper()
 	ch := channelArgs{ID: id, App: "codex", Kind: kind, Ref: "codex-provider:fixture", Enabled: true}
 	req(t, team.store, "connect-"+id, "channel.connect", ch, "")
-	req(t, team.store, "hire-"+id, "employee.hire", employeeArgs{proj, id, "pos-coordinator", id, config{1, "fixture-model", "codex", id, "verify"}, source{"user", "hire-" + id}}, "")
+	req(t, team.store, "hire-"+id, "employee.hire", employeeArgs{proj, id, "pos-coordinator", id, config{1, "fixture-model", "codex", id, "verify", ""}, source{"user", "hire-" + id}}, "")
 }
 
 func providerSample(run, channel, status string, at, until time.Time) resourceSample {
@@ -164,7 +164,7 @@ func TestNamedProviderQuotaHandoffUsesCurrentModelAndWindow(t *testing.T) {
 			prepare(kind)
 			setModel := func(rev int, model string) {
 				req(t, s, "config-"+model, "employee.configure", object{"employee_id": kind, "expected_revision": rev,
-					"config": config{rev + 1, model, "codex", kind, "verify"}}, "")
+					"config": config{rev + 1, model, "codex", kind, "verify", ""}}, "")
 			}
 			setModel(1, "fixture-model-alt")
 			prepare("")

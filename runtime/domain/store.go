@@ -129,7 +129,7 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if id == applicationID && version == 8 {
+	if id == applicationID && version == 9 {
 		return tx.Commit()
 	}
 	if id == 0 && version == 0 {
@@ -146,7 +146,7 @@ func (s *Store) initialize() error {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return err
 		}
-	} else if id != applicationID || (version < 1 || version > 7) {
+	} else if id != applicationID || (version < 1 || version > 8) {
 		return errors.New("unrecognized Crew database identity or format")
 	}
 	if version < 2 {
@@ -188,13 +188,17 @@ func (s *Store) initialize() error {
 	}
 	// Old named-provider observations lack a model and deadline. Keep their
 	// original events, but do not let their projection grant shared capacity.
-	if _, err := tx.Exec(`DELETE FROM quota_samples WHERE channel_id IN
+	if version < 8 {
+		if _, err := tx.Exec(`DELETE FROM quota_samples WHERE channel_id IN
 		(SELECT id FROM channels WHERE app_id='codex' AND kind IN ('api','relay') AND credential_ref GLOB 'codex-provider:?*');
 		CREATE TABLE IF NOT EXISTS provider_quota_samples(
 		channel_id TEXT NOT NULL, revision INTEGER NOT NULL, model TEXT NOT NULL,
 		sampled TEXT NOT NULL, valid_until TEXT NOT NULL, status TEXT NOT NULL,
-		PRIMARY KEY(channel_id,revision,model,sampled));
-		PRAGMA user_version = 8;`); err != nil {
+		PRIMARY KEY(channel_id,revision,model,sampled));`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(mvpSchema + mvpCaseSchema + "PRAGMA user_version = 9;"); err != nil {
 		return err
 	}
 	return tx.Commit()

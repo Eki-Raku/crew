@@ -18,7 +18,7 @@ func TestOrganizationTreeAndExclusiveEmployeeOwnership(t *testing.T) {
 	p["positions"] = positions
 	req(t, s, "create", "project.create", p, "")
 	hire := func(request, project, id, pos, code string) {
-		req(t, s, request, "employee.hire", employeeArgs{project, id, pos, id, config{1, "fixture-model", "codex", "channel-local", "perform assigned duty"}, source{"user", "confirmed-" + request}}, code)
+		req(t, s, request, "employee.hire", employeeArgs{project, id, pos, id, config{1, "fixture-model", "codex", "channel-local", "perform assigned duty", ""}, source{"user", "confirmed-" + request}}, code)
 	}
 	hire("pm", "topic", "pm", "coordinator", "")
 	hire("dev", "topic", "dev", "engineer", "")

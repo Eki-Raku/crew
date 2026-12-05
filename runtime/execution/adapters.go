@@ -4,8 +4,10 @@ import (
 	"crew.local/runtime/domain"
 	"crew.local/runtime/internal/nativeenv"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +18,23 @@ type Failure struct {
 
 func (e *Failure) Error() string { return e.Code }
 func failure(code string) error  { return &Failure{code} }
+
+func localStartupFailure(r Request, diagnostics string, fallback error) error {
+	if r.upstream() != "antigravity" {
+		return fallback
+	}
+	file, err := os.Open(diagnostics)
+	if err != nil {
+		return fallback
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 4096))
+	message := strings.TrimSpace(string(data))
+	if err == nil && strings.HasPrefix(message, "error: invalid model selection") && strings.Contains(message, "conflicts with --effort") {
+		return failure("model_effort_conflict")
+	}
+	return fallback
+}
 
 func (r Request) upstream() string {
 	if r.Harness == "" {
@@ -43,10 +62,16 @@ func localCommand(r Request, program, output string) (*exec.Cmd, domain.DutyProm
 		args = []string{"exec", "-s", sandbox}
 		if r.provider.ID != "" {
 			args = append(args, r.provider.args()...)
-		} else if r.ChannelRevision > 0 && r.ProviderRef == "" {
+		} else if (r.ChannelRevision > 0 || r.LocalSubscription) && r.ProviderRef == "" {
 			// A verified subscription must keep its own provider when the user
 			// selects a gateway as the native application's new default.
 			args = append(args, "-c", `model_provider="openai"`)
+		}
+		if r.LocalSubscription {
+			args = append(args, "-c", `forced_login_method="chatgpt"`)
+		}
+		if r.Effort != "" {
+			args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(r.Effort))
 		}
 		if r.ResumeSession != "" {
 			args = append(args, "resume")
@@ -55,6 +80,9 @@ func localCommand(r Request, program, output string) (*exec.Cmd, domain.DutyProm
 	case "antigravity":
 		mode = domain.DutyPromptAtLaunch
 		args = []string{"--mode", "plan", "--sandbox", "--output-format", "stream-json"}
+		if r.Effort != "" {
+			args = append(args, "--effort", r.Effort)
+		}
 		if r.ResumeSession != "" {
 			args = append(args, "--conversation", r.ResumeSession)
 		}
@@ -86,6 +114,18 @@ func localCommand(r Request, program, output string) (*exec.Cmd, domain.DutyProm
 	}
 	cmd := exec.Command(program, args...)
 	cmd.Env = nativeenv.ForCLI()
+	if r.LocalSubscription && r.upstream() == "codex" {
+		env := cmd.Env[:0]
+		for _, entry := range cmd.Env {
+			key, _, _ := strings.Cut(entry, "=")
+			switch strings.ToUpper(key) {
+			case "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL":
+				continue
+			}
+			env = append(env, entry)
+		}
+		cmd.Env = env
+	}
 	cmd.Dir = r.Workspace
 	if r.upstream() != "antigravity" {
 		cmd.Stdin = strings.NewReader(prompt)
@@ -101,6 +141,7 @@ type nativeStream struct {
 	serviceOnActualModel                 bool
 	keySource                            string
 	actualModel, assistantText           string
+	requireText                          bool
 }
 type nativeEvent struct {
 	ParentToolUseID *string `json:"parent_tool_use_id"`
@@ -187,15 +228,26 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				return "", "", failure("missing_native_session")
 			}
 			var result struct {
-				ID       string `json:"conversation_id"`
-				Status   string `json:"status"`
-				Response string `json:"response"`
+				ID            string          `json:"conversation_id"`
+				Status        string          `json:"status"`
+				Response      string          `json:"response"`
+				DeniedActions json.RawMessage `json:"denied_actions"`
 			}
 			if json.Unmarshal(e.Result, &result) != nil {
 				return "", "", failure("invalid_native_result")
 			}
 			id = result.ID
 			if result.Status == "SUCCESS" && id != "" {
+				if s.requireText {
+					switch denied := strings.TrimSpace(string(result.DeniedActions)); denied {
+					case "", "null", "[]", "0", "false":
+					default:
+						return "", "", failure("native_actions_denied")
+					}
+					if strings.TrimSpace(result.Response) == "" {
+						return "", "", failure("native_product_unreadable")
+					}
+				}
 				s.complete = true
 				s.answer = result.Response
 			} else {

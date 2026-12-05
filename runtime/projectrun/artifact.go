@@ -35,11 +35,54 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) (result er
 		return nil
 	}
 	last := s.Events[len(s.Events)-1]
+	detail := s.State + " " + s.FailureCode
 	switch s.State {
 	case "delivered":
-		a, err := projectdata.Archive(ctx, store, m.Project, run, s.Artifact)
+		in, err := store.ExecutionIntent(ctx, m.Project, run)
 		if err != nil {
 			return err
+		}
+		var a domain.ArtifactBinding
+		var problem string
+		if s.Request.ClaimBeforeWork && in.MVPAssignment != nil {
+			claimed, err := store.MVPExecutionClaimed(ctx, m.Project, run)
+			if err != nil {
+				return err
+			}
+			if !claimed {
+				state, detail = "failed", "failed employee_claim_unconfirmed"
+				break
+			}
+			a, problem, err = projectdata.ArchiveMVPText(ctx, store, m.Project, run, s.Artifact)
+			if problem == "native_product_unreadable" {
+				problem = "employee_deliverable_missing"
+			}
+			if err != nil {
+				return err
+			}
+		} else if in.MVPAssignment != nil {
+			a, problem, err = projectdata.ArchiveAssignment(ctx, store, m.Project, run, s.Session, s.Artifact, last.Time)
+		} else if s.Request.LocalSubscription {
+			a, problem, err = projectdata.ArchiveMVPText(ctx, store, m.Project, run, s.Artifact)
+		} else {
+			a, err = projectdata.Archive(ctx, store, m.Project, run, s.Artifact)
+		}
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			state, detail = "failed", "failed "+problem
+			break
+		}
+		if s.Request.LocalSubscription {
+			repeated, err := store.MVPRepeatedRejectedProduct(ctx, in, a.Version)
+			if err != nil {
+				return err
+			}
+			if repeated {
+				state, detail = "failed", "failed rework_version_unchanged"
+				break
+			}
 		}
 		product = a
 		evidence = append(evidence, map[string]any{"id": "output-" + key(run), "source": map[string]string{"kind": "artifact", "ref": a.Locator}, "artifact": map[string]string{"locator": a.Locator, "version": a.Version}, "outcome": "observed", "summary": "Native final output recorded.", "checked_at": last.Time})
@@ -88,7 +131,7 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) (result er
 	default:
 		return nil
 	}
-	data, err := json.Marshal(map[string]any{"execution_id": run, "state": state, "detail": s.State + " " + s.FailureCode, "evidence": evidence})
+	data, err := json.Marshal(map[string]any{"execution_id": run, "state": state, "detail": detail, "evidence": evidence})
 	if err != nil {
 		return err
 	}
@@ -101,7 +144,22 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) (result er
 		if err != nil {
 			return err
 		}
-		return completeTextWork(ctx, store, string(machine), m.Project, run, s.Request.RunnerID, product, last.Time)
+		if err := completeTextWork(ctx, store, string(machine), m.Project, run, s.Request.RunnerID, product, last.Time); err != nil {
+			return err
+		}
+		if s.Request.LocalSubscription {
+			isTurn, err := store.IsMVPManagerTurn(ctx, m.Project, run)
+			if err != nil {
+				return err
+			}
+			if isTurn {
+				text, err := ReadArtifact(ctx, store, m.Project, run, product.ArtifactID)
+				if err != nil {
+					return err
+				}
+				return store.RecordMVPManagerResult(ctx, m.Project, run, product.Version, string(text))
+			}
+		}
 	}
 	return nil
 }

@@ -70,7 +70,7 @@ func TestClaudeSelectionEvidenceAndHistory(t *testing.T) {
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatal(calls)
 	}
-	employee := employeeArgs{ID: "controller", PositionID: "lead", Name: "Controller", Config: config{1, "first-alias", "claude", want.ChannelID, "coordinate"}, Confirmation: source{"user", "chosen"}}
+	employee := employeeArgs{ID: "controller", PositionID: "lead", Name: "Controller", Config: config{1, "first-alias", "claude", want.ChannelID, "coordinate", ""}, Confirmation: source{"user", "chosen"}}
 	req(t, s, "alias-has-no-access", "controller.create", employee, "ineligible")
 	employee.Config.Model = "actual-first"
 	req(t, s, "accepted-model", "controller.create", employee, "")
@@ -269,7 +269,7 @@ func TestClaudeCustomProfileRequiresCurrentModelEvidence(t *testing.T) {
 			req(t, s, "no-selection", "channel.connect", a, "unavailable")
 			a.CandidateScope, a.ModelValue = "snapshot", "alias"
 			req(t, s, "connect", "channel.connect", a, "")
-			employee := employeeArgs{ID: "controller", PositionID: "lead", Name: "Controller", Config: config{1, "alias", "claude", a.ID, "coordinate"}, Confirmation: source{"user", "chosen"}}
+			employee := employeeArgs{ID: "controller", PositionID: "lead", Name: "Controller", Config: config{1, "alias", "claude", a.ID, "coordinate", ""}, Confirmation: source{"user", "chosen"}}
 			req(t, s, "alias", "controller.create", employee, "ineligible")
 			employee.Config.Model = "first-actual"
 			req(t, s, "actual", "controller.create", employee, "")

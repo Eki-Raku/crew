@@ -41,7 +41,7 @@ func gitTeam(t *testing.T) (*Store, string, string, objective) {
 	create["positions"] = []positionArgs{{"lead", project, "pos-system", "coordinator", "PM"}, {"build", project, "lead", "executor", "Implementation"}}
 	req(t, s, "project", "project.create", create, "")
 	for _, pair := range [][2]string{{"pm", "lead"}, {"dev", "build"}, {"reviewer", "build"}} {
-		req(t, s, "hire-"+pair[0], "employee.hire", employeeArgs{project, pair[0], pair[1], pair[0], config{1, "fixture-model", "codex", "channel-local", "Document the result."}, source{"user", "hire-" + pair[0]}}, "")
+		req(t, s, "hire-"+pair[0], "employee.hire", employeeArgs{project, pair[0], pair[1], pair[0], config{1, "fixture-model", "codex", "channel-local", "Document the result.", ""}, source{"user", "hire-" + pair[0]}}, "")
 	}
 	g := makeGoal("goal", "fixed", "Deliver verified documentation.")
 	req(t, s, "goal", "goal.record", object{"project_id": project, "expected_revision": 0, "objective": g}, "")

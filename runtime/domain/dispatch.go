@@ -14,6 +14,8 @@ type DispatchIntent struct {
 	Handoff                                                                                                                                                      json.RawMessage
 	ProjectID, ExecutionID, EmployeeID, TaskID, StepID, StepKind, WorkspaceID, WorkspaceRoot, Instructions, Model, Harness, ChannelID, CredentialRef, DutyPrompt string
 	ConfigRevision, ChannelRevision                                                                                                                              int
+	Effort                                                                                                                                                       string            `json:",omitempty"`
+	MVPAssignment                                                                                                                                                *MVPClaimIdentity `json:",omitempty"`
 	Binding                                                                                                                                                      ChannelBinding
 	Objective, Task                                                                                                                                              json.RawMessage
 }
@@ -75,6 +77,10 @@ func (s *Store) dispatch(ctx context.Context, tx *sql.Tx, r request) (string, er
 
 // quotaFrom is set only by the transaction that closes a confirmed waiting run.
 func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom string) (string, error) {
+	return s.reserveWithBinding(ctx, tx, r, quotaFrom, nil)
+}
+
+func (s *Store) reserveWithBinding(ctx context.Context, tx *sql.Tx, r request, quotaFrom string, local *ChannelBinding) (string, error) {
 	var a dispatchArgs
 	if err := decode(r.Data, &a); err != nil {
 		return "", err
@@ -114,7 +120,17 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom st
 	if err = checkDevelopmentRole(ctx, tx, t, a.Employee, st.Kind); err != nil {
 		return "", err
 	}
-	c, binding, err := eligibility(ctx, tx, p, a.Employee)
+	var c config
+	var binding ChannelBinding
+	if local != nil {
+		c, err = mvpEmployeeConfig(ctx, tx, p, a.Employee)
+		binding = *local
+		if err == nil && (binding.ChannelID != c.ChannelID || binding.AppID != c.Harness) {
+			err = conflict("Employee channel changed.")
+		}
+	} else {
+		c, binding, err = eligibility(ctx, tx, p, a.Employee)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -141,7 +157,7 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom st
 		return "", reject("reconcile_required", "Use the original native exit receipt to reserve a quota continuation.")
 	}
 	if st.Kind != "review" && st.Kind != "acceptance" && !(t.GitDelivery != nil && st.Kind == "verify_target") && a.Employee != t.Employee {
-		if packet == nil || a.Previous == nil || st.Execution == nil || *st.Execution != *a.Previous {
+		if packet == nil || a.Previous == nil || (local == nil && (st.Execution == nil || *st.Execution != *a.Previous)) {
 			return "", reject("ineligible", "Replacing the task owner requires its latest execution handoff.")
 		}
 		t.Employee = a.Employee
@@ -159,10 +175,18 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom st
 	ob, _ := json.Marshal(g)
 	tb, _ := json.Marshal(t)
 	d := DispatchIntent{AutomaticQuotaHandoff: auto, Handoff: packet, ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.stepInstructions(*st), Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
+	d.Effort = c.Effort
+	if local != nil {
+		d.MVPAssignment, err = mvpClaimIdentity(ctx, tx, t.Project, t.ID, a.Employee)
+		if err != nil {
+			return "", err
+		}
+	}
 	if packet != nil {
 		d.Instructions += "\n\n任务交接记录：\n" + string(packet) + "\n目标与约束：\n" + string(ob)
 	}
 	run := execution{ID: a.Run, Project: p, Task: t.ID, Step: a.Step, Attempt: attempt, Employee: a.Employee, Config: c, ChannelRevision: binding.Revision, Objective: t.Objective, Cycle: t.Cycle, Stage: t.Stage, Workspace: t.Workspace.ID, State: "reserved", Previous: a.Previous}
+	run.LocalSubscription = binding.LocalSubscription
 	intent, _ := json.Marshal(d)
 	body, _ := json.Marshal(run)
 	_, err = tx.ExecContext(ctx, "INSERT INTO executions(id,project_id,task_id,step_id,step_revision,employee_id,attempt,state,effective_revision,intent,body) VALUES(?,?,?,?,?,?,?,?,?,?,?)", a.Run, p, t.ID, st.ID, st.Revision, a.Employee, attempt, "reserved", t.Objective.Revision, string(intent), string(body))
@@ -184,15 +208,23 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, r request, quotaFrom st
 	return a.Run, workEvent(ctx, tx, p, r, "execution.reserved", object{"execution": run})
 }
 func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
-	c, binding, err := eligibility(ctx, tx, e.Project, e.Employee)
-	if err != nil {
-		return err
-	}
-	if e.ChannelRevision == 0 || binding.Revision != e.ChannelRevision {
-		return conflict("Dispatch channel verification changed. Reconcile the reservation before starting.")
-	}
-	if c != e.Config {
-		return conflict("Dispatch configuration must be reconciled before start.")
+	var binding ChannelBinding
+	if e.LocalSubscription {
+		if err := mvpPinnedEmployee(ctx, tx, e); err != nil {
+			return err
+		}
+	} else {
+		c, verified, err := eligibility(ctx, tx, e.Project, e.Employee)
+		if err != nil {
+			return err
+		}
+		binding = verified
+		if e.ChannelRevision == 0 || binding.Revision != e.ChannelRevision {
+			return conflict("Dispatch channel verification changed. Reconcile the reservation before starting.")
+		}
+		if c != e.Config {
+			return conflict("Dispatch configuration must be reconciled before start.")
+		}
 	}
 	g, err := currentGoal(ctx, tx, e.Project, e.Objective)
 	if err != nil {
@@ -215,7 +247,7 @@ func canStart(ctx context.Context, tx *sql.Tx, e execution) error {
 	if err = checkDevelopmentRole(ctx, tx, t, e.Employee, st.Kind); err != nil {
 		return err
 	}
-	if e.Previous != nil {
+	if e.Previous != nil && !e.LocalSubscription {
 		if err = checkContinuationStart(ctx, tx, e, binding); err != nil {
 			return err
 		}
@@ -371,7 +403,7 @@ func bindDomainRun(ctx context.Context, tx *sql.Tx, b SessionBinding) (bool, err
 	if e.Project != b.ProjectID || e.Employee != b.EmployeeID || e.Config.Harness != b.Harness || e.Runner == nil || *e.Runner != b.RunnerID {
 		return true, conflict("Binding does not match the reserved execution.")
 	}
-	if e.ChannelRevision > 0 {
+	if e.ChannelRevision > 0 || e.LocalSubscription {
 		intent, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
 		if err != nil {
 			return true, err

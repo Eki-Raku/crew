@@ -80,8 +80,9 @@ func stage(ctx context.Context, store *domain.Store, machine, worker, project, r
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	r := execution.Request{Run: run, Task: in.TaskID, Prompt: in.Instructions, Workspace: in.WorkspaceRoot, Harness: in.Harness, ChannelID: in.ChannelID, Model: in.Model, DutyPrompt: in.DutyPrompt, RunnerID: "local-project-runner", ProviderScope: in.CredentialRef,
+	r := execution.Request{Run: run, Task: in.TaskID, Prompt: in.Instructions, Workspace: in.WorkspaceRoot, Harness: in.Harness, ChannelID: in.ChannelID, Model: in.Model, Effort: in.Effort, DutyPrompt: in.DutyPrompt, RunnerID: "local-project-runner", ProviderScope: in.CredentialRef,
 		Managed: &execution.ManagedRun{Project: project, Employee: in.EmployeeID, Session: "session-" + key(project+"/"+run), Intent: true}}
+	r.ClaimBeforeWork = in.MVPAssignment != nil
 	if r.ProviderScope == "" {
 		r.ProviderScope = "native-default"
 	}
@@ -110,21 +111,25 @@ func Recover(ctx context.Context, store *domain.Store, machine, worker, project 
 		switch r.State {
 		case "exited", "failed", "stopped":
 			root := rootFor(machine, project)
-			if observed, err := execution.Observe(root, r.ID, nil); err == nil {
-				if r.State == "exited" && observed.State == "waiting_quota" {
-					if err = stage(ctx, store, machine, worker, project, r.ID); err != nil {
-						issues = append(issues, err)
-					}
-					continue
+			observed, err := execution.Observe(root, r.ID, nil)
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					issues = append(issues, fmt.Errorf("%s: %w", r.ID, err))
 				}
-				if err = Sync(ctx, store, root, r.ID); err != nil {
-					issues = append(issues, err)
-				}
+				continue
+			}
+			if r.State == "exited" && observed.State == "waiting_quota" {
+				err = stage(ctx, store, machine, worker, project, r.ID)
+			} else {
+				err = Sync(ctx, store, root, r.ID)
+			}
+			if err != nil {
+				issues = append(issues, fmt.Errorf("%s: %w", r.ID, err))
 			}
 			continue
 		case "stop_requested":
 			if err := forwardStop(ctx, store, machine, project, r.ID); err != nil {
-				issues = append(issues, err)
+				issues = append(issues, fmt.Errorf("%s: %w", r.ID, err))
 			}
 			continue
 		}
@@ -162,6 +167,9 @@ func Finish(ctx context.Context, root, run string) error {
 			return err
 		}
 		return monitorQuota(ctx, store, string(b), worker, root, s)
+	}
+	if s.Request.LocalSubscription {
+		return nil
 	}
 	if s.State == "delivered" && (s.Request.Harness == "codex" || s.Request.Harness == "antigravity") || s.State == "failed" && s.Request.ProviderRef != "" {
 		observation, err := execution.ObserveQuota(ctx, s)

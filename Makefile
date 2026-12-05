@@ -7,6 +7,7 @@ check:
 	$(PYTHON) contracts/verify.py
 	cd runtime && go test -race ./... && go vet ./...
 	npm --prefix desktop/frontend test
+	npm --prefix desktop/frontend run test:ui
 	npm --prefix desktop/frontend run build
 	cd desktop && go test -race ./... && go vet ./...
 
