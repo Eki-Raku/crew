@@ -119,6 +119,11 @@ func safeMeterInteger(raw json.RawMessage, minimum int64) bool {
 	return ok && value.IsInt() && value.Num().Cmp(big.NewInt(minimum)) >= 0 && value.Num().Cmp(big.NewInt(maxSafeInteger)) <= 0
 }
 
+func meterRevisionMatches(raw json.RawMessage, revision int) bool {
+	var value float64
+	return json.Unmarshal(raw, &value) == nil && value == float64(revision)
+}
+
 func exceedsOne(raw json.RawMessage) bool {
 	value, ok := new(big.Rat).SetString(string(raw))
 	return !ok || value.Num().Cmp(value.Denom()) > 0

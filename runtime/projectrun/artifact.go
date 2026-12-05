@@ -20,11 +20,31 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) error {
 	return syncRun(ctx, store, root, run, false, false)
 }
 
-func syncRun(ctx context.Context, store *domain.Store, root, run string, history, liveHost bool) (result error) {
+func syncRun(ctx context.Context, store *domain.Store, root, run string, history, liveHost bool) error {
 	s, err := execution.Observe(root, run, nil)
 	if err != nil {
 		return err
 	}
+	runErr := syncObservedRun(ctx, store, root, run, s, history, liveHost)
+	if history {
+		return runErr
+	}
+	return errors.Join(runErr, syncDisplayBatches(ctx, store, root, run, s))
+}
+
+func syncDisplayBatches(ctx context.Context, store *domain.Store, root, run string, s execution.Snapshot) error {
+	if s.Request.Managed == nil || !s.Request.Managed.Intent {
+		return nil
+	}
+	return execution.VisitDisplayBatches(root, run, func(native string, batch domain.DisplaySampleBatch) error {
+		if native == "" || native != s.Session || s.Request.Run != run {
+			return errors.New("display receipt does not match the host's native session")
+		}
+		return store.RecordExecutionDisplay(ctx, s.Request.DisplayTarget(native), batch)
+	})
+}
+
+func syncObservedRun(ctx context.Context, store *domain.Store, root, run string, s execution.Snapshot, history, liveHost bool) (result error) {
 	m := s.Request.Managed
 	if m == nil || !m.Intent {
 		return nil

@@ -141,7 +141,7 @@ func Recover(ctx context.Context, store *domain.Store, machine, worker, project 
 }
 
 // Finish is called by the detached host, independently of the desktop process.
-func Finish(ctx context.Context, root, run string) error {
+func Finish(ctx context.Context, root, run string) (result error) {
 	s, err := execution.Observe(root, run, nil)
 	if err != nil {
 		return err
@@ -158,7 +158,10 @@ func Finish(ctx context.Context, root, run string) error {
 		return err
 	}
 	defer store.Close()
-	if err = syncRun(ctx, store, root, run, false, true); err != nil {
+	// Display import is independent of terminal receipts and quota admission.
+	displayErr := syncDisplayBatches(ctx, store, root, run, s)
+	defer func() { result = errors.Join(result, displayErr) }()
+	if err = syncObservedRun(ctx, store, root, run, s, false, true); err != nil {
 		return err
 	}
 	if s.State == "waiting_quota" {

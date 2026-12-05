@@ -27,17 +27,27 @@ type resourceSample struct {
 	Meter     json.RawMessage  `json:"meter,omitempty"`
 }
 
-// RecordResource records a native measurement on its originating execution's
-// exact channel revision. Usage and estimates never certify remaining capacity.
-func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) error {
+func parseResourceSample(raw json.RawMessage) (resourceSample, float64, error) {
 	var a resourceSample
-	if err := decode(f.Data, &a); err != nil {
-		return err
+	if err := decode(raw, &a); err != nil {
+		return a, 0, err
 	}
 	var value float64
 	if a.Value != nil && json.Unmarshal(*a.Value, &value) != nil || value < 0 ||
-		!validInstant(a.At) || instantKey(a.At) > instantKey(time.Now().UTC().Format(time.RFC3339Nano)) || !slices.Contains([]string{"quota", "tokens", "credits", "cost"}, a.Measure) || !slices.Contains([]string{"delta", "cumulative", "remaining"}, a.Scope) || !slices.Contains([]string{"unknown", "exhausted", "available"}, a.Status) {
-		return invalid("Invalid resource measurement, time or scope.")
+		!validInstant(a.At) || instantKey(a.At) > instantKey(utcNow()) || !slices.Contains([]string{"quota", "tokens", "credits", "cost"}, a.Measure) || !slices.Contains([]string{"delta", "cumulative", "remaining"}, a.Scope) || !slices.Contains([]string{"unknown", "exhausted", "available"}, a.Status) {
+		return a, 0, invalid("Invalid resource measurement, time or scope.")
+	}
+	return a, value, nil
+}
+
+func utcNow() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
+// RecordResource records a native measurement on its originating execution's
+// exact channel revision. Usage and estimates never certify remaining capacity.
+func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) error {
+	a, value, err := parseResourceSample(f.Data)
+	if err != nil {
+		return err
 	}
 	if a.Execution != "" && a.Execution != executionID {
 		return conflict("Resource observation identifies another execution.")
@@ -58,7 +68,6 @@ func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) 
 		}
 	}
 	a.Execution = executionID
-	var err error
 	f.Data, err = json.Marshal(a)
 	if err != nil {
 		return err
@@ -80,6 +89,18 @@ func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) 
 		}
 		if e.Config.ChannelID != a.Channel || e.ChannelRevision == 0 {
 			return conflict("Resource observation belongs to another channel binding.")
+		}
+		if a.Meter != nil {
+			if e.Session == nil {
+				return conflict("Display reading requires a bound native session.")
+			}
+			var meter resourceMeter
+			if err := json.Unmarshal(a.Meter, &meter); err != nil {
+				return err
+			}
+			if meter.BindingRevision != nil && !meterRevisionMatches(meter.BindingRevision, e.ChannelRevision) {
+				return conflict("Meter revision differs from the originating execution.")
+			}
 		}
 		if a.Meter != nil || a.Measure != "quota" || a.Scope != "remaining" || a.Estimated {
 			return nil

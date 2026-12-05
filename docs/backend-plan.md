@@ -67,7 +67,7 @@
 
 | 切片 | 调整 |
 |---|---|
-| 3 | 加：额度样本保留与降采样；设置项（每渠道网页读取开关默认开、采集间隔默认 15 分钟）；`channel_sample_state` 错误枚举按 B。 |
+| 3 | 加：~~额度样本保留与降采样~~（PM 2026-12-05：移到第 5 片随采集器一起做，第 3 片不删除任何事件）；设置项（每渠道网页读取开关默认开、采集间隔默认 15 分钟）；`channel_sample_state` 错误枚举按 B。 |
 | 4 | 加：四项 token + `input_semantics` + `output_includes_reasoning`；首页汇总只算已归属 Crew 员工的样本。 |
 | **4b（新增，0.5–1 天）** | 本机日志扫描器：Claude `~/.claude/projects`、Codex `~/.codex/sessions` + `archived_sessions`（含 `.zst`）、Antigravity brain 日志。断点（文件 id/size/mtime/offset/首 4KB 与 offset 前 4KB 摘要 + 解析器状态），记录与游标同事务；读取中文件变化则放弃本次；超长行跳过仍推进；墓碑防复活。只导入 Crew 已知会话。后台每 10 分钟 + 首页打开时一次（30 秒下限），慢扫描不排队。测试用脱敏日志 fixture。依赖 3、4。 |
 | 5 | 改为：后台额度采集器 + 网页接口读取（Codex、Antigravity）+ 回落链。调度、退避、TOS 封禁自动关闭、30 秒下限、单飞全部用假时钟/假 HTTP 测试。 |

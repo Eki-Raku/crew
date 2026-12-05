@@ -28,7 +28,11 @@ var ownershipSQL string
 //go:embed work.sql
 var workSQL string
 
+//go:embed monitor.sql
+var monitorSQL string
+
 const applicationID = 0x43525731 // CRW1
+const schemaVersion = 10
 const contractVersion = "crew.v1"
 
 type ChannelProbeRequest struct {
@@ -82,7 +86,22 @@ func OpenWithVerifier(machineDir string, verify ChannelVerifier) (*Store, error)
 	if err := privateDir(dir); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, "control.sqlite3")
+	db, err := openControlDB(filepath.Join(dir, "control.sqlite3"))
+	if err != nil {
+		return nil, err
+	}
+	store := &Store{db: db, dir: dir, verify: verify}
+	if err := store.initialize(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// A project volume may be offline. Keep its projection queued and the
+	// machine store readable; an explicit settings save reports outstanding errors.
+	_ = store.refreshMaterialRules(context.Background(), "")
+	return store, nil
+}
+
+func openControlDB(path string) (*sql.DB, error) {
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return nil, errors.New("control database must be a regular file")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -98,56 +117,75 @@ func OpenWithVerifier(machineDir string, verify ChannelVerifier) (*Store, error)
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Set("_txlock", "immediate")
 	u.RawQuery = q.Encode()
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return nil, err
-	}
-	store := &Store{db: db, dir: dir, verify: verify}
-	if err := store.initialize(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	// A project volume may be offline. Keep its projection queued and the
-	// machine store readable; an explicit settings save reports outstanding errors.
-	_ = store.refreshMaterialRules(context.Background(), "")
-	return store, nil
+	return sql.Open("sqlite", u.String())
 }
 
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) initialize() error {
 	ctx := context.Background()
-	tx, err := s.db.BeginTx(ctx, nil)
+	read, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	version, err := controlVersion(read)
+	read.Rollback()
+	if err != nil || version == schemaVersion {
+		return err
+	}
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		// Another process may have upgraded the database while we were waiting.
+		version, err := controlVersion(tx)
+		if err != nil || version == schemaVersion {
+			return err
+		}
+		if version < 9 {
+			if err := upgradeControlToV9(tx, version); err != nil {
+				return err
+			}
+		}
+		for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL} {
+			if _, err := tx.Exec(statement); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
+		return err
+	})
+}
+
+func controlVersion(tx *sql.Tx) (int, error) {
 	var id, version int
 	if err := tx.QueryRow("PRAGMA application_id").Scan(&id); err != nil {
-		return err
+		return 0, err
 	}
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
+		return 0, err
 	}
-	if id == applicationID && version == 9 {
-		return tx.Commit()
+	if id == applicationID && version >= 1 && version <= schemaVersion {
+		return version, nil
 	}
 	if id == 0 && version == 0 {
 		var count int
 		if err := tx.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&count); err != nil {
-			return err
+			return 0, err
 		}
 		if count != 0 {
-			return errors.New("unrecognized database in the Crew namespace")
+			return 0, errors.New("unrecognized database in the Crew namespace")
 		}
+		return 0, nil
+	}
+	return 0, errors.New("unrecognized Crew database identity or format")
+}
+
+func upgradeControlToV9(tx *sql.Tx, version int) error {
+	if version == 0 {
 		if _, err := tx.Exec(schemaSQL); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return err
 		}
-	} else if id != applicationID || (version < 1 || version > 8) {
-		return errors.New("unrecognized Crew database identity or format")
 	}
 	if version < 2 {
 		if _, err := tx.Exec(ownershipSQL); err != nil {
@@ -198,10 +236,8 @@ func (s *Store) initialize() error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(mvpSchema + mvpCaseSchema + "PRAGMA user_version = 9;"); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := tx.Exec(mvpSchema + mvpCaseSchema)
+	return err
 }
 
 type request struct {

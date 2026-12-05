@@ -11,6 +11,20 @@ import (
 
 const mvpTaskEventsOp = "task.events.read"
 
+const taskEventTypeSQL = "json_extract(body,'$.event')"
+const taskEventExecutionSQL = "coalesce(json_extract(body,'$.data.step.execution_id'),json_extract(body,'$.data.execution_id'))"
+const taskEventPredicate = `(` + taskEventTypeSQL + ` IN ('task.reviewed','case.employee_claimed') OR
+	(` + taskEventTypeSQL + `='execution.state' AND json_extract(body,'$.data.state') IN ('exited','failed')))`
+const taskEventIndexSQL = `CREATE INDEX IF NOT EXISTS task_event_execution
+	ON events(project_id,` + taskEventTypeSQL + `,` + taskEventExecutionSQL + `,seq) WHERE ` + taskEventPredicate
+
+// Keep the partial index on the history path even when the planner prefers
+// scanning the full project journal to satisfy ORDER BY.
+const taskEventJournalSQL = `SELECT seq,event_id,body FROM events INDEXED BY task_event_execution
+	WHERE project_id=? AND seq<=? AND ` + taskEventPredicate + `
+	AND ` + taskEventTypeSQL + ` IN ('task.reviewed','case.employee_claimed','execution.state')
+	ORDER BY seq`
+
 type mvpTaskEvent struct {
 	Project          string  `json:"project_id"`
 	ID               string  `json:"event_id"`
@@ -340,11 +354,7 @@ func (s *Store) mvpReadTaskEvents(ctx context.Context, tx *sql.Tx, raw json.RawM
 }
 
 func (page *mvpTaskEventPage) collectTaskEvents(ctx context.Context, tx *sql.Tx, c mvpTaskEventCursor, runs map[string]*mvpTaskEventExecution, limit int) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT seq,event_id,body FROM events
-		WHERE project_id=? AND seq<=? AND (
-			json_extract(body,'$.event') IN ('task.reviewed','case.employee_claimed') OR
-			(json_extract(body,'$.event')='execution.state' AND json_extract(body,'$.data.state') IN ('exited','failed')))
-		ORDER BY seq`, c.Project, c.HighSeq)
+	rows, err := tx.QueryContext(ctx, taskEventJournalSQL, c.Project, c.HighSeq)
 	if err != nil {
 		return false, err
 	}
