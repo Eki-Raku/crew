@@ -29,7 +29,7 @@ describe('HomePage (0.6.0)', () => {
 
   it('首页渲染恰好 4 张数字卡片', () => {
     render(
-      <HomePage
+      <HomePage tokenPage={null}
         project={mockProject}
         selection={null}
         onSelectTask={vi.fn()}
@@ -46,7 +46,7 @@ describe('HomePage (0.6.0)', () => {
 
   it('每张数字卡片有大数字元素', () => {
     render(
-      <HomePage
+      <HomePage tokenPage={null}
         project={mockProject}
         selection={null}
         onSelectTask={vi.fn()}
@@ -67,7 +67,7 @@ describe('HomePage (0.6.0)', () => {
 
   it('does not show action buttons (签收/退回/派发/回复 as buttons)', () => {
     render(
-      <HomePage
+      <HomePage tokenPage={null}
         project={mockProject}
         selection={null}
         onSelectTask={vi.fn()}
@@ -104,7 +104,7 @@ describe('HomePage (0.6.0)', () => {
     const onNavigate = vi.fn()
 
     render(
-      <HomePage
+      <HomePage tokenPage={null}
         project={projectWithPending}
         selection={null}
         onSelectTask={onSelectTask}
@@ -129,7 +129,7 @@ describe('HomePage (0.6.0)', () => {
     }
 
     const onPending = vi.fn()
-    render(<HomePage project={projectWithPending} selection={null} onPending={onPending} />)
+    render(<HomePage tokenPage={null} project={projectWithPending} selection={null} onPending={onPending} />)
     await user.click(screen.getByRole('row', { name: /任务 1/ }))
     expect(onPending).toHaveBeenCalledWith('task', 'task-1')
   })

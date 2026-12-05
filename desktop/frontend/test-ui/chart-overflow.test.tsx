@@ -133,3 +133,16 @@ describe('BarChart 窄宽度时横轴标签不重叠', () => {
     })
   }
 })
+
+it('按可选格式显示纵轴和柱提示，默认保留原始数值', () => {
+  const data = [{ label: '今日', value: 400000 }]
+  const chart = (formatValue?: (value: number) => string) =>
+    <UiProvider><BarChart data={data} formatValue={formatValue} /></UiProvider>
+  const { container, rerender } = render(chart())
+  const ticks = () => Array.from(container.querySelectorAll('text[text-anchor="end"]'), tick => tick.textContent)
+  expect(ticks()).toEqual(['400000', '300000', '200000', '100000', '0'])
+  expect(container.querySelector('rect title')?.textContent).toBe('今日: 400000')
+  rerender(chart(value => abbreviateLabel(String(value))))
+  expect(ticks()).toEqual(['400k', '300k', '200k', '100k', '0'])
+  expect(container.querySelector('rect title')?.textContent).toBe('今日: 400k')
+})

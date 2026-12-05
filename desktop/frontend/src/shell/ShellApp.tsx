@@ -10,7 +10,7 @@ import { deskAgenda, deskName, workRows, type WorkRow } from './deskData'
 import { Button } from '@/ui'
 import { ActionBar } from './ActionBar'
 import { eventRange } from './dashboardData'
-import type { ProjectSnapshot, TaskEventPage } from '@/features/types'
+import type { ProjectSnapshot, TaskEventPage, TokenUsagePage } from '@/features/types'
 import { TopBar } from './TopBar'
 import { FootBar } from './FootBar'
 import { LeftNav } from './LeftNav'
@@ -42,6 +42,17 @@ export function ShellApp() {
   const mode = bridgeMode()
   const source = new URLSearchParams(window.location.search).get('data')
   const isSnapshot = source === 'snapshot'
+  const previewTokens = isSnapshot && new URLSearchParams(window.location.search).get('preview') === 'tokens'
+  const [fixture, setFixture] = useState<TokenUsagePage | null>(null)
+  useEffect(() => {
+    let active = true
+    if (import.meta.env.DEV && previewTokens) {
+      void import('../../test-ui/fixtures/token-usage.json').then(({ default: page }) => {
+        if (active) setFixture(page as TokenUsagePage)
+      })
+    }
+    return () => { active = false }
+  }, [previewTokens])
   const isDemo = import.meta.env.DEV && source === 'demo'
   const liveClient = useMemo(() => createMVPClient(), [])
   const [demoClient, setDemoClient] = useState<typeof liveClient>()
@@ -194,6 +205,7 @@ export function ShellApp() {
     setHistory(entries => entries.map((entry, i) => i === historyIndex ? { ...entry, selection: next } : entry))
     if (row) setInspectorCollapsed(false)
   }
+  const tokenPage = import.meta.env.DEV && previewTokens && project?.id === snapshotData.projects[0].id ? fixture : null
   const referenceTime = sync.kind === 'snapshot' ? new Date(sync.at) : new Date()
   const baseFooter = buildFooter({ projects: project ? [project] : [], sync }, project, referenceTime)
 
@@ -428,7 +440,7 @@ export function ShellApp() {
             </div>
           </div>
         ) : activePage === 'home' ? (
-          <HomePage now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
+          <HomePage tokenPage={tokenPage} tokenPreview={tokenPage !== null} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
             project={project}
             selection={selection}
             onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}

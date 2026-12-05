@@ -187,7 +187,7 @@ describe('新外壳', () => {
     const pageText = dashboard?.textContent || ''
     expect(pageText).toContain('等你处理')
     expect(pageText).toContain('智能体健康')
-    expect(pageText).toContain('低额度预警')
+    expect(pageText).toContain('额度预警渠道 2 · 低额度 0 · 未采样 2')
     expect(pageText).toContain('进行中的任务')
     // 统计不是块标题，是数字卡片或面板内容
   })

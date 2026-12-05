@@ -301,3 +301,30 @@ export interface TaskEventPage {
   results: { passed: number; returned: number; failed: number; success_rate: number | null }
   next_page_cursor: string | null
 }
+
+/** Crew-attributed usage for one local calendar day, channel and model. */
+export interface TokenUsageRow {
+  day: string
+  channel_id: string
+  model: string | null
+  /** The host has already removed cache tokens from this count. */
+  fresh_input: number | null
+  cache_read: number | null
+  cache_write: number | null
+  output: number | null
+  input_semantics: 'includes_cache' | 'excludes_cache'
+  output_includes_reasoning: boolean | null
+  estimated: boolean
+}
+
+export interface TokenUsagePage {
+  tz: string
+  from: string
+  to: string
+  rows: TokenUsageRow[]
+  coverage: {
+    status: 'complete' | 'partial' | 'unknown'
+    undated_sessions: number
+    missing_fields: Array<'fresh_input' | 'cache_read' | 'cache_write' | 'output'>
+  }
+}

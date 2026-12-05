@@ -4,8 +4,7 @@ import userEvent from '@testing-library/user-event'
 import snapshot from '../src/frame/snapshot.json'
 import { ShellApp } from '../src/shell/ShellApp'
 import { EmployeesPage } from '../src/shell/EmployeesPage'
-import { HomePage } from '../src/shell/HomePage'
-import { snapshotWeeklyEvents, weeklyTokens, type UsageSample } from '../src/shell/dashboardData'
+import { snapshotWeeklyEvents } from '../src/shell/dashboardData'
 import { FootBar } from '../src/shell/FootBar'
 import { UiProvider } from '../src/ui'
 
@@ -21,7 +20,7 @@ describe('首页监控与员工筛选', () => {
     expect(bars.map(rect => rect.textContent)).toEqual(['12-04 - 系列 1: 8', '12-04 - 系列 2: 1', '12-04 - 系列 3: 1'])
     expect(container).not.toHaveTextContent('成功率')
     const tokenPanel = screen.getByRole('region', { name: 'token 消耗' })
-    expect(tokenPanel.textContent).toBe('token 消耗近 7 天未知暂无用量采样')
+    expect(tokenPanel.textContent).toBe('token 消耗近 7 天未知暂无 Crew 员工用量采样')
     expect(tokenPanel.querySelector('svg, rect, [role="img"]')).toBeNull()
     expect(container.querySelector('.cw-shell__home-stats-grid')?.querySelectorAll('.ui-stat-card')).toHaveLength(4)
     expect(screen.queryByRole('heading', { name: '智能体健康' })).toBeNull()
@@ -42,29 +41,6 @@ describe('首页监控与员工筛选', () => {
         delivery: { at: '2026-11-28T15:59:59Z' } }] }], new Date('2026-12-05T12:00:00Z'))
     expect(report.data[0]).toMatchObject({ label: '11-29', value: [0, 0, 0, 1] })
     expect(report.activity).toHaveLength(1)
-    expect(weeklyTokens([], new Date(snapshot.sampledAt)).data).toEqual([])
-  })
-
-  it('按台北采样日汇总 token 增量和累计差值，标出估算', () => {
-    const base: UsageSample = { channel_id: 'a', quota_group_id: null, measure: 'tokens', unit: 'tokens',
-      status: 'available', scope: 'cumulative', estimated: false, value: 100, sampled_at: '2026-11-28T15:59:59Z' }
-    const samples: UsageSample[] = [
-      { ...base, value: 150, sampled_at: '2026-11-28T16:00:00Z' },
-      { ...base, estimated: true },
-      { ...base, channel_id: 'b', value: 900, sampled_at: '2026-11-29T00:00:00Z' },
-      { ...base, scope: 'delta', value: 50, sampled_at: '2026-11-29T15:59:59Z' },
-      { ...base, scope: 'delta', value: 1199900, sampled_at: '2026-11-29T16:00:00Z' },
-      { ...base, scope: 'remaining', sampled_at: '2026-12-01T00:00:00Z' },
-      { ...base, scope: 'delta', sampled_at: '2026-12-05T13:00:00Z' },
-    ]
-    render(<UiProvider><HomePage project={project} selection={null} now={new Date('2026-12-05T12:00:00Z')}
-      usageSamples={samples} /></UiProvider>)
-    const panel = screen.getByRole('region', { name: 'token 消耗' })
-    expect(panel).toHaveTextContent('1.2M tokens')
-    expect(panel).toHaveTextContent('近 7 天 · 含估算')
-    expect(panel).toHaveTextContent('含估算')
-    const chart = within(panel).getByRole('img', { name: '柱状图，2 个数据点' })
-    expect(Array.from(chart.querySelectorAll('rect'), bar => bar.textContent)).toEqual(['11-29: 100', '11-30: 1199900'])
   })
 
   it('有多个额度窗口时脚栏显示最低有效剩余比例', () => {

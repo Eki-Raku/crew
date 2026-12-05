@@ -1,0 +1,74 @@
+{
+  "tz": "Asia/Taipei",
+  "from": "2026-11-29T00:00:00+08:00",
+  "to": "2026-12-06T00:00:00+08:00",
+  "rows": [
+    {
+      "day": "2026-11-29",
+      "channel_id": "codex",
+      "model": "preview-codex-pro",
+      "fresh_input": 100000,
+      "cache_read": 30000,
+      "cache_write": 10000,
+      "output": 20000,
+      "input_semantics": "includes_cache",
+      "output_includes_reasoning": null,
+      "estimated": false
+    },
+    {
+      "day": "2026-11-29",
+      "channel_id": "antigravity",
+      "model": "preview-flash",
+      "fresh_input": 70000,
+      "cache_read": 10000,
+      "cache_write": 10000,
+      "output": 10000,
+      "input_semantics": "includes_cache",
+      "output_includes_reasoning": null,
+      "estimated": false
+    },
+    {
+      "day": "2026-12-01",
+      "channel_id": "codex",
+      "model": "preview-codex-pro",
+      "fresh_input": 200000,
+      "cache_read": 50000,
+      "cache_write": null,
+      "output": 30000,
+      "input_semantics": "includes_cache",
+      "output_includes_reasoning": null,
+      "estimated": false
+    },
+    {
+      "day": "2026-12-03",
+      "channel_id": "antigravity",
+      "model": null,
+      "fresh_input": 40000,
+      "cache_read": 10000,
+      "cache_write": 10000,
+      "output": 10000,
+      "input_semantics": "includes_cache",
+      "output_includes_reasoning": null,
+      "estimated": true
+    },
+    {
+      "day": "2026-12-05",
+      "channel_id": "antigravity",
+      "model": "preview-flash",
+      "fresh_input": 80000,
+      "cache_read": 20000,
+      "cache_write": 10000,
+      "output": 20000,
+      "input_semantics": "includes_cache",
+      "output_includes_reasoning": null,
+      "estimated": false
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "undated_sessions": 2,
+    "missing_fields": [
+      "cache_write"
+    ]
+  }
+}

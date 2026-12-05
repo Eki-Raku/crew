@@ -24,6 +24,7 @@ export interface BarChartProps {
   color?: string
   /** 空状态文案 */
   emptyLabel?: string
+  formatValue?: (n: number) => string
   className?: string
 }
 
@@ -35,6 +36,7 @@ export function BarChart({
   showGrid = true,
   color = 'var(--cw-accent)',
   emptyLabel = '暂无数据',
+  formatValue,
   className,
 }: BarChartProps) {
   const [measureRef, measured] = useMeasuredWidth<HTMLDivElement>()
@@ -49,7 +51,7 @@ export function BarChart({
   // 左侧留白按 y 轴最大刻度的文字宽度计算（不固定 48px）
   const yMaxForPad = data.reduce((m, d) => Math.max(m, typeof d.value === 'number' ? d.value : (variant === 'stacked' ? d.value.reduce((a, b) => a + b, 0) : Math.max(...d.value))), 0) || 1
   const halfLabel = Math.ceil(Math.max(...data.map((d) => estimateTextWidth(d.label, 11))) / 2)
-  const padding = { top: 12, right: Math.max(8, halfLabel), bottom: 28, left: Math.max(showGrid ? Math.ceil(estimateTextWidth(String(Math.round(yMaxForPad)), 11)) + 14 : 8, halfLabel) }
+  const padding = { top: 12, right: Math.max(8, halfLabel), bottom: 28, left: Math.max(showGrid ? Math.ceil(estimateTextWidth((formatValue ?? String)(Math.round(yMaxForPad)), 11)) + 14 : 8, halfLabel) }
   const chartWidth = typeof width === 'number' ? width : Math.max(120, measured)
   const chartHeight = height
   const plotWidth = chartWidth - padding.left - padding.right
@@ -85,7 +87,7 @@ export function BarChart({
       <g key={i}>
         <line x1={padding.left} y1={y} x2={padding.left + plotWidth} y2={y} stroke="var(--cw-border)" strokeWidth="1" />
         <text x={padding.left - 8} y={y + 4} textAnchor="end" fontSize="11" fill="var(--cw-text-3)">
-          {Number.isInteger(value) ? value : value.toFixed(1)}
+          {formatValue ? formatValue(value) : Number.isInteger(value) ? value : value.toFixed(1)}
         </text>
       </g>
     )
@@ -106,7 +108,7 @@ export function BarChart({
       return (
         <g key={i}>
           <rect x={x} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-            <title>{`${d.label}: ${d.value}`}</title>
+            <title>{`${d.label}: ${(formatValue ?? String)(d.value)}`}</title>
           </rect>
           {showLabel && (
             <text x={x + barWidth / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="var(--cw-text-2)">
@@ -137,7 +139,7 @@ export function BarChart({
             const barColor = Array.isArray(colors) ? colors[j] : colors[0]
             return (
               <rect key={j} x={x} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-                <title>{`${d.label} - 系列 ${j + 1}: ${v}`}</title>
+                <title>{`${d.label} - 系列 ${j + 1}: ${(formatValue ?? String)(v)}`}</title>
               </rect>
             )
           })}
@@ -165,7 +167,7 @@ export function BarChart({
           const barColor = Array.isArray(colors) ? colors[j] : colors[0]
           return (
             <rect key={j} x={bx} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-              <title>{`${d.label} - 系列 ${j + 1}: ${v}`}</title>
+              <title>{`${d.label} - 系列 ${j + 1}: ${(formatValue ?? String)(v)}`}</title>
             </rect>
           )
         })}
@@ -184,7 +186,9 @@ export function BarChart({
   })
 
   return (
-    <div ref={measureRef} className={`ui-bar-chart ${className ?? ''}`.trim()} role="img" aria-label={`柱状图，${data.length} 个数据点`}>
+    <div ref={measureRef} className={`ui-bar-chart ${className ?? ''}`.trim()} role="img" aria-label={formatValue
+        ? `柱状图，${data.length} 个数据点。 ${data.map(d => `${d.label}: ${[d.value].flat().map(formatValue).join('、')}`).join('。 ')}`
+        : `柱状图，${data.length} 个数据点`}>
       <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
         <title>{`柱状图：${data.length} 个分类`}</title>
         {gridLines}

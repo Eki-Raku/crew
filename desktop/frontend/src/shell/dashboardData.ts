@@ -1,4 +1,4 @@
-import type { TaskEvent, TaskEventPage } from '@/features/types'
+import type { TaskEvent, TaskEventPage, TokenUsagePage, TokenUsageRow } from '@/features/types'
 import { channelQuota, channelQuotaText, type SnapChannel, type SnapTask } from '@/frame/chrome'
 
 export function quotaRow(channel: SnapChannel, now: Date) {
@@ -109,47 +109,61 @@ export function snapshotWeeklyEvents(tasks: SnapTask[], now: Date) {
   return { data: hasEvents ? data : [], activity }
 }
 
-/** 首页所需的 resource.observed 投影。当前宿主尚未提供历史。 */
-export interface UsageSample {
-  measure: 'tokens' | 'credits' | 'quota' | 'cost'
-  channel_id: string
-  model?: string
-  execution_id?: string
-  quota_group_id: string | null
-  unit: string
-  value: number | null
-  scope: 'delta' | 'cumulative' | 'remaining'
-  estimated: boolean
-  sampled_at: string
-  status: 'available' | 'exhausted' | 'unknown'
-}
+const fields = ['fresh_input', 'cache_read', 'cache_write', 'output'] as const
+const fieldNames = { fresh_input: '输入', cache_read: '缓存读', cache_write: '缓存写', output: '输出' }
+const palette = [1, 6, 3, 4, 2, 5].map(index => `var(--ui-chart-${index})`)
 
-export function weeklyTokens(samples: readonly UsageSample[], now: Date) {
-  const end = now.getTime()
-  const firstDay = taipeiDay.format(end - 6 * 86400000)
-  const days = new Map<string, number>()
-  const previous = new Map<string, UsageSample>()
-  let estimated = false
-  let total = 0
-  const ordered = samples.filter(s => s.measure === 'tokens' && s.scope !== 'remaining'
-    && Date.parse(s.sampled_at) <= end).sort((a, b) => Date.parse(a.sampled_at) - Date.parse(b.sampled_at))
-  for (const sample of ordered) {
-    if (sample.value === null || !Number.isFinite(sample.value) || sample.value < 0 || sample.status === 'unknown') continue
-    const day = taipeiDay.format(Date.parse(sample.sampled_at))
-    let amount = sample.value
-    let approximate = sample.estimated
-    if (sample.scope === 'cumulative') {
-      const key = JSON.stringify([sample.channel_id, sample.model, sample.unit, sample.execution_id, sample.quota_group_id])
-      const baseline = previous.get(key)
-      previous.set(key, sample)
-      if (baseline?.value == null || amount < baseline.value) continue
-      amount -= baseline.value
-      approximate ||= baseline.estimated
-    }
-    if (day < firstDay) continue
-    days.set(day, (days.get(day) ?? 0) + amount)
-    total += amount
-    estimated ||= approximate
+export function tokenUsageView(page: TokenUsagePage | null, channels: readonly Pick<SnapChannel, 'id' | 'name'>[],
+  now: Date, tz = 'Asia/Taipei') {
+  const dates = calendarDays(now, tz).days.slice(0, 7)
+  // Already-bucketed rows cannot be reassigned to a different time zone.
+  const rows = page?.tz === tz ? page.rows.filter(row => dates.includes(row.day)) : []
+  const names = new Map(channels.map(channel => [channel.id, channel.name]))
+  const used = new Set(rows.map(row => row.channel_id))
+  const ids = [...new Set([...names.keys(), ...Array.from(used).sort()])].filter(id => used.has(id))
+  const series = ids.map(id => {
+    const index = channels.findIndex(channel => channel.id === id)
+    const fallback = Array.from(id).reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0)
+    return { label: names.get(id) ?? id, color: palette[(index < 0 ? fallback : index) % palette.length] }
+  })
+  const groups = new Map<string, TokenUsageRow[]>()
+  const daily = new Map<string, number[]>()
+  let total: number | null = null
+  for (const row of rows) {
+    const key = JSON.stringify([row.channel_id, row.model])
+    const group = groups.get(key) ?? []
+    group.push(row)
+    groups.set(key, group)
+    const known = fields.map(field => row[field]).filter(value => value !== null)
+    if (!known.length) continue
+    const amount = known.reduce((sum, value) => sum + value, 0)
+    const day = daily.get(row.day) ?? ids.map(() => 0)
+    day[ids.indexOf(row.channel_id)] += amount
+    daily.set(row.day, day)
+    total = (total ?? 0) + amount
   }
-  return { total, estimated, data: Array.from(days, ([day, value]) => ({ label: day.slice(5), value })) }
+  const days = dates.map(date => ({
+    label: date.slice(5), color: series.map(item => item.color),
+    value: daily.get(date) ?? (page?.tz === tz && page.coverage.status === 'complete' && !rows.some(row => row.day === date)
+      ? ids.map(() => 0) : []),
+  }))
+  const models = Array.from(groups, ([key, group]) => {
+    const first = group[0]
+    const missing = fields.filter(field => group.some(row => row[field] === null))
+    const sum = (field: typeof fields[number]) => group.reduce((n, row) => n + (row[field] ?? 0), 0)
+    const known = group.some(row => fields.some(field => row[field] !== null))
+    return { key, model: first.model ?? '未知模型', channel: names.get(first.channel_id) ?? first.channel_id,
+      input: missing.includes('fresh_input') ? null : sum('fresh_input'),
+      output: missing.includes('output') ? null : sum('output'),
+      cache: missing.includes('cache_read') || missing.includes('cache_write') ? null : sum('cache_read') + sum('cache_write'),
+      total: known ? fields.reduce((n, field) => n + sum(field), 0) : null,
+      missing: missing.map(field => fieldNames[field]),
+    }
+  }).sort((a, b) => (b.total ?? -1) - (a.total ?? -1) || a.key.localeCompare(b.key))
+  const notes: string[] = []
+  if (page?.coverage.missing_fields.length) notes.push('缺' + page.coverage.missing_fields.map(f => fieldNames[f]).join('、') + '分项')
+  if (page?.coverage.undated_sessions) notes.push(page.coverage.undated_sessions + ' 个会话未分日，未计入每日趋势')
+  if (rows.some(row => row.estimated)) notes.push('含估算')
+  if (rows.length && days.some(day => !day.value.length)) notes.push('空白日期缺少采样')
+  return { total, days, series, models, notes }
 }
