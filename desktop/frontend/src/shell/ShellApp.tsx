@@ -10,7 +10,7 @@ import { deskAgenda, deskName, workRows, type WorkRow } from './deskData'
 import { Button } from '@/ui'
 import { ActionBar } from './ActionBar'
 import { eventRange } from './dashboardData'
-import type { ProjectSnapshot, TaskEventPage, TokenUsagePage } from '@/features/types'
+import type { EmployeePage, ProjectSnapshot, TaskEventPage, TokenUsagePage } from '@/features/types'
 import { TopBar } from './TopBar'
 import { FootBar } from './FootBar'
 import { LeftNav } from './LeftNav'
@@ -68,6 +68,8 @@ export function ShellApp() {
   }, [source])
   const client = isSnapshot ? undefined : isDemo ? demoClient : mode === 'desktop' ? liveClient : undefined
   const [requestedProject, setRequestedProject] = useState('')
+  const [directory, setDirectory] = useState<EmployeePage | null>(null)
+  const [directoryFailed, setDirectoryFailed] = useState(false)
   const [eventHistory, setEventHistory] = useState<TaskEventPage | null>()
   const [eventReadFailed, setEventReadFailed] = useState(false)
   const [raw, setRaw] = useState<ProjectSnapshot>()
@@ -95,7 +97,14 @@ export function ShellApp() {
       return
     }
     if (!client) return
-    const workspace = await client.readWorkspace()
+    const directoryRead = !isDemo && client.readEmployees().then(page => {
+      if (revision !== sequence.current) return
+      if (page) setDirectory(page)
+      setDirectoryFailed(!page)
+    }, () => {
+      if (revision === sequence.current) setDirectoryFailed(true)
+    })
+    const [workspace] = await Promise.all([client.readWorkspace(), directoryRead])
     if (revision !== sequence.current) return
     setAllProjects(workspace.projects)
     const target = workspace.projects.find(p => p.id === requestedProject) ?? workspace.projects[0]
@@ -451,7 +460,14 @@ export function ShellApp() {
             onNavigate={(page) => navigate(page)}
           />
         ) : activePage === 'employees' ? (
-          <EmployeesPage now={referenceTime} selectedId={selection?.id} project={project} onSelectEmployee={handleSelectEmployee} />
+          <>
+            {directoryFailed && <div role="status">{directory ? '刷新失败，显示上次员工目录' : '员工目录读取失败'}</div>}
+            <EmployeesPage directory={directory} now={referenceTime} selectedId={selection?.id} project={project}
+              onSelectEmployee={(id, projectId) => {
+                if (projectId && projectId !== project?.id) handleProjectSwitch(projectId)
+                handleSelectEmployee(id)
+              }} />
+          </>
         ) : activePage === 'team' ? (
           project && desk !== undefined ? <ManagerDesk key={desk + '/' + historyIndex} name={deskName(project, desk)}
             rows={rows.filter(row => row.owner === desk)} selected={selectedRow} orphan={!desk} snapshot={isSnapshot}
@@ -506,6 +522,7 @@ export function ShellApp() {
             data-collapsed={inspectorCollapsed}
           >
             <Inspector
+              showEmployeeProject={activePage === 'employees' && !!directory}
               project={project}
               selection={selection}
               onSelectTask={id => desk !== undefined ? openDesk(rows.find(row => row.kind === 'task' && row.id === id)) : handleSelectTask(id)}

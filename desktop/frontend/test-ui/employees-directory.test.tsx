@@ -1,0 +1,133 @@
+import { afterEach, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import request from '../../../contracts/testdata/mvp-monitor/employees.request.json'
+import response from '../../../contracts/testdata/mvp-monitor/employees.response.json'
+import invalid from '../../../contracts/testdata/mvp-monitor/employees.error.json'
+import { createMVPClient } from '../src/features/bridge'
+import { EmployeesPage } from '../src/shell/EmployeesPage'
+import { ShellApp } from '../src/shell/ShellApp'
+import { createFixtureBridge } from '../src/shell/dev/fixtureBridge'
+import { UiProvider } from '../src/ui'
+
+const page = response.data
+const [audit, review] = page.employees
+const base = { op: request.op, data: { enabled: request.data.enabled, limit: request.data.limit } }
+const next = { op: request.op, data: { ...base.data, page_cursor: 'next' } }
+const first = { ok: true, data: { ...page, employees: [audit], next_page_cursor: 'next' } }
+const last = { ok: true, data: { ...page, employees: [review] } }
+const unavailable = { ok: false, error: { code: 'unavailable', message: '读取失败' } }
+
+afterEach(() => { cleanup(); delete window.go })
+
+function sequence(...replies: unknown[]) {
+  const calls: unknown[] = []
+  const client = createMVPClient(() => ({
+    async CallMVP(raw) {
+      calls.push(JSON.parse(raw))
+      return JSON.stringify(replies.shift())
+    },
+  }))
+  return { client, calls }
+}
+
+it('按原筛选读取两页，保留同名员工及顺序', async () => {
+  const { client, calls } = sequence(first, last)
+  expect(await client.readEmployees()).toEqual(page)
+  expect(calls).toEqual([base, next])
+})
+
+it('游标失效后丢弃旧页，从头重读一次', async () => {
+  const { client, calls } = sequence(first, invalid.response, first, last)
+  expect(await client.readEmployees()).toEqual(page)
+  expect(calls).toEqual([base, next, base, next])
+  const repeated = sequence(first, invalid.response, first, invalid.response)
+  await expect(repeated.client.readEmployees()).rejects.toMatchObject(invalid.response.error)
+  expect(repeated.calls).toEqual([base, next, base, next])
+})
+
+it.each(['unknown_op', 'invalid_request'])('首页 %s 返回 null', async code => {
+  const { client, calls } = sequence({ ok: false, error: { code, message: code } })
+  expect(await client.readEmployees()).toBeNull()
+  expect(calls).toEqual([base])
+})
+
+it('十页仍有游标时报错', async () => {
+  const { client, calls } = sequence(...Array(10).fill(first))
+  await expect(client.readEmployees()).rejects.toThrow('员工目录超过 10 页。')
+  expect(calls).toEqual([base, ...Array(9).fill(next)])
+})
+
+const metadata = () => Array.from(document.querySelectorAll('.cw-shell__employee-icon-meta'), row => row.textContent)
+const both = ['审查 · Codex 订阅 · atlas · 审计项目', '复查 · Antigravity 订阅 · 未知模型 · 复核项目']
+
+it('按员工自身项目分组，精确显示组名和人数', async () => {
+  render(<UiProvider><EmployeesPage directory={page} /></UiProvider>)
+  expect(screen.getAllByText('Alice 林')).toHaveLength(2)
+  expect(metadata()).toEqual(both)
+  expect(screen.getAllByText('额度未知')).toHaveLength(2)
+  expect(screen.queryByText(/最近活动/)).toBeNull()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: '分组：不分组' }))
+  await user.click(screen.getByRole('menuitem', { name: '按项目' }))
+  expect(Array.from(document.querySelectorAll('.ui-grouped-list__group-header'), h =>
+    Array.from(h.children, child => child.textContent))).toEqual([['审计项目', '1'], ['复核项目', '1']])
+  expect(metadata()).toEqual(['审查 · Codex 订阅 · atlas', '复查 · Antigravity 订阅 · 未知模型'])
+})
+
+it('按未知模型筛选，姓名搜索忽略大小写和两端空白', () => {
+  render(<UiProvider><EmployeesPage directory={page} /></UiProvider>)
+  const chip = screen.getByRole('button', { name: '未知模型' })
+  fireEvent.click(chip)
+  expect(metadata()).toEqual([both[1]])
+  expect(screen.getByText('1 / 2')).toBeVisible()
+  fireEvent.click(chip)
+  const search = screen.getByPlaceholderText('按名字搜索')
+  fireEvent.change(search, { target: { value: '  LiCe 林  ' } })
+  expect(metadata()).toEqual(both)
+  fireEvent.change(search, { target: { value: '审计项目' } })
+  expect(metadata()).toEqual([])
+  expect(screen.getByText('0 / 2')).toBeVisible()
+})
+
+async function desktop(read: () => unknown) {
+  const { bridge } = createFixtureBridge({
+    projects: page.employees.map(e => ({ id: e.project_id, name: e.project_name, directory: '/example/' + e.project_id })),
+    employeesByProject: Object.fromEntries(page.employees.map(e => [e.project_id, [{
+      ...e, model: e.model ?? '', effort: '', instructions: '',
+    }]])),
+    positionsByProject: Object.fromEntries(page.employees.map(e => [e.project_id, [{ id: e.position_id, name: e.position_name }]])),
+  })
+  window.history.replaceState({}, '', '/')
+  window.go = { main: { Desktop: { CallMVP: async raw =>
+    JSON.parse(raw).op === request.op ? JSON.stringify(read()) : bridge.CallMVP!(raw) } } }
+  render(<UiProvider><ShellApp /></UiProvider>)
+  await screen.findByTitle('审计项目')
+  fireEvent.click(screen.getByText('员工', { selector: '.cw-shell__nav-label' }))
+}
+
+it('点击另一项目同名员工后显示该项目及该员工的 Inspector', async () => {
+  await desktop(() => response)
+  fireEvent.click((await screen.findByText(both[1])).closest('button')!)
+  expect(await screen.findByTitle('复核项目')).toHaveTextContent(/^复核项目$/)
+  const inspector = within(document.querySelector('.cw-shell__inspector-empty') as HTMLElement)
+  expect(inspector.getByText('Alice 林')).toBeVisible()
+  expect(inspector.getByText('复核项目')).toBeVisible()
+  expect(inspector.getByText('复查')).toBeVisible()
+})
+
+it('目录刷新失败保留上一次的两行', async () => {
+  let failed = false
+  await desktop(() => failed ? unavailable : response)
+  expect(metadata()).toEqual(both)
+  failed = true
+  expect(await screen.findByText('刷新失败，显示上次员工目录', {}, { timeout: 4000 })).toBeVisible()
+  expect(metadata()).toEqual(both)
+})
+
+it('首次读取失败回退到当前项目员工', async () => {
+  await desktop(() => unavailable)
+  expect(await screen.findByText('员工目录读取失败')).toBeVisible()
+  expect(screen.getAllByText('Alice 林')).toHaveLength(1)
+  expect(screen.getByText('1 / 1')).toBeVisible()
+})

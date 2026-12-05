@@ -328,3 +328,28 @@ export interface TokenUsagePage {
     missing_fields: Array<'fresh_input' | 'cache_read' | 'cache_write' | 'output'>
   }
 }
+
+export interface EmployeeDirectoryRow {
+  id: string
+  name: string
+  enabled: boolean
+  project_id: string
+  project_name: string
+  channel_id: string
+  channel_key: string
+  channel_name: string
+  position_id: string
+  position_name: string
+  model: string | null
+  quota: { status: 'unknown' | string }
+  activity_state: string | null
+  last_activity_at: string | null
+}
+
+export interface EmployeePage {
+  generated_at: string
+  revision: string
+  total: number
+  employees: EmployeeDirectoryRow[]
+  next_page_cursor: string | null
+}

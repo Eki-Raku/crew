@@ -9,12 +9,13 @@ export interface GroupedListGroup<T> {
 
 export interface GroupedListProps<T> {
   groups: GroupedListGroup<T>[]
+  itemKey?: (item: T) => string
   renderItem: (item: T, index: number) => ReactNode
   emptyLabel?: string
   className?: string
 }
 
-export function GroupedList<T>({ groups, renderItem, emptyLabel = '暂无数据', className }: GroupedListProps<T>) {
+export function GroupedList<T>({ groups, itemKey, renderItem, emptyLabel = '暂无数据', className }: GroupedListProps<T>) {
   const nonEmptyGroups = groups.filter((g) => g.items.length > 0)
 
   if (nonEmptyGroups.length === 0) {
@@ -31,7 +32,7 @@ export function GroupedList<T>({ groups, renderItem, emptyLabel = '暂无数据'
           </div>
           <div className="ui-grouped-list__group-items">
             {group.items.map((item, i) => (
-              <div key={i} className="ui-grouped-list__item">
+              <div key={itemKey?.(item) ?? i} className="ui-grouped-list__item">
                 {renderItem(item, i)}
               </div>
             ))}

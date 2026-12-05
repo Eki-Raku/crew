@@ -13,10 +13,11 @@ interface InspectorProps {
   project?: SnapProject
   selection: Selection
   onSelectTask?: (taskId: string) => void
+  showEmployeeProject?: boolean
   activePage: Page
 }
 
-export function Inspector({ project, selection, onSelectTask, activePage }: InspectorProps) {
+export function Inspector({ project, selection, onSelectTask, activePage, showEmployeeProject }: InspectorProps) {
   if (!project) {
     return (
       <div className="cw-shell__inspector-empty">
@@ -62,7 +63,7 @@ export function Inspector({ project, selection, onSelectTask, activePage }: Insp
         </div>
       )
     }
-    return <EmployeeInspector project={project} employee={employee} />
+    return <EmployeeInspector project={project} employee={employee} showProject={showEmployeeProject} />
   }
 
   if (selection.kind === 'channel') {
@@ -274,7 +275,7 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   )
 }
 
-function EmployeeInspector({ project, employee }: { project: SnapProject; employee: SnapEmployee }) {
+function EmployeeInspector({ project, employee, showProject }: { project: SnapProject; employee: SnapEmployee; showProject?: boolean }) {
   const position = project.positions?.find((p) => p.id === employee.positionId)
   const channel = project.channels?.find((c) => c.id === employee.channelId)
 
@@ -296,6 +297,7 @@ function EmployeeInspector({ project, employee }: { project: SnapProject; employ
   const latestAt = latestTask ? executionAt(latestOf(latestTask)) : null
 
   const facts: FactTableRow[] = [
+    ...(showProject ? [{ label: '项目', value: project.name }] : []),
     { label: '岗位', value: position?.name ?? '未知' },
     {
       label: '渠道·模型',

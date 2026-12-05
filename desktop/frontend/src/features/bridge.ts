@@ -5,6 +5,7 @@ import type {
   CaseDispatchResult,
   Channel,
   ChannelInspectResult,
+  EmployeePage,
   EmployeeSaveInput,
   MVPDesktopBridge,
   MVPErrorCode,
@@ -69,6 +70,7 @@ export interface MVPOperationClient {
   pickMVPBrief(): Promise<BriefPickResult | null>
   readWorkspace(): Promise<{ projects: Project[] }>
   createProject(name: string, directory: string, requestId?: string): Promise<{ project_id: string }>
+  readEmployees(): Promise<EmployeePage | null>
   readTaskEvents(projectId: string, range: { from: string; to: string; tz: string }): Promise<TaskEventPage | null>
   readProject(projectId: string): Promise<ProjectSnapshot>
   createPosition(projectId: string, name: string, requestId?: string): Promise<{ position_id: string }>
@@ -228,6 +230,33 @@ export function createMVPClient(
 
     createProject(name, directory, requestId = newRequestId()) {
       return call<{ project_id: string }>('project.create', { name, directory }, requestId)
+    },
+
+    async readEmployees() {
+      async function readPages(canRestart: boolean): Promise<EmployeePage | null> {
+        const employees: EmployeePage['employees'] = []
+        let cursor: string | undefined
+        for (let index = 0; index < 10; index++) {
+          let page: EmployeePage
+          try {
+            page = await call<EmployeePage>('workspace.employees.read', {
+              enabled: true, limit: 200, page_cursor: cursor,
+            })
+          } catch (error) {
+            if (error instanceof MVPBridgeError) {
+              if (index === 0 && (error.code === 'invalid_request' ||
+                /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(error.message + ' ' + error.code))) return null
+              if (index > 0 && canRestart && error.code === 'cursor_invalid') return readPages(false)
+            }
+            throw error
+          }
+          employees.push(...page.employees)
+          if (page.next_page_cursor === null) return { ...page, employees }
+          cursor = page.next_page_cursor
+        }
+        throw new MVPBridgeError('unavailable', '员工目录超过 10 页。')
+      }
+      return readPages(true)
     },
 
     async readTaskEvents(projectId, range) {
