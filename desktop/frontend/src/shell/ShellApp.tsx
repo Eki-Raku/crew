@@ -1,0 +1,351 @@
+/** 新外壳主入口 */
+import { useState, useEffect, useCallback } from 'react'
+import { bridgeMode } from '@/app/bridge'
+import { createMVPClient } from '@/features/bridge'
+import type { SnapProject, SyncState } from '@/frame/chrome'
+import { buildAgenda, buildFooter } from '@/frame/chrome'
+import { adaptProjectSnapshot, createLiveSyncState } from './data'
+import { TopBar } from './TopBar'
+import { FootBar } from './FootBar'
+import { LeftNav } from './LeftNav'
+import { OverviewPage } from './OverviewPage'
+import { Inspector } from './Inspector'
+import { EmptyState } from '@/ui'
+import { useShortcuts } from './useShortcuts'
+import './shell.css'
+import snapshotData from '@/frame/snapshot.json'
+
+type Page = 'overview' | 'briefs' | 'team' | 'dialogs' | 'delivery'
+
+interface NavigationHistory {
+  page: Page
+  selection?: string
+}
+
+export function ShellApp() {
+  const mode = bridgeMode()
+  const isSnapshot = mode === 'browser' && new URLSearchParams(window.location.search).get('data') === 'snapshot'
+
+  const [navCollapsed, setNavCollapsed] = useState(false)
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
+  const [activePage, setActivePage] = useState<Page>('overview')
+  const [selectedTaskId, setSelectedTaskId] = useState<string>()
+  const [project, setProject] = useState<SnapProject>()
+  const [allProjects, setAllProjects] = useState<Array<{ id: string; name: string; directory: string }>>([])
+  const [sync, setSync] = useState<SyncState>(() =>
+    isSnapshot ? { kind: 'snapshot', at: (snapshotData as any).sampledAt, source: (snapshotData as any).label } : createLiveSyncState()
+  )
+  const [history, setHistory] = useState<NavigationHistory[]>([{ page: 'overview' }])
+  const [historyIndex, setHistoryIndex] = useState(0)
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false)
+
+  // 加载数据
+  useEffect(() => {
+    if (isSnapshot) {
+      // 快照模式：加载 snapshot.json 的所有项目
+      const data = snapshotData as any
+      if (data.projects && data.projects.length > 0) {
+        setAllProjects(data.projects.map((p: any) => ({ id: p.id, name: p.name, directory: p.directory })))
+        const proj = data.projects[0]
+        setProject({
+          id: proj.id,
+          name: proj.name,
+          directory: proj.directory,
+          positions: proj.positions || [],
+          employees: proj.employees || [],
+          cases: proj.cases || [],
+          tasks: proj.tasks || [],
+          channels: proj.channels || [],
+          materials: proj.materials || [],
+        })
+      }
+      return
+    }
+
+    if (mode === 'browser') {
+      // 浏览器模式：不加载数据
+      return
+    }
+
+    // 桌面模式：轮询读取
+    const client = createMVPClient()
+    let lastOkAt: string | undefined
+    let currentProjectId: string | undefined
+
+    const poll = async () => {
+      try {
+        const workspace = await client.readWorkspace()
+        setAllProjects(workspace.projects.map((p) => ({ id: p.id, name: p.name, directory: p.directory })))
+
+        if (workspace.projects.length === 0) {
+          setSync(createLiveSyncState(lastOkAt))
+          return
+        }
+
+        const projectId = currentProjectId ?? workspace.projects[0].id
+        currentProjectId = projectId
+
+        const snapshot = await client.readProject(projectId)
+        const adapted = adaptProjectSnapshot(snapshot)
+        setProject(adapted)
+        lastOkAt = new Date().toISOString()
+        setSync(createLiveSyncState(lastOkAt))
+      } catch (error) {
+        const errorMsg = error instanceof Error ? error.message : String(error)
+        setSync(createLiveSyncState(lastOkAt, errorMsg))
+      }
+    }
+
+    poll()
+    const timer = setInterval(poll, 3000)
+    return () => clearInterval(timer)
+  }, [mode, isSnapshot])
+
+  // 导航历史
+  const navigate = useCallback((page: Page, selection?: string) => {
+    setHistory((prev) => {
+      const newEntry = { page, selection }
+      const current = prev.slice(0, historyIndex + 1)
+      return [...current, newEntry]
+    })
+    setHistoryIndex((prev) => prev + 1)
+    setActivePage(page)
+    setSelectedTaskId(selection)
+    if (!selection) {
+      setInspectorCollapsed(true)
+    }
+  }, [historyIndex])
+
+  const goBack = useCallback(() => {
+    if (historyIndex > 0) {
+      const prev = history[historyIndex - 1]
+      setHistoryIndex(historyIndex - 1)
+      setActivePage(prev.page)
+      setSelectedTaskId(prev.selection)
+      if (!prev.selection) {
+        setInspectorCollapsed(true)
+      }
+    }
+  }, [history, historyIndex])
+
+  const goForward = useCallback(() => {
+    if (historyIndex < history.length - 1) {
+      const next = history[historyIndex + 1]
+      setHistoryIndex(historyIndex + 1)
+      setActivePage(next.page)
+      setSelectedTaskId(next.selection)
+      if (!next.selection) {
+        setInspectorCollapsed(true)
+      }
+    }
+  }, [history, historyIndex])
+
+  const agenda = project ? buildAgenda(project) : { groups: [], total: 0 }
+  const baseFooter = buildFooter({ projects: project ? [project] : [], sync }, project, new Date())
+  // 浏览器模式且非快照：明确告知未连接桌面宿主（不改共享的 buildFooter 口径）
+  const footerReadings: typeof baseFooter =
+    mode === 'browser' && !isSnapshot && baseFooter.length === 0
+      ? [{ id: 'sync', short: '未连接桌面宿主', tone: 'neutral', title: '同步状态', details: [{ label: '说明', value: '在 Crew 桌面窗口中运行才能读取本机项目。' }] }]
+      : baseFooter
+
+  // 默认选中「等你」组第一条
+  useEffect(() => {
+    if (!selectedTaskId && agenda.next && activePage === 'overview') {
+      const items = agenda.groups.flatMap(g => g.items)
+      // 优先选「等你签收/处理」的任务，与中栏列表和操作条一致；没有再退到其他任务待办
+      const firstTask =
+        items.find(item => item.targetType === 'task' && (item.kind === 'review' || item.kind === 'failed')) ??
+        items.find(item => item.targetType === 'task')
+      if (firstTask) {
+        setSelectedTaskId(firstTask.targetId)
+        if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
+          setInspectorCollapsed(false)
+        }
+      }
+    }
+    // Only run when agenda changes (project data loaded)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agenda.total, activePage])
+
+  const handleSelectTask = useCallback((taskId: string) => {
+    navigate(activePage, taskId)
+    setInspectorCollapsed(false)
+  }, [activePage, navigate])
+
+  const handleProjectClick = useCallback(() => {
+    if (mode === 'browser' && !isSnapshot) {
+      // 浏览器模式无项目时不打开菜单
+      return
+    }
+    setProjectMenuOpen(true)
+  }, [mode, isSnapshot])
+
+  const handleProjectSwitch = useCallback((projectId: string) => {
+    // TODO: 实现项目切换逻辑
+    // 当前只支持快照模式，桌面模式需要调用 client.readProject(projectId)
+    console.log('切换到项目', projectId)
+    setProjectMenuOpen(false)
+  }, [])
+
+  // 快捷键
+  useShortcuts({
+    onBack: goBack,
+    onForward: goForward,
+    onToggleNav: () => setNavCollapsed((prev) => !prev),
+    onToggleInspector: () => setInspectorCollapsed((prev) => !prev),
+  })
+
+  const isWide = typeof window !== 'undefined' && window.innerWidth >= 960
+
+  return (
+    <div className="cw-shell" data-nav-collapsed={navCollapsed} data-inspector-collapsed={inspectorCollapsed}>
+      {/* 顶栏 */}
+      <TopBar
+        navCollapsed={navCollapsed}
+        inspectorCollapsed={inspectorCollapsed}
+        onToggleNav={() => setNavCollapsed(!navCollapsed)}
+        onToggleInspector={() => setInspectorCollapsed(!inspectorCollapsed)}
+        onBack={goBack}
+        onForward={goForward}
+        canBack={historyIndex > 0}
+        canForward={historyIndex < history.length - 1}
+        projectName={project?.name ?? (mode === 'browser' ? '未连接桌面宿主' : '加载中')}
+        onProjectClick={handleProjectClick}
+        nextAction={agenda.next ? { verb: '处理', title: agenda.next.title } : null}
+        pendingCount={agenda.total}
+        onNextClick={() => {}}
+        onPendingClick={() => {}}
+        hasSelection={!!selectedTaskId}
+      />
+
+      {/* 项目切换菜单 */}
+      {projectMenuOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 1000,
+          }}
+          onClick={() => setProjectMenuOpen(false)}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              top: '44px',
+              left: '12px',
+              minWidth: '280px',
+              maxWidth: '400px',
+              background: 'var(--cw-surface)',
+              border: '1px solid var(--cw-border)',
+              borderRadius: '8px',
+              boxShadow: 'var(--cw-shadow-float)',
+              padding: '4px',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {allProjects.length === 0 ? (
+              <div
+                style={{
+                  padding: '12px 16px',
+                  color: 'var(--cw-text-3)',
+                  fontSize: '13px',
+                }}
+              >
+                {mode === 'browser' && !isSnapshot ? '未连接桌面宿主' : '无项目'}
+              </div>
+            ) : (
+              allProjects.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => handleProjectSwitch(p.id)}
+                  style={{
+                    all: 'unset',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    fontSize: '13px',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = 'var(--cw-fill-hover)'
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent'
+                  }}
+                >
+                  {p.id === project?.id && (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: p.id === project?.id ? 600 : 400 }}>{p.name}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--cw-text-2)', marginTop: '2px' }}>{p.directory}</div>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 左栏 */}
+      <LeftNav
+        activePage={activePage}
+        onPageChange={(page) => navigate(page)}
+        project={project}
+      />
+
+      {/* 中栏 */}
+      <div className="cw-shell__main">
+        {activePage === 'overview' ? (
+          <OverviewPage project={project} selectedTaskId={selectedTaskId} onSelectTask={handleSelectTask} />
+        ) : (
+          <>
+            <div className="cw-shell__page-header">
+              <div className="cw-shell__page-header-status">
+                {activePage === 'briefs' ? '任务书'
+                : activePage === 'team' ? '团队'
+                : activePage === 'dialogs' ? '对话'
+                : '交付'}
+              </div>
+            </div>
+            <div className="cw-shell__page-content">
+              <EmptyState
+                message="此页还没迁入新外壳。业务页面迁移完成前可使用旧版工作台"
+                actionLabel="打开旧版工作台"
+                onAction={() => window.location.href = '?legacy=1'}
+              />
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* 右栏 */}
+      {isWide || !inspectorCollapsed ? (
+        <>
+          {!isWide && !inspectorCollapsed && (
+            <div className="cw-shell__inspector-scrim" onClick={() => setInspectorCollapsed(true)} />
+          )}
+          <div
+            className={isWide ? 'cw-shell__inspector' : 'cw-shell__inspector-overlay'}
+            data-collapsed={inspectorCollapsed}
+          >
+            <Inspector project={project} selectedTaskId={selectedTaskId} />
+          </div>
+        </>
+      ) : (
+        <div className="cw-shell__inspector" data-collapsed={true} />
+      )}
+
+      {/* 脚栏 */}
+      <FootBar readings={footerReadings} />
+    </div>
+  )
+}

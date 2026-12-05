@@ -16,6 +16,8 @@ afterEach(() => {
   window.localStorage.clear()
   delete document.documentElement.dataset.theme
   delete window.go
+
+  window.history.replaceState(null, '', '/')
 })
 
 describe('入口接线', () => {
@@ -41,15 +43,26 @@ describe('入口接线', () => {
     expect(loaded?.source).toContain('/features/Workbench/index.tsx')
   })
 
-  it('无业务页时渲染接线说明，默认浅色主题，且不出现样例业务数据', async () => {
+  it('默认渲染新外壳，?legacy=1走旧路径', async () => {
+    // 默认：新外壳
+    const { unmount } = render(<Root modules={{}} />)
+    await waitFor(() => {
+      expect(document.querySelector('.cw-shell')).toBeInTheDocument()
+    })
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(screen.queryByText(/样例员工/)).toBeNull()
+    unmount()
+
+    // legacy=1：旧路径
+    window.history.replaceState(null, '', '/?legacy=1')
     render(<Root modules={{}} />)
     await waitFor(() => expect(screen.getByText('业务页尚未接入')).toBeInTheDocument())
-    expect(document.documentElement.dataset.theme).toBe('light')
-    expect(screen.getByText(/浏览器预览/)).toBeInTheDocument()
-    expect(screen.queryByText(/样例员工/)).toBeNull()
   })
 
   it('业务页通过 useShellSlot 动态同步左导航与右栏，且随路由切换与收起展开', async () => {
+    // 旧路径测试：需 legacy=1
+    window.history.replaceState(null, '', '/?legacy=1')
+
     function DynamicWorkbench() {
       const [tab, setTab] = useState<'team' | 'case'>('team')
       const available = useShellSlotAvailable()
@@ -91,6 +104,8 @@ describe('入口接线', () => {
   })
 
   it('正式桌面环境移除“桌面宿主”技术标识且保持可访问性；导航切换回顶、后台轮询保持滚动', async () => {
+    // 旧路径测试：需 legacy=1
+    window.history.replaceState(null, '', '/?legacy=1')
     window.go = { main: { Desktop: {} } }
 
     function ScrollableWorkbench() {

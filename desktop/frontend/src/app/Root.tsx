@@ -6,6 +6,8 @@ import type { ShellConfig } from './AppShell'
 import { bridgeMode } from './bridge'
 import { resolveWorkbench } from './loadWorkbench'
 import type { WorkbenchModuleMap } from './loadWorkbench'
+import { ShellApp } from '@/shell/ShellApp'
+import { UiProvider } from '@/ui'
 
 type State =
   | { status: 'loading' }
@@ -17,11 +19,21 @@ export function Root({ modules }: { modules: WorkbenchModuleMap }) {
   const [state, setState] = useState<State>({ status: 'loading' })
   const [mode, setMode] = useState(() => bridgeMode())
 
+  // 检查是否 legacy 模式
+  const isLegacy = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('legacy') === '1'
+
   useEffect(() => {
     setMode(bridgeMode())
   }, [])
 
   useEffect(() => {
+    if (!isLegacy) {
+      // 新外壳不需要加载 Workbench
+      setState({ status: 'empty' })
+      return
+    }
+
+    // legacy 模式：加载旧 Workbench
     let alive = true
     resolveWorkbench(modules)
       .then((loaded) => {
@@ -39,8 +51,22 @@ export function Root({ modules }: { modules: WorkbenchModuleMap }) {
     return () => {
       alive = false
     }
-  }, [modules])
+  }, [modules, isLegacy])
 
+  // 默认：新外壳
+  if (!isLegacy) {
+    // 设置主题
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = 'light'
+    }
+    return (
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>
+    )
+  }
+
+  // legacy=1：旧外壳
   const shell: ShellConfig = state.status === 'ready' && state.shell ? state.shell : { title: 'Crew 工作台' }
 
   return (

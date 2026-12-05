@@ -440,6 +440,8 @@ function createFixtureBridge(seed?: Partial<FixtureState>): {
 afterEach(() => {
   window.localStorage.clear()
   delete (window as unknown as { go?: unknown }).go
+
+  window.history.replaceState(null, '', '/')
 })
 
 describe('Crew Workbench 业务全流程', () => {
@@ -472,6 +474,8 @@ describe('Crew Workbench 业务全流程', () => {
       if (offline) throw new Error('同步测试断线')
       return readProject(id)
     }
+    // 旧路径测试：需 legacy=1
+    window.history.replaceState(null, '', '/?legacy=1')
     render(<Root modules={{ './features/Workbench.tsx': async () => ({
       default: () => <Workbench client={client} pollIntervalMs={60} />,
     }) }} />)
@@ -499,6 +503,9 @@ describe('Crew Workbench 业务全流程', () => {
   })
 
   it('未连接桌面桥时展示真实提示且不使用样例数据', async () => {
+    // 旧路径测试：需 legacy=1
+    window.history.replaceState(null, '', '/?legacy=1')
+
     const client = createMVPClient(() => undefined)
     render(<Workbench client={client} pollIntervalMs={0} />)
 
@@ -537,6 +544,9 @@ describe('Crew Workbench 业务全流程', () => {
       main: { Desktop: bridge },
     }
 
+    // 旧路径测试：需 legacy=1
+    window.history.replaceState(null, '', '/?legacy=1')
+
     render(
       <Root
         modules={{
@@ -574,6 +584,9 @@ describe('Crew Workbench 业务全流程', () => {
   })
 
   it('空工作区支持中文目录选择及取消保留、自建岗位与同岗双员工独立配置、失败保留与重开签收接续', async () => {
+    // 旧路径测试：需 legacy=1
+    window.history.replaceState(null, '', '/?legacy=1')
+
     const { bridge, state } = createFixtureBridge({
       pickDirectoryQueue: ['', '/Users/xieyile/桌面测试/合成 安全项目'],
     })
@@ -672,6 +685,7 @@ describe('Crew Workbench 业务全流程', () => {
 
     // 模拟退出应用重开：卸载并重新挂载 Workbench，恢复同一执行和产物
     unmount()
+    window.history.replaceState(null, '', '/?legacy=1')
     render(<Workbench client={client} pollIntervalMs={0} />)
     fireEvent.click(await screen.findByRole('button', { name: /执行与交付/ }))
     await waitFor(() => expect(screen.getByText(/第 1 次执行 · 审计员乙/)).toBeInTheDocument())
@@ -1757,6 +1771,7 @@ describe('Crew Workbench 业务全流程', () => {
     }
 
     const client = createMVPClient(() => bridge)
+    window.history.replaceState(null, '', '/?legacy=1')
     render(<Root modules={{ './features/Workbench.tsx': async () => ({
       default: () => <Workbench client={client} pollIntervalMs={0} />,
     }) }} />)
@@ -1946,6 +1961,7 @@ describe('Crew Workbench 业务全流程', () => {
       main: { Desktop: bridge },
     }
 
+    window.history.replaceState(null, '', '/?legacy=1')
     render(
       <Root
         modules={{
