@@ -11,6 +11,7 @@ export type Page =
   | 'employees'
   | 'team'
   | 'projects'
+  | 'usage'
   | 'conversations'
   | 'delivery'
   | 'channels'
@@ -34,6 +35,7 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
 
   // 更多菜单
   const morePages: Array<{ page: Page; label: string }> = [
+    { page: 'usage', label: '用量' },
     { page: 'conversations', label: '对话' },
     { page: 'delivery', label: '交付' },
     { page: 'channels', label: '渠道与额度' },

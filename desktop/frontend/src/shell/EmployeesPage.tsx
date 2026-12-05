@@ -9,8 +9,8 @@ const groupOptions = [
   { value: 'channel', label: '按渠道' }, { value: 'position', label: '按角色' },
 ]
 
-export function EmployeesPage({ project, directory, onSelectEmployee, selectedId, now = new Date() }: {
-  project?: SnapProject; directory?: EmployeePage | null; onSelectEmployee?: (id: string, projectId?: string) => void; selectedId?: string; now?: Date
+export function EmployeesPage({ project, directory, preview, onSelectEmployee, selectedId, now = new Date() }: {
+  project?: SnapProject; directory?: EmployeePage | null; preview?: boolean; onSelectEmployee?: (id: string, projectId?: string) => void; selectedId?: string; now?: Date
 }) {
   const [group, setGroup] = useState('none')
   const [query, setQuery] = useState('')
@@ -39,7 +39,10 @@ export function EmployeesPage({ project, directory, onSelectEmployee, selectedId
     else groups.set(label, [person])
   }
   return <div className="cw-shell__page-content"><div className="cw-shell__list-container">
-    <h1 className="cw-shell__page-title">员工</h1>
+    <div className="cw-shell__page-header-row">
+      <h1 className="cw-shell__page-title">员工</h1>
+      {preview && <small className="cw-shell__preview-badge">预览数据</small>}
+    </div>
     {!project && !directory ? <EmptyState message="未连接桌面宿主" /> : <>
       <Toolbar filters={<>
         <GroupBySelect value={group} options={directory ? groupOptions.map(opt => opt.value === 'position' ? { ...opt, label: '按岗位' } : opt) : groupOptions} onChange={setGroup} />

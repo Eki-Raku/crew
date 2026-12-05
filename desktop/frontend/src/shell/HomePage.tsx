@@ -1,28 +1,17 @@
-import { BarChart, ChartLegend, ChartPanel, QuotaBar, StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
-import type { TaskEventPage, TokenUsagePage } from '@/features/types'
+import { BarChart, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import { UsageOverview } from '@/ui/usage/UsageOverview'
+import type { TaskEventPage, TokenUsageHistory } from '@/features/types'
 import type { SnapProject } from '@/frame/chrome'
-import { eventLegend, quotaRow, snapshotWeeklyEvents, weeklyEvents, tokenUsageView } from './dashboardData'
+import { eventLegend, quotaRow, snapshotWeeklyEvents, weeklyEvents } from './dashboardData'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
 import type { Selection } from './ShellApp'
 import { deskAgenda, workRows } from './deskData'
 import { deriveEmployeeStatus } from './employeeStatus'
 
-import { abbreviateLabel } from '@/ui/charts/fitCenterLabel'
-
-function compactTokens(value: number) {
-  return abbreviateLabel(String(value))
-}
-
-function tokenCell(value: number | null, missing: string[] = []) {
-  const exact = value === null ? '—' : String(value)
-  const title = missing.length ? `缺${missing.join('、')}分项 · ${exact}` : exact
-  return <span title={title}>{value === null ? '—' : compactTokens(value)}{missing.length > 0 && '*'}</span>
-}
-
 interface HomePageProps {
   eventPage?: TaskEventPage
   eventReadFailed?: boolean
-  tokenPage: TokenUsagePage | null
+  tokenHistory: TokenUsageHistory | null
   tokenPreview?: boolean
   now?: Date
   project?: SnapProject
@@ -32,13 +21,13 @@ interface HomePageProps {
   onSelectCase?: (caseId: string) => void
   onSelectEmployee?: (employeeId: string) => void
   onSelectChannel?: (channelId: string) => void
-  onNavigate?: (page: 'employees' | 'team' | 'projects') => void
+  onNavigate?: (page: 'employees' | 'team' | 'projects' | 'usage') => void
 }
 
 export function HomePage({
   project,
   selection,
-  tokenPage,
+  tokenHistory,
   tokenPreview,
   eventPage,
   eventReadFailed,
@@ -82,7 +71,7 @@ export function HomePage({
   const quotas = channels.map(channel => quotaRow(channel, now))
   const low = quotas.filter(row => row.window && row.window.pct <= 40).length
   const unsampled = quotas.filter(row => row.status === 'unsampled').length
-  const tokens = tokenUsageView(tokenPage, channels, tokenPreview && tokenPage ? new Date(Date.parse(tokenPage.to) - 1) : now)
+  const hasTokenData = !!tokenHistory && tokenHistory.buckets.length > 0
   // Keep the chart on the fetched calendar window if a refresh fails across midnight.
   const historyDay = eventPage ? new Date(Date.parse(eventPage.coverage.to) - 1) : now
   const weekly = eventPage ? weeklyEvents(eventPage.events, historyDay, eventPage.tz, eventPage.coverage.status)
@@ -131,29 +120,17 @@ export function HomePage({
               subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
           </div>
           <section aria-label="token 消耗" className="cw-shell__token-card">
-            <ChartPanel title="token 消耗" actions={<div className="cw-shell__token-head">
-              <span>近 7 天</span>
-              <strong title={tokens.total?.toString()}>{tokens.total === null ? '未知' : compactTokens(tokens.total)}</strong>
-              {tokenPreview && <small>预览数据</small>}
-            </div>}>
-              {tokens.total === null ? <div className="cw-shell__token-note">暂无 Crew 员工用量采样</div> : <>
-                <BarChart data={tokens.days} formatValue={compactTokens} variant="stacked" height={128} />
-                <ChartLegend items={tokens.series} />
-                <div className="cw-shell__token-table">
-                  <DataTable items={tokens.models.slice(0, 5)} getRowId={row => row.key} aria-label="模型用量"
-                    columns={[
-                      { header: '模型', width: 'minmax(0, 1fr)', render: row =>
-                        <span title={`${row.model} · ${row.channel}`}>{row.model}<small> · {row.channel}</small></span> },
-                      { header: '输入', render: row => tokenCell(row.input), align: 'right', width: '44px' },
-                      { header: '输出', render: row => tokenCell(row.output), align: 'right', width: '44px' },
-                      { header: '缓存', render: row => tokenCell(row.cache), align: 'right', width: '44px' },
-                      { header: '合计', render: row => tokenCell(row.total, row.missing), align: 'right', width: '50px' },
-                    ]} />
-                </div>
-                {tokens.models.length > 5 && <small>另有 {tokens.models.length - 5} 个模型</small>}
-              </>}
-              {tokens.notes.length > 0 && <div className="cw-shell__token-note">{tokens.notes.join(' · ')}</div>}
-            </ChartPanel>
+            <Panel
+              title={hasTokenData ? 'token 消耗' : undefined}
+              headerAction={tokenPreview ? <small className="cw-shell__preview-badge">预览数据</small> : undefined}
+            >
+              <UsageOverview
+                variant="card"
+                history={tokenHistory}
+                channels={channels}
+                onOpenDetails={() => onNavigate?.('usage')}
+              />
+            </Panel>
           </section>
         </div>
 

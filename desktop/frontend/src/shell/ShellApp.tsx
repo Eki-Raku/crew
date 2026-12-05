@@ -10,7 +10,7 @@ import { deskAgenda, deskName, workRows, type WorkRow } from './deskData'
 import { Button } from '@/ui'
 import { ActionBar } from './ActionBar'
 import { eventRange } from './dashboardData'
-import type { EmployeePage, ProjectSnapshot, TaskEventPage, TokenUsagePage } from '@/features/types'
+import type { EmployeePage, ProjectSnapshot, TaskEventPage, TokenUsageHistory } from '@/features/types'
 import { TopBar } from './TopBar'
 import { FootBar } from './FootBar'
 import { LeftNav } from './LeftNav'
@@ -19,6 +19,7 @@ import { HomePage } from './HomePage'
 import { EmployeesPage } from './EmployeesPage'
 import { TeamPage } from './TeamPage'
 import { ProjectsPage } from './ProjectsPage'
+import { UsagePage } from './UsagePage'
 import { Inspector } from './Inspector'
 import { EmptyState } from '@/ui'
 import { useShortcuts } from './useShortcuts'
@@ -38,21 +39,52 @@ interface NavigationHistory {
   selection?: Selection
 }
 
+const DEV_PAGES: ReadonlySet<Page> = new Set([
+  'home',
+  'employees',
+  'team',
+  'projects',
+  'usage',
+  'conversations',
+  'delivery',
+  'channels',
+  'settings',
+])
+
 export function ShellApp() {
   const mode = bridgeMode()
-  const source = new URLSearchParams(window.location.search).get('data')
+  const searchParams = new URLSearchParams(window.location.search)
+  const source = searchParams.get('data')
   const isSnapshot = source === 'snapshot'
-  const previewTokens = isSnapshot && new URLSearchParams(window.location.search).get('preview') === 'tokens'
-  const [fixture, setFixture] = useState<TokenUsagePage | null>(null)
+  const previewParam = import.meta.env.DEV && isSnapshot ? searchParams.get('preview') : null
+  const previewTokens = previewParam === 'tokens'
+  const previewEmployees = previewParam === 'employees'
+  const requestedPage = import.meta.env.DEV ? searchParams.get('page') : null
+  const initialPage: Page = requestedPage && DEV_PAGES.has(requestedPage as Page) ? (requestedPage as Page) : 'home'
+  const [tokenFixture, setTokenFixture] = useState<TokenUsageHistory | null>(null)
+  const [employeesFixture, setEmployeesFixture] = useState<EmployeePage | null>(null)
   useEffect(() => {
     let active = true
     if (import.meta.env.DEV && previewTokens) {
-      void import('../../test-ui/fixtures/token-usage.json').then(({ default: page }) => {
-        if (active) setFixture(page as TokenUsagePage)
+      void import('../../test-ui/fixtures/token-usage-history.json').then(({ default: history }) => {
+        if (active) setTokenFixture(history as TokenUsageHistory)
       })
+    } else {
+      setTokenFixture(null)
     }
     return () => { active = false }
   }, [previewTokens])
+  useEffect(() => {
+    let active = true
+    if (import.meta.env.DEV && previewEmployees) {
+      void import('../../../../contracts/testdata/mvp-monitor/employees.response.json').then(({ default: response }) => {
+        if (active) setEmployeesFixture(response.data as EmployeePage)
+      })
+    } else {
+      setEmployeesFixture(null)
+    }
+    return () => { active = false }
+  }, [previewEmployees])
   const isDemo = import.meta.env.DEV && source === 'demo'
   const liveClient = useMemo(() => createMVPClient(), [])
   const [demoClient, setDemoClient] = useState<typeof liveClient>()
@@ -75,14 +107,14 @@ export function ShellApp() {
   const [raw, setRaw] = useState<ProjectSnapshot>()
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
-  const [activePage, setActivePage] = useState<Page>('home')
+  const [activePage, setActivePage] = useState<Page>(initialPage)
   const [selection, setSelection] = useState<Selection>(null)
   const [project, setProject] = useState<SnapProject>()
   const [allProjects, setAllProjects] = useState<Array<{ id: string; name: string; directory: string }>>()
   const [sync, setSync] = useState<SyncState>(() =>
     isSnapshot ? { kind: 'snapshot', at: (snapshotData as any).sampledAt, source: (snapshotData as any).label } : createLiveSyncState()
   )
-  const [history, setHistory] = useState<NavigationHistory[]>([{ page: 'home' }])
+  const [history, setHistory] = useState<NavigationHistory[]>([{ page: initialPage }])
   const [historyIndex, setHistoryIndex] = useState(0)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
 
@@ -214,7 +246,9 @@ export function ShellApp() {
     setHistory(entries => entries.map((entry, i) => i === historyIndex ? { ...entry, selection: next } : entry))
     if (row) setInspectorCollapsed(false)
   }
-  const tokenPage = import.meta.env.DEV && previewTokens && project?.id === snapshotData.projects[0].id ? fixture : null
+  const tokenHistory = import.meta.env.DEV && previewTokens && project?.id === snapshotData.projects[0].id ? tokenFixture : null
+  const effectiveDirectory = import.meta.env.DEV && previewEmployees ? employeesFixture : directory
+  const employeesPreview = import.meta.env.DEV && previewEmployees && effectiveDirectory !== null
   const referenceTime = sync.kind === 'snapshot' ? new Date(sync.at) : new Date()
   const baseFooter = buildFooter({ projects: project ? [project] : [], sync }, project, referenceTime)
 
@@ -449,7 +483,7 @@ export function ShellApp() {
             </div>
           </div>
         ) : activePage === 'home' ? (
-          <HomePage tokenPage={tokenPage} tokenPreview={tokenPage !== null} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
+          <HomePage tokenHistory={tokenHistory} tokenPreview={tokenHistory !== null} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
             project={project}
             selection={selection}
             onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}
@@ -459,10 +493,16 @@ export function ShellApp() {
             onSelectChannel={handleSelectChannel}
             onNavigate={(page) => navigate(page)}
           />
+        ) : activePage === 'usage' ? (
+          <UsagePage
+            history={tokenHistory}
+            channels={project.channels}
+            preview={tokenHistory !== null}
+          />
         ) : activePage === 'employees' ? (
           <>
             {directoryFailed && <div role="status">{directory ? '刷新失败，显示上次员工目录' : '员工目录读取失败'}</div>}
-            <EmployeesPage directory={directory} now={referenceTime} selectedId={selection?.id} project={project}
+            <EmployeesPage directory={effectiveDirectory} preview={employeesPreview} now={referenceTime} selectedId={selection?.id} project={project}
               onSelectEmployee={(id, projectId) => {
                 if (projectId && projectId !== project?.id) handleProjectSwitch(projectId)
                 handleSelectEmployee(id)
@@ -522,7 +562,7 @@ export function ShellApp() {
             data-collapsed={inspectorCollapsed}
           >
             <Inspector
-              showEmployeeProject={activePage === 'employees' && !!directory}
+              showEmployeeProject={activePage === 'employees' && !!effectiveDirectory}
               project={project}
               selection={selection}
               onSelectTask={id => desk !== undefined ? openDesk(rows.find(row => row.kind === 'task' && row.id === id)) : handleSelectTask(id)}

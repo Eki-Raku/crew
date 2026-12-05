@@ -1,85 +1,126 @@
-import { describe, expect, it } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
-import type { TokenUsagePage } from '../src/features/types'
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import snapshot from '../src/frame/snapshot.json'
 import { HomePage } from '../src/shell/HomePage'
 import { ShellApp } from '../src/shell/ShellApp'
-import { tokenUsageView } from '../src/shell/dashboardData'
 import { UiProvider } from '../src/ui'
-import fixture from './fixtures/token-usage.json'
 
-const page = fixture as TokenUsagePage
 const project = snapshot.projects[0]
-const now = new Date('2026-12-04T16:00:00Z')
-const view = (input: TokenUsagePage | null) => tokenUsageView(input, project.channels, now)
-const notes = ['缺缓存写分项', '2 个会话未分日，未计入每日趋势', '含估算', '空白日期缺少采样']
-const cells = [
-  ['preview-codex-pro · Codex 订阅', '300k', '50k', '—', '440k*'],
-  ['preview-flash · Antigravity 订阅', '150k', '30k', '50k', '230k'],
-  ['未知模型 · Antigravity 订阅', '40k', '10k', '20k', '70k'],
+const now = new Date('2026-12-05T15:59:59Z')
+const notes = [
+  '缺 请求数、缓存写入 分项',
+  '2 个会话未分日，未计入趋势',
+  '1 个渠道不报告缓存写入',
+  '含估算',
 ]
 
-describe('Crew 员工 token 消耗', () => {
-  it('按台北自然日和渠道累加已知分项，排除窗口外行', () => {
-    const report = view({ ...page, rows: [...page.rows, { ...page.rows[0], day: '2026-11-28' }] })
-    expect(report.total).toBe(740000)
-    expect(report.days.map(day => [day.label, day.value])).toEqual([
-      ['11-29', [160000, 100000]], ['11-30', []], ['12-01', [280000, 0]], ['12-02', []],
-      ['12-03', [0, 70000]], ['12-04', []], ['12-05', [0, 130000]],
-    ])
-    expect(report.notes).toEqual(notes)
-    expect(report.models.map(({ model, channel, input, output, cache, total, missing }) =>
-      [model, channel, input, output, cache, total, missing])).toEqual([
-      ['preview-codex-pro', 'Codex 订阅', 300000, 50000, null, 440000, ['缓存写']],
-      ['preview-flash', 'Antigravity 订阅', 150000, 30000, 50000, 230000, []],
-      ['未知模型', 'Antigravity 订阅', 40000, 10000, 20000, 70000, []],
-    ])
-  })
+afterEach(() => {
+  cleanup()
+  window.history.replaceState({}, '', '?')
+})
 
-  it('完整覆盖才将无行日期显示为零；没有采样时总量未知', () => {
-    const complete = view({ ...page, coverage: { ...page.coverage, status: 'complete' } })
-    expect(complete.days.map(d => d.value)).toEqual([
-      [160000, 100000], [0, 0], [280000, 0], [0, 0], [0, 70000], [0, 0], [0, 130000],
-    ])
-    expect(view(null).total).toBeNull()
-    expect(view({ ...page, rows: [] }).total).toBeNull()
-  })
-
-  it('同模型跨渠道独立归集，未配置渠道显示 ID', () => {
-    const row = page.rows[0]
-    const report = view({ ...page, rows: [row, { ...row, channel_id: 'other', output: null }] })
-    expect(report.models.map(m => [m.channel, m.total, m.output, m.missing])).toEqual([
-      ['Codex 订阅', 160000, 20000, []], ['other', 140000, null, ['输出']],
-    ])
-  })
-
-  it('无用量时显示未知，任务事件仍有独立区域和图例', () => {
-    render(<UiProvider><HomePage tokenPage={null} now={now} project={project} selection={null} /></UiProvider>)
+describe('Crew 员工 token 消耗与用量页', () => {
+  it('无用量时首页卡片显示未知态，无预览徽标且无图表元素', () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(
+      <UiProvider>
+        <HomePage tokenHistory={null} now={now} project={project} selection={null} />
+      </UiProvider>
+    )
     const card = screen.getByRole('region', { name: 'token 消耗' })
     expect(within(card).getByText('未知')).toBeVisible()
     expect(within(card).getByText('暂无 Crew 员工用量采样')).toBeVisible()
-    expect(card.querySelector('svg, rect')).toBeNull()
+    expect(within(card).queryByText('预览数据')).toBeNull()
+    expect(card.querySelector('svg, rect, [role="img"]')).toBeNull()
     const events = within(screen.getByRole('region', { name: '近 7 天任务事件' }))
     expect(events.getByRole('heading', { name: '近 7 天任务事件' })).toBeVisible()
-    expect(events.getAllByRole('listitem').map(item => item.textContent)).toEqual(['交付', '签收通过', '退回', '失败'])
-    expect(within(card).queryAllByRole('listitem')).toEqual([])
+    expect(events.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['交付', '签收通过', '退回', '失败'])
   })
 
-  it('快照预览显示标记、渠道图例、模型排序、部分合计和缺口', async () => {
+  it('无 preview 参数时不显示预览数据徽标', async () => {
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(<UiProvider><ShellApp /></UiProvider>)
+    await screen.findByText('近 7 天任务事件')
+    expect(screen.queryByText('预览数据')).toBeNull()
+  })
+
+  it('快照预览显示标记、渠道筛选名、精确 KPI 数值与注释，并可从查看明细进入用量页', async () => {
+    const user = userEvent.setup()
     window.history.replaceState({}, '', '?data=snapshot&preview=tokens')
     render(<UiProvider><ShellApp /></UiProvider>)
+
     await screen.findByText('预览数据')
     const card = within(screen.getByRole('region', { name: 'token 消耗' }))
-    expect(card.getByTitle('740000')).toBeVisible()
-    expect(card.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Codex 订阅', 'Antigravity 订阅'])
-    expect(card.getByText(notes.join(' · '))).toBeVisible()
-    expect(card.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['模型', '输入', '输出', '缓存', '合计'])
-    expect(card.getAllByRole('row').slice(1).map(row =>
-      within(row).getAllByRole('cell').map(cell => cell.querySelector('span')?.title))).toEqual([
-      ['preview-codex-pro · Codex 订阅', '300000', '50000', '—', '缺缓存写分项 · 440000'],
-      ['preview-flash · Antigravity 订阅', '150000', '30000', '50000', '230000'],
-      ['未知模型 · Antigravity 订阅', '40000', '10000', '20000', '70000'],
+    expect(card.getByText('预览数据')).toBeVisible()
+    expect(card.getByRole('button', { name: 'Codex 订阅' })).toBeVisible()
+    expect(card.getByRole('button', { name: 'Antigravity 订阅' })).toBeVisible()
+
+    // Exact KPI values from token-usage-history.json
+    expect(card.getByRole('button', { name: '真实消耗 114K' })).toBeVisible()
+    expect(card.getByRole('button', { name: '请求数 58' })).toBeVisible()
+    expect(card.getByRole('button', { name: '缓存命中率 26.2%*' })).toBeVisible()
+    expect(card.getByTitle('113,500')).toBeInTheDocument()
+    expect(card.getByTitle('58')).toBeInTheDocument()
+    expect(card.getByTitle('49,000')).toBeInTheDocument()
+    expect(card.getByTitle('31,500')).toBeInTheDocument()
+    expect(card.getByTitle('10,000')).toBeInTheDocument()
+    expect(card.getByTitle('23,000')).toBeInTheDocument()
+    notes.forEach((line) => expect(card.getByText(line)).toBeVisible())
+
+    // 点击「查看明细」跳转到「用量」页
+    await user.click(card.getByRole('button', { name: '查看明细' }))
+    expect(screen.getByRole('heading', { name: '用量', level: 1 })).toBeVisible()
+    expect(screen.getByText('只统计 Crew 员工的用量')).toBeVisible()
+
+    // 渠道与模型 Tabs 与精确表格单元格
+    const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))
+    expect(channelTable.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['名称', '请求数', 'Tokens', '命中率'])
+    expect(channelTable.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
+      ['Codex 订阅', '45', '81K', '26.2%'],
+      ['Antigravity 订阅', '13', '32.5K', '—'],
     ])
-    expect(card.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent))).toEqual(cells)
+
+    await user.click(screen.getByRole('tab', { name: '模型' }))
+    const modelTable = within(screen.getByRole('table', { name: '按模型统计' }))
+    expect(modelTable.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
+      ['gpt-6.2-sol', '30', '57K', '25.6%'],
+      ['gemini-4-hydrogen-high', '13', '32.5K', '—'],
+      ['(未知)', '15', '24K', '27.8%'],
+    ])
+  })
+
+  it('用量页可从左栏「更多」菜单进入，无数据时显示未知态', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState({}, '', '?data=snapshot')
+    render(<UiProvider><ShellApp /></UiProvider>)
+    await screen.findByText('近 7 天任务事件')
+
+    // 用量不在核心 4 项中，而在「更多」菜单中
+    const nav = document.querySelector('.cw-shell__nav-pages')!
+    expect(within(nav as HTMLElement).queryByText('用量')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '更多功能' }))
+    await user.click(screen.getByRole('menuitem', { name: '用量' }))
+
+    expect(screen.getByRole('heading', { name: '用量', level: 1 })).toBeVisible()
+    expect(screen.getByText('只统计 Crew 员工的用量')).toBeVisible()
+    expect(screen.getByText('未知')).toBeVisible()
+    expect(screen.getByText('暂无 Crew 员工用量采样')).toBeVisible()
+    expect(screen.queryByText('预览数据')).toBeNull()
+  })
+
+  it('开发模式支持 ?page=usage 与 ?data=snapshot&preview=employees', async () => {
+    window.history.replaceState({}, '', '?data=snapshot&page=usage')
+    const { unmount } = render(<UiProvider><ShellApp /></UiProvider>)
+    await screen.findByRole('heading', { name: '用量', level: 1 })
+    expect(screen.getByText('只统计 Crew 员工的用量')).toBeVisible()
+    unmount()
+
+    window.history.replaceState({}, '', '?data=snapshot&page=employees&preview=employees')
+    render(<UiProvider><ShellApp /></UiProvider>)
+    await screen.findByText('预览数据')
+    expect(screen.getAllByText('Alice 林')).toHaveLength(2)
+    expect(screen.getByText('2 / 2')).toBeVisible()
   })
 })
