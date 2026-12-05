@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	q "crew.local/runtime/internal/quotareading"
 )
 
 type scannerRoot struct{ provider, dir string }
@@ -332,18 +334,23 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 			return 0, ErrFileChanged
 		}
 		if head == prior.Head && tail == prior.BeforeOffset && (next.Size > prior.Size || next.Mtime == prior.Mtime) {
-			if !relocated && next.Size == prior.Size {
-				return 0, nil
-			}
 			if err := json.Unmarshal([]byte(prior.ParserState), &state); err != nil {
 				return 0, err
 			}
-			next.Offset = prior.Offset
+			// Slice 4b checkpoints skipped quota fields. Revisit a bound
+			// rollout once so an unchanged file can still supply its windows.
+			if session.Provider != Codex || state.QuotaParsed {
+				if !relocated && next.Size == prior.Size {
+					return 0, nil
+				}
+				next.Offset = prior.Offset
+			}
 		}
 	}
 
 	if session.Provider == Codex && next.Offset == 0 {
 		next.Offset, state = headerOffset, header
+		state.QuotaParsed = true
 	}
 	next.Head, err = windowDigest(f, min(next.Size, digestBytes))
 	if err != nil {
@@ -351,7 +358,16 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 	}
 
 	offset, long, err := readLines(ctx, io.NewSectionReader(f, next.Offset, next.Size-next.Offset), next.Offset, &state.DiscardLine, state.gap, func(line []byte) bool {
-		if record := state.parse(session, line, now); record != nil {
+		var record *Record
+		if session.Provider == Codex {
+			if change.Quota == nil {
+				change.Quota = make(map[string]q.TimedWindow)
+			}
+			record = state.Codex.parse(session.NativeID, line, now, change.Quota)
+		} else {
+			record = state.parse(session, line, now)
+		}
+		if record != nil {
 			change.Records = append(change.Records, *record)
 		}
 		return state.Codex == nil || !state.Codex.Invalid

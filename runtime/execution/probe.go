@@ -123,6 +123,23 @@ func probeCodex(ctx context.Context, program string) (ChannelProbe, error) {
 	return codexAccount(ctx, program, true)
 }
 func codexAccount(ctx context.Context, program string, catalog bool) (ChannelProbe, error) {
+	return readCodexAccount(ctx, program, catalog, nil)
+}
+
+type codexDisplayQuota struct {
+	WindowData json.RawMessage
+	AccountID  string
+}
+
+// ReadCodexDisplayQuota does a read-only account check over the existing
+// app-server transport. Its output is display evidence only.
+func ReadCodexDisplayQuota(ctx context.Context, program string) (json.RawMessage, string, error) {
+	var result codexDisplayQuota
+	_, err := readCodexAccount(ctx, program, false, &result)
+	return result.WindowData, result.AccountID, err
+}
+
+func readCodexAccount(ctx context.Context, program string, catalog bool, display *codexDisplayQuota) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unavailable"}
 	cmd := probeCommand(ctx, program, "app-server", "--listen", "stdio://", "-c", `model_provider="openai"`)
 	in, err := cmd.StdinPipe()
@@ -165,7 +182,23 @@ func codexAccount(ctx context.Context, program string, catalog bool) (ChannelPro
 	if enc.Encode(map[string]string{"method": "initialized"}) != nil {
 		return p, failure("native_probe_failed")
 	}
-	var account struct{ Account struct{ Type string } }
+	var account struct{ Account struct{ Type, Email string } }
+	if display != nil {
+		if call("account/read", map[string]bool{"refreshToken": false}, &account) && account.Account.Type == "chatgpt" {
+			var limits struct {
+				AccountID  string
+				RateLimits json.RawMessage
+			}
+			if call("account/rateLimits/read", struct{}{}, &limits) {
+				display.WindowData = limits.RateLimits
+				display.AccountID = limits.AccountID
+				if display.AccountID == "" {
+					display.AccountID = account.Account.Email
+				}
+			}
+		}
+		return p, nil
+	}
 	var limits codexLimits
 	if call("account/read", struct{}{}, &account) && account.Account.Type == "chatgpt" {
 		p.AuthMethod = "chatgpt"

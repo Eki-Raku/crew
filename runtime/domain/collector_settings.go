@@ -5,8 +5,8 @@ import "context"
 const defaultCollectionInterval = 15
 
 type ChannelCollectorSettings struct {
-	WebReadEnabled bool
-	DisabledReason *string
+	WebReadEnabled bool    `json:"web_read_enabled"`
+	DisabledReason *string `json:"disabled_reason"`
 }
 
 func (s *Store) ChannelCollectorSettings(ctx context.Context, channelID string) (ChannelCollectorSettings, error) {

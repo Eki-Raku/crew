@@ -154,7 +154,7 @@ func initializeControl(tx *sql.Tx) error {
 			return err
 		}
 	}
-	for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL} {
+	for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL, quotaProjectionSQL} {
 		if _, err := tx.Exec(statement); err != nil {
 			return err
 		}
@@ -163,14 +163,15 @@ func initializeControl(tx *sql.Tx) error {
 	return err
 }
 
-// Some development stores already ran the branch-only v10 migration.
+// Branch builds can already carry v10 while lacking later additive monitor tables.
 func initializedControl(tx *sql.Tx) (int, bool, error) {
 	version, err := controlVersion(tx)
 	if err != nil || version != schemaVersion {
 		return version, false, err
 	}
 	var ready bool
-	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='usage_scan_checkpoints')`).Scan(&ready)
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='usage_scan_checkpoints') AND
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='quota_display_hourly')`).Scan(&ready)
 	return version, ready, err
 }
 

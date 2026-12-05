@@ -124,6 +124,11 @@ func applyUsageScan(ctx context.Context, tx *sql.Tx, change usagescan.Change) (i
 			return 0, err
 		}
 	}
+	if len(change.Quota) != 0 {
+		if err := recordRolloutQuota(ctx, tx, target.ProjectID, target.ChannelID, native, change.Quota); err != nil {
+			return 0, err
+		}
+	}
 	if err := change.Verify(); err != nil {
 		return 0, err
 	}

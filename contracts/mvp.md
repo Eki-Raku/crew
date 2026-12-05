@@ -19,6 +19,9 @@
 | `task.review` | `{project_id, task_id, execution_id, artifact_id, version, outcome, note?}`；`outcome` 为 `accepted` 或 `returned`，退回须填原因 | `{task_id}` |
 | `task.events.read` | `{project_id, from, to, tz?, limit?, page_cursor?}` | `TaskEventPage`，按项目事件序号升序 |
 | `usage.history.read` | `{from, to, tz, channel_ids?, project_id?}` | `TokenUsageHistory`，仅含已归属 Crew 员工的请求用量 |
+| `quota.status.read` | `{project_id, channel_id}` | 本机订阅的额度窗口与来源状态 |
+| `quota.refresh` | `{project_id, channel_id}` | 同上，30 秒内复用已有读数，并发请求共用一次采集 |
+| `quota.settings.update` | `{project_id, channel_id, web_read_enabled}` | 同上，同时返回更新后的网页读取开关 |
 
 ```ts
 type Project = { id: string; name: string; directory: string };
@@ -222,3 +225,11 @@ Codex 模型说明返回本机供应商模型缓存的原始描述及抓取时�
 右栏「刷新模型与额度」使用 `channel.refresh`，数据为 `{project_id, channel_id?}`，返回 `{channels: Channel[]}`；后续 project.read 复用同一缓存。传 codex 时只回读模型源，传 antigravity 或省略渠道时可主动采样一次，两种额度组及其各自时窗均保留。
 
 经理页核对原分工时，用 assignment.task_id 找到任务，按 execution.employee_id 等于 assignment.employee_id 筛选该员工自己的记录。已换人时旧运行、旧领取和旧产物跟随原员工保留。执行总览可独立使用同一任务的最新执行展示继任者。
+
+## 渠道额度状态
+
+`quota.status.read` 读取已保存的额度，无需网络请求，可省略 `request_id`。三个额度操作的 `channel_id` 均传物理渠道 ID，可从员工目录的 `channel_key` 取得。MVP 项目内置渠道的物理 ID 为 `<project_id>:codex` 或 `<project_id>:antigravity`。
+
+响应的 `settings` 包含 `web_read_enabled` 和 `disabled_reason`。厂商明确封禁后，`disabled_reason` 为 `tos_blocked`，用户可用 `quota.settings.update` 重新开启。网页读取关闭时仍可显示官方或被动来源。每条 `readings` 有剩余比例、采样时间、窗口、来源和可空的重置时间，已核验账号以 `account_ref` 哈希表示。采集失败时可继续展示上次的读数。
+
+`channel_sample_state` 每个来源返回最近一次尝试及其上下文，包含最近成功时间、事件 ID 和最近错误。错误码为 `auth_expired`、`request_failed`、`parse_failed`、`not_signed_in`、`cli_missing`、`rate_limited`、`tos_blocked` 或 `disabled`。无已知读数或状态时相应数组为空。额度状态用于展示。查看 [额度状态示例](testdata/mvp-monitor/quota-status.response.json)。

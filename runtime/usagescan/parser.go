@@ -7,10 +7,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	q "crew.local/runtime/internal/quotareading"
 )
 
 type parserState struct {
 	DiscardLine bool        `json:"discard_line,omitempty"`
+	QuotaParsed bool        `json:"quota_parsed,omitempty"`
 	Codex       *codexState `json:"codex,omitempty"`
 }
 
@@ -24,7 +27,7 @@ func (s *parserState) parse(session Session, line []byte, now time.Time) *Record
 		if s.Codex == nil {
 			s.Codex = new(codexState)
 		}
-		return s.Codex.parse(session.NativeID, line, now)
+		return s.Codex.parse(session.NativeID, line, now, nil)
 	}
 	return nil
 }
@@ -175,6 +178,7 @@ type codexEvent struct {
 		ForkedFrom                 json.RawMessage `json:"forked_from_id"`
 		SpawnedFrom                json.RawMessage `json:"spawned_from"`
 		SourceRaw                  json.RawMessage `json:"source"`
+		Rate                       json.RawMessage `json:"rate_limits"`
 		Info                       *struct {
 			Total *codexCounters `json:"total_token_usage"`
 			Last  *codexCounters `json:"last_token_usage"`
@@ -210,7 +214,7 @@ type codexState struct {
 	ChildTurn   bool           `json:"child_turn,omitempty"`
 }
 
-func (s *codexState) parse(native string, line []byte, now time.Time) *Record {
+func (s *codexState) parse(native string, line []byte, now time.Time, quota map[string]q.TimedWindow) *Record {
 	var e codexEvent
 	if json.Unmarshal(line, &e) != nil {
 		s.Total = nil
@@ -246,7 +250,17 @@ func (s *codexState) parse(native string, line []byte, now time.Time) *Record {
 		s.Model = p.Model
 		s.ChildTurn = s.ChildTurn || dated
 	}
-	if e.Type != "event_msg" || p.Type != "token_count" || p.Info == nil {
+	if e.Type != "event_msg" || p.Type != "token_count" {
+		return nil
+	}
+	if quota != nil && dated && !beforeFork && (!s.HasParent || s.ChildTurn) {
+		for _, window := range q.Codex(p.Rate) {
+			if prior, ok := quota[window.ID]; !ok || at.After(prior.At) {
+				quota[window.ID] = q.TimedWindow{At: at, Window: window}
+			}
+		}
+	}
+	if p.Info == nil {
 		return nil
 	}
 	total, last := p.Info.Total.valid(), p.Info.Last.valid()

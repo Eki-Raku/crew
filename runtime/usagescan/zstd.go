@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	q "crew.local/runtime/internal/quotareading"
+
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -62,15 +64,17 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 			}
 		}
 		if prefix == prior.Head {
-			if next.Size == prior.Size && next.Mtime == prior.Mtime {
+			if err := json.Unmarshal([]byte(prior.ParserState), &cursor); err != nil {
+				return 0, false, err
+			}
+			if !cursor.QuotaParsed {
+				cursor = compressedCursor{}
+			} else if next.Size == prior.Size && next.Mtime == prior.Mtime {
 				if relocated {
 					next.ParserState = prior.ParserState
 					change.Next, change.Verify = next, verifyDigest
 				}
 				return 0, false, nil
-			}
-			if err := json.Unmarshal([]byte(prior.ParserState), &cursor); err != nil {
-				return 0, false, err
 			}
 		}
 	}
@@ -115,7 +119,10 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 			state.Codex.Invalid = len(line) > 64<<10 || !state.Codex.Bound
 			return true
 		}
-		if record := state.Codex.parse(native, line, now); record != nil {
+		if change.Quota == nil {
+			change.Quota = make(map[string]q.TimedWindow)
+		}
+		if record := state.Codex.parse(native, line, now, change.Quota); record != nil {
 			writeErr = spool.write(*record)
 		}
 		return writeErr == nil
@@ -133,6 +140,7 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 		return 0, true, nil
 	}
 	cursor.DecodedOffset = offset
+	cursor.QuotaParsed = true
 	parser, err := json.Marshal(cursor)
 	if err != nil {
 		return 0, true, err

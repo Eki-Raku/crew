@@ -1,0 +1,11 @@
+{
+  "accountId": "fixture-account",
+  "groups": [
+    {"name": "Gemini Models", "buckets": [
+      {"window":{"durationMinutes":10080}, "remainingFraction":0.5, "resetTime":"2026-07-09T00:00:00Z"},
+      {"window":"5h", "remainingFraction":1, "resetTime":"2026-07-02T05:00:00Z"},
+      {"window":"disabled", "remainingFraction":0.2, "disabled":true}
+    ]},
+    {"name":"Disabled Group","disabled":true,"buckets":[{"window":"7d","remainingFraction":0.9}]}
+  ]
+}

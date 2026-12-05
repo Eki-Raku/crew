@@ -63,14 +63,14 @@ func ValidateExecutionDisplayBatch(target ExecutionDisplayTarget, batch DisplayS
 }
 
 type ChannelSampleState struct {
-	LatestAttemptAt    string
-	LastSuccessAt      *string
-	LastErrorCode      *string
-	LastErrorAt        *string
-	LastSuccessEventID *string
-	BindingRevision    *int
-	BindingIdentity    string
-	AccountRef         *string
+	LatestAttemptAt    string  `json:"latest_attempt_at"`
+	LastSuccessAt      *string `json:"last_success_at"`
+	LastErrorCode      *string `json:"last_error_code"`
+	LastErrorAt        *string `json:"last_error_at"`
+	LastSuccessEventID *string `json:"last_success_event_id"`
+	BindingRevision    *int    `json:"binding_revision"`
+	BindingIdentity    string  `json:"binding_identity"`
+	AccountRef         *string `json:"account_ref"`
 }
 
 type sampleStateKey struct {
@@ -220,7 +220,8 @@ func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTar
 		if local && kind == "subscription" && target.Route.BindingRevision == 0 {
 			b, err = mvpLocalBinding(config{Harness: app, ChannelID: target.ChannelID}, resolve)
 			var problem *failure
-			if batch.ErrorCode == "cli_missing" && errors.As(err, &problem) && problem.Code == "cli_unavailable" {
+			if (batch.ErrorCode == "cli_missing" || batch.Source == "web" && target.Scope == CollectorScope && target.Route.ExecutablePath == "") &&
+				errors.As(err, &problem) && problem.Code == "cli_unavailable" {
 				// A missing program can report a failure using the previously
 				// selected absolute path and the registered profile.
 				if target.Route.ProviderScope != ref || target.Route.Fingerprint != "" {
@@ -259,6 +260,13 @@ func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTar
 				return conflict("Web reads are disabled for this channel.")
 			}
 		}
+		if batch.Source == "web" && batch.ErrorCode == "tos_blocked" {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO channel_collector_settings(channel_id,web_read_enabled,disabled_reason)
+				VALUES(?,0,'tos_blocked') ON CONFLICT(channel_id) DO UPDATE
+				SET web_read_enabled=0,disabled_reason='tos_blocked'`, target.ChannelID); err != nil {
+				return err
+			}
+		}
 		return writeDisplayBatch(ctx, tx, key, batch, "", "", b.QuotaGroupID, source{"aggregator", "local-quota-collector"})
 	})
 }
@@ -275,6 +283,22 @@ func writeDisplayBatch(ctx context.Context, tx *sql.Tx, key sampleStateKey, batc
 			return invalid("Display receipt contains duplicate readings of one counter or window.")
 		}
 		members[f.EventID] = true
+		if batch.Source == "rollout" || batch.Source == "stream-json" {
+			seen, err := knownFact(ctx, tx, "resource.observed", f)
+			if err != nil {
+				return err
+			}
+			if seen {
+				continue
+			}
+			newer, err := passiveWindowIsNewer(ctx, tx, f)
+			if err != nil {
+				return err
+			}
+			if !newer {
+				continue
+			}
+		}
 		written, err := writeDisplayFact(ctx, tx, f)
 		if err != nil {
 			return err

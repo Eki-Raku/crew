@@ -43,10 +43,11 @@ type ClaudeCatalog struct {
 }
 type claudeAccount struct{ APIProvider, TokenSource, APIKeySource, Email, Organization, OrganizationID, OrganizationUUID, AccountUUID, SubscriptionType string }
 type claudeDiscovery struct {
-	catalog   ClaudeCatalog
-	install   Installation
-	route     string
-	keySource string
+	catalog    ClaudeCatalog
+	install    Installation
+	route      string
+	keySource  string
+	accountRef string
 }
 
 func ClaudeCandidates(ctx context.Context, c Channel) (ClaudeCatalog, error) {
@@ -212,7 +213,15 @@ func discoverClaude(ctx context.Context, c Channel, origin, work string) (claude
 		if auth.OrgID != "" && account.OrganizationUUID != "" && auth.OrgID != account.OrganizationUUID {
 			return d, failure("native_source_unknown")
 		}
-		if auth.Email != "" && strings.EqualFold(account.Email, auth.Email) || auth.AccountUUID != "" && auth.AccountUUID == account.AccountUUID {
+		matchedID := auth.AccountUUID != "" && auth.AccountUUID == account.AccountUUID
+		matchedEmail := auth.Email != "" && strings.EqualFold(account.Email, auth.Email)
+		switch {
+		case matchedID:
+			d.accountRef = fmt.Sprintf("%x", sha256.Sum256([]byte(auth.AccountUUID)))
+		case matchedEmail:
+			d.accountRef = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(auth.Email))))
+		}
+		if d.accountRef != "" {
 			d.catalog.Identity = "reported"
 		}
 		identity, _ := json.Marshal([]any{install.ProviderScope, auth.ConfigDirectory, auth.AuthMethod, auth.Email, auth.OrgID, auth.AccountUUID, account, selected})

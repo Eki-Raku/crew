@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
 	"crew.local/runtime/projectrun"
+	"crew.local/runtime/quota"
 	"crew.local/runtime/usagescan"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -24,6 +26,7 @@ type organization struct {
 	store     *domain.Store
 	root      string
 	usageScan *usagescan.Scheduler
+	quota     atomic.Pointer[quota.Collector]
 }
 
 func machineRoot() (string, error) {
@@ -146,28 +149,39 @@ func (d *Desktop) PickProjectDirectory() (string, error) {
 
 func (d *Desktop) shutdown(_ context.Context) {
 	d.org.mu.Lock()
-	scan, store := d.org.usageScan, d.org.store
+	scan, collector, store := d.org.usageScan, d.org.quota.Swap(nil), d.org.store
 	d.org.usageScan = nil
 	d.org.mu.Unlock()
+
+	var workers []<-chan struct{}
 	if scan != nil {
-		done := scan.Stop()
-		timer := time.NewTimer(2 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-done:
-		case <-timer.C:
-			log.Print("usage_scan code=shutdown_timeout")
-			if store != nil {
-				go func() {
-					<-done
-					store.Close()
-				}()
-			}
-			return
-		}
+		workers = append(workers, scan.Stop())
 	}
-	if store != nil {
-		store.Close()
+	if collector != nil {
+		workers = append(workers, collector.Stop())
+	}
+	if len(workers) == 0 {
+		if store != nil {
+			store.Close()
+		}
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, worker := range workers {
+			<-worker
+		}
+		if store != nil {
+			store.Close()
+		}
+	}()
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		log.Print("background_workers code=shutdown_timeout")
 	}
 }
 

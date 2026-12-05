@@ -9,6 +9,7 @@ import (
 	"crew.local/runtime/discovery"
 	"crew.local/runtime/domain"
 	"crew.local/runtime/internal/projectdata"
+	q "crew.local/runtime/internal/quotareading"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ type Request struct {
 	ProviderRef       string `json:"provider_ref,omitempty"`
 	provider          providerRoute
 	claudeKeySource   string
+	claudeAccountRef  string
 	QuotaGroupID      string      `json:"quota_group_id,omitempty"`
 	WorktreeWrite     bool        `json:"worktree_write,omitempty"`
 	ChannelRevision   int         `json:"channel_revision,omitempty"`
@@ -399,6 +401,14 @@ func runLocalTurn(ctx context.Context, root, dir, program, output, stderr string
 		if id != "" && kind != "thread.started" {
 			if err = emit(r.upstream()+".binding", "session.bound", id, 0); err != nil {
 				return nativeStream{}, false, err
+			}
+		}
+		if kind == "rate_limit_event" && r.upstream() == "claude" && r.Managed != nil && r.Managed.Intent &&
+			r.ProviderRef == "" && r.claudeKeySource == "none" && strings.HasPrefix(r.ProviderScope, "claude:") {
+			if windows := q.ClaudeStream(scanner.Bytes(), stream.session); len(windows) > 0 {
+				batch := domain.QuotaDisplayBatch(r.ChannelID, "stream-json", r.claudeAccountRef, "", time.Now(), windows)
+				// Native receipt persistence is independent of execution delivery.
+				_ = PersistDisplayBatch(root, r.Run, stream.session, batch)
 			}
 		}
 		if err = emit(source, kind, id, 0); err != nil {

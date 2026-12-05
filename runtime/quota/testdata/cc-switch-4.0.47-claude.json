@@ -1,0 +1,12 @@
+{
+  "account": {"uuid": "fixture-account"},
+  "five_hour": {"utilization": 0, "resets_at": "2026-07-02T05:00:00Z"},
+  "seven_day": {"utilization": 60, "resets_at": "2026-07-09T00:00:00Z"},
+  "seven_day_sonnet": {"utilization": 30, "resets_at": "2026-07-09T00:00:00Z"},
+  "limits": [
+    {"kind":"weekly_scoped","group":"weekly","scope":{"model":{"display_name":"Sonnet"}},
+     "percent":50,"resets_at":"2026-07-09T00:00:00Z"},
+    {"kind":"weekly_scoped","group":"weekly","scope":{"surface":"other","model":{"display_name":"Opus"}},
+     "percent":95}
+  ]
+}

@@ -230,6 +230,23 @@ func readCodexModelCache(path string) map[string]mvpModelInfo {
 
 func (d *Desktop) mvpAntigravityQuota(project, directory, model string, refresh bool) (mvpQuotaInfo, *domain.MVPProblem) {
 	unknown := mvpQuotaInfo{Status: "unknown"}
+	if collector := d.org.quota.Load(); collector != nil {
+		var status domain.QuotaStatus
+		var err error
+		channel := project + ":antigravity"
+		if refresh {
+			status, err = collector.Refresh(d.ctx, project, channel)
+		} else {
+			status, err = collector.Status(d.ctx, project, channel)
+		}
+		if err != nil {
+			if refresh {
+				return unknown, &domain.MVPProblem{Code: "quota_unavailable", Message: "暂时无法读取 Antigravity 额度。"}
+			}
+			return unknown, nil
+		}
+		return mvpCollectedQuota(status, model, time.Now()), nil
+	}
 	d.pathsMu.Lock()
 	selected := d.paths["antigravity"]
 	d.pathsMu.Unlock()
@@ -351,4 +368,40 @@ func parseMVPQuota(raw []byte, at time.Time) (mvpQuotaInfo, *domain.MVPProblem) 
 	}
 	out.Status, out.Source, out.SampledAt = "sampled", "Antigravity CLI（agy usage --json）", &at
 	return out, nil
+}
+
+// Adapt collected display data to the existing channel inspector response.
+func mvpCollectedQuota(status domain.QuotaStatus, model string, now time.Time) mvpQuotaInfo {
+	out := mvpQuotaInfo{Status: "unknown"}
+	switch {
+	case strings.HasPrefix(model, "gemini-"):
+		out.Group = "Gemini Models"
+	case strings.HasPrefix(model, "claude-"), strings.HasPrefix(model, "gpt-"):
+		out.Group = "Claude and GPT models"
+	}
+	for _, w := range status.Readings {
+		if out.Group != "" && w.Group != out.Group {
+			continue
+		}
+		reset := ""
+		if w.ResetTime != nil {
+			reset = *w.ResetTime
+			if until, err := time.Parse(time.RFC3339Nano, reset); err == nil && !until.After(now) {
+				continue
+			}
+		}
+		label := w.Label
+		if out.Group == "" && w.Group != "" {
+			label = w.Group + " · " + label
+		}
+		out.Windows = append(out.Windows, mvpQuotaWindow{Group: w.Group, Label: label, Name: w.Window, Remaining: w.Remaining, Reset: reset})
+		if at, err := time.Parse(time.RFC3339Nano, w.SampledAt); err == nil && (out.SampledAt == nil || at.After(*out.SampledAt)) {
+			out.SampledAt = &at
+			out.Source = w.Source
+		}
+	}
+	if len(out.Windows) > 0 {
+		out.Status = "sampled"
+	}
+	return out
 }

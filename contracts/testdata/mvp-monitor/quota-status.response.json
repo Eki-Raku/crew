@@ -1,0 +1,43 @@
+{
+  "request": {
+    "op": "quota.status.read",
+    "data": {
+      "project_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c",
+      "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:codex"
+    }
+  },
+  "response": {
+    "ok": true,
+    "data": {
+      "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:codex",
+      "settings": {
+        "web_read_enabled": false,
+        "disabled_reason": "tos_blocked"
+      },
+      "readings": [
+        {
+          "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:codex",
+          "source": "web",
+          "window": "five_hour",
+          "label": "five_hour",
+          "remaining_fraction": 1,
+          "sampled_at": "2026-07-02T00:00:00Z",
+          "reset_time": null
+        }
+      ],
+      "channel_sample_state": [
+        {
+          "source": "web",
+          "latest_attempt_at": "2026-07-02T00:01:00Z",
+          "last_success_at": "2026-07-02T00:00:00Z",
+          "last_error_code": "tos_blocked",
+          "last_error_at": "2026-07-02T00:01:00Z",
+          "last_success_event_id": "work:88c7fc6f02c615ed43fe9a0bca1c7ec6813c008a0b05a405125135a13cd2e7e3",
+          "binding_revision": null,
+          "binding_identity": "6343b68b3924101f9d877ce299c3d05991e7f7c29751278db70ea2f024e93456",
+          "account_ref": null
+        }
+      ]
+    }
+  }
+}

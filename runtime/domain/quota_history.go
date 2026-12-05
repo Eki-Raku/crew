@@ -1,0 +1,210 @@
+package domain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+)
+
+const quotaDisplayPredicate = `json_extract(body,'$.event')='resource.observed'
+	AND json_extract(body,'$.data.measure')='quota' AND json_extract(body,'$.data.unit')='fraction'
+	AND json_extract(body,'$.data.scope')='remaining' AND json_type(body,'$.data.meter.window.id')='text'
+	AND json_type(body,'$.data.value') IN ('real','integer')`
+
+const quotaChannel = `json_extract(body,'$.data.channel_id')`
+const quotaRevision = `coalesce(json_extract(body,'$.data.meter.binding_revision'),0)`
+const quotaAccount = `coalesce(json_extract(body,'$.data.meter.account_ref'),'')`
+const quotaWindow = `json_extract(body,'$.data.meter.window.id')`
+const quotaGroup = `coalesce(json_extract(body,'$.data.meter.window.group'),'')`
+const quotaModel = `coalesce(json_extract(body,'$.data.meter.model'),'')`
+const quotaSeries = quotaChannel + "," + quotaRevision + "," + quotaAccount + "," + quotaWindow + "," + quotaGroup + "," + quotaModel
+
+var quotaProjectionSQL = `CREATE INDEX IF NOT EXISTS quota_display_channel_time
+	ON events(project_id,` + quotaChannel + `,` + resourceHistoryInstant + `,seq) WHERE ` + quotaDisplayPredicate + `;
+	CREATE TABLE IF NOT EXISTS quota_display_retention (
+		singleton INTEGER PRIMARY KEY CHECK(singleton=1), cutoff TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS quota_display_hourly (
+		project_id TEXT NOT NULL, event_id TEXT NOT NULL,
+		PRIMARY KEY(project_id,event_id),
+		FOREIGN KEY(project_id,event_id) REFERENCES events(project_id,event_id)
+	);`
+
+func passiveWindowIsNewer(ctx context.Context, tx *sql.Tx, f Fact) (bool, error) {
+	var newer bool
+	// An unidentified passive receipt cannot replace a newer verified-account
+	// window. A known account is compared only to that account's own history.
+	err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM events WHERE project_id=?1 AND `+quotaDisplayPredicate+
+		` AND `+quotaChannel+`=json_extract(?2,'$.channel_id')
+		AND `+quotaRevision+`=coalesce(json_extract(?2,'$.meter.binding_revision'),0)
+		AND (json_extract(?2,'$.meter.account_ref') IS NULL OR `+quotaAccount+`=json_extract(?2,'$.meter.account_ref'))
+		AND `+quotaWindow+`=json_extract(?2,'$.meter.window.id')
+		AND `+quotaGroup+`=coalesce(json_extract(?2,'$.meter.window.group'),'')
+		AND `+quotaModel+`=coalesce(json_extract(?2,'$.meter.model'),'')
+		AND `+resourceHistoryInstant+`>=`+instantKeySQL("json_extract(?2,'$.sampled_at')")+`)`, f.ProjectID, string(f.Data)).Scan(&newer)
+	return newer, err
+}
+
+// CompactQuotaDisplay rebuilds the hourly projection atomically. The journal
+// remains the source of replay, state references and late historical input.
+func (s *Store) CompactQuotaDisplay(ctx context.Context, now time.Time) error {
+	cutoff := now.UTC().AddDate(0, 0, -90).Truncate(time.Hour).Format(time.RFC3339Nano)
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO quota_display_retention VALUES(1,?)
+			ON CONFLICT(singleton) DO UPDATE SET cutoff=max(cutoff,excluded.cutoff)`, cutoff); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM quota_display_hourly`); err != nil {
+			return err
+		}
+		series := "project_id," + quotaSeries + ",substr(json_extract(body,'$.data.sampled_at'),1,13)"
+		_, err := tx.ExecContext(ctx, `INSERT INTO quota_display_hourly(project_id,event_id)
+			SELECT project_id,event_id FROM (
+				SELECT project_id,event_id,
+				row_number() OVER(PARTITION BY `+series+` ORDER BY json_extract(body,'$.data.value'),`+resourceHistoryInstant+` DESC,seq DESC) AS minimum,
+				row_number() OVER(PARTITION BY `+series+` ORDER BY `+resourceHistoryInstant+` DESC,seq DESC) AS latest
+				FROM events WHERE `+quotaDisplayPredicate+` AND `+resourceHistoryInstant+` <
+				(SELECT `+instantKeySQL("cutoff")+` FROM quota_display_retention WHERE singleton=1)
+			) WHERE minimum=1 OR latest=1`)
+		return err
+	})
+}
+
+type QuotaReading struct {
+	ChannelID   string  `json:"channel_id"`
+	Source      string  `json:"source"`
+	AccountRef  string  `json:"account_ref,omitempty"`
+	Window      string  `json:"window"`
+	Label       string  `json:"label"`
+	Group       string  `json:"group,omitempty"`
+	Model       string  `json:"model,omitempty"`
+	Remaining   float64 `json:"remaining_fraction"`
+	SampledAt   string  `json:"sampled_at"`
+	ResetTime   *string `json:"reset_time"`
+	BreakBefore bool    `json:"break_before,omitempty"`
+}
+
+func quotaReadings(rows *sql.Rows) ([]QuotaReading, error) {
+	defer rows.Close()
+	out := []QuotaReading{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var event struct{ Data resourceSample }
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return nil, err
+		}
+		d := event.Data
+		var m resourceMeter
+		if err := json.Unmarshal(d.Meter, &m); err != nil {
+			return nil, err
+		}
+		var w meterWindow
+		if err := json.Unmarshal(m.Window, &w); err != nil {
+			return nil, err
+		}
+		r := QuotaReading{ChannelID: d.Channel, Source: m.Source, AccountRef: m.AccountRef, Window: w.ID, Label: w.Label, Group: w.Group, Model: m.Model, SampledAt: d.At}
+		if err := json.Unmarshal(*d.Value, &r.Remaining); err != nil {
+			return nil, err
+		}
+		if w.ResetTime != "" {
+			r.ResetTime = &w.ResetTime
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// QuotaDisplayHistory reads the retention projection. A curve starts a new
+// segment when its account, reset or used fraction changes as specified.
+func (s *Store) QuotaDisplayHistory(ctx context.Context, project, channel string, from, to time.Time) ([]QuotaReading, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT body FROM events e WHERE project_id=?1 AND `+quotaChannel+`=?2 AND `+quotaDisplayPredicate+
+		` AND `+resourceHistoryInstant+`>=?3 AND `+resourceHistoryInstant+`<?4
+		AND (`+resourceHistoryInstant+`>=coalesce((SELECT `+instantKeySQL("cutoff")+` FROM quota_display_retention WHERE singleton=1),'')
+			OR EXISTS(SELECT 1 FROM quota_display_hourly h WHERE h.project_id=e.project_id AND h.event_id=e.event_id))
+		ORDER BY `+resourceHistoryInstant+`,seq`, project, channel, instantKey(from.UTC().Format(time.RFC3339Nano)), instantKey(to.UTC().Format(time.RFC3339Nano)))
+	if err != nil {
+		return nil, err
+	}
+	readings, err := quotaReadings(rows)
+	last := map[[3]string]QuotaReading{}
+	for i, r := range readings {
+		key := [3]string{r.Window, r.Group, r.Model}
+		if prior, ok := last[key]; ok {
+			readings[i].BreakBefore = prior.AccountRef != r.AccountRef || r.Remaining > prior.Remaining ||
+				!sameReset(prior.ResetTime, r.ResetTime)
+		}
+		last[key] = r
+	}
+	return readings, err
+}
+
+func sameReset(a, b *string) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
+type QuotaSourceState struct {
+	Source string `json:"source"`
+	ChannelSampleState
+}
+
+type QuotaStatus struct {
+	ChannelID string                   `json:"channel_id"`
+	Settings  ChannelCollectorSettings `json:"settings"`
+	Readings  []QuotaReading           `json:"readings"`
+	State     []QuotaSourceState       `json:"channel_sample_state"`
+}
+
+func (s *Store) ReadQuotaStatus(ctx context.Context, t QuotaTarget) (QuotaStatus, error) {
+	out := QuotaStatus{ChannelID: t.ChannelID, State: []QuotaSourceState{}}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	out.Settings, err = channelCollectorSettings(ctx, tx, t.ChannelID)
+	if err != nil {
+		return out, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT body FROM (
+		SELECT body,seq,row_number() OVER(PARTITION BY `+quotaWindow+","+quotaGroup+","+quotaModel+
+		` ORDER BY `+resourceHistoryInstant+` DESC,seq DESC) AS latest
+		FROM events WHERE project_id=?1 AND `+quotaChannel+`=?2 AND `+quotaDisplayPredicate+` AND `+quotaRevision+`=?3
+		AND (`+quotaAccount+`='' OR `+quotaAccount+`=(SELECT `+quotaAccount+`
+			FROM events WHERE project_id=?1 AND `+quotaChannel+`=?2 AND `+quotaDisplayPredicate+
+		` AND `+quotaRevision+`=?3 AND `+quotaAccount+`<>'' ORDER BY `+resourceHistoryInstant+` DESC,seq DESC LIMIT 1))
+	) WHERE latest=1 ORDER BY `+quotaGroup+","+quotaWindow+","+quotaModel, t.ProjectID, t.ChannelID, t.Route.BindingRevision)
+	if err != nil {
+		return out, err
+	}
+	out.Readings, err = quotaReadings(rows)
+	if err != nil {
+		return out, err
+	}
+	key := displayStateKey(t.ProjectID, t.ChannelID, t.Scope, t.Route, "", "")
+	stateRows, err := tx.QueryContext(ctx, `SELECT source,latest_attempt_at,last_success_at,last_error_code,last_error_at,last_success_event_id,
+		binding_revision,binding_identity,account_ref FROM channel_sample_state
+		WHERE project_id=? AND channel_id=? AND binding_identity=? ORDER BY source,`+instantKeySQL("latest_attempt_at")+` DESC,observation_scope_key`,
+		t.ProjectID, t.ChannelID, key.bindingIdentity)
+	if err != nil {
+		return out, err
+	}
+	defer stateRows.Close()
+	seen := map[string]bool{}
+	for stateRows.Next() {
+		var st QuotaSourceState
+		if err := stateRows.Scan(&st.Source, &st.LatestAttemptAt, &st.LastSuccessAt, &st.LastErrorCode, &st.LastErrorAt, &st.LastSuccessEventID,
+			&st.BindingRevision, &st.BindingIdentity, &st.AccountRef); err != nil {
+			return out, err
+		}
+		// The newest attempt is the channel's current status for this source.
+		if !seen[st.Source] {
+			out.State = append(out.State, st)
+			seen[st.Source] = true
+		}
+	}
+	return out, stateRows.Err()
+}

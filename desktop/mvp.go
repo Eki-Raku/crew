@@ -23,6 +23,14 @@ func (d *Desktop) CallMVP(raw string) (string, error) {
 		reply, err := json.Marshal(domain.MVPFailure("invalid_request", "工作台请求不是有效 JSON。"))
 		return string(reply), err
 	}
+	if req.Op == "quota.status.read" || req.Op == "quota.refresh" || req.Op == "quota.settings.update" {
+		reply, err := d.callQuota(req)
+		if err != nil {
+			return "", err
+		}
+		out, err := json.Marshal(reply)
+		return string(out), err
+	}
 	if req.Op == "channel.inspect" || req.Op == "channel.refresh" {
 		var reply domain.MVPReply
 		var err error

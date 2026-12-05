@@ -6,6 +6,8 @@ import (
 	"errors"
 	"path/filepath"
 	"time"
+
+	q "crew.local/runtime/internal/quotareading"
 )
 
 const (
@@ -57,6 +59,7 @@ type Change struct {
 	Session     Session
 	Target      Target
 	Records     []Record
+	Quota       map[string]q.TimedWindow
 	Replay      func(func(Record) error) error // Stream a validated batch into the store.
 	Verify      func() error                   // Check the source again before committing.
 }

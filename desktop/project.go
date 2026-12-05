@@ -59,6 +59,7 @@ func (d *Desktop) startup(ctx context.Context) {
 	d.ctx = ctx
 	d.org.opened = time.Now().UTC()
 	d.startLocalUsageScan(ctx)
+	d.startLocalQuota(ctx)
 	if err := d.recoverProjects(); err != nil {
 		log.Printf("项目执行恢复：%v", err)
 	}

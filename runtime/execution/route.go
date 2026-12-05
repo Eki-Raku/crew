@@ -137,6 +137,7 @@ func verifyInstallation(ctx context.Context, r *Request) error {
 			return e
 		}
 		r.claudeKeySource = d.keySource
+		r.claudeAccountRef = d.accountRef
 		proof.ProviderScope = d.route
 	}
 	if err != nil || proof.Fingerprint != r.Fingerprint || proof.Version != r.ExecutableVersion || proof.ProviderScope != r.ProviderScope {
