@@ -20,6 +20,356 @@
   --ui-chart-6: var(--cw-text-2);
 }
 
+/* ========== 用量统计组件（0.7.1，改编自 CC Switch）========== */
+
+/* MetricStrip — 指标条 + 可展开行 */
+.ui-metric-strip {
+  position: relative;
+  border-bottom: 1px solid var(--cw-border);
+}
+
+.ui-metric-strip__row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+}
+
+.ui-metric-strip__row--compact {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* MetricCell 容器 */
+.ui-metric-cell__container {
+  position: relative;
+  min-width: 0;
+  padding: 10px 16px 14px;
+}
+
+.ui-metric-cell__button {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background var(--cw-motion-fast) var(--cw-motion-ease),
+    box-shadow var(--cw-motion-fast) var(--cw-motion-ease);
+  outline: none;
+}
+
+.ui-metric-cell__button:hover {
+  background: var(--cw-fill-hover);
+}
+
+.ui-metric-cell__button--selected {
+  background: transparent;
+  box-shadow: inset 0 -1px 0 var(--cw-text), 0 1px 0 var(--cw-text);
+}
+
+.ui-metric-cell__button:focus-visible {
+  outline: 2px solid var(--cw-focus);
+  outline-offset: 2px;
+}
+
+.ui-metric-cell__content {
+  position: relative;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ui-metric-cell__label-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  min-width: 0;
+}
+
+.ui-metric-cell__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--cw-size-small);
+  color: var(--cw-text-2);
+  transition: color var(--cw-motion-fast) var(--cw-motion-ease);
+}
+
+.ui-metric-cell__label--selected {
+  color: var(--cw-text);
+}
+
+.ui-metric-cell__help {
+  pointer-events: auto;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--cw-text-3);
+  font-size: 11px;
+  cursor: help;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.ui-metric-cell__help:hover {
+  background: var(--cw-fill-hover);
+}
+
+.ui-metric-cell__value {
+  pointer-events: auto;
+  max-width: 100%;
+  align-self: flex-start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: var(--cw-weight-strong);
+  font-variant-numeric: tabular-nums;
+  color: var(--cw-text-2);
+  cursor: pointer;
+  transition: color var(--cw-motion-fast) var(--cw-motion-ease);
+}
+
+.ui-metric-cell__value--selected {
+  color: var(--cw-text);
+}
+
+/* SubMetric */
+.ui-sub-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 16px;
+  min-width: 0;
+}
+
+.ui-sub-metric__label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  font-size: var(--cw-size-small);
+  color: var(--cw-text-3);
+  white-space: nowrap;
+}
+
+.ui-sub-metric__value {
+  align-self: flex-start;
+  white-space: nowrap;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cw-text-2);
+}
+
+.ui-sub-metric__value--muted {
+  font-weight: var(--cw-weight-strong);
+  color: var(--cw-text-3);
+}
+
+/* 展开行 */
+.ui-metric-strip__more {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--cw-motion-base) var(--cw-motion-ease);
+  overflow: hidden;
+}
+
+.ui-metric-strip__more--open {
+  grid-template-rows: 1fr;
+}
+
+.ui-metric-strip__more-content {
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--cw-border);
+}
+
+/* 展开按钮 */
+.ui-metric-strip__toggle {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--cw-border);
+  border-radius: 50%;
+  background: var(--cw-surface);
+  color: var(--cw-text-2);
+  cursor: pointer;
+  transition: background var(--cw-motion-fast) var(--cw-motion-ease),
+    color var(--cw-motion-fast) var(--cw-motion-ease);
+  padding: 0;
+}
+
+.ui-metric-strip__toggle:hover {
+  background: var(--cw-fill-hover);
+  color: var(--cw-text);
+}
+
+.ui-metric-strip__toggle:focus-visible {
+  outline: 2px solid var(--cw-focus);
+  outline-offset: 0;
+}
+
+.ui-metric-strip__toggle-icon {
+  transition: transform var(--cw-motion-base) var(--cw-motion-ease);
+}
+
+.ui-metric-strip__toggle-icon--open {
+  transform: rotate(180deg);
+}
+
+/* UsageOverview */
+.ui-usage-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ui-usage-overview__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ui-usage-overview__title {
+  margin: 0;
+  font-size: var(--cw-size-body);
+  font-weight: var(--cw-weight-strong);
+  color: var(--cw-text);
+}
+
+.ui-usage-overview__channels {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ui-usage-overview__channel-chip {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--cw-border-strong);
+  border-radius: var(--cw-radius-sm);
+  background: transparent;
+  font-size: var(--cw-size-small);
+  color: var(--cw-text-2);
+  cursor: pointer;
+  transition: all var(--cw-motion-fast) var(--cw-motion-ease);
+}
+
+.ui-usage-overview__channel-chip:hover {
+  background: var(--cw-fill-hover);
+}
+
+.ui-usage-overview__channel-chip--selected {
+  background: var(--cw-fill-selected);
+  border-color: var(--cw-border-control);
+  font-weight: var(--cw-weight-strong);
+  color: var(--cw-text);
+}
+
+.ui-usage-overview__chart {
+  margin-top: 8px;
+}
+
+.ui-usage-overview__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: -8px;
+}
+
+.ui-usage-overview__note {
+  font-size: var(--cw-size-small);
+  color: var(--cw-text-3);
+}
+
+.ui-usage-overview__tables {
+  margin-top: 8px;
+}
+
+.ui-usage-overview__tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--cw-border);
+  margin-bottom: 8px;
+}
+
+.ui-usage-overview__tab {
+  height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-size: var(--cw-size-body);
+  color: var(--cw-text-2);
+  cursor: pointer;
+  transition: all var(--cw-motion-fast) var(--cw-motion-ease);
+}
+
+.ui-usage-overview__tab:hover {
+  color: var(--cw-text);
+}
+
+.ui-usage-overview__tab--active {
+  border-bottom-color: var(--cw-text);
+  color: var(--cw-text);
+  font-weight: var(--cw-weight-strong);
+}
+
+.ui-usage-overview__details-link {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: var(--cw-size-body);
+  color: var(--cw-accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.ui-usage-overview__details-link:hover {
+  color: var(--cw-accent-hover);
+}
+
+.ui-usage-overview--unknown {
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.ui-usage-overview__unknown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+
+.ui-usage-overview__unknown-label {
+  font-size: 20px;
+  font-weight: var(--cw-weight-strong);
+  color: var(--cw-text-2);
+}
+
+@media (max-width: 360px) {
+  .ui-metric-strip__row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 /* ========== Button（§6.1） ========== */
 .ui-button {
   display: inline-flex;

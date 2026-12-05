@@ -1130,6 +1130,34 @@ z 层：`base 0 / sticky 10 / overlay 20 / popover 30 / dialog 40 / toast 50`。
 - 位置：员工页顶部，Toolbar 上方或下方（待前端业务工程师决定）。
 - 内容：同首页现有「智能体健康」表规格（员工列表 + 状态 + 额度）。
 
+### 6.30 用量统计组件（0.7.1，改编自 CC Switch）
+
+**组件来源**：CC Switch 用量统计（MIT，(c) 2025 Jason Young），改编为 Crew 轻色 token、简体中文、暖灰中性色、单靛强调色、去除左侧色条、等宽数字、终端密度。参考文件见 `~/.local/state/crew-mvp-team/ref-ccswitch-usage/`；MIT 许可证全文见 `src/ui/usage/LICENSE-ccswitch.txt`。
+
+**新增组件**：
+- **MetricStrip**：指标条（4 主指标：真实消耗、请求数、缓存命中率；+ 可展开的 4 子指标：新增输入、输出、缓存写入、缓存命中），选中指标下沿 2px 线，大数值 + 标签，可选 help popover。窄模式（< 360px）2 列布局。
+- **UsageOverview**：用量总览（card/page 两变体），MetricStrip + SegmentedControl（当天/7 天）+ 渠道 FilterChips + BarChart（按选中指标）+ 注释行。page 变体增加 Tabs（渠道/模型）+ DataTable。未知态：「未知」+ 「暂无 Crew 员工用量采样」，无 svg。
+
+**数据类型**（`src/features/types.ts`）：
+- `TokenUsageBucket`：一个桶 = 一小时的一个渠道×模型的归属用量（start UTC instant, channel_id, model, requests, fresh_input, cache_read, cache_write, output, input_semantics, output_includes_reasoning, estimated）
+- `TokenUsageHistory`：用量历史（tz, from, to, granularity: 'hour', buckets, coverage: { status, undated_sessions, missing_fields, cache_write_unreported_channels }）
+
+**指标定义**（CC Switch 口径）：
+- **realTotalTokens**（真实消耗）= fresh_input + output + cache_write + cache_read（新增输入 + 输出 + 缓存写入 + 缓存命中）
+- **cacheHitRate**（缓存命中率，0–1）= cache_read / (fresh_input + cache_write + cache_read)；分母为 0 时 null
+- null 值跳过并标记在 partial 里，从总和重新推导命中率（不平均各桶的率）
+
+**趋势规则**（DST-safe，用 Intl 解析时区）：
+- 当天：24 hourly points（HH:00），按 tz 本地小时
+- 7 天：7 daily points（MM-DD），按 tz 本地日期分组
+- 每点按渠道堆叠，空点是 `[]`（除非 coverage complete 且应有桶但无桶，则为 0）
+
+**注释生成**（中文）：缺分项 / 未分日会话 / 渠道不报告缓存写入 / 含估算
+
+**format 函数**（`src/features/usage.ts`）：
+- `formatTokensCompact(value, locale)`：1 万以下带千分位，以上压缩为 K/M
+- `formatHitRatePercent(rate)`：98.6%；四舍五入到 100.0 的写成 100%
+
 ---
 
 ## 7A. 首页架构评审：图表与工具条（0.7.0）

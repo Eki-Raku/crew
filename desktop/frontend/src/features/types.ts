@@ -192,6 +192,60 @@ export interface BriefPickResult {
   markdown: string
 }
 
+/** Token 用量桶（Crew 员工归属用量）— 一个桶 = 一小时的一个渠道×模型的归属用量 */
+export interface TokenUsageBucket {
+  /** 小时开始时刻（UTC instant） */
+  start: string
+  /** 渠道 ID */
+  channel_id: string
+  /** 模型名（null = 所有模型混合） */
+  model: string | null
+  /** 请求数（null = 未采集） */
+  requests: number | null
+  /** 新增输入 tokens（不含缓存）（null = 未采集） */
+  fresh_input: number | null
+  /** 缓存命中 tokens（null = 未采集） */
+  cache_read: number | null
+  /** 缓存写入 tokens（null = 未采集） */
+  cache_write: number | null
+  /** 输出 tokens（null = 未采集） */
+  output: number | null
+  /** 输入语义：includes_cache = 供应商原始值含缓存，excludes_cache = 已分离 */
+  input_semantics: 'includes_cache' | 'excludes_cache'
+  /** 输出是否含推理 tokens */
+  output_includes_reasoning: boolean | null
+  /** 是否为估算值 */
+  estimated: boolean
+}
+
+/** 用量数据覆盖情况 */
+export interface TokenUsageCoverage {
+  /** 覆盖状态 */
+  status: 'complete' | 'partial' | 'unknown'
+  /** 未计入趋势的未分日会话数 */
+  undated_sessions: number
+  /** 有桶缺失的分项字段 */
+  missing_fields: Array<'requests' | 'fresh_input' | 'cache_read' | 'cache_write' | 'output'>
+  /** 不报告缓存写入的渠道 ID 列表 */
+  cache_write_unreported_channels: string[]
+}
+
+/** Token 用量历史（后端返回，小时粒度） */
+export interface TokenUsageHistory {
+  /** 时区（例如 Asia/Taipei） */
+  tz: string
+  /** 起始时刻（UTC instant） */
+  from: string
+  /** 结束时刻（UTC instant） */
+  to: string
+  /** 粒度（当前只有 hour） */
+  granularity: 'hour'
+  /** 用量桶列表 */
+  buckets: TokenUsageBucket[]
+  /** 覆盖情况 */
+  coverage: TokenUsageCoverage
+}
+
 export type MVPErrorCode =
   | 'invalid_request'
   | 'not_found'
@@ -202,6 +256,7 @@ export type MVPErrorCode =
   | 'directory_unavailable'
   | 'launch_unconfirmed'
   | 'unavailable'
+  | 'cursor_invalid'
   | string
 
 export interface MVPErrorPayload {
