@@ -26,8 +26,14 @@ export function CaseInspector({ project, caseItem, onSelectTask }: CaseInspector
       ?.map((id) => project.employees?.find((e) => e.id === id)?.name ?? '未知')
       .join('、') ?? '无'
 
-  // 最近沟通时间
-  const lastTurnAt = caseItem.lastTurn?.at
+  // 最近沟通（即使缺少时间戳也显示发言人与「时间未知」）
+  const latestTurn = caseItem.turns?.at(-1)
+  const lastTurnAt = latestTurn?.at ?? caseItem.lastTurn?.at
+  const lastTurnSpeaker = latestTurn
+    ? (latestTurn.reply ? '经理' : '你')
+    : caseItem.lastTurn
+      ? (caseItem.lastTurn.replied ? '经理' : '你')
+      : null
 
   // 分工任务数
   const assignmentCount = caseItem.assignmentTaskIds?.length ?? 0
@@ -42,7 +48,9 @@ export function CaseInspector({ project, caseItem, onSelectTask }: CaseInspector
     { label: '参与员工', value: participantNames },
     {
       label: '最近沟通',
-      value: lastTurnAt ? <ActivityTime value={lastTurnAt} /> : '暂无沟通',
+      value: lastTurnSpeaker
+        ? <>{lastTurnSpeaker} · {lastTurnAt ? <ActivityTime value={lastTurnAt} /> : '时间未知'}</>
+        : '暂无沟通',
     },
     { label: '分工任务数', value: assignmentCount },
   ]

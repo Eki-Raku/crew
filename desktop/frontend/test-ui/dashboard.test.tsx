@@ -17,7 +17,7 @@ describe('首页监控与员工筛选', () => {
     await screen.findByText('近 7 天任务事件')
     const chart = screen.getByRole('img', { name: '柱状图，7 个数据点' })
     const bars = Array.from(chart.querySelectorAll('rect')).filter(rect => Number(rect.getAttribute('height')) > 0)
-    expect(bars.map(rect => rect.textContent)).toEqual(['12-04 - 系列 1: 8', '12-04 - 系列 2: 1', '12-04 - 系列 3: 1'])
+    expect(bars.map(rect => rect.textContent)).toEqual(['12-04 - 交付: 8', '12-04 - 签收通过: 1', '12-04 - 退回: 1'])
     expect(container).not.toHaveTextContent('成功率')
     const tokenPanel = screen.getByRole('region', { name: 'token 消耗' })
     expect(tokenPanel.textContent).toBe('token 消耗未知暂无 Crew 员工用量采样')

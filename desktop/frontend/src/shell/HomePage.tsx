@@ -58,7 +58,7 @@ export function HomePage({
   }
 
   const agenda = deskAgenda(project)
-  const employees = project.employees?.filter((e) => e.enabled) ?? []
+  const employees = project.employees ?? []
   const channels = project.channels ?? []
 
   // 当前项目读数
@@ -75,7 +75,12 @@ export function HomePage({
     channelCount: channels.length,
   }
 
-  const available = employees.filter(emp => ['running', 'done'].includes(deriveEmployeeStatus(emp, project).status))
+  const available = employees.filter(
+    (emp) =>
+      emp.enabled &&
+      channels.find((c) => c.id === emp.channelId)?.enabled !== false &&
+      ['running', 'done', 'idle', 'waiting'].includes(deriveEmployeeStatus(emp, project).status),
+  )
   const healthValue = employees.length ? `${available.length} / ${employees.length}` : '未知'
   const healthSubtitle = employees.length ? '可用 / 总数' : '未配置员工'
   const quotas = channels.map(channel => quotaRow(channel, now))
@@ -120,7 +125,7 @@ export function HomePage({
         <div className="cw-shell__home-summary">
           <div className="cw-shell__home-stats-grid">
             <div className="cw-shell__pending-stat" title={pendingSubtitle}>
-              <StatCard label="等你处理" value={stats.pending} subtitle={pendingSubtitle}
+              <StatCard label="待办" value={stats.pending} subtitle={pendingSubtitle}
                 onClick={agenda.next ? () => openPending(agenda.next) : undefined} />
             </div>
             <StatCard label="智能体健康" value={healthValue} subtitle={healthSubtitle}
@@ -148,7 +153,7 @@ export function HomePage({
 
         {/* 数据面板区（12 栅格：第一排 7+5，第二排 7+5）*/}
         <div className="cw-shell__home-panels">
-          <Panel title="等你处理" className="cw-shell__home-panel-span-7"
+          <Panel title="待办" className="cw-shell__home-panel-span-7"
             headerAction={<>
               {confirmedBadge && <span role="status" className="cw-shell__handled-badge">{confirmedBadge}</span>}
               {agenda.total > 6 && (
@@ -161,7 +166,23 @@ export function HomePage({
             ) : (
               <DataTable items={pendingItems}
                 columns={[
-                  { header: '对象', render: (item) => <span title={item.title}>{item.title}</span>, width: 'minmax(0, 1fr)' },
+                  {
+                    header: '对象',
+                    render: (item) => {
+                      const caseTitle = rows.find(row => row.id === item.targetId && row.kind === item.targetType)?.caseTitle
+                      return (
+                        <span title={caseTitle ? `${item.title} · ${caseTitle}` : item.title}>
+                          {item.title}
+                          {caseTitle && (
+                            <span style={{ color: 'var(--cw-text-3)', marginLeft: '6px', fontSize: '12px' }}>
+                              {caseTitle}
+                            </span>
+                          )}
+                        </span>
+                      )
+                    },
+                    width: 'minmax(0, 1fr)',
+                  },
                   { header: '类型', render: (item) => KIND_LABEL[item.kind] ?? item.kind, width: '64px' },
                   { header: '状态', render: (item) => {
                       const statusMap: Record<string, 'running' | 'waiting' | 'done' | 'failed' | 'unknown'> = {
@@ -208,7 +229,7 @@ export function HomePage({
                 selectedId={selection?.kind === 'task' ? selection.id
                   : selection?.kind === 'case' ? selection.id : undefined}
                 onRowClick={openPending}
-                aria-label="等你处理" />
+                aria-label="待办" />
             )}
           </Panel>
 
@@ -263,16 +284,22 @@ export function HomePage({
             <Panel title="近 7 天任务事件" headerAction={<div className="cw-shell__chart-readings">
               {eventReadFailed && <small>{eventPage ? '刷新失败，显示上次事件记录' : '任务事件历史读取失败'}</small>}
               {!!eventPage?.coverage.undated_results && <small>另有 {eventPage.coverage.undated_results} 条结果缺时间</small>}
-              <button onClick={() => onNavigate?.('projects')}>进行中 {stats.running}</button>
+              <button onClick={() => onNavigate?.('projects')}>当前进行中 {stats.running}</button>
               <button onClick={() => {
                 const failed = agenda.groups.find(g => g.kind === 'failed')?.items[0]
                 if (failed) openPending(failed)
                 else onNavigate?.('projects')
-              }}>失败 {stats.failedTasks}</button>
+              }}>当前失败 {stats.failedTasks}</button>
             </div>}>
               <div className="cw-shell__event-chart">
-                <BarChart data={weekly.data} variant="stacked" height={136} emptyLabel={unknownHistory ? '任务事件未知' : '近 7 天没有任务事件'} />
-                <ChartLegend items={eventLegend} />
+                <BarChart
+                  data={weekly.data}
+                  variant="stacked"
+                  height={136}
+                  emptyLabel={unknownHistory ? '任务事件未知' : '近 7 天没有任务事件'}
+                  seriesLabels={eventLegend.map(item => item.label)}
+                />
+                {weekly.data.length > 0 && <ChartLegend items={eventLegend} />}
               </div>
             </Panel>
           </section>

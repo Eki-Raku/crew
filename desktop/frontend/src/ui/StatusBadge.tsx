@@ -25,7 +25,7 @@ export function StatusBadge({ status, showLabel = true, className }: StatusBadge
 
   return (
     <div className={classes}>
-      <StatusIcon status={status} size={14} />
+      <StatusIcon status={status} size={14} decorative={showLabel} />
       {showLabel && <span className="ui-status-badge__label">{label}</span>}
     </div>
   )

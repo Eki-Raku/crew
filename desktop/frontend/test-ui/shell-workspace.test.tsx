@@ -47,5 +47,5 @@ it('正常读取后顶栏和首页显示项目数据', async () => {
   const { bridge } = createDemoBridge()
   openShell(raw => bridge.CallMVP!(raw))
   expect(await screen.findByRole('button', { name: /演示项目/ })).toBeVisible()
-  expect(document.querySelector('.cw-shell__home-dashboard')).toHaveTextContent('等你处理')
+  expect(document.querySelector('.cw-shell__home-dashboard')).toHaveTextContent('待办')
 })

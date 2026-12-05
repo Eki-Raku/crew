@@ -7,7 +7,7 @@ export function WorkStatus({ row }: { row: WorkRow }) {
   const status = ['failed','stopped'].includes(row.state) ? 'failed'
     : ['accepted','closed','dispatched'].includes(row.state) ? 'done'
     : ['starting','running','manager_running'].includes(row.state) ? 'running'
-    : row.pending ? 'waiting' : 'unknown'
+    : row.pending || row.state === 'queued' ? 'waiting' : 'unknown'
   return <span className="cw-shell__meta"><StatusBadge status={status} showLabel={false} />{row.label}</span>
 }
 

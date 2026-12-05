@@ -161,7 +161,7 @@ export function MetricStrip({
       <div
         id={moreId}
         className={`ui-metric-strip__more ${moreOpen ? 'ui-metric-strip__more--open' : ''}`.trim()}
-        {...(!moreOpen ? { inert: '' as any } : {})}
+        inert={!moreOpen}
       >
         <div className="ui-metric-strip__more-content">
           <div className={`ui-metric-strip__row ${compact ? 'ui-metric-strip__row--compact' : ''}`.trim()}>

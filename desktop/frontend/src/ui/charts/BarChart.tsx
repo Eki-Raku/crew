@@ -25,6 +25,7 @@ export interface BarChartProps {
   /** 空状态文案 */
   emptyLabel?: string
   formatValue?: (n: number) => string
+  seriesLabels?: string[]
   className?: string
 }
 
@@ -37,6 +38,7 @@ export function BarChart({
   color = 'var(--cw-accent)',
   emptyLabel = '暂无数据',
   formatValue,
+  seriesLabels,
   className,
 }: BarChartProps) {
   const [measureRef, measured] = useMeasuredWidth<HTMLDivElement>()
@@ -139,7 +141,7 @@ export function BarChart({
             const barColor = Array.isArray(colors) ? colors[j] : colors[0]
             return (
               <rect key={j} x={x} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-                <title>{`${d.label} - 系列 ${j + 1}: ${(formatValue ?? String)(v)}`}</title>
+                <title>{`${d.label} - ${seriesLabels?.[j] ?? `系列 ${j + 1}`}: ${(formatValue ?? String)(v)}`}</title>
               </rect>
             )
           })}
@@ -167,7 +169,7 @@ export function BarChart({
           const barColor = Array.isArray(colors) ? colors[j] : colors[0]
           return (
             <rect key={j} x={bx} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-              <title>{`${d.label} - 系列 ${j + 1}: ${(formatValue ?? String)(v)}`}</title>
+              <title>{`${d.label} - ${seriesLabels?.[j] ?? `系列 ${j + 1}`}: ${(formatValue ?? String)(v)}`}</title>
             </rect>
           )
         })}

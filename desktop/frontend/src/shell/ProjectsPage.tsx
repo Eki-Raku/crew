@@ -15,7 +15,7 @@ export interface HandlingContext {
   refresh: () => Promise<void>
 }
 
-type GroupKind = 'waiting' | 'running' | 'failed' | 'done' | 'other'
+type GroupKind = 'waiting' | 'dispatch' | 'running' | 'failed' | 'done' | 'other'
 
 function groupTask(task: SnapTask): GroupKind {
   switch (task.state) {
@@ -23,6 +23,8 @@ function groupTask(task: SnapTask): GroupKind {
     case 'returned':
     case 'failed':
       return 'waiting'
+    case 'queued':
+      return 'dispatch'
     case 'starting':
     case 'running':
       return 'running'
@@ -37,6 +39,7 @@ function groupTask(task: SnapTask): GroupKind {
 
 const GROUP_LABELS: Record<GroupKind, string> = {
   waiting: '等你签收或处理',
+  dispatch: '待派发',
   running: '在做',
   failed: '失败',
   done: '完成',
@@ -97,7 +100,10 @@ export function ProjectsPage({
               width: '2fr',
               render: row => (
                 <div className="cw-shell__meta">
-                  {row.title}
+                  <span>{row.title}</span>
+                  {row.caseTitle && (
+                    <span style={{ color: 'var(--cw-text-3)', fontSize: '12px' }}>{row.caseTitle}</span>
+                  )}
                   {row.kind === 'case' && (
                     <span onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
                       <Menu

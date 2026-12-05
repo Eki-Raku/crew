@@ -167,6 +167,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
         variant="single"
         height={132}
         emptyLabel="暂无数据"
+        formatValue={tokens}
         className="ui-usage-overview__chart"
       />
 

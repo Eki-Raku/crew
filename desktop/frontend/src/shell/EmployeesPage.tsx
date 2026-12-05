@@ -66,7 +66,7 @@ export function EmployeesPage({ project, directory, preview, onSelectEmployee, s
               <span className="cw-shell__employee-icon-meta">{meta.join(' · ')}</span></span>
             {activity && <><small>最近活动 <ActivityTime value={activity.lastAt} /></small>
             <small>额度 {channel ? channelQuotaText(channel, now) : '未知'}</small>
-            <StatusBadge status={activity.statusLabel === '空闲' ? 'idle' : activity.status} /></>}
+            <StatusBadge status={activity.status} /></>}
             {directory && <><small>额度未知</small>{channel?.enabled === false && <small>渠道已停用</small>}</>}
           </button>
         }} />

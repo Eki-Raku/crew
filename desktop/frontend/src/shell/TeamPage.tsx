@@ -23,11 +23,11 @@ export function TeamPage({ project, rows = [], onDesk, onSelectEmployee }: {
       const management = members.some(e => managers.has(e.id)) || /项目经理|协调员/.test(position.name)
       return <section key={position.id} className="cw-shell__position">
         <SettingsGroup title={position.name + ' · ' + visible.length + ' 人'}>{visible.map(person => {
-          const { status, statusLabel } = deriveEmployeeStatus(person, project)
+          const { status } = deriveEmployeeStatus(person, project)
           return <SettingsRow key={person.id} label="" className="cw-shell__member"><button onClick={() => onSelectEmployee?.(person.id)}>
             <StatusSquare employeeId={person.id} employeeName={person.name} status={status} size={16} />
             <strong>{person.name}</strong>{managers.has(person.id) && <span>项目经理</span>}
-            <span className="cw-shell__member-status"><StatusBadge status={statusLabel === '空闲' ? 'idle' : status} /></span>
+            <span className="cw-shell__member-status"><StatusBadge status={status} /></span>
             {project.channels.find(c => c.id === person.channelId)?.name ?? '未知渠道'} · {person.model ?? '未知模型'}
           </button></SettingsRow>
         })}</SettingsGroup>{management && entry(position.id)}

@@ -226,7 +226,7 @@ export function trend(
       // 往前 d 天 = 今天午夜 - d*24h，但需要重算本地日期（DST-safe）
       const candidateMs = todayMidnight - d * 24 * 3600 * 1000
       const candidate = dateFormatter.format(candidateMs)
-      days.unshift(candidate)
+      days.push(candidate)
     }
 
     // 按本地日分组桶

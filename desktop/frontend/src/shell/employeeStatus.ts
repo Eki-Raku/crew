@@ -1,10 +1,10 @@
 /** 员工状态推导（首页与团队页复用）*/
 import type { SnapProject, SnapEmployee } from '@/frame/chrome'
-import type { StageStatus } from '@/ui'
+import type { StatusType } from '@/ui'
 import { latestOf, executionAt } from '@/frame/overview'
 
 export interface EmployeeStatusInfo {
-  status: StageStatus
+  status: StatusType
   statusLabel: string
   lastAt: string | null
 }
@@ -28,7 +28,7 @@ export function deriveEmployeeStatus(
   })
 
   // 默认空闲
-  let status: StageStatus = 'done'
+  let status: StatusType = 'idle'
   let statusLabel = '空闲'
   let lastAt: string | null = null
 

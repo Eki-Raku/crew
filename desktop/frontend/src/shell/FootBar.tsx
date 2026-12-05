@@ -54,7 +54,7 @@ export function FootBar({ readings, extraData, channels, now = new Date() }: Foo
       )}
       {extraData?.pendingCount !== undefined && extraData.pendingCount > 0 && (
         <Readout
-          text={`待你处理 ${extraData.pendingCount}`}
+          text={`待办 ${extraData.pendingCount}`}
           tone="warning"
         />
       )}

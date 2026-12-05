@@ -5,6 +5,7 @@ import type { MenuItem } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
 import { usePins } from './pins'
 import type { Pin } from './pins'
+import { deskAgenda } from './deskData'
 
 export type Page =
   | 'home'
@@ -26,12 +27,8 @@ interface LeftNavProps {
 export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
   const { pins, addPin, removePin, moveUp, moveDown, isPinned, canAddMore } = usePins()
 
-  // 项目空间的「等你处理」计数
-  const pendingCount =
-    project?.tasks.filter(
-      (t) =>
-        t.state === 'awaiting_review' || t.state === 'returned' || t.state === 'failed'
-    ).length ?? 0
+  // 项目空间的「待办」计数（任务 + 任务书，与顶栏/首页同源）
+  const pendingCount = deskAgenda(project).total
 
   // 更多菜单
   const morePages: Array<{ page: Page; label: string }> = [

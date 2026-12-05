@@ -20,7 +20,9 @@ export function FactTable({ facts }: FactTableProps) {
       {displayFacts.map((fact, index) => (
         <div key={index} style={{ display: 'contents' }}>
           <div className="ui-fact-table__label">{fact.label}</div>
-          <div className="ui-fact-table__value">{fact.value || '未知'}</div>
+          <div className="ui-fact-table__value">
+            {fact.value === null || fact.value === undefined || fact.value === '' ? '未知' : fact.value}
+          </div>
         </div>
       ))}
     </div>

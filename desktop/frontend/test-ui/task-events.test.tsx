@@ -60,7 +60,7 @@ it('两页全部读完再展示，后续刷新翻页失败保留旧图和动态'
   expect(await screen.findByText('另有 1 条结果缺时间')).toBeVisible()
   const base = { ...range, project_id: project.id, limit: 500 }
   expect(requests.slice(0, 2)).toEqual([base, { ...base, page_cursor: 'next' }])
-  const expected = ['12-05 - 系列 1: 2', '12-05 - 系列 2: 1', '12-05 - 系列 3: 1', '12-05 - 系列 4: 1']
+  const expected = ['12-05 - 交付: 2', '12-05 - 签收通过: 1', '12-05 - 退回: 1', '12-05 - 失败: 1']
   expect(bars()).toEqual(expected)
   expect(await screen.findByText('刷新失败，显示上次事件记录', {}, { timeout: 4000 })).toBeVisible()
   expect(bars()).toEqual(expected)
@@ -76,7 +76,7 @@ it('旧宿主不支持事件查询时显示快照交付', async () => {
   }] } })
   desktop(raw => bridge.CallMVP!(raw))
   const chart = await screen.findByRole('img', { name: '柱状图，7 个数据点' })
-  expect(chart).toHaveTextContent('12-05 - 系列 1: 1')
+  expect(chart).toHaveTextContent('12-05 - 交付: 1')
   expect(state.dispatchCalls.some(req => req.op === 'task.events.read')).toBe(true)
 })
 

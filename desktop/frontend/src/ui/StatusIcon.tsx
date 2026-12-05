@@ -7,6 +7,7 @@ export type StatusType = 'running' | 'waiting' | 'done' | 'failed' | 'unknown' |
 export interface StatusIconProps {
   status: StatusType
   size?: 14 | 16
+  decorative?: boolean
 }
 
 const statusLabels: Record<StatusType, string> = {
@@ -18,11 +19,15 @@ const statusLabels: Record<StatusType, string> = {
   idle: '空闲',
 }
 
-export function StatusIcon({ status, size = 14 }: StatusIconProps) {
+export function StatusIcon({ status, size = 14, decorative = false }: StatusIconProps) {
   const className = `ui-status-icon ui-status-icon--${status}`
   const label = statusLabels[status]
 
-  const iconProps = { size, className, 'aria-label': label }
+  const iconProps = {
+    size,
+    className,
+    ...(decorative ? { 'aria-hidden': true as const } : { 'aria-label': label }),
+  }
 
   switch (status) {
     case 'running':

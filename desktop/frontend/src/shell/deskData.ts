@@ -12,6 +12,7 @@ export interface WorkRow {
   kind: 'case' | 'task'
   id: string
   title: string
+  caseTitle?: string
   state: string
   label: string
   owner: string
@@ -60,10 +61,12 @@ export function workRows(project: SnapProject): WorkRow[] {
       const parent = parents.length === 1 ? parents[0] : undefined
       const latest = latestOf(t)
       const assigned = parent?.plan?.assignments.find(a => a.taskId === t.id)
-      return { kind: 'task', id: t.id, title: t.title, state: t.state, label: taskStateLabel(t.state),
+      return { kind: 'task', id: t.id, title: t.title,
+        caseTitle: t.caseTitle ?? parent?.title ?? (t.caseId ? project.cases.find(c => c.id === t.caseId)?.title : undefined),
+        state: t.state, label: taskStateLabel(t.state),
         owner: owner(parent?.managerId), employee: employee(latest?.employeeId)?.name ?? latest?.employee ??
           t.latest?.employee ?? employee(assigned?.employeeId)?.name ?? '未知',
-        version: latest?.artifactVersion ?? (t.latest ? 'v' + t.latest.ordinal : null),
+        version: latest?.ordinal != null ? 'v' + latest.ordinal : t.latest?.ordinal != null ? 'v' + t.latest.ordinal : null,
         at: executionAt(latest) ?? t.latest?.deliveredAt,
         pending: agenda.get('task:' + t.id),
       }

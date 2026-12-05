@@ -121,7 +121,7 @@ it('提交期间锁定，桥报错保留真实原因并可重试', async () => {
 })
 it('快照即使有桌面宿主也禁止办理', async () => {
   const { state } = setup('?data=snapshot')
-  const pending = await screen.findByRole('table', { name: '等你处理' })
+  const pending = await screen.findByRole('table', { name: '待办' })
   fireEvent.click(within(pending).getAllByRole('row').find(row => row.textContent?.includes('待签收'))!)
   expect(await screen.findByRole('table', { name: '管理岗待办' })).toBeVisible()
   const heading = screen.getByRole('heading', { name: /办理$/ })
@@ -143,7 +143,7 @@ it('演示模式隔离真实宿主', async () => {
 
 it('首页按执行员工显示负责人，点击交付进入项目经理岗位并保留同一对象', async () => {
   setup()
-  const home = await screen.findByRole('table', { name: '等你处理' })
+  const home = await screen.findByRole('table', { name: '待办' })
   expect(screen.queryByRole('button', { name: /^(签收|退回|回复|派发)$/ })).toBeNull()
   const row = within(home).getByRole('row', { name: /签收项目说明/ })
   expect(row).toHaveTextContent('林安')
@@ -157,7 +157,7 @@ it('首页按执行员工显示负责人，点击交付进入项目经理岗位�
 
 it('团队按岗位统计待办，未归属任务单列，后退回到团队', async () => {
   setup()
-  await screen.findByRole('table', { name: '等你处理' })
+  await screen.findByRole('table', { name: '待办' })
   fireEvent.click(button('团队'))
   fireEvent.click(button('待办 1'))
   expect(screen.getByRole('heading', { name: '未归属管理岗 · 办理' })).toBeVisible()

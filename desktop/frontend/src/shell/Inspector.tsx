@@ -1,12 +1,13 @@
 import { Fragment } from 'react'
 /** 新外壳 — 右栏 Inspector 组件（支持任务、任务书、员工、渠道）*/
 import { EmptyState, FactTable, InspectorSection, StatusSquare, ActivityTime } from '@/ui'
-import type { FactTableRow } from '@/ui'
+import type { FactTableRow, StatusType } from '@/ui'
 import type { SnapProject, SnapTask, SnapEmployee } from '@/frame/chrome'
 import { latestOf, executionAt, employeeOf, positionName } from '@/frame/overview'
 import { channelQuota } from '@/frame/chrome'
 import type { Selection } from './ShellApp'
 import { CaseInspector } from './CaseInspector'
+import { deriveEmployeeStatus } from './employeeStatus'
 import type { Page } from './LeftNav'
 
 interface InspectorProps {
@@ -119,6 +120,20 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   const channel = employee ? project.channels.find((c) => c.id === employee.channelId) : undefined
   const channelModel = [channel?.name, employee?.model].filter(Boolean).join(' · ')
 
+  const latestStatus: StatusType = !latest
+    ? 'unknown'
+    : latest.review
+      ? latest.review.outcome === 'accepted'
+        ? 'done'
+        : 'waiting'
+      : latest.state === 'delivered' || latest.state === 'awaiting_review'
+        ? 'waiting'
+        : latest.state === 'failed' || latest.state === 'stopped'
+          ? 'failed'
+          : latest.state === 'unknown'
+            ? 'unknown'
+            : 'running'
+
   const facts: FactTableRow[] = [
     {
       label: '谁',
@@ -127,7 +142,7 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
           <StatusSquare
             employeeId={employee.id}
             employeeName={employee.name}
-            status={latest?.state === 'awaiting_review' ? 'waiting' : latest?.state === 'failed' ? 'failed' : 'running'}
+            status={latestStatus}
             size={16}
           />
           <span>{employee.name}</span>
@@ -151,19 +166,24 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
     facts.push({ label: '渠道·模型', value: channelModel })
   }
 
-  // 获取关联的 Case（用于沟通记录）
-  const relatedCase = task.caseId ? project.cases.find((c) => c.id === task.caseId) : undefined
+  // 获取关联的 Case（用于任务书名称与沟通记录）
+  const relatedCase = task.caseId
+    ? project.cases.find((c) => c.id === task.caseId)
+    : project.cases.find((c) => c.assignmentTaskIds.includes(task.id))
 
   return (
     <div className="cw-shell__inspector-empty">
       {/* 头部 */}
       <div className="cw-shell__inspector-header">
-        <div className="cw-shell__inspector-header-label">
-          {task.caseId ? '任务书' : '固定目标'}
-        </div>
+        <div className="cw-shell__inspector-header-label">任务</div>
         <div className="cw-shell__inspector-header-title">
           {task.title}
         </div>
+        {relatedCase && (
+          <div className="cw-shell__inspector-header-sub" style={{ fontSize: '12px', color: 'var(--cw-text-3)', marginTop: '2px' }}>
+            {relatedCase.title}
+          </div>
+        )}
       </div>
 
       {/* 事实表 */}
@@ -295,6 +315,7 @@ function EmployeeInspector({ project, employee, showProject }: { project: SnapPr
 
   const latestTask = sortedTasks[0]
   const latestAt = latestTask ? executionAt(latestOf(latestTask)) : null
+  const { status: empStatus } = deriveEmployeeStatus(employee, project)
 
   const facts: FactTableRow[] = [
     ...(showProject ? [{ label: '项目', value: project.name }] : []),
@@ -316,7 +337,7 @@ function EmployeeInspector({ project, employee, showProject }: { project: SnapPr
       <div className="cw-shell__inspector-header">
         <div className="cw-shell__inspector-header-label">员工</div>
         <div className="cw-shell__inspector-header-title">
-          <StatusSquare employeeId={employee.id} employeeName={employee.name} status="unknown" size={16} />
+          <StatusSquare employeeId={employee.id} employeeName={employee.name} status={empStatus} size={16} />
           {employee.name}
         </div>
       </div>
