@@ -56,6 +56,12 @@
 - Antigravity **有** token 来源：`~/.gemini/antigravity*/brain/<会话>/.system_generated/logs/transcript_full.jsonl` 中 `PLANNER_RESPONSE/DONE` 行的 `input_tokens/output_tokens/cache_read_tokens/cache_write_tokens?/model/created_at/step_index`；模型为编排器别名时留 unknown；`CANCELED/ERROR` 不计。
 - 去重键：Claude `message.id`(+`requestId`)；Codex 计数器签名 + 会话 + 时间；Antigravity `会话:step_index`。Codex 分叉/续接（`forked_from_id`、`spawned_from`）须校验，避免重复计父线程。同一轮执行回执与日志只取一种。
 
+### E. 用量统计粒度（产品负责人 2026-12-05：借鉴 CC Switch 用量统计页）
+- 首页 token 卡与新增「用量」页采用 CC Switch 的指标口径：真实消耗 = 新增输入 + 输出 + 缓存写入 + 缓存命中；缓存命中率 = 缓存命中 /（新增输入 + 缓存写入 + 缓存命中），由求和重新计算，不对比率求平均；请求数 = 已归属请求记录条数。费用列暂缓。
+- 第 4 片存储粒度改为**单条请求记录**（Claude `message.id`(+`requestId`)、Codex 每次 `token_count` 增量、Antigravity `会话:step_index`），字段：发生时间（UTC + 来源偏移）、渠道、模型（未知为 null）、employee/会话归属、四项 token（null = 未报告）、`input_semantics`、`output_includes_reasoning`、`estimated`、来源。
+- 新增只读 op `usage.history.read`（第 4 片）：请求 `{from,to,tz,channel_ids?}`，最多 31 个本地日；响应 `TokenUsageHistory` = 按（小时、渠道、模型）聚合的 buckets（含 `requests` 与四项 token，未报告为 null）+ coverage（status、undated_sessions、missing_fields、cache_write_unreported_channels）。前端按 tz 派生「当天（逐小时）/ 7 天（逐日）」。golden 放 `contracts/testdata/mvp-monitor/usage-history.*.json`，字段与前端 `TokenUsageHistory` 一致。
+- 第 4b 片扫描器按单条请求入库，同一请求多帧只计一次；无法定位小时的记录计入 undated_sessions，不分摊。
+
 ### D. 切片调整（覆盖 §8 对应行）
 派发顺序：1 → 9 → 2 → 3 → 4 → 4b → 5 → 6 → 7 → 8 → 10。
 
