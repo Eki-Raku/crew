@@ -1,0 +1,15 @@
+{
+  "request": {
+    "op": "workspace.employees.read",
+    "data": {
+      "page_cursor": "invalid"
+    }
+  },
+  "response": {
+    "ok": false,
+    "error": {
+      "code": "cursor_invalid",
+      "message": "分页游标无效或与当前查询不符。"
+    }
+  }
+}

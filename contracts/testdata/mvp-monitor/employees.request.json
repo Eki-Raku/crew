@@ -1,0 +1,12 @@
+{
+  "op": "workspace.employees.read",
+  "data": {
+    "enabled": true,
+    "limit": 200,
+    "models": [
+      "atlas",
+      null
+    ],
+    "query": "Alice"
+  }
+}

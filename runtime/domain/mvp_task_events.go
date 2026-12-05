@@ -2,15 +2,10 @@ package domain
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -138,45 +133,13 @@ func mvpTaskEventParams(raw json.RawMessage, fields map[string]json.RawMessage) 
 	return q, limit, nil
 }
 
-// Cursors are process-scoped and bind to the store. Restarting the host
-// requires reading the first page again.
-var mvpEventCursorKey = sync.OnceValues(func() ([32]byte, error) {
-	var key [32]byte
-	_, err := rand.Read(key[:])
-	return key, err
-})
-
-func (s *Store) mvpEventCursorMAC(payload []byte) ([]byte, error) {
-	key, err := mvpEventCursorKey()
-	if err != nil {
-		return nil, err
-	}
-	mac := hmac.New(sha256.New, key[:])
-	mac.Write([]byte(s.dir))
-	mac.Write([]byte{0})
-	mac.Write(payload)
-	return mac.Sum(nil), nil
-}
-
 func (s *Store) mvpDecodeEventCursor(raw json.RawMessage, q mvpEventRange, currentHigh int64) (mvpTaskEventCursor, error) {
 	var c mvpTaskEventCursor
-	bad := reject("cursor_invalid", "分页游标无效或与当前查询不符。")
-	var token string
-	if json.Unmarshal(raw, &token) != nil {
-		return c, bad
-	}
-	decoded, err := base64.RawURLEncoding.Strict().DecodeString(token)
-	if err != nil || len(decoded) <= sha256.Size || base64.RawURLEncoding.EncodeToString(decoded) != token {
-		return c, bad
-	}
-	signature, payload := decoded[:sha256.Size], decoded[sha256.Size:]
-	want, err := s.mvpEventCursorMAC(payload)
-	if err != nil {
+	if err := s.mvpDecodeCursor(raw, &c); err != nil {
 		return c, err
 	}
-	if !hmac.Equal(signature, want) || json.Unmarshal(payload, &c) != nil || c.mvpEventRange != q ||
-		c.LastSeq < 1 || c.LastSeq >= c.HighSeq || c.HighSeq > currentHigh {
-		return c, bad
+	if c.mvpEventRange != q || c.LastSeq < 1 || c.LastSeq >= c.HighSeq || c.HighSeq > currentHigh {
+		return c, reject("cursor_invalid", "分页游标无效或与当前查询不符。")
 	}
 	return c, nil
 }
@@ -365,16 +328,10 @@ func (s *Store) mvpReadTaskEvents(ctx context.Context, tx *sql.Tx, raw json.RawM
 	}
 	if more {
 		c.LastSeq = page.Events[len(page.Events)-1].Seq
-		payload, err := json.Marshal(c)
+		page.NextPageCursor, err = s.mvpEncodeCursor(c)
 		if err != nil {
 			return mvpTaskEventPage{}, err
 		}
-		signature, err := s.mvpEventCursorMAC(payload)
-		if err != nil {
-			return mvpTaskEventPage{}, err
-		}
-		next := base64.RawURLEncoding.EncodeToString(append(signature, payload...))
-		page.NextPageCursor = &next
 	}
 	return page, nil
 }

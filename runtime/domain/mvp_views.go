@@ -88,6 +88,17 @@ func scanMVPTask(row scanner, extra ...any) (mvpTask, error) {
 	return t, err
 }
 
+func mvpChannelName(provider string) string {
+	switch provider {
+	case "codex":
+		return "Codex 订阅"
+	case "antigravity":
+		return "Antigravity 订阅"
+	default:
+		return provider
+	}
+}
+
 func mvpReadProject(ctx context.Context, tx *sql.Tx, id string) (object, error) {
 	p, err := mvpProjectByID(ctx, tx, id)
 	if err != nil {
@@ -97,11 +108,7 @@ func mvpReadProject(ctx context.Context, tx *sql.Tx, id string) (object, error) 
 		var provider string
 		var enabled bool
 		err := row.Scan(&provider, &enabled)
-		name := "Codex 订阅"
-		if provider == "antigravity" {
-			name = "Antigravity 订阅"
-		}
-		return object{"id": provider, "provider": provider, "name": name, "enabled": enabled,
+		return object{"id": provider, "provider": provider, "name": mvpChannelName(provider), "enabled": enabled,
 			"quota": object{"status": "unknown"}}, err
 	}, mvpChannel(id, "codex"), mvpChannel(id, "antigravity"))
 	if err != nil {

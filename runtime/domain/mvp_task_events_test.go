@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var updateMVPEventGolden = flag.Bool("update", false, "regenerate the task.events.read contract fixtures")
+var updateMVPMonitorGolden = flag.Bool("update", false, "regenerate the MVP monitor contract fixtures")
 
 type taskEventFixture struct {
 	t        *testing.T
@@ -416,28 +416,33 @@ func TestMVPTaskEventsGolden(t *testing.T) {
 		{"task-events.response.json", reply},
 		{"task-events.error.json", errorCase},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			path := filepath.Join("..", "..", "contracts", "testdata", "mvp-monitor", fixture.name)
-			got, err := json.MarshalIndent(fixture.value, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			got = append(got, '\n')
-			if *updateMVPEventGolden {
-				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, got, 0644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			want, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(got, want) {
-				t.Fatalf("golden drift in %s\nwant:\n%s\ngot:\n%s", path, want, got)
-			}
-		})
+		assertMVPMonitorGolden(t, fixture.name, fixture.value)
 	}
+}
+
+func assertMVPMonitorGolden(t *testing.T, name string, value any) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		path := filepath.Join("..", "..", "contracts", "testdata", "mvp-monitor", name)
+		got, err := json.MarshalIndent(value, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, '\n')
+		if *updateMVPMonitorGolden {
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, got, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("golden drift in %s\nwant:\n%s\ngot:\n%s", path, want, got)
+		}
+	})
 }

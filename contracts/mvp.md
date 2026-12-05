@@ -7,6 +7,7 @@
 | `op` | `data` | 成功 `data` |
 |---|---|---|
 | `workspace.read` | `{}` | `{projects: Project[]}`，空工作区返回 `{"projects":[]}` |
+| `workspace.employees.read` | `{enabled?, query?, project_id?, channel_id?, position_id?, models?, limit?, page_cursor?}` | `EmployeePage`，按项目 ID、员工 ID 升序 |
 | `project.create` | `{name, directory}`，必须为可访问的绝对目录，支持中文及空格 | `{project_id}` |
 | `project.read` | `{project_id}` | `{project, channels: Channel[], positions: Position[], employees: Employee[], tasks: Task[]}`，空数组返回 `[]` |
 | `position.create` | `{project_id, name}` | `{position_id}` |
@@ -83,6 +84,36 @@ type TaskEventPage = {
 首页固定 `high_seq`。后续请求沿用同一项目、区间和时区，原样传回 `next_page_cursor`。每页的 `results` 和 `coverage` 汇总整个固定区间，`next_page_cursor: null` 表示读完。宿主重启后从首页重新查询。`success_rate` 为 `passed / (passed + returned + failed)`，分母为零时为 `null`，仅供复核。无事件时 `events` 返回 `[]`。
 
 参数无效返回 `invalid_request`，项目不存在返回 `not_found`，游标无效或与查询不匹配返回 `cursor_invalid`。Go 测试生成的请求、成功响应和错误样例位于 [`testdata/mvp-monitor`](testdata/mvp-monitor/)。
+
+## 跨项目员工目录
+
+`workspace.employees.read` 在同一个 SQLite 只读事务中查询所有 MVP 项目的员工，可省略 `request_id`。员工以 `id` 标识，同名员工分别返回。工作区控制岗位没有 MVP 项目归属，其员工不进入目录。员工行的 `enabled` 只反映该员工的启用状态，停用渠道不会改变员工的启用状态。`channel_id` 是项目快照中的渠道标识，`channel_key` 是员工绑定的实际渠道记录 ID。
+
+所有筛选条件均可省略。`enabled` 默认 `true`，传 `false` 只查停用员工，传 `null` 查询全部员工。`query` 是姓名子串，去首尾空白后做不区分大小写的匹配。`project_id`、`channel_id`、`position_id` 按 ID 精确匹配，多个筛选维度取交集。`models` 是 `(string | null)[]`，数组内取并集，`null` 匹配未知模型，省略数组表示不限模型，空数组匹配零行。
+
+```ts
+type EmployeePage = {
+  generated_at: string;
+  revision: string;
+  total: number;
+  employees: Array<{
+    id: string; name: string; enabled: boolean;
+    project_id: string; project_name: string;
+    channel_id: string; channel_key: string; channel_name: string;
+    position_id: string; position_name: string;
+    model: string | null;
+    quota: {status: 'unknown'};
+    activity_state: null; last_activity_at: null;
+  }>;
+  next_page_cursor: string | null;
+};
+```
+
+`generated_at` 为 UTC 的 RFC 3339 时间。空配置模型返回 `null`。当前员工额度统一返回 `{"status":"unknown"}`，活动状态和最后活动时间均返回 `null`。
+
+`limit` 为 1 至 200 的整数，默认 100。先筛选，再按 `project_id` 和员工 `id` 升序分页。`total` 为筛选后的总数，无匹配时 `employees` 为 `[]`。`revision` 是完整目录内容的稳定摘要，不含生成时间。续页保留相同筛选并原样回传 `next_page_cursor`，其值为 `null` 时已读完。目录变化、游标无效或与当前筛选不符时返回 `cursor_invalid`，客户端从首页重新读取。宿主重启后也从首页读取。
+
+参数无效返回 `invalid_request`，指定的项目未登记时返回 `not_found`。Go 测试生成的请求、成功响应和错误样例位于 [`testdata/mvp-monitor`](testdata/mvp-monitor/)。
 
 ## 安全审计任务书与项目经理沟通（18:17 正式验收增量）
 
