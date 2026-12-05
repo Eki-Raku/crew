@@ -48,7 +48,7 @@ func makeProof(id string, a artifact, result string) evidence {
 	return evidence{id, source{"artifact", "receipt:" + id}, a, result, "Verified artifact version.", utc()}
 }
 func fact(t *testing.T, id, run string, data any) Fact {
-	return Fact{proj, id, "runner", run, nil, asJSON(t, data)}
+	return Fact{ProjectID: proj, EventID: id, SourceKind: "runner", SourceRef: run, Data: asJSON(t, data)}
 }
 func exitTestRun(t *testing.T, s *Store, task task, run string) string {
 	t.Helper()

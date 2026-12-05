@@ -218,6 +218,9 @@ func (x *mvpTaskEventExecution) projectEvent(project, id string, seq int64, evt 
 		x.target.attach(seq, evt)
 		if claim.EventSeq == seq {
 			result.Type, result.TimeBasis, stamp = "claimed", "claim_evidence_at", claim.Evidence.At.Format(time.RFC3339Nano)
+			if validSourceOffset(claim.Evidence.SourceOffset) {
+				result.SourceOffset = &claim.Evidence.SourceOffset
+			}
 		}
 	case "task.reviewed":
 		x.target.attach(seq, evt)
@@ -253,10 +256,10 @@ func (x *mvpTaskEventExecution) projectEvent(project, id string, seq int64, evt 
 	if offset == "Z" {
 		offset = "" // Old UTC values may have been normalized before journaling.
 	}
-	if result.TimeBasis == "occurred_at" && mvpSourceOffset.MatchString(evt.SourceOffset) {
+	if result.TimeBasis == "occurred_at" && validSourceOffset(evt.SourceOffset) {
 		offset = evt.SourceOffset
 	}
-	if offset != "" && offset != "-00:00" {
+	if result.SourceOffset == nil && validSourceOffset(offset) {
 		result.SourceOffset = &offset
 	}
 	return result

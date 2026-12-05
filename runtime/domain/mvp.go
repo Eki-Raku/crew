@@ -703,6 +703,7 @@ func (s *Store) FailMVPBeforeStage(ctx context.Context, project, run string) err
 		if st == nil || st.Execution == nil || *st.Execution != run {
 			return conflict("Task reservation changed.")
 		}
+		confirmed := time.Now().UTC()
 		e.State, t.State, st.State = "failed", "blocked", "failed"
 		if err := saveRun(ctx, tx, e); err != nil {
 			return err
@@ -710,7 +711,11 @@ func (s *Store) FailMVPBeforeStage(ctx context.Context, project, run string) err
 		if err := saveTask(ctx, tx, t); err != nil {
 			return err
 		}
-		return appendLocal(ctx, tx, project, eventKey("mvp-stage-failed", run), "execution.state", "runner",
-			"local-project-runner", object{"execution_id": run, "state": "failed", "detail": "failed upstream_launch_failed", "evidence": []evidence{}})
+		data, err := json.Marshal(object{"execution_id": run, "state": "failed", "detail": "failed upstream_launch_failed", "evidence": []evidence{}})
+		if err != nil {
+			return err
+		}
+		return appendFact(ctx, tx, "execution.state", Fact{ProjectID: project, EventID: eventKey("mvp-stage-failed", run),
+			SourceKind: "runner", SourceRef: "local-project-runner", OccurredAt: &confirmed, TimeBasis: "host_confirmed", Data: data})
 	})
 }

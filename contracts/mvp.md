@@ -81,6 +81,12 @@ type TaskEventPage = {
 
 所有时刻均返回 RFC 3339 UTC。未知的原始偏移返回 `null`。无法确定时间的旧签收、退回和失败按执行及结果去重后汇入 `undated_results`，不分摊到请求区间或具体日期。现有 v9 数据库缺少可证明完整记账的起点，`verified_from` 和 `verified_to` 均为 `null`。查到缺时结果时，覆盖状态为 `partial`，否则为 `unknown`。
 
+| 原始日志字段 | 时钟来源和用途 |
+|---|---|
+| `recorded_at` | Crew 将事实写入项目日志的 UTC 时间。桌面签收和退回按同一核验事务的入库时间归日。 |
+| `occurred_at` | 事实实际发生或由宿主首次确认的 UTC 时间。新失败事实用 `time_basis: "source"` 表示原生终态时间，用 `"host_confirmed"` 表示宿主当场确认。离线补读仅知道入库时间时保留 `null`。可核验的原始来源偏移另存 `source_offset`，`-00:00` 代表偏移未知，原始日志省略偏移。 |
+| `checked_at` | 检查产物或验收证据的 UTC 时间，位于证据记录中。例如检查工作产物的时间可晚于执行实际结束的时间。 |
+
 首页固定 `high_seq`。后续请求沿用同一项目、区间和时区，原样传回 `next_page_cursor`。每页的 `results` 和 `coverage` 汇总整个固定区间，`next_page_cursor: null` 表示读完。宿主重启后从首页重新查询。`success_rate` 为 `passed / (passed + returned + failed)`，分母为零时为 `null`，仅供复核。无事件时 `events` 返回 `[]`。
 
 参数无效返回 `invalid_request`，项目不存在返回 `not_found`，游标无效或与查询不匹配返回 `cursor_invalid`。Go 测试生成的请求、成功响应和错误样例位于 [`testdata/mvp-monitor`](testdata/mvp-monitor/)。

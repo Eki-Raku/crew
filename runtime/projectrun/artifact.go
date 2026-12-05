@@ -17,10 +17,10 @@ func ReadArtifact(ctx context.Context, s *domain.Store, project, run, id string)
 	return projectdata.ReadArtifact(ctx, s, project, run, id)
 }
 func Sync(ctx context.Context, store *domain.Store, root, run string) error {
-	return syncRun(ctx, store, root, run, false)
+	return syncRun(ctx, store, root, run, false, false)
 }
 
-func syncRun(ctx context.Context, store *domain.Store, root, run string, history bool) (result error) {
+func syncRun(ctx context.Context, store *domain.Store, root, run string, history, liveHost bool) (result error) {
 	s, err := execution.Observe(root, run, nil)
 	if err != nil {
 		return err
@@ -146,11 +146,32 @@ func syncRun(ctx context.Context, store *domain.Store, root, run string, history
 	if err != nil {
 		return err
 	}
-	var occurredAt *time.Time
-	if !last.Time.IsZero() {
-		occurredAt = &last.Time
+	fact := domain.Fact{ProjectID: m.Project, EventID: "host-" + key(run+"/"+state), SourceKind: "runner", SourceRef: s.Request.RunnerID, Data: data}
+	switch {
+	case state == "failed" && s.State == "delivered":
+		if liveHost {
+			confirmed := time.Now().UTC()
+			fact.OccurredAt, fact.TimeBasis = &confirmed, "host_confirmed"
+		}
+		err = store.RecordDeliveryFailure(ctx, fact)
+	case state == "failed":
+		failure := s.FailureEvent
+		if failure != nil && !failure.Time.IsZero() {
+			fact.OccurredAt, fact.TimeBasis, fact.SourceOffset = &failure.Time, failure.TimeBasis, failure.SourceOffset
+		}
+		if fact.OccurredAt != nil && fact.TimeBasis == "" {
+			// The legacy journal clock was assigned by the host at emission.
+			fact.TimeBasis = "host_confirmed"
+			err = store.RecordLegacyJournalFailure(ctx, fact)
+		} else {
+			err = store.RecordExecutionState(ctx, fact)
+		}
+	default:
+		if !last.Time.IsZero() {
+			fact.OccurredAt = &last.Time
+		}
+		err = store.RecordExecutionState(ctx, fact)
 	}
-	err = store.RecordExecutionState(ctx, domain.Fact{ProjectID: m.Project, EventID: "host-" + key(run+"/"+state), SourceKind: "runner", SourceRef: s.Request.RunnerID, OccurredAt: occurredAt, Data: data})
 	if err != nil {
 		return err
 	}

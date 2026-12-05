@@ -38,7 +38,7 @@ func recoveryData(t *testing.T, project, request, run string) Fact {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return Fact{project, "trusted-receipt", "runner", "runner-1", nil, raw}
+			return Fact{ProjectID: project, EventID: "trusted-receipt", SourceKind: "runner", SourceRef: "runner-1", Data: raw}
 		}
 	}
 	t.Fatal("missing recovery fixture")
@@ -164,7 +164,7 @@ func TestObservationTimeBoundsAndReplay(t *testing.T) {
 		payload := object{"execution_id": b.ExecutionID, "connection": "reconciling", "last_sync_at": nil,
 			"gaps": []object{{"from": from, "to": to, "coverage": "unknown", "reason": "Disconnected."}}}
 		raw, _ := json.Marshal(payload)
-		return Fact{b.ProjectID, id, "aggregator", "desktop-1", nil, raw}
+		return Fact{ProjectID: b.ProjectID, EventID: id, SourceKind: "aggregator", SourceRef: "desktop-1", Data: raw}
 	}
 	assertCode(t, s.RecordObservation(ctx, fact("bad", "2026-01-02T10:00:00.0000000001Z")), "invalid_request")
 	for _, tc := range []struct {

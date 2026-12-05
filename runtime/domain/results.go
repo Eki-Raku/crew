@@ -52,6 +52,21 @@ func verifyRunSource(ctx context.Context, tx *sql.Tx, e execution, f Fact) error
 	return conflict("Receipt source does not match the bound runner or native execution.")
 }
 
+// RecordDeliveryFailure retains the time from the first registration of a
+// rejected delivery. A live host may observe the rejection at a different time
+// from a later replay of the same delivery and archived evidence.
+func (s *Store) RecordDeliveryFailure(ctx context.Context, f Fact) error {
+	f.reuseDeliveryFailureTime = true
+	return s.RecordExecutionState(ctx, f)
+}
+
+// RecordLegacyJournalFailure can classify a clocked host journal on first
+// import without changing a receipt committed before time_basis existed.
+func (s *Store) RecordLegacyJournalFailure(ctx context.Context, f Fact) error {
+	f.allowLegacyFailureBasis = true
+	return s.RecordExecutionState(ctx, f)
+}
+
 func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 	var a struct {
 		Run      string     `json:"execution_id"`
@@ -61,6 +76,9 @@ func (s *Store) RecordExecutionState(ctx context.Context, f Fact) error {
 	}
 	if err := decode(f.Data, &a); err != nil {
 		return err
+	}
+	if (f.reuseDeliveryFailureTime || f.allowLegacyFailureBasis) && a.State != "failed" {
+		return invalid("Failure replay requires a failed state.")
 	}
 	return s.recordWorkFact(ctx, "execution.state", f, nil, func(tx *sql.Tx) error {
 		e, err := runByID(ctx, tx, f.ProjectID, a.Run)

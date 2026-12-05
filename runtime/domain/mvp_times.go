@@ -120,7 +120,7 @@ func (t mvpTimeTarget) attach(seq int64, evt mvpTimingEvent) {
 		}
 		a, b := claim.Evidence, receipt.Evidence
 		if evt.Source == (source{"native", x.Session}) && a.Session == x.Session && b.Session == x.Session &&
-			a.Kind == "structured_ack" && a.Kind == b.Kind && a.Ref == b.Ref && a.Version == b.Version && a.At.Equal(b.At) {
+			a.Kind == "structured_ack" && a.Kind == b.Kind && a.Ref == b.Ref && a.Version == b.Version && a.At.Equal(b.At) && a.SourceOffset == b.SourceOffset {
 			claim.EventSeq = seq
 		}
 	}

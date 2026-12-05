@@ -23,12 +23,15 @@ type Ownership struct {
 	Epoch                                                      int64
 }
 
-// Fact is trusted host/observer input. Data is the crew.v1 Observation or Recovery
-// record. Reuse EventID on retry. OccurredAt may be nil for an unclocked source.
+// Fact is trusted host/observer input. Reuse EventID on retry. OccurredAt may
+// be nil for an unclocked source. SourceOffset preserves the source spelling.
 type Fact struct {
 	ProjectID, EventID, SourceKind, SourceRef string
 	OccurredAt                                *time.Time
 	Data                                      json.RawMessage
+	SourceOffset, TimeBasis                   string
+	reuseDeliveryFailureTime                  bool
+	allowLegacyFailureBasis                   bool
 }
 
 func (s *Store) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
@@ -257,7 +260,7 @@ func appendLocal(ctx context.Context, tx *sql.Tx, project, key, kind, sourceKind
 		return err
 	}
 	now := time.Now().UTC()
-	return appendFact(ctx, tx, kind, Fact{project, key, sourceKind, sourceRef, &now, b})
+	return appendFact(ctx, tx, kind, Fact{ProjectID: project, EventID: key, SourceKind: sourceKind, SourceRef: sourceRef, OccurredAt: &now, Data: b})
 }
 func wireTime(t *time.Time) any {
 	if t == nil {
@@ -266,11 +269,20 @@ func wireTime(t *time.Time) any {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 func appendFact(ctx context.Context, tx *sql.Tx, kind string, f Fact) error {
+	if err := validFactTime(f); err != nil {
+		return err
+	}
 	var seq int64
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(seq),0)+1 FROM events WHERE project_id=?", f.ProjectID).Scan(&seq); err != nil {
 		return err
 	}
 	e := object{"version": contractVersion, "kind": "event", "project_id": f.ProjectID, "event_id": f.EventID, "seq": seq, "event": kind, "occurred_at": wireTime(f.OccurredAt), "recorded_at": time.Now().UTC().Format(time.RFC3339Nano), "source": source{f.SourceKind, f.SourceRef}, "data": f.Data}
+	if f.SourceOffset != "" {
+		e["source_offset"] = f.SourceOffset
+	}
+	if f.TimeBasis != "" {
+		e["time_basis"] = f.TimeBasis
+	}
 	raw, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -290,10 +302,12 @@ func knownFact(ctx context.Context, tx *sql.Tx, kind string, f Fact) (bool, erro
 		return false, err
 	}
 	var got struct {
-		Event      string          `json:"event"`
-		Source     source          `json:"source"`
-		OccurredAt *time.Time      `json:"occurred_at"`
-		Data       json.RawMessage `json:"data"`
+		Event        string          `json:"event"`
+		Source       source          `json:"source"`
+		OccurredAt   *time.Time      `json:"occurred_at"`
+		Data         json.RawMessage `json:"data"`
+		SourceOffset string          `json:"source_offset"`
+		TimeBasis    string          `json:"time_basis"`
 	}
 	if err := json.Unmarshal(saved, &got); err != nil {
 		return false, err
@@ -315,7 +329,14 @@ func knownFact(ctx context.Context, tx *sql.Tx, kind string, f Fact) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	if got.Event != kind || got.Source != (source{f.SourceKind, f.SourceRef}) || wireTime(got.OccurredAt) != wireTime(f.OccurredAt) || !bytes.Equal(one, two) {
+	if got.Event != kind || got.Source != (source{f.SourceKind, f.SourceRef}) || !bytes.Equal(one, two) {
+		return false, reject("idempotency_conflict", "Event identity already identifies a different observation.")
+	}
+	if f.reuseDeliveryFailureTime {
+		return true, nil
+	}
+	legacyBasis := f.allowLegacyFailureBasis && got.TimeBasis == "" && f.TimeBasis == "host_confirmed" && f.SourceOffset == ""
+	if wireTime(got.OccurredAt) != wireTime(f.OccurredAt) || got.SourceOffset != f.SourceOffset || got.TimeBasis != f.TimeBasis && !legacyBasis {
 		return false, reject("idempotency_conflict", "Event identity already identifies a different observation.")
 	}
 	return true, nil

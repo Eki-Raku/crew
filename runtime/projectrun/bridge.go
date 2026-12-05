@@ -158,7 +158,7 @@ func Finish(ctx context.Context, root, run string) error {
 		return err
 	}
 	defer store.Close()
-	if err = Sync(ctx, store, root, run); err != nil {
+	if err = syncRun(ctx, store, root, run, false, true); err != nil {
 		return err
 	}
 	if s.State == "waiting_quota" {

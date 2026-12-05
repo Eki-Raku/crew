@@ -50,24 +50,27 @@ type Request struct {
 	Executable        string      `json:"executable,omitempty"`
 }
 type Event struct {
-	Time   time.Time `json:"time"`
-	Source string    `json:"source"`
-	Type   string    `json:"type"`
-	ID     string    `json:"id,omitempty"`
-	PID    int       `json:"pid,omitempty"`
+	Time         time.Time `json:"time"`
+	Source       string    `json:"source"`
+	Type         string    `json:"type"`
+	ID           string    `json:"id,omitempty"`
+	PID          int       `json:"pid,omitempty"`
+	TimeBasis    string    `json:"time_basis,omitempty"`
+	SourceOffset string    `json:"source_offset,omitempty"`
 }
 type Snapshot struct {
-	Request     Request      `json:"request"`
-	Events      []Event      `json:"events"`
-	ObservedAt  time.Time    `json:"observed_at"`
-	Gaps        []Gap        `json:"gaps,omitempty"`
-	GapFrom     *time.Time   `json:"gap_from,omitempty"`
-	Session     string       `json:"session,omitempty"`
-	State       string       `json:"last_confirmed_state"`
-	Stop        *StopRequest `json:"stop_request,omitempty"`
-	FailureCode string       `json:"failure_code,omitempty"`
-	Failure     *Failure     `json:"failure,omitempty"`
-	Artifact    string       `json:"artifact,omitempty"`
+	Request      Request      `json:"request"`
+	Events       []Event      `json:"events"`
+	ObservedAt   time.Time    `json:"observed_at"`
+	Gaps         []Gap        `json:"gaps,omitempty"`
+	GapFrom      *time.Time   `json:"gap_from,omitempty"`
+	Session      string       `json:"session,omitempty"`
+	State        string       `json:"last_confirmed_state"`
+	Stop         *StopRequest `json:"stop_request,omitempty"`
+	FailureCode  string       `json:"failure_code,omitempty"`
+	Failure      *Failure     `json:"failure,omitempty"`
+	FailureEvent *Event       `json:"-"`
+	Artifact     string       `json:"artifact,omitempty"`
 }
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -208,17 +211,22 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 		return err
 	}
 	defer f.Close()
+	journal := json.NewEncoder(f)
 	emit := func(source, kind, id string, pid int) error {
-		return json.NewEncoder(f).Encode(Event{time.Now().UTC(), source, kind, id, pid})
+		return journal.Encode(Event{Time: time.Now().UTC(), Source: source, Type: kind, ID: id, PID: pid})
 	}
 	defer func() {
 		if result != nil {
-			code := "host_io_error"
+			event := Event{Time: time.Now().UTC(), TimeBasis: "host_confirmed", Source: "host", Type: "failed", ID: "host_io_error"}
 			var f *Failure
 			if errors.As(result, &f) {
-				code = f.Code
+				event.ID = f.Code
 			}
-			_ = emit("host", "failed", code, 0)
+			var timed *timedFailure
+			if errors.As(result, &timed) {
+				event.Time, event.TimeBasis, event.SourceOffset = timed.At, timed.TimeBasis, timed.SourceOffset
+			}
+			_ = journal.Encode(event)
 		}
 	}()
 	if err = emit("host", "started", "", os.Getpid()); err != nil {
@@ -504,11 +512,17 @@ func Observe(root, run string, last *time.Time) (Snapshot, error) {
 			}
 		case harness == "codex" && e.Source == "codex.exec.json" && e.Type == "turn.failed":
 			s.FailureCode = "upstream_failed"
+			if s.FailureEvent == nil {
+				s.FailureEvent = &e
+			}
 		case harness == "codex" && e.Source == "codex.exec.json" && e.Type == "turn.completed" && s.Session == "":
 			s.FailureCode = "missing_native_session"
 		case e.Source == "host" && e.Type == "waiting_quota" && e.ID == "source_exit_observed":
 			s.State = "waiting_quota"
 		case e.Source == "host" && e.Type == "failed":
+			if s.FailureEvent == nil || !e.Time.IsZero() && (s.FailureEvent.Time.IsZero() || s.FailureEvent.TimeBasis == "" && e.TimeBasis != "") {
+				s.FailureEvent = &e
+			}
 			if s.FailureCode == "" {
 				s.FailureCode = e.ID
 				if s.FailureCode == "" {

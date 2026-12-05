@@ -18,11 +18,12 @@ type MVPClaimIdentity struct {
 }
 
 type MVPClaimEvidence struct {
-	Kind    string    `json:"kind"`
-	Session string    `json:"session_id"`
-	Ref     string    `json:"artifact_id"`
-	Version string    `json:"version"`
-	At      time.Time `json:"at"`
+	Kind         string    `json:"kind"`
+	Session      string    `json:"session_id"`
+	Ref          string    `json:"artifact_id"`
+	Version      string    `json:"version"`
+	At           time.Time `json:"at"`
+	SourceOffset string    `json:"source_offset,omitempty"`
 }
 
 type MVPClaim struct {
@@ -100,6 +101,19 @@ func (s *Store) RecordMVPClaim(ctx context.Context, project, run, text string, p
 		if proof.Kind != "structured_ack" || proof.Ref != "native-reply" || native != proof.Session ||
 			artifactVersion != proof.Version || hash([]byte(text)) != proof.Version || proof.At.IsZero() {
 			return conflict("Employee acknowledgement differs from the archived native response.")
+		}
+		if proof.SourceOffset == "" {
+			if offset := proof.At.Format("-07:00"); offset != "+00:00" && validSourceOffset(offset) {
+				proof.SourceOffset = offset
+			}
+		} else if proof.SourceOffset == "-00:00" {
+			proof.SourceOffset = ""
+		} else if !validSourceOffset(proof.SourceOffset) {
+			return invalid("Invalid acknowledgement source offset.")
+		}
+		proof.At = proof.At.UTC()
+		if !validInstant(proof.At.Format(time.RFC3339Nano)) {
+			return invalid("Invalid acknowledgement time.")
 		}
 		claim := MVPClaim{MVPClaimIdentity: *expect, State: "claimed", Evidence: &proof}
 		body, _ := json.Marshal(claim)

@@ -43,6 +43,21 @@ func validFact(f Fact, allowed ...string) error {
 	if f.ProjectID == "" || f.EventID == "" || f.SourceRef == "" || !slices.Contains(allowed, f.SourceKind) || !json.Valid(f.Data) {
 		return invalid("Missing or untrusted source for project fact.")
 	}
+	return validFactTime(f)
+}
+
+func validSourceOffset(offset string) bool {
+	return offset != "-00:00" && mvpSourceOffset.MatchString(offset)
+}
+
+func validFactTime(f Fact) error {
+	if (f.OccurredAt == nil || f.OccurredAt.IsZero()) && (f.SourceOffset != "" || f.TimeBasis != "") {
+		return invalid("Source offset and time basis require an occurrence time.")
+	}
+	if f.SourceOffset != "" && !validSourceOffset(f.SourceOffset) ||
+		f.TimeBasis != "" && f.TimeBasis != "source" && f.TimeBasis != "host_confirmed" {
+		return invalid("Invalid event source offset or time basis.")
+	}
 	if f.OccurredAt != nil && !validInstant(f.OccurredAt.UTC().Format(time.RFC3339Nano)) {
 		return invalid("Invalid event time.")
 	}

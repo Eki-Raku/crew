@@ -2,6 +2,7 @@ package projectrun
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -86,7 +87,10 @@ func TestMVPTaskEventsReconcilesLocalJournal(t *testing.T) {
 		return run
 	}
 	failed := writeJournal("失败", []execution.Event{{Time: at, Source: "host", Type: "failed", ID: "upstream_failed"}})
-	writeJournal("缺时失败", []execution.Event{{Source: "host", Type: "failed", ID: "upstream_failed"}})
+	undated := writeJournal("缺时失败", []execution.Event{
+		{Time: at, Source: "host", Type: "started"},
+		{Source: "host", Type: "failed", ID: "upstream_failed"},
+	})
 	waiting := writeJournal("等待额度", []execution.Event{
 		{Time: at, Source: "codex.exec.json", Type: "thread.started", ID: "native-id"},
 		{Time: at, Source: "host", Type: "waiting_quota", ID: "source_exit_observed"},
@@ -124,5 +128,36 @@ func TestMVPTaskEventsReconcilesLocalJournal(t *testing.T) {
 	}
 	if active, err := store.MVPExecutionActive(ctx, project, waiting); err != nil || !active {
 		t.Fatalf("waiting execution changed during history reconciliation: active=%v, %v", active, err)
+	}
+
+	native := writeJournal("原生定时失败", []execution.Event{
+		{Time: at, Source: "host", Type: "failed", ID: "upstream_failed", TimeBasis: "source", SourceOffset: "-05:00"},
+		{Time: at.Add(time.Minute), Source: "host", Type: "diagnostic"},
+	})
+	for range 2 {
+		if err := Sync(ctx, store, rootFor(machine, project), native); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", filepath.Join(machine, "crew-v1", "control.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, tc := range []struct{ run, occurred, basis, offset string }{
+		{failed, at.Format(time.RFC3339), "host_confirmed", ""},
+		{undated, "", "", ""},
+		{native, at.Format(time.RFC3339), "source", "-05:00"},
+	} {
+		var occurred, basis, offset sql.NullString
+		var recorded string
+		if err := db.QueryRow(`SELECT json_extract(body,'$.occurred_at'), json_extract(body,'$.time_basis'),
+			json_extract(body,'$.source_offset'), json_extract(body,'$.recorded_at') FROM events WHERE project_id=? AND event_id=?`,
+			project, "host-"+key(tc.run+"/failed")).Scan(&occurred, &basis, &offset, &recorded); err != nil {
+			t.Fatal(err)
+		}
+		if occurred.String != tc.occurred || basis.String != tc.basis || offset.String != tc.offset || recorded == "" {
+			t.Fatalf("unexpected provenance for %s: %v %v %v %q", tc.run, occurred, basis, offset, recorded)
+		}
 	}
 }

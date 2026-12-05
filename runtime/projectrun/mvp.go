@@ -101,7 +101,7 @@ func reconcileMVP(ctx context.Context, s *domain.Store, machine, project string,
 	}
 	root := rootFor(machine, project)
 	for _, run := range runs {
-		if err := syncRun(ctx, s, root, run, history); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := syncRun(ctx, s, root, run, history, false); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("MVP 执行 %s 对账异常：%v", run, err)
 		}
 	}

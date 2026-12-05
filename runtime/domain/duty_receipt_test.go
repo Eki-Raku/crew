@@ -14,7 +14,7 @@ func nativeDutyFact(t *testing.T, u PendingUpdate, itemID, eventID string) Fact 
 	proof := makeProof("proof-"+eventID, artifact{itemID, n.TurnID}, "observed")
 	proof.Source = source{"native", n.NativeSessionID}
 	body := update{Execution: u.ExecutionID, Revision: u.Revision, Field: u.Field, Value: u.Value, Status: "effective", Evidence: []evidence{proof}, NativeDelivery: &n}
-	return Fact{u.ProjectID, eventID, "native", n.NativeSessionID, nil, asJSON(t, body)}
+	return Fact{ProjectID: u.ProjectID, EventID: eventID, SourceKind: "native", SourceRef: n.NativeSessionID, Data: asJSON(t, body)}
 }
 
 func liveDutyStore(t *testing.T, dir string) *Store {

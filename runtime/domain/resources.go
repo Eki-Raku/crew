@@ -12,18 +12,19 @@ import (
 )
 
 type resourceSample struct {
-	Execution string   `json:"execution_id,omitempty"`
-	Channel   string   `json:"channel_id"`
-	Group     *string  `json:"quota_group_id"`
-	Measure   string   `json:"measure"`
-	Value     *float64 `json:"value"`
-	Unit      string   `json:"unit"`
-	Scope     string   `json:"scope"`
-	Estimated bool     `json:"estimated"`
-	At        string   `json:"sampled_at"`
-	Status    string   `json:"status"`
-	Model     string   `json:"model,omitempty"`
-	Until     string   `json:"valid_until,omitempty"`
+	Execution string           `json:"execution_id,omitempty"`
+	Channel   string           `json:"channel_id"`
+	Group     *string          `json:"quota_group_id"`
+	Measure   string           `json:"measure"`
+	Value     *json.RawMessage `json:"value"`
+	Unit      string           `json:"unit"`
+	Scope     string           `json:"scope"`
+	Estimated bool             `json:"estimated"`
+	At        string           `json:"sampled_at"`
+	Status    string           `json:"status"`
+	Model     string           `json:"model,omitempty"`
+	Until     string           `json:"valid_until,omitempty"`
+	Meter     json.RawMessage  `json:"meter,omitempty"`
 }
 
 // RecordResource records a native measurement on its originating execution's
@@ -33,11 +34,22 @@ func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) 
 	if err := decode(f.Data, &a); err != nil {
 		return err
 	}
-	if !validInstant(a.At) || instantKey(a.At) > instantKey(time.Now().UTC().Format(time.RFC3339Nano)) || !slices.Contains([]string{"quota", "tokens", "credits", "cost"}, a.Measure) || !slices.Contains([]string{"delta", "cumulative", "remaining"}, a.Scope) || !slices.Contains([]string{"unknown", "exhausted", "available"}, a.Status) || a.Value != nil && *a.Value < 0 {
+	var value float64
+	if a.Value != nil && json.Unmarshal(*a.Value, &value) != nil || value < 0 ||
+		!validInstant(a.At) || instantKey(a.At) > instantKey(time.Now().UTC().Format(time.RFC3339Nano)) || !slices.Contains([]string{"quota", "tokens", "credits", "cost"}, a.Measure) || !slices.Contains([]string{"delta", "cumulative", "remaining"}, a.Scope) || !slices.Contains([]string{"unknown", "exhausted", "available"}, a.Status) {
 		return invalid("Invalid resource measurement, time or scope.")
 	}
 	if a.Execution != "" && a.Execution != executionID {
 		return conflict("Resource observation identifies another execution.")
+	}
+	if a.Meter != nil {
+		if err := a.validateMeter(value); err != nil {
+			return err
+		}
+	} else if a.Value != nil {
+		// Keep the original permit encoding so pre-meter observations replay unchanged.
+		raw, _ := json.Marshal(value)
+		*a.Value = raw
 	}
 	if a.Model != "" || a.Until != "" {
 		if a.Model == "" || !validInstant(a.Until) || instantKey(a.Until) <= instantKey(a.At) ||
@@ -69,14 +81,14 @@ func (s *Store) RecordResource(ctx context.Context, executionID string, f Fact) 
 		if e.Config.ChannelID != a.Channel || e.ChannelRevision == 0 {
 			return conflict("Resource observation belongs to another channel binding.")
 		}
-		if a.Measure != "quota" || a.Scope != "remaining" || a.Estimated {
+		if a.Meter != nil || a.Measure != "quota" || a.Scope != "remaining" || a.Estimated {
 			return nil
 		}
 		in, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=?", e.ID)
 		if err != nil {
 			return err
 		}
-		if a.Value != nil && (a.Status == "available" && *a.Value == 0 || a.Status == "exhausted" && *a.Value > 0) {
+		if a.Value != nil && (a.Status == "available" && value == 0 || a.Status == "exhausted" && value > 0) {
 			return invalid("Remaining amount contradicts quota status.")
 		}
 		if a.Model != "" {

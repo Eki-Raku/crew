@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Failure carries a stable cause that is safe to expose to an observer.
@@ -18,6 +20,46 @@ type Failure struct {
 
 func (e *Failure) Error() string { return e.Code }
 func failure(code string) error  { return &Failure{code} }
+
+type timedFailure struct {
+	*Failure
+	At           time.Time
+	TimeBasis    string
+	SourceOffset string
+}
+
+func (e *timedFailure) Unwrap() error { return e.Failure }
+
+var nativeFailureClock = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$`)
+
+func nativeTerminalFailure(raw []byte, code string) error {
+	f := &timedFailure{Failure: &Failure{code}, At: time.Now().UTC(), TimeBasis: "host_confirmed"}
+	var clock struct {
+		Timestamp json.RawMessage `json:"timestamp"`
+		CreatedAt json.RawMessage `json:"created_at"`
+	}
+	_ = json.Unmarshal(raw, &clock) // The native line has already been decoded.
+	for _, field := range []json.RawMessage{clock.Timestamp, clock.CreatedAt} {
+		var stamp string
+		if json.Unmarshal(field, &stamp) != nil {
+			continue
+		}
+		match := nativeFailureClock.FindStringSubmatch(stamp)
+		if match == nil {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil || at.IsZero() || at.UTC().Year() < 0 || at.UTC().Year() > 9999 {
+			continue
+		}
+		f.At, f.TimeBasis = at.UTC(), "source"
+		if match[1] != "-00:00" {
+			f.SourceOffset = match[1]
+		}
+		break
+	}
+	return f
+}
 
 func localStartupFailure(r Request, diagnostics string, fallback error) error {
 	if r.upstream() != "antigravity" {
@@ -209,7 +251,7 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				s.problem = "quota_denial"
 				return "turn.quota_denial", "", nil
 			}
-			return "", "", failure("upstream_failed")
+			return "", "", nativeTerminalFailure(b, "upstream_failed")
 		}
 	case "antigravity":
 		kind = e.Event
@@ -255,7 +297,7 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 					s.problem = "quota_denial"
 					return "result.quota_denial", "", nil
 				}
-				return "", "", failure("upstream_failed")
+				return "", "", nativeTerminalFailure(b, "upstream_failed")
 			}
 		}
 	case "claude":
@@ -321,7 +363,7 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				if s.problem == "" {
 					s.problem = "upstream_failed"
 				}
-				return "", "", failure(s.problem)
+				return "", "", nativeTerminalFailure(b, s.problem)
 			} else if json.Unmarshal(e.Result, &s.answer) == nil && id != "" {
 				s.complete = true
 				for model, usage := range e.ModelUsage {

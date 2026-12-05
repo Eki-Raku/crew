@@ -71,6 +71,7 @@ def verify_trace(messages):
     requests, successes, events, event_ids = {}, {}, {}, set()
     active, steps, owners, recoveries = {}, {}, {}, {}
     bindings, ownership_requests = {}, {}
+    executions = {}
     seq = 0
     pending = None
     for message in messages:
@@ -113,6 +114,7 @@ def verify_trace(messages):
                 for session in data["sessions"]:
                     owners[session["id"]] = session
                 for execution in data["executions"]:
+                    executions[execution["id"]] = execution
                     if execution["state"] not in {"exited", "failed", "stopped"}:
                         active[execution["employee_id"]] = execution["id"]
                         if execution["session_id"] is not None:
@@ -134,6 +136,7 @@ def verify_trace(messages):
             run = data["execution"]
             require(run["employee_id"] not in active, "Employee already holds an execution")
             active[run["employee_id"]] = run["id"]
+            executions[run["id"]] = run
         elif name == "execution.state" and data["state"] in {"exited", "failed", "stopped"}:
             active = {who: run for who, run in active.items() if run != data["execution_id"]}
         elif name == "execution.started" and data["session"]:
@@ -196,6 +199,23 @@ def verify_trace(messages):
         elif name == "task.state" and data["state"] == "completed":
             require(all(step["state"] == "succeeded" for step in steps[data["task_id"]].values()),
                     "Task completed before its delivery steps")
+        elif name == "task.reviewed":
+            step = data["step"]
+            accepted = data["outcome"] == "accepted"
+            expected_state, expected_proof = ("succeeded", "passed") if accepted else ("failed", "failed")
+            run = executions.get(step["execution_id"])
+            require(run is None or run["task_id"] == data["task_id"], "Review names another task's execution")
+            require(step["state"] == expected_state and any(
+                proof["artifact"] == step["input"] and proof["outcome"] == expected_proof
+                and proof["source"] == message["source"] for proof in step["evidence"]),
+                "Review outcome and product do not match the desktop evidence")
+        elif name == "case.employee_claimed":
+            claim = data["claim"]
+            run = executions.get(data["execution_id"])
+            require(run is None or (run["task_id"], run["employee_id"]) == (claim["task_id"], claim["employee_id"]),
+                    "Acknowledgement names another task or employee")
+            require(message["source"] == {"kind": "native", "ref": claim["evidence"]["session_id"]},
+                    "Acknowledgement did not come from its native session")
     require(pending is None, "Trace ended before the response")
 
 
@@ -252,6 +272,115 @@ def verify_onboarding(rows):
     require(len(projects) == 1 and len(employees) >= 2, "Expected a project team after setup")
 
 
+def verify_journal_examples(validator, rows):
+    tokens, cumulative, window, claim, review, source_failure, host_failure, offline_failure = rows
+    accepted, rejected = 0, 0
+
+    def changed(base, path, value, *, valid=False, remove=False):
+        nonlocal accepted, rejected
+        row = deepcopy(base)
+        parent = row
+        for key in path[:-1]:
+            parent = parent[key]
+        if remove:
+            del parent[path[-1]]
+        else:
+            parent[path[-1]] = value
+        require(validator.is_valid(row) == valid, f"Unexpected schema result for {base['event_id']} {path} = {value!r}")
+        accepted += valid
+        rejected += not valid
+
+    meter = ("data", "meter")
+    breakdown = (*meter, "token_breakdown")
+    reset = (*meter, "window")
+    evidence = ("data", "claim", "evidence")
+    for path, value in (
+        (meter, None), ((*meter, "credential"), "unexpected"), ((*meter, "account_ref"), None),
+        (("data", "model"), "model-name"), (("data", "valid_until"), "2026-12-05T06:00:00Z"),
+        (("data", "measure"), "credits"), (("data", "unit"), "credits"), (("data", "scope"), "remaining"),
+        (("data", "value"), -1), (("data", "value"), 2.5), (("data", "value"), 9007199254740992),
+        (("data", "estimated"), True), ((*meter, "binding_revision"), 0), ((*meter, "sample_offset"), "-00:00"),
+        ((*breakdown, "input"), 3), ((*breakdown, "input_semantics"), "unknown"), ((*breakdown, "output_includes_reasoning"), "unknown"),
+    ):
+        changed(tokens, path, value)
+    changed(tokens, (*meter, "source"), None, remove=True)
+    for field in ("fresh_input", "cache_read", "cache_write", "output", "input_semantics", "output_includes_reasoning"):
+        changed(tokens, (*breakdown, field), None, remove=True)
+    for field in ("fresh_input", "cache_read", "cache_write", "output"):
+        for value in (-1, 0.25, 9007199254740992, True):
+            changed(tokens, (*breakdown, field), value)
+        changed(tokens, (*breakdown, field), None, valid=True)
+    permit_with_meter = deepcopy(window)
+    permit_with_meter["data"].update(model="model-name", valid_until="2026-12-05T06:00:00Z")
+    require(not validator.is_valid(permit_with_meter), "Accepted a legacy permit with a display meter")
+    rejected += 1
+    changed(tokens, ("data", "value"), 9007199254740991, valid=True)
+    changed(tokens, ("data", "value"), None, valid=True)
+    changed(cumulative, (*meter, "counter_id"), None, remove=True)
+    changed(cumulative, (*meter, "estimate_method"), None, remove=True)
+    changed(window, (*reset, "reset_time"), None, remove=True)
+    changed(window, (*reset, "reset_offset"), "-00:00")
+    changed(window, (*reset, "label"), None, remove=True)
+    for value in (-0.1, 1.01):
+        changed(window, ("data", "value"), value)
+    for value in (None, 0, 1):
+        changed(window, ("data", "value"), value, valid=True)
+    outside_window = deepcopy(window)
+    del outside_window["data"]["meter"]["window"]
+    changed(outside_window, ("data", "value"), 2, valid=True)
+
+    for value in ("+08:00", "Z", "-05:00"):
+        changed(source_failure, ("source_offset",), value, valid=True)
+    for value in ("-00:00", "+24:00", "+05:60", "UTC", None):
+        changed(source_failure, ("source_offset",), value)
+    changed(source_failure, ("source_offset",), None, remove=True, valid=True)
+    changed(source_failure, ("occurred_at",), "2026-12-05T04:00:00+08:00")
+    changed(offline_failure, ("time_basis",), "source")
+    changed(offline_failure, ("source_offset",), "Z")
+    changed(host_failure, ("occurred_at",), None, remove=True)
+    changed(host_failure, ("time_basis",), "read_time")
+
+    changed(claim, (*evidence, "at"), "2026-12-05T11:11:00+08:00", valid=True)
+    changed(claim, (*evidence, "at"), "2026-12-05T03:11:00-00:00", valid=True)
+    changed(claim, (*evidence, "at"), "2026-12-05T03:11:00")
+    changed(claim, (*evidence, "source_offset"), "-00:00")
+    changed(claim, (*evidence, "kind"), "inferred")
+    changed(claim, (*evidence, "artifact_id"), None, remove=True)
+    changed(claim, ("data", "claim", "state"), "pending")
+    changed(claim, ("data", "claim", "event_seq"), claim["seq"], valid=True)
+    changed(claim, ("data", "claim", "credential"), "unexpected")
+    changed(claim, ("data", "execution_id"), None, remove=True)
+    changed(review, ("data", "outcome"), "failed")
+    changed(review, ("data", "step", "kind"), "review")
+    changed(review, ("data", "step", "execution_id"), None)
+    changed(review, ("data", "step", "input"), None)
+    changed(review, ("data", "step", "actor_id"), None, valid=True)
+    changed(review, ("data", "execution_id"), "run-review")
+    changed(review, ("source", "ref"), "different-user")
+
+    desktop_step = deepcopy(review)
+    desktop_step["data"]["step"]["actor_id"] = None
+    changed(desktop_step, ("data", "step", "evidence"), [])
+
+    returned = deepcopy(review)
+    returned["data"]["step"]["state"] = "failed"
+    returned["data"]["step"]["evidence"][0]["outcome"] = "failed"
+    returned["data"]["outcome"] = "returned"
+    validator.validate(returned)
+    verify_trace([*rows[:4], returned, *rows[5:]])
+    accepted += 1
+    for index, update in ((3, lambda row: row["source"].update(ref="other-session")),
+                          (4, lambda row: row["data"].update(outcome="returned"))):
+        wrong = deepcopy(rows)
+        update(wrong[index])
+        try:
+            verify_trace(wrong)
+        except ValueError:
+            continue
+        raise ValueError("Trace checker accepted unrelated review or acknowledgement evidence")
+    print(f"MVP journal variants: {accepted} accepted, {rejected} rejected by schema, 2 rejected by trace checks")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discovery-stdin", action="store_true", help="also validate a native Scan result from stdin")
@@ -285,7 +414,8 @@ def main():
             verify_trace(rows)
         traces[path.stem] = rows
         print(f"{path.name}: {len(rows)} messages")
-    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery", "signoff", "channel-reverify", "provider-quota"}, "Missing example trace")
+    require(set(traces) == {"exceptions", "fixed", "loop", "onboarding", "recovery", "signoff", "channel-reverify", "provider-quota", "mvp-journal"}, "Missing example trace")
+    verify_journal_examples(validator, traces["mvp-journal"])
 
     for field in ("model", "valid_until"):
         partial = deepcopy(traces["provider-quota"][0])
