@@ -16,6 +16,7 @@
 | `task.dispatch` | `{project_id, task_id, employee_id}`；用于首次派发及同任务接续，绑定所选员工及当前独立配置 | `{execution_id}`，表示已记录派发请求；显示真实启动或交付须等待 `project.read` |
 | `artifact.read` | `{project_id, task_id, execution_id, artifact_id}` | `{text, artifact}` |
 | `task.review` | `{project_id, task_id, execution_id, artifact_id, version, outcome, note?}`；`outcome` 为 `accepted` 或 `returned`，退回须填原因 | `{task_id}` |
+| `task.events.read` | `{project_id, from, to, tz?, limit?, page_cursor?}` | `TaskEventPage`，按项目事件序号升序 |
 
 ```ts
 type Project = { id: string; name: string; directory: string };
@@ -50,6 +51,38 @@ type Task = { id: string; title: string; objective: string; acceptance: string[]
 ```
 
 界面使用 `error.message`，分支可用 `code`。可能返回 `invalid_request`、`not_found`、`conflict`、`employee_unavailable`、`channel_disabled`、`cli_unavailable`、`directory_unavailable`、`launch_unconfirmed`、`unavailable`。失败后回读项目，继续显示原任务和已保存配置。
+
+## 任务事件历史
+
+`task.events.read` 通过只读事务查询项目历史，可省略 `request_id`。`from` 和 `to` 必须是带偏移的 RFC 3339 时间，组成包含起点、排除终点的半开区间。`tz` 为 IANA 时区，默认 `Asia/Taipei`。起点须早于终点，区间最多为该时区的 31 个自然日。`limit` 为 1 至 500 的整数，默认 100。
+
+```ts
+type TaskEventPage = {
+  project_id: string; tz: string; high_seq: number; generated_at: string;
+  events: Array<{
+    project_id: string; event_id: string; seq: number;
+    type: 'claimed' | 'delivered' | 'review_passed' | 'returned' | 'failed';
+    task_id: string; task_title: string; execution_id: string; execution_version: number;
+    at: string; recorded_at: string | null;
+    time_basis: 'claim_evidence_at' | 'occurred_at' | 'review_recorded_at' | 'host_confirmed_at';
+    source_offset: string | null;
+  }>;
+  coverage: {
+    from: string; to: string; verified_from: string | null; verified_to: string | null;
+    status: 'complete' | 'partial' | 'unknown'; undated_results: number;
+  };
+  results: {passed: number; returned: number; failed: number; success_rate: number | null};
+  next_page_cursor: string | null;
+};
+```
+
+事件按 `seq` 升序返回，公开身份为 `(project_id, event_id)`。`execution_version` 是同一任务按执行创建顺序排列的 1 基序号。领取以已核验的原生确认时刻归日，交付以产物匹配的执行结束时刻归日，签收和退回以桌面核验的入库时刻归日。运行失败使用已登记的发生时间，宿主关闭未启动预留时使用该事务的确认时间。经理讨论轮次、停止、未知、等待额度和验收证据均不计作任务失败。
+
+所有时刻均返回 RFC 3339 UTC。未知的原始偏移返回 `null`。无法确定时间的旧签收、退回和失败按执行及结果去重后汇入 `undated_results`，不分摊到请求区间或具体日期。现有 v9 数据库缺少可证明完整记账的起点，`verified_from` 和 `verified_to` 均为 `null`。查到缺时结果时，覆盖状态为 `partial`，否则为 `unknown`。
+
+首页固定 `high_seq`。后续请求沿用同一项目、区间和时区，原样传回 `next_page_cursor`。每页的 `results` 和 `coverage` 汇总整个固定区间，`next_page_cursor: null` 表示读完。宿主重启后从首页重新查询。`success_rate` 为 `passed / (passed + returned + failed)`，分母为零时为 `null`，仅供复核。无事件时 `events` 返回 `[]`。
+
+参数无效返回 `invalid_request`，项目不存在返回 `not_found`，游标无效或与查询不匹配返回 `cursor_invalid`。Go 测试生成的请求、成功响应和错误样例位于 [`testdata/mvp-monitor`](testdata/mvp-monitor/)。
 
 ## 安全审计任务书与项目经理沟通（18:17 正式验收增量）
 

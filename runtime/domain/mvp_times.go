@@ -25,14 +25,17 @@ func addMVPTimeTarget(targets map[string]mvpTimeTarget, task string, run *MVPExe
 }
 
 type mvpTimingEvent struct {
-	Kind       string `json:"event"`
-	Source     source `json:"source"`
-	OccurredAt string `json:"occurred_at"`
-	RecordedAt string `json:"recorded_at"`
-	Data       struct {
+	Kind         string `json:"event"`
+	Source       source `json:"source"`
+	OccurredAt   string `json:"occurred_at"`
+	RecordedAt   string `json:"recorded_at"`
+	SourceOffset string `json:"source_offset"`
+	TimeBasis    string `json:"time_basis"`
+	Data         struct {
 		Run      string     `json:"execution_id"`
 		Task     string     `json:"task_id"`
 		Outcome  string     `json:"outcome"`
+		State    string     `json:"state"`
 		Detail   string     `json:"detail"`
 		Evidence []evidence `json:"evidence"`
 		Step     step       `json:"step"`

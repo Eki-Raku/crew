@@ -1,0 +1,110 @@
+{
+  "ok": true,
+  "data": {
+    "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+    "tz": "Asia/Taipei",
+    "high_seq": 13,
+    "generated_at": "2026-12-05T02:01:00Z",
+    "events": [
+      {
+        "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+        "event_id": "claim-first",
+        "seq": 3,
+        "type": "claimed",
+        "task_id": "report",
+        "task_title": "核对 report",
+        "execution_id": "report-first",
+        "execution_version": 1,
+        "at": "2026-12-04T16:00:00Z",
+        "recorded_at": "2026-12-04T16:00:01Z",
+        "time_basis": "claim_evidence_at",
+        "source_offset": "+08:00"
+      },
+      {
+        "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+        "event_id": "delivery-report-first-digest-report-first",
+        "seq": 5,
+        "type": "delivered",
+        "task_id": "report",
+        "task_title": "核对 report",
+        "execution_id": "report-first",
+        "execution_version": 1,
+        "at": "2026-12-04T16:00:00Z",
+        "recorded_at": "2026-12-04T16:00:01Z",
+        "time_basis": "occurred_at",
+        "source_offset": null
+      },
+      {
+        "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+        "event_id": "review-report-first",
+        "seq": 7,
+        "type": "returned",
+        "task_id": "report",
+        "task_title": "核对 report",
+        "execution_id": "report-first",
+        "execution_version": 1,
+        "at": "2026-12-04T16:00:02Z",
+        "recorded_at": "2026-12-04T16:00:02Z",
+        "time_basis": "review_recorded_at",
+        "source_offset": null
+      },
+      {
+        "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+        "event_id": "delivery-report-second-digest-report-second",
+        "seq": 9,
+        "type": "delivered",
+        "task_id": "report",
+        "task_title": "核对 report",
+        "execution_id": "report-second",
+        "execution_version": 2,
+        "at": "2026-12-05T00:30:00Z",
+        "recorded_at": "2026-12-05T00:30:01Z",
+        "time_basis": "occurred_at",
+        "source_offset": "+08:00"
+      },
+      {
+        "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+        "event_id": "review-report-second",
+        "seq": 11,
+        "type": "review_passed",
+        "task_id": "report",
+        "task_title": "核对 report",
+        "execution_id": "report-second",
+        "execution_version": 2,
+        "at": "2026-12-05T00:30:02Z",
+        "recorded_at": "2026-12-05T00:30:02Z",
+        "time_basis": "review_recorded_at",
+        "source_offset": null
+      },
+      {
+        "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+        "event_id": "confirmed-failure",
+        "seq": 12,
+        "type": "failed",
+        "task_id": "build",
+        "task_title": "核对 build",
+        "execution_id": "broken",
+        "execution_version": 1,
+        "at": "2026-12-05T01:02:03.004Z",
+        "recorded_at": "2026-12-05T01:02:04Z",
+        "time_basis": "occurred_at",
+        "source_offset": null
+      }
+    ],
+    "coverage": {
+      "from": "2026-12-04T16:00:00Z",
+      "to": "2026-12-05T16:00:00Z",
+      "verified_from": null,
+      "verified_to": null,
+      "status": "partial",
+      "undated_results": 1
+    },
+    "results": {
+      "passed": 1,
+      "returned": 1,
+      "failed": 1,
+      "success_rate": 0.3333333333333333
+    },
+    "next_page_cursor": null
+  }
+}

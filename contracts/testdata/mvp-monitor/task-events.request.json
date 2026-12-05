@@ -1,0 +1,8 @@
+{
+  "op": "task.events.read",
+  "data": {
+    "from": "2026-12-05T00:00:00+08:00",
+    "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+    "to": "2026-12-06T00:00:00+08:00"
+  }
+}

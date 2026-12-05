@@ -151,6 +151,8 @@ func mvpReadProject(ctx context.Context, tx *sql.Tx, id string) (object, error) 
 	return object{"project": p, "channels": channels, "positions": positions, "employees": employees, "tasks": tasks, "cases": cases}, nil
 }
 
+const mvpPublicTask = `NOT EXISTS(SELECT 1 FROM mvp_case_turns turn WHERE turn.project_id=t.project_id AND turn.task_id=t.id)`
+
 func mvpReadTasks(ctx context.Context, tx *sql.Tx, project string) ([]mvpTask, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.title,
 		coalesce((SELECT json_extract(a.value,'$.objective') FROM json_each(c.plan,'$.assignments') a
@@ -159,7 +161,7 @@ func mvpReadTasks(ctx context.Context, tx *sql.Tx, project string) ([]mvpTask, e
 		FROM mvp_tasks t
 		LEFT JOIN mvp_case_assignments ca ON ca.project_id=t.project_id AND ca.task_id=t.id
 		LEFT JOIN mvp_cases c ON c.project_id=ca.project_id AND c.id=ca.case_id
-		WHERE t.project_id=? AND NOT EXISTS(SELECT 1 FROM mvp_case_turns turn WHERE turn.task_id=t.id)
+		WHERE t.project_id=? AND `+mvpPublicTask+`
 		ORDER BY t.rowid`, project)
 	if err != nil {
 		return nil, err

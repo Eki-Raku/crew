@@ -2,19 +2,25 @@ package projectrun
 
 import (
 	"context"
-	"crew.local/runtime/domain"
-	"crew.local/runtime/execution"
-	"crew.local/runtime/internal/projectdata"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
+
+	"crew.local/runtime/domain"
+	"crew.local/runtime/execution"
+	"crew.local/runtime/internal/projectdata"
 )
 
 func ReadArtifact(ctx context.Context, s *domain.Store, project, run, id string) ([]byte, error) {
 	return projectdata.ReadArtifact(ctx, s, project, run, id)
 }
-func Sync(ctx context.Context, store *domain.Store, root, run string) (result error) {
+func Sync(ctx context.Context, store *domain.Store, root, run string) error {
+	return syncRun(ctx, store, root, run, false)
+}
+
+func syncRun(ctx context.Context, store *domain.Store, root, run string, history bool) (result error) {
 	s, err := execution.Observe(root, run, nil)
 	if err != nil {
 		return err
@@ -23,7 +29,12 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) (result er
 	if m == nil || !m.Intent {
 		return nil
 	}
-	if s.Session != "" {
+	// History catches up task facts already in the local journal. Other
+	// reconciliation can inspect live quota, consume ownership or complete steps.
+	if history && (!s.Request.LocalSubscription || s.State == "waiting_quota") {
+		return nil
+	}
+	if s.Session != "" && !history {
 		defer func() {
 			result = errors.Join(result, consumeSessionHandback(ctx, store, root, m.Project, m.Session, run, ""))
 		}()
@@ -135,11 +146,15 @@ func Sync(ctx context.Context, store *domain.Store, root, run string) (result er
 	if err != nil {
 		return err
 	}
-	err = store.RecordExecutionState(ctx, domain.Fact{ProjectID: m.Project, EventID: "host-" + key(run+"/"+state), SourceKind: "runner", SourceRef: s.Request.RunnerID, OccurredAt: &last.Time, Data: data})
+	var occurredAt *time.Time
+	if !last.Time.IsZero() {
+		occurredAt = &last.Time
+	}
+	err = store.RecordExecutionState(ctx, domain.Fact{ProjectID: m.Project, EventID: "host-" + key(run+"/"+state), SourceKind: "runner", SourceRef: s.Request.RunnerID, OccurredAt: occurredAt, Data: data})
 	if err != nil {
 		return err
 	}
-	if state == "exited" {
+	if state == "exited" && !history {
 		machine, err := os.ReadFile(filepath.Join(root, ".machine"))
 		if err != nil {
 			return err

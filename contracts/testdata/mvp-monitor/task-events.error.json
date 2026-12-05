@@ -1,0 +1,18 @@
+{
+  "request": {
+    "op": "task.events.read",
+    "data": {
+      "from": "2026-12-05T00:00:00+08:00",
+      "page_cursor": "invalid",
+      "project_id": "mvp-project-13755e76f3f48846767d1bacb2d45b48cbabcbc81fff804b57313caab2bfcad7",
+      "to": "2026-12-06T00:00:00+08:00"
+    }
+  },
+  "response": {
+    "ok": false,
+    "error": {
+      "code": "cursor_invalid",
+      "message": "分页游标无效或与当前查询不符。"
+    }
+  }
+}

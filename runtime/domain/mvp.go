@@ -113,7 +113,7 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 	} else if json.Unmarshal(req.Data, &a) != nil {
 		return MVPFailure("invalid_request", "工作台操作参数格式无效。"), nil
 	}
-	read := req.Op == "workspace.read" || req.Op == "project.read" || req.Op == "case.read"
+	read := req.Op == "workspace.read" || req.Op == "project.read" || req.Op == "case.read" || req.Op == mvpTaskEventsOp
 	if !read && (strings.TrimSpace(req.ID) == "" || len(req.ID) > 128) {
 		return MVPFailure("invalid_request", "保存操作需要有效的请求编号。"), nil
 	}
@@ -152,6 +152,8 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 		data, err = mvpWorkspace(ctx, tx)
 	case "project.read":
 		data, err = mvpReadProject(ctx, tx, a.Project)
+	case mvpTaskEventsOp:
+		data, err = s.mvpReadTaskEvents(ctx, tx, req.Data, fields)
 	case "case.read":
 		var view mvpCase
 		view, err = mvpReadCase(ctx, tx, a.Project, caseArgs.Case)

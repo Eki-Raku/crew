@@ -48,8 +48,9 @@ func CallMVP(ctx context.Context, s *domain.Store, machine, worker string, req d
 				"artifact": map[string]string{"id": binding.ArtifactID, "version": binding.Version}}}, nil
 		}
 	}
-	if req.Op == "project.read" || req.Op == "case.read" {
-		reconcileMVP(ctx, s, machine, a.Project)
+	history := req.Op == "task.events.read"
+	if req.Op == "project.read" || req.Op == "case.read" || history {
+		reconcileMVP(ctx, s, machine, a.Project, history)
 	}
 	reply, err := s.CallMVP(ctx, req, resolve)
 	if err != nil || !reply.OK {
@@ -92,7 +93,7 @@ func CallMVP(ctx context.Context, s *domain.Store, machine, worker string, req d
 	return reply, nil
 }
 
-func reconcileMVP(ctx context.Context, s *domain.Store, machine, project string) {
+func reconcileMVP(ctx context.Context, s *domain.Store, machine, project string, history bool) {
 	runs, err := s.MVPUnsettledExecutions(ctx, project)
 	if err != nil {
 		log.Printf("MVP 对账读取失败：%v", err)
@@ -100,7 +101,7 @@ func reconcileMVP(ctx context.Context, s *domain.Store, machine, project string)
 	}
 	root := rootFor(machine, project)
 	for _, run := range runs {
-		if err := Sync(ctx, s, root, run); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := syncRun(ctx, s, root, run, history); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("MVP 执行 %s 对账异常：%v", run, err)
 		}
 	}
