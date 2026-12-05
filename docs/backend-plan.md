@@ -2,6 +2,17 @@
 
 **先交付任务事件历史。** 现有控制库已有执行失败的发生时间和来源。把这些事件按项目、任务和执行版本读给首页，第一片就能让现场已有的失败出现在正确日期。随后接入用量读模型、能提供真实读数的渠道，以及跨项目员工目录。下文的接口和迁移是实施规格，现状证据的路径均相对仓库根目录。
 
+
+## PM 审阅意见（2026-12-05，派发前生效）
+
+方案通过，以下调整优先于正文：
+
+1. **派发顺序**：1 → 9 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 10。跨项目员工目录（9）不依赖额度窗口：员工行的 quota 先返回 `{"status":"unknown"}`，5 完成后补投影。产品负责人明确要求员工按项目/渠道/角色分组、按名字/模型筛选，提前交付。
+2. **分工**：每片的后端交付物 = Go 实现 + 测试 + `CallMVP` op + 宿主 golden JSON（放 `contracts/testdata/mvp-monitor/`，同一份 JSON 驱动前端 Vitest）。表中列出的 `desktop/frontend/src/shell/*` 接线由前端业务工程师按 golden JSON 完成，后端实施者不改前端文件。
+3. **成功率**：`results` / `success_rate` 仅作复核字段保留，首页不展示（产品负责人已否决该指标）。
+4. **禁止事项**：不提交到 master；CI 与单测不调用真实 CLI 或供应商；不引入任何种子/占位数值；未证实字段一律 null / unknown。
+5. **每片验收**：`go test ./...`（runtime 与 desktop）、`python3 contracts/verify.py`、前端 `npm run typecheck && npm run test:ui && npm test && npm run build` 全绿；有界面变化的片由 PM 截图核对后再进入下一片。
+
 ## 1. 现状盘点
 
 | 前端需求原名 | 已有事实与代码位置 | 交付缺口 |
@@ -198,7 +209,7 @@ Sol xhigh 按下表顺序实施，每片约半天至一天。每片交付可从�
 | 6 · Codex 订阅运行的计量回执（1 天） | runtime/execution/{adapters,run,mvp_assignment,probe,quota}.go、runtime/projectrun/{artifact,bridge}.go、desktop/mvp_channel_details.go | 脱敏 stdout、双轮次、重复 Sync、账户窗口独立测试 | 已证实的字段进入真实执行的历史；无回执或不明分项留空。普通页面读取不会调用 CLI。 | 3、4 |
 | 7 · 指定 Codex provider 的 rollout（0.5–1 天） | runtime/execution/{provider_quota,codex_provider}.go、runtime/projectrun/quota.go | 多来源同轮、无匹配模型、续接、有效期和原许可回归 | 同一轮只写一次，用量、原生窗口及许可各自可追源；/models 不参与计量。 | 4、6 |
 | 8 · Claude 运行计量与无来源渠道（0.5 天） | runtime/execution/{adapters,run,claude_probe}.go、runtime/projectrun/bridge.go | Claude result/modelUsage、探测轮排除、Antigravity/Grok 无 token | 只有已绑定业务执行回执产生 Claude 数值，其他未支持项保持 unknown。 | 4、6 |
-| 9 · 跨项目员工目录（1 天） | runtime/domain/{mvp,mvp_views,views}.go、shell/{data,EmployeesPage,ShellApp}.ts(x) | 两项目同名员工、分页和 Inspector fixture | workspace.employees.read 可按字段筛选；姓名相同的两人可分别跳转到其项目，员工行展示本人的渠道和岗位。 | 5（复用窗口投影） |
+| 9 · 跨项目员工目录（1 天） | runtime/domain/{mvp,mvp_views,views}.go、shell/{data,EmployeesPage,ShellApp}.ts(x) | 两项目同名员工、分页和 Inspector fixture | workspace.employees.read 可按字段筛选；姓名相同的两人可分别跳转到其项目，员工行展示本人的渠道和岗位。 | 1（PM 调整：quota 先回 `{"status":"unknown"}`，5 完成后再接窗口投影） |
 | 10 · 活动页刷新与有项目 Wails 验收（1 天） | runtime/domain/mvp_views.go、desktop/mvp.go、shell/{ShellApp,data}.ts(x)、宿主 golden 与既有 UI 测试 | 5 秒定时器/写后立即回读、并发切换、过期/恢复、§7 的 Wails 路径 | 首页、脚栏、员工 Inspector 同步时间一致；失败保留最近一次成功，后台不轮询。以有项目的同版宿主记录核对结果和仍缺来源的渠道。 | 1、4、5、9；已接入的 6–8 随版本复核 |
 
 ## 9. 风险与需要产品负责人决定的问题
