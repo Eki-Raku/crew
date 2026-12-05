@@ -52,7 +52,7 @@ export function useShortcuts({ onBack, onForward, onToggleNav, onToggleInspector
       }
 
       // ⌘⌥I / Ctrl+Alt+I 收起/展开右栏
-      if (e.key === 'i' && e.altKey) {
+      if (e.code === 'KeyI' && e.altKey) {
         e.preventDefault()
         onToggleInspector()
         return

@@ -16,9 +16,10 @@ interface InspectorProps {
   onSelectTask?: (taskId: string) => void
   showEmployeeProject?: boolean
   activePage: Page
+  inDesk?: boolean
 }
 
-export function Inspector({ project, selection, onSelectTask, activePage, showEmployeeProject }: InspectorProps) {
+export function Inspector({ project, selection, onSelectTask, activePage, showEmployeeProject, inDesk }: InspectorProps) {
   if (!project) {
     return (
       <div className="cw-shell__inspector-empty">
@@ -29,10 +30,13 @@ export function Inspector({ project, selection, onSelectTask, activePage, showEm
 
   // 根据页面和选中状态确定空状态文案
   const getEmptyMessage = () => {
+    if (inDesk) {
+      return '选中一项待办查看详情'
+    }
     if (activePage === 'employees' || activePage === 'team') {
       return '选中一位员工查看详情'
     }
-    return '在左侧列表里选中一项，这里显示它的详情'
+    return '选中一项查看详情'
   }
 
   if (!selection) {

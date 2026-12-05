@@ -75,7 +75,7 @@ export function ActionBar({ project, selection, raw, client, snapshot, refresh }
             ? '经理将结束沟通并生成分工方案。'
             : action === '签收'
               ? '该版本将记为已签收。'
-              : item?.title ?? task?.title
+              : undefined
 
   return (
     <>
@@ -131,9 +131,16 @@ export function ActionBar({ project, selection, raw, client, snapshot, refresh }
               ))}
           </ul>
         )}
-        {item && action === '回复' && (
-          <p>{[item.turns?.at(-1)?.reply, ...(item.turns?.at(-1)?.questions ?? [])].filter(Boolean).join('\n')}</p>
-        )}
+        {item && action === '回复' && (() => {
+          const managerName = project.employees?.find(e => e.id === item.managerId)?.name ?? '项目经理'
+          const questionText = [item.turns?.at(-1)?.reply, ...(item.turns?.at(-1)?.questions ?? [])].filter(Boolean).join('\n')
+          return questionText ? (
+            <blockquote className="cw-shell__dialog-quote">
+              <div className="cw-shell__dialog-speaker">{managerName}</div>
+              <div>{questionText}</div>
+            </blockquote>
+          ) : null
+        })()}
         {assigning && (
           <label className="cw-shell__action-field">
             执行员工

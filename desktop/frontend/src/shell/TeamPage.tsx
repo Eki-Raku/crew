@@ -26,9 +26,11 @@ export function TeamPage({ project, rows = [], onDesk, onSelectEmployee }: {
           const { status } = deriveEmployeeStatus(person, project)
           return <SettingsRow key={person.id} label="" className="cw-shell__member"><button onClick={() => onSelectEmployee?.(person.id)}>
             <StatusSquare employeeId={person.id} employeeName={person.name} status={status} size={16} />
-            <strong>{person.name}</strong>{managers.has(person.id) && <span>项目经理</span>}
+            <strong>{person.name}</strong>{managers.has(person.id) && <span className="cw-shell__role-badge">项目经理</span>}
             <span className="cw-shell__member-status"><StatusBadge status={status} /></span>
-            {project.channels.find(c => c.id === person.channelId)?.name ?? '未知渠道'} · {person.model ?? '未知模型'}
+            <span className="cw-shell__member-meta">
+              {project.channels.find(c => c.id === person.channelId)?.name ?? '未知渠道'} · {person.model ?? '未知模型'}
+            </span>
           </button></SettingsRow>
         })}</SettingsGroup>{management && entry(position.id)}
       </section>

@@ -32,14 +32,14 @@ function button(name: string | RegExp) { return screen.getByRole('button', { nam
 async function projects() {
   fireEvent.click(await screen.findByRole('button', { name: /项目空间/ }))
 }
-it('项目空间将阶段条和负责人放在各自的列', async () => {
+it('项目空间移除空阶段列并将状态和负责人放在各自的列', async () => {
   setup()
   await projects()
   const table = within(await screen.findByRole('table', { name: '等你签收或处理' }))
+  expect(table.queryByRole('columnheader', { name: '阶段' })).toBeNull()
   const headers = table.getAllByRole('columnheader')
   const cells = within(table.getByRole('row', { name: /签收项目说明/ })).getAllByRole('cell')
-  expect(within(cells[headers.indexOf(table.getByRole('columnheader', { name: '阶段' }))])
-    .getByLabelText('阶段 4/4：核验，等你')).toBeVisible()
+  expect(cells[headers.indexOf(table.getByRole('columnheader', { name: '状态' }))]).toHaveTextContent('待签收')
   expect(cells[headers.indexOf(table.getByRole('columnheader', { name: '负责人' }))]).toHaveTextContent(/^林安$/)
 })
 it('签收回读后保持任务选中，并能查看对应版本的正文', async () => {

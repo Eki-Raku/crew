@@ -30,13 +30,9 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
   // 项目空间的「待办」计数（任务 + 任务书，与顶栏/首页同源）
   const pendingCount = deskAgenda(project).total
 
-  // 更多菜单
+  // 更多菜单（仅保留已实现页面）
   const morePages: Array<{ page: Page; label: string }> = [
     { page: 'usage', label: '用量' },
-    { page: 'conversations', label: '对话' },
-    { page: 'delivery', label: '交付' },
-    { page: 'channels', label: '渠道与额度' },
-    { page: 'settings', label: '设置' },
   ]
 
   return (
@@ -142,23 +138,16 @@ interface NavRowProps {
 
 function NavRow({ icon: Icon, label, count, active, onClick }: NavRowProps) {
   return (
-    <div
+    <button
+      type="button"
       className="cw-shell__nav-row"
       data-active={active}
       onClick={onClick}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onClick()
-        }
-      }}
     >
       <Icon size={16} />
       <span className="cw-shell__nav-label">{label}</span>
       {count !== undefined && <span className="cw-shell__nav-count">{count}</span>}
-    </div>
+    </button>
   )
 }
 
@@ -180,32 +169,23 @@ function PinRow({ pin, exists, active, onClick, onMoveUp, onMoveDown, onRemove }
 
 
   return (
-    <div
-      className="cw-shell__nav-row"
-      data-active={active}
-      onClick={exists ? onClick : undefined}
-      role="button"
-      tabIndex={0}
-      onKeyDown={
-        exists
-          ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onClick()
-              }
-            }
-          : undefined
-      }
-    >
-      <span className="cw-shell__nav-label">{pin.label}</span>
+    <div className="cw-shell__nav-row" data-active={active}>
+      <button
+        type="button"
+        className="cw-shell__nav-pin-btn"
+        disabled={!exists}
+        onClick={exists ? onClick : undefined}
+      >
+        <span className="cw-shell__nav-label">{pin.label}</span>
+      </button>
       {!exists && <span className="cw-shell__nav-notfound">已不存在</span>}
       <div className="cw-shell__nav-row-menu">
         <Menu
           trigger={
             <button
+              type="button"
               className="cw-shell__nav-row-menu-btn"
               aria-label={`${pin.label} 菜单`}
-              onClick={(e) => e.stopPropagation()}
             >
               <IconMoreHorizontal size={14} />
             </button>

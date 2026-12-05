@@ -143,13 +143,13 @@ describe('新外壳', () => {
     const pinsArea = () => document.querySelector('.cw-shell__nav-pins') as HTMLElement
     expect(pinsArea()).toHaveTextContent('在「更多」或对话里选「置顶」')
 
-    // 打开「更多」，置顶「交付」
+    // 打开「更多」，置顶「用量」
     const more = screen.getByRole('button', { name: '更多功能' })
     fireEvent.pointerDown(more, { button: 0, ctrlKey: false, pointerType: 'mouse' })
-    fireEvent.click(await screen.findByRole('menuitem', { name: '置顶「交付」' }))
-    await waitFor(() => expect(pinsArea()).toHaveTextContent('交付'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '置顶「用量」' }))
+    await waitFor(() => expect(pinsArea()).toHaveTextContent('用量'))
     expect(JSON.parse(localStorage.getItem('crew.shell.pins.v1') || '[]')).toEqual([
-      { kind: 'page', id: 'delivery', label: '交付' },
+      { kind: 'page', id: 'usage', label: '用量' },
     ])
 
     // 重新挂载（模拟重开）后仍在
@@ -160,10 +160,10 @@ describe('新外壳', () => {
         <ShellApp />
       </UiProvider>
     )
-    await waitFor(() => expect(pinsArea()).toHaveTextContent('交付'))
+    await waitFor(() => expect(pinsArea()).toHaveTextContent('用量'))
 
     // 取消置顶
-    fireEvent.pointerDown(screen.getByRole('button', { name: '交付 菜单' }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    fireEvent.pointerDown(screen.getByRole('button', { name: '用量 菜单' }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('menuitem', { name: '取消置顶' }))
     await waitFor(() => expect(pinsArea()).toHaveTextContent('在「更多」或对话里选「置顶」'))
   })
@@ -309,15 +309,13 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 点击项目名打开菜单
+    // 点击项目名打开 Radix 菜单
     const projectBtn = screen.getByRole('button', { name: /白鹭审计验收/ })
-    fireEvent.click(projectBtn)
+    fireEvent.pointerDown(projectBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' })
 
-    // 菜单列出项目（使用 getAllByText 因为菜单中有多个地方显示项目名）
-    await waitFor(() => {
-      const items = screen.getAllByText('白鹭审计验收')
-      expect(items.length).toBeGreaterThan(1) // 至少顶栏按钮 + 菜单中的项目名
-    })
+    // 菜单列出项目
+    const menuItems = await screen.findAllByRole('menuitem')
+    expect(menuItems[0]).toHaveTextContent('白鹭审计验收')
   })
 
   it('页面恰好一个主样式按钮', async () => {

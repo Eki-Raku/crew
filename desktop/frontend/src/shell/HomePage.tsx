@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BarChart, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import { BarChart, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import { UsageOverview } from '@/ui/usage/UsageOverview'
 import type { TaskEventPage, TokenUsageHistory } from '@/features/types'
 import type { SnapProject } from '@/frame/chrome'
@@ -181,18 +181,13 @@ export function HomePage({
                         </span>
                       )
                     },
-                    width: 'minmax(0, 1fr)',
+                    width: 'minmax(120px, 1fr)',
                   },
-                  { header: '类型', render: (item) => KIND_LABEL[item.kind] ?? item.kind, width: '64px' },
-                  { header: '状态', render: (item) => {
-                      const statusMap: Record<string, 'running' | 'waiting' | 'done' | 'failed' | 'unknown'> = {
-                        reply: 'waiting', dispatch: 'waiting', failed: 'failed', review: 'waiting' }
-                      return <StatusBadge status={statusMap[item.kind] || 'unknown'} />
-                    }, width: '60px', align: 'center' as const },
-                  { header: '负责人', render: item => rows.find(row => row.id === item.targetId && row.kind === item.targetType)?.employee ?? '未知', width: '72px' },
+                  { header: '类型', render: (item) => KIND_LABEL[item.kind] ?? item.kind, width: '56px' },
+                  { header: '负责人', render: item => rows.find(row => row.id === item.targetId && row.kind === item.targetType)?.employee ?? '未知', width: '64px' },
                   { header: '时间', render: (item) => item.at ? <ActivityTime value={item.at} /> : '未知',
-                    width: '88px', align: 'right' as const },
-                  { header: '', width: '76px', align: 'right' as const, render: (item) => {
+                    width: '72px', align: 'right' as const },
+                  { header: '', width: '64px', align: 'right' as const, render: (item) => {
                       const key = item.targetType + ':' + item.targetId
                       const confirmedText = confirmed?.[key]
                       if (confirmedText) {
@@ -284,8 +279,8 @@ export function HomePage({
             <Panel title="近 7 天任务事件" headerAction={<div className="cw-shell__chart-readings">
               {eventReadFailed && <small>{eventPage ? '刷新失败，显示上次事件记录' : '任务事件历史读取失败'}</small>}
               {!!eventPage?.coverage.undated_results && <small>另有 {eventPage.coverage.undated_results} 条结果缺时间</small>}
-              <button onClick={() => onNavigate?.('projects')}>当前进行中 {stats.running}</button>
-              <button onClick={() => {
+              <button type="button" onClick={() => onNavigate?.('projects')}>当前进行中 {stats.running}</button>
+              <button type="button" onClick={() => {
                 const failed = agenda.groups.find(g => g.kind === 'failed')?.items[0]
                 if (failed) openPending(failed)
                 else onNavigate?.('projects')

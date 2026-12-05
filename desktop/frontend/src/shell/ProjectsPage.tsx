@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityTime, DataTable, EmptyState, Menu, Panel, StageBar, type StageStatus } from '@/ui'
+import { ActivityTime, DataTable, EmptyState, Menu, Panel } from '@/ui'
 import type { MVPOperationClient } from '@/features/bridge'
 import type { ProjectSnapshot } from '@/features/types'
 import type { SnapProject, SnapTask } from '@/frame/chrome'
@@ -46,22 +46,6 @@ const GROUP_LABELS: Record<GroupKind, string> = {
   other: '其他',
 }
 
-function deriveStage(task: SnapTask): 0 | 1 | 2 | 3 | null {
-  if (task.state === 'queued') return 1
-  if (task.state === 'awaiting_review') return 3
-  if (['starting', 'running', 'delivered'].includes(task.state)) return 2
-  if (task.state === 'accepted') return null
-  return null
-}
-
-function deriveStageStatus(task: SnapTask): StageStatus {
-  if (task.state === 'awaiting_review' || task.state === 'returned') return 'waiting'
-  if (task.state === 'failed' || task.state === 'stopped' || task.state === 'unknown') return 'failed'
-  if (task.state === 'starting' || task.state === 'running') return 'running'
-  if (task.state === 'accepted') return 'done'
-  return 'waiting'
-}
-
 export function ProjectsPage({
   project,
   selectedId,
@@ -97,54 +81,22 @@ export function ProjectsPage({
           columns={[
             {
               header: '标题',
-              width: '2fr',
-              render: row => (
-                <div className="cw-shell__meta">
-                  <span>{row.title}</span>
-                  {row.caseTitle && (
-                    <span style={{ color: 'var(--cw-text-3)', fontSize: '12px' }}>{row.caseTitle}</span>
-                  )}
-                  {row.kind === 'case' && (
-                    <span onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
-                      <Menu
-                        trigger={
-                          <button aria-label={row.title + ' 菜单'} className="cw-shell__menu-trigger">
-                            ⋯
-                          </button>
-                        }
-                        items={[
-                          {
-                            id: 'pin',
-                            label: isPinned('conversation', row.id) ? '取消置顶' : '置顶到左栏',
-                            onSelect: () => {
-                              if (isPinned('conversation', row.id)) removePin('conversation', row.id)
-                              else if (canAddMore) addPin({ kind: 'conversation', id: row.id, label: row.title })
-                              else alert('最多置顶 8 项，取消一项后再置顶')
-                            },
-                          },
-                        ]}
-                      />
-                    </span>
-                  )}
-                </div>
-              ),
-            },
-            { header: '状态', render: row => <WorkStatus row={row} /> },
-            {
-              header: '阶段',
-              width: '80px',
+              width: 'minmax(120px, 1fr)',
               render: row => {
-                const task = row.kind === 'task' ? tasks.get(row.id) : undefined
-                const stage = task && deriveStage(task)
-                return task && stage != null ? (
-                  <div className="cw-shell__project-stage">
-                    <StageBar current={stage} status={deriveStageStatus(task)} />
-                  </div>
-                ) : null
+                const fullTitle = row.caseTitle ? `${row.title} · ${row.caseTitle}` : row.title
+                return (
+                  <span className="cw-shell__project-title" title={fullTitle}>
+                    {row.title}
+                    {row.caseTitle && (
+                      <span className="cw-shell__project-sub">{row.caseTitle}</span>
+                    )}
+                  </span>
+                )
               },
             },
-            { header: '负责人', render: row => row.employee },
-            { header: '更新时间', render: row => (row.at ? <ActivityTime value={row.at} /> : '未知') },
+            { header: '状态', width: '96px', render: row => <WorkStatus row={row} /> },
+            { header: '负责人', width: '88px', render: row => row.employee },
+            { header: '更新时间', width: '96px', render: row => (row.at ? <ActivityTime value={row.at} /> : '未知') },
             {
               header: '',
               width: '84px',
@@ -184,6 +136,35 @@ export function ProjectsPage({
                   </span>
                 )
               },
+            },
+            {
+              header: '',
+              width: '36px',
+              align: 'right' as const,
+              render: row =>
+                row.kind === 'case' ? (
+                  <span onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+                    <Menu
+                      align="end"
+                      trigger={
+                        <button type="button" aria-label={row.title + ' 菜单'} className="cw-shell__menu-trigger">
+                          ⋯
+                        </button>
+                      }
+                      items={[
+                        {
+                          id: 'pin',
+                          label: isPinned('conversation', row.id) ? '取消置顶' : '置顶到左栏',
+                          onSelect: () => {
+                            if (isPinned('conversation', row.id)) removePin('conversation', row.id)
+                            else if (canAddMore) addPin({ kind: 'conversation', id: row.id, label: row.title })
+                            else alert('最多置顶 8 项，取消一项后再置顶')
+                          },
+                        },
+                      ]}
+                    />
+                  </span>
+                ) : null,
             },
           ]}
         />

@@ -5,7 +5,7 @@ import './ui.css'
 
 export interface MenuItem {
   id: string
-  label: string
+  label: ReactNode
   disabled?: boolean
   onSelect?: () => void
 }
@@ -19,14 +19,15 @@ export interface MenuProps {
   trigger: ReactNode
   items?: MenuItem[]
   groups?: MenuGroup[]
+  align?: 'start' | 'center' | 'end'
 }
 
-export function Menu({ trigger, items, groups }: MenuProps) {
+export function Menu({ trigger, items, groups, align }: MenuProps) {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="ui-menu__content" sideOffset={4}>
+        <DropdownMenu.Content className="ui-menu__content" sideOffset={4} align={align}>
           {items &&
             items.map((item) => (
               <DropdownMenu.Item

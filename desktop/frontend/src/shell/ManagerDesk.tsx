@@ -11,19 +11,20 @@ export function WorkStatus({ row }: { row: WorkRow }) {
   return <span className="cw-shell__meta"><StatusBadge status={status} showLabel={false} />{row.label}</span>
 }
 
-export function ManagerDesk({ name, rows, selected, onSelect, orphan, snapshot }: {
+export function ManagerDesk({ name, rows, selected, onSelect, onBack, orphan, snapshot }: {
   name: string; rows: WorkRow[]; selected?: WorkRow; onSelect: (row: WorkRow | undefined) => void
-  orphan: boolean; snapshot: boolean
+  onBack?: () => void; orphan: boolean; snapshot: boolean
 }) {
   const [filter, setFilter] = useState<AgendaKind>()
   const pending = rows.filter(row => row.pending)
   const visible = rows.filter(row => row.pending ? !filter || row.pending === filter : row === selected)
-  return <div className="cw-shell__page-content"><div className="cw-shell__desk-heading">
+  return <div className="cw-shell__page-content"><div className="cw-shell__list-container"><div className="cw-shell__desk-heading">
+      {onBack && <button type="button" className="cw-shell__desk-back" onClick={onBack}>← 团队</button>}
       <h1 className="cw-shell__page-title">{name} · 办理</h1>
-      {snapshot && <span className="cw-shell__meta">只读快照</span>}
+      {snapshot && <span className="cw-shell__meta cw-shell__desk-snapshot">只读快照</span>}
     </div>
     {orphan && <p>数据里没有负责的项目经理</p>}
-    <div className="cw-shell__home-stats-grid">{AGENDA_ORDER.map(kind =>
+    <div className="cw-shell__home-stats-grid cw-shell__desk-stats">{AGENDA_ORDER.map(kind =>
       <StatCard key={kind} label={kindLabels[kind]} value={pending.filter(row => row.pending === kind).length}
         className={filter === kind ? 'cw-shell__filter-active' : undefined}
         onClick={() => { const next = filter === kind ? undefined : kind; setFilter(next)
@@ -41,5 +42,5 @@ export function ManagerDesk({ name, rows, selected, onSelect, orphan, snapshot }
           { header: '时间', render: row => row.at ? <ActivityTime value={row.at} /> : '未知' },
         ]} />
       {!visible.length && <p>暂无待办</p>}
-    </Panel></div>
+    </Panel></div></div>
 }

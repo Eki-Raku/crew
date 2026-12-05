@@ -1,7 +1,7 @@
 /** 新外壳 — 顶栏组件 */
 import { useRef, useState } from 'react'
 import { IconButton, Menu } from '@/ui'
-import { ChevronLeft, ChevronRight, Menu as MenuIcon, PanelLeft, PanelRight } from '@/ui/icons'
+import { ChevronLeft, ChevronRight, IconCheck, IconChevronDown, PanelLeft, PanelRight } from '@/ui/icons'
 import type { AgendaItem, AgendaKind, SnapProject } from '@/frame/chrome'
 import { HandlingPopover } from './HandlingPopover'
 import type { HandlingContext } from './ProjectsPage'
@@ -24,7 +24,12 @@ interface TopBarProps {
   canBack: boolean
   canForward: boolean
   projectName: string
-  onProjectClick: () => void
+  projectId?: string
+  projects?: Array<{ id: string; name: string; directory: string }>
+  projectMenuDisabled?: boolean
+  projectEmptyLabel?: string
+  onProjectSwitch?: (projectId: string) => void
+  onProjectClick?: () => void
   nextAction?: { verb: string; title: string } | null
   pendingCount?: number
   pendingItems?: AgendaItem[]
@@ -47,6 +52,11 @@ export function TopBar({
   canBack,
   canForward,
   projectName,
+  projectId,
+  projects,
+  projectMenuDisabled,
+  projectEmptyLabel = '加载中',
+  onProjectSwitch,
   onProjectClick,
   nextAction,
   pendingCount,
@@ -163,10 +173,41 @@ export function TopBar({
           disabled={!canForward}
           onClick={onForward}
         />
-        <button className="cw-shell__project-btn" onClick={onProjectClick} title={projectName}>
-          <span>{projectName}</span>
-          <MenuIcon size={14} />
-        </button>
+        {(() => {
+          const projectTrigger = (
+            <button
+              type="button"
+              className="cw-shell__project-btn"
+              onClick={projectMenuDisabled ? onProjectClick : undefined}
+              title={projectName}
+            >
+              <span>{projectName}</span>
+              <IconChevronDown size={14} />
+            </button>
+          )
+          if (projectMenuDisabled) return projectTrigger
+          const projectItems =
+            projects && projects.length > 0
+              ? projects.map((p) => ({
+                  id: p.id,
+                  label: (
+                    <div className="cw-shell__project-item">
+                      <span className="cw-shell__project-check" aria-hidden="true">
+                        {p.id === projectId ? <IconCheck size={14} /> : null}
+                      </span>
+                      <div className="cw-shell__project-info">
+                        <div className={p.id === projectId ? 'cw-shell__project-name cw-shell__project-name--active' : 'cw-shell__project-name'}>
+                          {p.name}
+                        </div>
+                        <div className="cw-shell__project-dir">{p.directory}</div>
+                      </div>
+                    </div>
+                  ),
+                  onSelect: () => onProjectSwitch?.(p.id),
+                }))
+              : [{ id: 'empty', label: projectEmptyLabel, disabled: true }]
+          return <Menu align="start" trigger={projectTrigger} items={projectItems} />
+        })()}
       </div>
 
       {demo && <strong className="cw-shell__demo">演示数据 · 操作只改内存，不会真正执行</strong>}

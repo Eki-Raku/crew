@@ -16,13 +16,20 @@ function isPin(v: unknown): v is Pin {
   return (p.kind === 'page' || p.kind === 'conversation') && typeof p.id === 'string' && typeof p.label === 'string'
 }
 
+const HIDDEN_PLACEHOLDER_PAGES = new Set(['conversations', 'delivery', 'channels', 'settings'])
+
 function loadPins(): Pin[] {
   try {
     const raw = window.localStorage.getItem(PINS_STORAGE_KEY)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(isPin).slice(0, MAX_PINS)
+    const valid = parsed.filter(isPin)
+    const cleaned = valid.filter((p) => !(p.kind === 'page' && HIDDEN_PLACEHOLDER_PAGES.has(p.id))).slice(0, MAX_PINS)
+    if (cleaned.length !== valid.length) {
+      window.localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(cleaned))
+    }
+    return cleaned
   } catch {
     return []
   }

@@ -115,7 +115,6 @@ export function ShellApp() {
   )
   const [history, setHistory] = useState<NavigationHistory[]>([{ page: initialPage }])
   const [historyIndex, setHistoryIndex] = useState(0)
-  const [projectMenuOpen, setProjectMenuOpen] = useState(false)
 
   const sequence = useRef(0)
   const lastOk = useRef<string>(undefined)
@@ -317,14 +316,6 @@ export function ShellApp() {
     []
   )
 
-  const handleProjectClick = useCallback(() => {
-    if (mode === 'browser' && !isSnapshot && !isDemo) {
-      // 浏览器模式无项目时不打开菜单
-      return
-    }
-    setProjectMenuOpen(true)
-  }, [mode, isSnapshot, isDemo])
-
   const handleProjectSwitch = useCallback((projectId: string) => {
     if (projectId !== project?.id) {
       sequence.current++
@@ -335,7 +326,6 @@ export function ShellApp() {
       setHistory([{ page: activePage }])
       setHistoryIndex(0)
     }
-    setProjectMenuOpen(false)
   }, [project?.id, activePage])
 
   // 快捷键
@@ -380,7 +370,33 @@ export function ShellApp() {
   )
   const pendingItems = useMemo(() => agenda.groups.flatMap(group => group.items), [agenda])
 
-  const isWide = typeof window !== 'undefined' && window.innerWidth >= 960
+  const readIsWide = () => {
+    if (typeof window === 'undefined') return true
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia('(min-width: 960px)').matches
+    }
+    return window.innerWidth >= 960
+  }
+  const [isWide, setIsWide] = useState(readIsWide)
+  const prevIsWide = useRef(isWide)
+  useEffect(() => {
+    const handleViewportChange = () => {
+      const nextWide = readIsWide()
+      if (prevIsWide.current && !nextWide) {
+        // 跨越 960px 断点进入窄屏时自动收起右栏，避免浮层自动弹出
+        setInspectorCollapsed(true)
+      }
+      prevIsWide.current = nextWide
+      setIsWide(nextWide)
+    }
+    const mql = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 960px)') : null
+    mql?.addEventListener?.('change', handleViewportChange)
+    window.addEventListener('resize', handleViewportChange)
+    return () => {
+      mql?.removeEventListener?.('change', handleViewportChange)
+      window.removeEventListener('resize', handleViewportChange)
+    }
+  }, [])
 
   return (
     <div className="cw-shell" data-nav-collapsed={navCollapsed} data-inspector-collapsed={inspectorCollapsed}>
@@ -396,7 +412,11 @@ export function ShellApp() {
         canBack={historyIndex > 0}
         canForward={historyIndex < history.length - 1}
         projectName={project?.name ?? statusTitle}
-        onProjectClick={handleProjectClick}
+        projectId={project?.id}
+        projects={allProjects}
+        projectMenuDisabled={mode === 'browser' && !isSnapshot && !isDemo}
+        projectEmptyLabel={statusTitle}
+        onProjectSwitch={handleProjectSwitch}
         nextAction={agenda.next ? { verb: nextVerb, title: agenda.next.title } : null}
         pendingCount={project || empty ? agenda.total : undefined}
         pendingItems={pendingItems}
@@ -407,83 +427,6 @@ export function ShellApp() {
         onPendingClick={() => navigate('projects')}
         hasSelection={!!selection}
       />
-
-      {/* 项目切换菜单 */}
-      {projectMenuOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: 1000,
-          }}
-          onClick={() => setProjectMenuOpen(false)}
-        >
-          <div
-            style={{
-              position: 'absolute',
-              top: '44px',
-              left: '12px',
-              minWidth: '280px',
-              maxWidth: '400px',
-              background: 'var(--cw-surface)',
-              border: '1px solid var(--cw-border)',
-              borderRadius: '8px',
-              boxShadow: 'var(--cw-shadow-float)',
-              padding: '4px',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {!allProjects?.length ? (
-              <div
-                style={{
-                  padding: '12px 16px',
-                  color: 'var(--cw-text-3)',
-                  fontSize: '13px',
-                }}
-              >
-                {statusTitle}
-              </div>
-            ) : (
-              allProjects.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => handleProjectSwitch(p.id)}
-                  style={{
-                    all: 'unset',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    fontSize: '13px',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--cw-fill-hover)'
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'transparent'
-                  }}
-                >
-                  {p.id === project?.id && (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  )}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: p.id === project?.id ? 600 : 400 }}>{p.name}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--cw-text-2)', marginTop: '2px' }}>{p.directory}</div>
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
-      )}
 
       {/* 左栏 */}
       <LeftNav
@@ -541,7 +484,7 @@ export function ShellApp() {
         ) : activePage === 'team' ? (
           project && desk !== undefined ? <ManagerDesk key={desk + '/' + historyIndex} name={deskName(project, desk)}
             rows={rows.filter(row => row.owner === desk)} selected={selectedRow} orphan={!desk} snapshot={isSnapshot}
-            onSelect={selectDeskRow} /> :
+            onSelect={selectDeskRow} onBack={() => navigate('team')} /> :
           <TeamPage rows={rows} onDesk={id => navigate('team', null, id)} project={project} onSelectEmployee={handleSelectEmployee} />
         ) : activePage === 'projects' ? (
           <ProjectsPage
@@ -600,6 +543,7 @@ export function ShellApp() {
               selection={selection}
               onSelectTask={id => desk !== undefined ? openDesk(rows.find(row => row.kind === 'task' && row.id === id)) : handleSelectTask(id)}
               activePage={activePage}
+              inDesk={activePage === 'team' && desk !== undefined}
             />
           </div>
         </>

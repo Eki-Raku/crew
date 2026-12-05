@@ -19,17 +19,27 @@ export function Readout({ text, icon, tone = 'neutral', details }: ReadoutProps)
     .filter(Boolean)
     .join(' ')
 
-  const content = (
-    <button type="button" className={className}>
+  const inner = (
+    <>
       {tone !== 'neutral' && !icon && <span className="ui-readout__dot" />}
       {icon}
       <span>{text}</span>
-    </button>
+    </>
   )
 
   if (details) {
-    return <Popover trigger={content}>{details}</Popover>
+    return (
+      <Popover
+        trigger={
+          <button type="button" className={className}>
+            {inner}
+          </button>
+        }
+      >
+        {details}
+      </Popover>
+    )
   }
 
-  return content
+  return <span className={className}>{inner}</span>
 }
