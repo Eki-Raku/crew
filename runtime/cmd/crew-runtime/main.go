@@ -123,7 +123,7 @@ func run(a []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(s)
 	}
-	return errors.New("usage: crew-runtime scan | usage-scan --machine-dir DIR --home DIR [--dry-run] | quota-probe --home DIR [--channels codex,claude,antigravity] | mvp ABSOLUTE_STORE < request.json | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
+	return errors.New("usage: crew-runtime scan | usage-scan --machine-dir DIR --home DIR [--dry-run] | quota-probe --home DIR [--channels codex,claude,antigravity] [--no-keychain] | mvp ABSOLUTE_STORE < request.json | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
 }
 
 func mvpCommand(machine string) error {

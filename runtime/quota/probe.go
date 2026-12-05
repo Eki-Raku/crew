@@ -29,8 +29,9 @@ type ProbeChannel struct {
 }
 
 type ProbeWeb struct {
-	Code       string `json:"code"`
-	HTTPStatus int    `json:"http_status,omitempty"`
+	Code           string `json:"code"`
+	HTTPStatus     int    `json:"http_status,omitempty"`
+	CredentialCode string `json:"credential_code,omitempty"`
 }
 
 type ProbeFallback struct {
@@ -61,8 +62,11 @@ func Probe(ctx context.Context, channels []string, opt ProbeOptions) ProbeReport
 		}
 		channel := ProbeChannel{
 			Channel: app,
-			Web:     ProbeWeb{Code: probeCode(web.Code), HTTPStatus: web.HTTPStatus},
+			Web:     ProbeWeb{Code: probeCode(web.reportedCode()), HTTPStatus: web.HTTPStatus},
 			Windows: []ProbeWindow{},
+		}
+		if web.KeychainDenied && channel.Web.Code != KeychainDenied {
+			channel.Web.CredentialCode = KeychainDenied
 		}
 		source, result := "web", web
 		if web.Code != "" && app != "claude" {

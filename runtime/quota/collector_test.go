@@ -3,6 +3,7 @@ package quota
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -220,6 +221,201 @@ func TestAntigravityInvalidGrantFallsBack(t *testing.T) {
 			t.Fatalf("%+v", store.records)
 		}
 	})
+}
+
+func TestAntigravityIncompleteCredentialsFallBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, clientID, secret string
+	}{
+		{name: "both missing"},
+		{name: "missing secret", clientID: "fake-id"},
+		{name: "missing id", secret: "fake-secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := newMemoryStore("antigravity")
+				f := fakeFetcher(credentialFunc(func(context.Context, string) (Credentials, error) {
+					return Credentials{RefreshToken: "fixture-refresh", ClientID: tc.clientID, ClientSecret: tc.secret}, nil
+				}), func(*http.Request) (*http.Response, error) {
+					t.Error("incomplete credential sent to OAuth")
+					return nil, errors.New("unexpected request")
+				})
+				c := Start(t.Context(), Options{Store: store, Web: f, Fallback: testFallback(t), Ticks: make(chan time.Time)})
+				defer func() { <-c.Stop() }()
+				synctest.Wait()
+				if len(store.records) != 2 || store.records[0].Source != "web" ||
+					store.records[0].ErrorCode != CredentialIncomplete || store.records[1].Source != "agy-usage" ||
+					len(store.records[1].Readings) == 0 {
+					t.Fatalf("unexpected fallback receipts: %+v", store.records)
+				}
+			})
+		})
+	}
+}
+
+func TestClaudeKeychainDenialKeepsFileFallbackDuringCooldown(t *testing.T) {
+	t.Setenv("CREW_QUOTA_KEYCHAIN", "")
+	synctest.Test(t, func(t *testing.T) {
+		store := newMemoryStore("claude")
+		store.interval = 5
+		ticks := make(chan time.Time, 1)
+		var keychainCalls, webCalls int
+		f := fakeFetcher(CLICredentials{
+			GOOS: "darwin",
+			RunKeychain: func(context.Context, string, ...string) ([]byte, error) {
+				keychainCalls++
+				return fakeClaudeJSON(fakeKeychainToken, testAt), fakeKeychainExit(51)
+			},
+			readFile: func(string, string) (Credentials, error) {
+				return Credentials{AccessToken: "fixture-file-token"}, nil
+			},
+		}, func(*http.Request) (*http.Response, error) {
+			webCalls++
+			return reply(200, claudeQuotaReply), nil
+		})
+		c := Start(t.Context(), Options{Store: store, Web: f, Ticks: ticks})
+		defer func() { <-c.Stop() }()
+		synctest.Wait()
+		if keychainCalls != 1 || webCalls != 1 || len(store.records) != 1 ||
+			store.records[0].ErrorCode != KeychainDenied || len(store.records[0].Readings) != 1 {
+			t.Fatal("denial or file quota was not recorded")
+		}
+		time.Sleep(5 * time.Minute)
+		ticks <- time.Now()
+		synctest.Wait()
+		if keychainCalls != 1 || webCalls != 2 {
+			t.Fatal("cooldown did not skip only Keychain")
+		}
+		time.Sleep(5*time.Hour + 55*time.Minute - time.Nanosecond)
+		ticks <- time.Now()
+		synctest.Wait()
+		if keychainCalls != 1 || webCalls != 3 {
+			t.Fatal("early Keychain retry")
+		}
+		time.Sleep(5 * time.Minute)
+		ticks <- time.Now()
+		synctest.Wait()
+		if keychainCalls != 2 || webCalls != 4 {
+			t.Fatal("Keychain did not retry after cooldown")
+		}
+	})
+}
+
+func TestClaudeKeychainDenialPersistsWithoutSecrets(t *testing.T) {
+	t.Setenv("CREW_QUOTA_KEYCHAIN", "")
+	const fileToken = "fixture-fallback-file-secret"
+	machine := t.TempDir()
+	cli := filepath.Join(t.TempDir(), "fake-claude")
+	program := []byte("offline fixture")
+	if err := os.WriteFile(cli, program, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := domain.OpenWithVerifier(machine, func(context.Context, domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
+		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-sonnet"},
+			Route: &domain.VerifiedRoute{ProviderScope: "fixture-profile", ExecutablePath: cli, ExecutableVersion: "fixture",
+				Fingerprint: fmt.Sprintf("%x", sha256.Sum256(program))}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	call := func(op, data string) {
+		t.Helper()
+		raw := fmt.Appendf(nil, `{"version":"crew.v1","kind":"request","request_id":%q,"op":%q,"data":%s}`, op, op, data)
+		response, err := store.Call(t.Context(), raw)
+		if err != nil || !bytes.Contains(response, []byte(`"ok":true`)) {
+			t.Fatalf("fixture %s: %s (%v)", op, response, err)
+		}
+	}
+	call("channel.connect", `{"channel_id":"claude-fixture","app_id":"claude","kind":"subscription","credential_ref":"os-profile:claude-default",
+		"enabled":true,"candidate_scope":"fixture","model_value":"sonnet"}`)
+	call("controller.create", `{"employee_id":"controller","position_id":"pos-system","name":"Controller",
+		"config":{"revision":1,"model":"fixture-sonnet","harness":"claude","channel_id":"claude-fixture","duty_prompt":"Monitor quota"},
+		"confirmation":{"kind":"user","ref":"fixture"}}`)
+	call("project.create", `{"project_id":"fixture-project","kind":"daily","name":"Fixture project","work_mode":"development","roots":[],
+		"positions":[{"id":"fixture-lead","project_id":"fixture-project","parent_id":"pos-system","level":"coordinator","name":"Lead"}],
+		"confirmation":{"kind":"user","ref":"fixture"}}`)
+	call("employee.hire", `{"project_id":"fixture-project","employee_id":"fixture-employee","name":"Fixture employee","position_id":"fixture-lead",
+		"config":{"revision":1,"model":"fixture-sonnet","harness":"claude","channel_id":"claude-fixture","duty_prompt":"Observe quota"},
+		"confirmation":{"kind":"user","ref":"fixture"}}`)
+
+	var calls atomic.Int64
+	credentials := CLICredentials{
+		GOOS: "darwin",
+		RunKeychain: func(context.Context, string, ...string) ([]byte, error) {
+			calls.Add(1)
+			return fakeClaudeJSON(fakeKeychainToken, testAt), fakeKeychainExit(51)
+		},
+		readFile: func(string, string) (Credentials, error) {
+			return Credentials{AccessToken: fileToken}, nil
+		},
+	}
+	var logs bytes.Buffer
+	sample := func(at time.Time) domain.QuotaStatus {
+		t.Helper()
+		web := fakeFetcher(credentials, func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("Authorization") != "Bearer "+fileToken {
+				t.Error("unexpected file credential")
+			}
+			return reply(200, `{"five_hour":{"utilization":25},"account_id":"`+fileToken+`"}`), nil
+		})
+		targets, err := store.QuotaTargets(t.Context(), nil)
+		if err != nil || len(targets) != 1 {
+			t.Fatalf("unexpected quota targets: %+v (%v)", targets, err)
+		}
+		c := &Collector{ctx: t.Context(), channels: make(map[string]*schedule), opt: Options{
+			Store: store, Web: web, Now: func() time.Time { return at }, Report: func(code string) { logs.WriteString(code) },
+		}}
+		work := c.trigger(targets, 0, false)
+		<-work.done
+		c.wg.Wait()
+		if work.err != nil {
+			t.Fatal(work.err)
+		}
+		got, err := c.Status(t.Context(), "fixture-project", "claude-fixture")
+		if err != nil || len(got.State) != 1 || len(got.Readings) != 1 {
+			t.Fatalf("one source with file readings expected: %+v (%v)", got, err)
+		}
+		return got
+	}
+	got := sample(testAt)
+	if got.State[0].LastErrorCode == nil || *got.State[0].LastErrorCode != KeychainDenied ||
+		got.State[0].LastSuccessAt == nil || calls.Load() != 1 {
+		t.Fatal("missing persisted Keychain denial or file success")
+	}
+	sample(testAt.Add(time.Hour))
+	sample(testAt.Add(6*time.Hour - time.Nanosecond))
+	if calls.Load() != 1 {
+		t.Fatal("fresh collector did not honor the persisted cooldown")
+	}
+	sample(testAt.Add(6 * time.Hour))
+	if calls.Load() != 2 {
+		t.Fatal("persisted cooldown was extended by file reads")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	status, _ := json.Marshal(got)
+	for _, secret := range []string{fakeKeychainToken, fakeStderrToken, fileToken} {
+		if bytes.Contains(status, []byte(secret)) || strings.Contains(logs.String(), secret) {
+			t.Fatal("credential leaked into status or logs")
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(machine, "crew-v1", "control.sqlite3*"))
+	if err != nil || len(files) == 0 {
+		t.Fatal("fixture database is missing")
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{fakeKeychainToken, fakeStderrToken, fileToken} {
+			if bytes.Contains(data, []byte(secret)) {
+				t.Fatal("credential leaked into SQLite")
+			}
+		}
+	}
 }
 
 func TestCollectorFloorSingleFlightSwitchAndCompaction(t *testing.T) {

@@ -162,7 +162,7 @@ func TestMonitorMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	upgraded := monitorOpen(t, copyDir)
-	monitorIntegrity(t, upgraded.db, 10)
+	monitorIntegrity(t, upgraded.db, schemaVersion)
 	after := monitorTableState(t, upgraded.db)
 	for table, oldRows := range prior {
 		if !reflect.DeepEqual(oldRows, after[table]) {
@@ -182,9 +182,9 @@ func TestMonitorMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := monitorOpen(t, copyDir)
-	monitorIntegrity(t, again.db, 10)
+	monitorIntegrity(t, again.db, schemaVersion)
 	if got := monitorBytes(t, copyPath); !bytes.Equal(migrated, got) {
-		t.Fatal("repeated Open changed the v10 file")
+		t.Fatal("repeated Open changed the upgraded file")
 	}
 	t.Logf("retained %d original tables; added %d empty tables", len(prior), len(after)-len(prior))
 }
@@ -192,14 +192,14 @@ func TestMonitorMigration(t *testing.T) {
 func TestMonitorMigrationChainsAndRace(t *testing.T) {
 	freshDir := t.TempDir()
 	fresh := monitorOpen(t, freshDir)
-	monitorIntegrity(t, fresh.db, 10)
+	monitorIntegrity(t, fresh.db, schemaVersion)
 	schema := monitorRows(t, fresh.db, monitorSchema)
 	freshBytes := monitorBytes(t, monitorDBPath(freshDir))
 
 	v1, _, _ := strings.Cut(monitorV9Fixture, "-- End of version 1 schema.")
 	v1Dir := monitorFixture(t, v1+"PRAGMA user_version=1;")
 	early := monitorOpen(t, v1Dir)
-	monitorIntegrity(t, early.db, 10)
+	monitorIntegrity(t, early.db, schemaVersion)
 	if got := monitorRows(t, early.db, monitorSchema); !reflect.DeepEqual(got, schema) {
 		t.Fatal("v1 and new databases have different schemas")
 	}
@@ -212,7 +212,7 @@ func TestMonitorMigrationChainsAndRace(t *testing.T) {
 				racingDir = monitorFixture(t, monitorV9Fixture)
 				serialDir := monitorFixture(t, monitorV9Fixture)
 				serial := monitorOpen(t, serialDir)
-				monitorIntegrity(t, serial.db, 10)
+				monitorIntegrity(t, serial.db, schemaVersion)
 				want = monitorBytes(t, monitorDBPath(serialDir))
 			}
 			start, done := make(chan struct{}), make(chan error, 2)
@@ -235,7 +235,7 @@ func TestMonitorMigrationChainsAndRace(t *testing.T) {
 			if t.Failed() {
 				return
 			}
-			monitorIntegrity(t, monitorDB(t, monitorDBPath(racingDir)), 10)
+			monitorIntegrity(t, monitorDB(t, monitorDBPath(racingDir)), schemaVersion)
 			if got := monitorBytes(t, monitorDBPath(racingDir)); !bytes.Equal(got, want) {
 				t.Fatal("concurrent migration produced a different SQLite file")
 			}
@@ -270,7 +270,7 @@ func TestMonitorMigrationRollbackAndRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			retry := monitorOpen(t, dir)
-			monitorIntegrity(t, retry.db, 10)
+			monitorIntegrity(t, retry.db, schemaVersion)
 			clean := monitorOpen(t, monitorFixture(t, script))
 			if !reflect.DeepEqual(monitorRows(t, retry.db, monitorSchema), monitorRows(t, clean.db, monitorSchema)) ||
 				!reflect.DeepEqual(monitorTableState(t, retry.db), monitorTableState(t, clean.db)) {
@@ -285,7 +285,7 @@ func TestMonitorMigrationRejectsUnrecognizedDBWithoutWrites(t *testing.T) {
 		name string
 		sql  string
 	}{
-		{"future", "PRAGMA user_version=11;"},
+		{"future", "PRAGMA user_version=12;"},
 		{"unknown", "PRAGMA user_version=0;"},
 		{"foreign", "PRAGMA application_id=1234;"},
 		{"unclaimed", "PRAGMA application_id=0; PRAGMA user_version=0;"},
@@ -331,7 +331,7 @@ func TestMonitorMigrationCopy(t *testing.T) {
 	if err := s.initialize(); err != nil {
 		t.Fatal(err)
 	}
-	monitorIntegrity(t, db, 10)
+	monitorIntegrity(t, db, schemaVersion)
 	after := counts("after")
 	for name, count := range before {
 		if got, exists := after[name]; !exists || got != count {
@@ -387,18 +387,23 @@ func TestMonitorHistoryQueryPlans(t *testing.T) {
 }
 
 func TestMonitorMigrationCompletesPriorBranchV10(t *testing.T) {
-	dir := monitorFixture(t, monitorV9Fixture)
-	original := monitorOpen(t, dir)
-	if _, err := original.db.Exec("DROP TABLE usage_scan_checkpoints"); err != nil {
-		t.Fatal(err)
+	v10 := strings.NewReplacer(",'keychain_denied','credential_incomplete'", "", "    keychain_denied_at TEXT,\n", "").Replace(monitorSQL)
+	const priorSample = `INSERT INTO channel_sample_state VALUES('historical','historical:codex','web','scope',
+		'2026-01-02T00:01:01Z','2026-01-02T00:00:01Z','auth_expired','2026-01-02T00:01:01Z','legacy-permit',NULL,'binding',NULL);`
+	dir := monitorFixture(t, monitorV9Fixture+v10+taskEventIndexSQL+";"+resourceHistoryIndexSQL+";"+quotaProjectionSQL+
+		"; DROP TABLE usage_scan_checkpoints; PRAGMA user_version=10;"+priorSample)
+	original := monitorDB(t, monitorDBPath(dir))
+	monitorIntegrity(t, original, 10)
+	if _, err := original.Exec("UPDATE channel_sample_state SET last_error_code='keychain_denied'"); err == nil {
+		t.Fatal("the fixture must have the old error constraint")
 	}
-	monitorIntegrity(t, original.db, 10)
-	prior := monitorTableState(t, original.db)
+	prior := monitorTableState(t, original)
+	prior["channel_sample_state"][0] = append(prior["channel_sample_state"][0], nil)
 	if err := original.Close(); err != nil {
 		t.Fatal(err)
 	}
 	reopened := monitorOpen(t, dir)
-	monitorIntegrity(t, reopened.db, 10)
+	monitorIntegrity(t, reopened.db, schemaVersion)
 	state := monitorTableState(t, reopened.db)
 	if checkpoints, found := state["usage_scan_checkpoints"]; !found || len(checkpoints) != 0 {
 		t.Fatalf("checkpoint table missing or populated: %v", checkpoints)
@@ -406,5 +411,10 @@ func TestMonitorMigrationCompletesPriorBranchV10(t *testing.T) {
 	delete(state, "usage_scan_checkpoints")
 	if !reflect.DeepEqual(state, prior) {
 		t.Fatal("completing the branch v10 schema changed prior rows")
+	}
+	for _, code := range []string{"keychain_denied", "credential_incomplete"} {
+		if _, err := reopened.db.Exec("UPDATE channel_sample_state SET last_error_code=?", code); err != nil {
+			t.Fatalf("new code %s was rejected: %v", code, err)
+		}
 	}
 }

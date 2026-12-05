@@ -244,7 +244,18 @@ func (c *Collector) collect(targets []domain.QuotaTarget, s *schedule, work *fli
 			attempted = true
 		}
 	case canWeb && c.opt.Web != nil:
-		result = c.opt.Web.read(c.ctx, t.Route.AppID, now)
+		skipKeychain := false
+		denials, persistsDenials := c.opt.Store.(interface {
+			LastQuotaKeychainDenial(context.Context) (time.Time, error)
+		})
+		if persistsDenials && t.Route.AppID == "claude" && c.opt.Web.usesClaudeKeychain() {
+			deniedAt, err := denials.LastQuotaKeychainDenial(c.ctx)
+			skipKeychain = err != nil || now.Before(deniedAt.Add(keychainRetryDelay))
+			if err != nil {
+				c.report("keychain_state_read_failed")
+			}
+		}
+		result = c.opt.Web.readWithKeychainCooldown(c.ctx, t.Route.AppID, now, skipKeychain)
 		attempted = true
 	}
 	if attempted {
@@ -283,7 +294,8 @@ func (c *Collector) collect(targets []domain.QuotaTarget, s *schedule, work *fli
 func (c *Collector) record(targets []domain.QuotaTarget, src string, r readResult, at time.Time) error {
 	var errs []error
 	for _, t := range targets {
-		batch := domain.QuotaDisplayBatch(t.ChannelID, src, r.AccountRef, r.Code, at, r.Windows)
+		batch := domain.QuotaDisplayBatch(t.ChannelID, src, r.AccountRef, r.reportedCode(), at, r.Windows)
+		batch.KeychainDenied = r.KeychainDenied
 		if err := c.opt.Store.RecordManualDisplay(c.ctx, t.ManualDisplayTarget, batch, c.opt.Resolve); err != nil {
 			errs = append(errs, err)
 		}

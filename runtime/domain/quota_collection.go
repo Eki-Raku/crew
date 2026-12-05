@@ -34,6 +34,7 @@ func quotaTargets(ctx context.Context, db quotaQueryer, resolve MVPExecutable, p
 	rows, err := db.QueryContext(ctx, `WITH placements AS (
 		SELECT m.project_id,c.id FROM mvp_projects m JOIN channels c ON c.id=m.project_id||':'||c.app_id
 		UNION SELECT p.project_id,e.channel_id FROM employees e JOIN positions p ON p.id=e.position_id
+		WHERE p.project_id IS NOT NULL
 	)
 	SELECT x.project_id,c.id,c.app_id,c.credential_ref,c.enabled, m.project_id IS NOT NULL,
 		coalesce(cs.web_read_enabled,1),cs.disabled_reason
@@ -87,6 +88,21 @@ func (s *Store) QuotaProgramBusy(ctx context.Context, program string) (bool, err
 		WHERE json_extract(intent,'$.Binding.ExecutablePath')=?
 		AND state IN ('reserved','starting','running','stop_requested'))`, program).Scan(&busy)
 	return busy, err
+}
+
+// LastQuotaKeychainDenial survives collector restarts. Claude subscription
+// channels use the same local Keychain item regardless of their project.
+func (s *Store) LastQuotaKeychainDenial(ctx context.Context) (time.Time, error) {
+	var stamp string
+	err := s.db.QueryRowContext(ctx, `SELECT keychain_denied_at FROM channel_sample_state
+		WHERE keychain_denied_at IS NOT NULL ORDER BY `+instantKeySQL("keychain_denied_at")+` DESC LIMIT 1`).Scan(&stamp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, stamp)
 }
 
 // QuotaDisplayBatch converts only typed, display-only data to the existing

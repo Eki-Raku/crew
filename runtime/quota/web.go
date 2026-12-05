@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	q "crew.local/runtime/internal/quotareading"
 )
 
 const requestTimeout = 15 * time.Second
+const keychainRetryDelay = 6 * time.Hour
 
 type Endpoints struct{ Codex, Claude, CodeAssist, GoogleOAuth string }
 
@@ -25,6 +27,9 @@ type Fetcher struct {
 	urls        Endpoints
 	userAgent   string
 	timeout     time.Duration
+	// All Claude channels share one login Keychain item.
+	keychainMu    sync.Mutex
+	keychainRetry time.Time
 }
 
 func NewFetcher(credentials CredentialSource, endpoints Endpoints, client *http.Client, version string) *Fetcher {
@@ -47,22 +52,56 @@ func NewFetcher(credentials CredentialSource, endpoints Endpoints, client *http.
 	// No redirected request may forward a credential or the OAuth form.
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	transport.Jar = nil
-	return &Fetcher{credentials, transport, endpoints, "Crew/" + version, requestTimeout}
+	return &Fetcher{credentials: credentials, client: transport, urls: endpoints, userAgent: "Crew/" + version, timeout: requestTimeout}
 }
 
 type readResult struct {
 	Windows          []q.Window
 	AccountRef, Code string
 	HTTPStatus       int
+	KeychainDenied   bool
 }
 
 func (f *Fetcher) read(ctx context.Context, app string, at time.Time) readResult {
+	return f.readWithKeychainCooldown(ctx, app, at, false)
+}
+
+func (r readResult) reportedCode() string {
+	if r.KeychainDenied && (r.Code == "" || r.Code == NotSignedIn) {
+		return KeychainDenied
+	}
+	return r.Code
+}
+
+func (f *Fetcher) usesClaudeKeychain() bool {
+	source, ok := f.credentials.(interface{ keychainEnabled() bool })
+	return ok && source.keychainEnabled()
+}
+
+func (f *Fetcher) readCredentials(ctx context.Context, app string, at time.Time, skipKeychain bool) (Credentials, bool, error) {
+	if source, ok := f.credentials.(interface {
+		read(context.Context, string, bool) (Credentials, bool, error)
+	}); ok && app == "claude" {
+		f.keychainMu.Lock()
+		defer f.keychainMu.Unlock()
+		c, denied, err := source.read(ctx, app, skipKeychain || at.Before(f.keychainRetry))
+		if denied {
+			f.keychainRetry = at.Add(keychainRetryDelay)
+		}
+		return c, denied, err
+	}
+	c, err := f.credentials.Read(ctx, app)
+	return c, false, err
+}
+
+func (f *Fetcher) readWithKeychainCooldown(ctx context.Context, app string, at time.Time, skipKeychain bool) (result readResult) {
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
 	if f.credentials == nil {
 		return readResult{Code: NotSignedIn}
 	}
-	c, err := f.credentials.Read(ctx, app)
+	c, denied, err := f.readCredentials(ctx, app, at, skipKeychain)
+	defer func() { result.KeychainDenied = denied }()
 	if err != nil {
 		var code credentialError
 		if errors.As(err, &code) {
@@ -153,7 +192,7 @@ func (f *Fetcher) antigravity(ctx context.Context, c Credentials) readResult {
 	// recorded beside the refresh token in the Antigravity CLI credential
 	// file; if it is missing, leave web exchange and let fallback run.
 	if clientID == "" || secret == "" {
-		return readResult{Code: NotSignedIn}
+		return readResult{Code: CredentialIncomplete}
 	}
 	form := url.Values{"client_id": {clientID}, "client_secret": {secret}, "refresh_token": {c.RefreshToken}, "grant_type": {"refresh_token"}}
 	body, result := f.request(ctx, http.MethodPost, f.urls.GoogleOAuth, "/token", "", "application/x-www-form-urlencoded", form.Encode(), nil)

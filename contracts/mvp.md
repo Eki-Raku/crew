@@ -233,6 +233,6 @@ Codex 模型说明返回本机供应商模型缓存的原始描述及抓取时�
 
 响应的 `settings` 包含 `web_read_enabled` 和 `disabled_reason`。厂商明确封禁后，`disabled_reason` 为 `tos_blocked`，用户可用 `quota.settings.update` 重新开启。网页读取关闭时仍可显示官方或被动来源。每条 `readings` 有剩余比例、采样时间、窗口、来源和可空的重置时间，已核验账号以 `account_ref` 哈希表示。采集失败时可继续展示上次的读数。
 
-`channel_sample_state` 每个来源返回最近一次尝试及其上下文，包含最近成功时间、事件 ID 和最近错误。错误码为 `auth_expired`、`request_failed`、`parse_failed`、`not_signed_in`、`cli_missing`、`rate_limited`、`tos_blocked` 或 `disabled`。无已知读数或状态时相应数组为空。额度状态用于展示。查看 [额度状态示例](testdata/mvp-monitor/quota-status.response.json)。
+`channel_sample_state` 每个来源返回最近一次尝试及其上下文，包含最近成功时间、事件 ID 和最近错误。错误码为 `auth_expired`、`request_failed`、`parse_failed`、`not_signed_in`、`keychain_denied`、`credential_incomplete`、`cli_missing`、`rate_limited`、`tos_blocked` 或 `disabled`。Claude 的 Keychain 读取被拒绝时，可同时返回凭据文件采集到的读数。Antigravity 的凭据缺少 OAuth 客户端 ID 或密钥时，仍可从官方命令读取额度。无已知读数或状态时相应数组为空。额度状态用于展示。查看 [额度状态示例](testdata/mvp-monitor/quota-status.response.json)。
 
 `quota.history.read` 只读本地额度历史，可省略 `request_id`。`from` 和 `to` 为带时区偏移的 RFC 3339 时间，包含起点、排除终点，起点须早于终点，区间最长为 31 天。近 90 天返回原始读数，更早的数据读取按小时保留的最低和最后读数。每条读数包含 `channel_id`、`source`、`window`、`label`、`remaining_fraction`、`sampled_at` 和可空的 `reset_time`，按 `sampled_at` 再按 `window` 升序排列。无读数时返回 `[]`，参数无效返回 `invalid_request`，项目或对应渠道不存在时返回 `not_found`。查看 [额度历史示例](testdata/mvp-monitor/quota-history.response.json)。

@@ -7,13 +7,14 @@ CREATE TABLE IF NOT EXISTS channel_sample_state (
     last_success_at TEXT,
     last_error_code TEXT CHECK(last_error_code IN (
         'auth_expired','request_failed','parse_failed','not_signed_in',
-        'cli_missing','rate_limited','tos_blocked','disabled'
+        'cli_missing','rate_limited','tos_blocked','disabled','keychain_denied','credential_incomplete'
     )),
     last_error_at TEXT,
     last_success_event_id TEXT,
     binding_revision INTEGER,
     binding_identity TEXT NOT NULL,
     account_ref TEXT,
+    keychain_denied_at TEXT,
     PRIMARY KEY(project_id,channel_id,source,observation_scope_key),
     FOREIGN KEY(project_id,last_success_event_id) REFERENCES events(project_id,event_id),
     FOREIGN KEY(channel_id,binding_revision) REFERENCES channel_bindings(channel_id,revision),

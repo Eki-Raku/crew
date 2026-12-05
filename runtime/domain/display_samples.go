@@ -22,6 +22,8 @@ type DisplaySampleBatch struct {
 	AccountRef  string            `json:"account_ref,omitempty"`
 	Readings    []json.RawMessage `json:"readings,omitempty"`
 	ErrorCode   string            `json:"error_code,omitempty"`
+	// The file fallback can still produce an HTTP error or quota readings.
+	KeychainDenied bool `json:"-"`
 }
 
 // DisplaySampleRoute records which program and native profile the host used.
@@ -119,11 +121,15 @@ func (b DisplaySampleBatch) validate(app string) error {
 			return invalid("A verified account reference must be a SHA-256 digest.")
 		}
 	}
-	if b.ErrorCode == "" && len(b.Readings) > 0 {
+	if b.KeychainDenied && (app != "claude" || b.Source != "web" || b.ErrorCode == "") {
+		return invalid("A Keychain denial belongs to Claude web sampling.")
+	}
+	if len(b.Readings) > 0 && (b.ErrorCode == "" || b.ErrorCode == "keychain_denied" && b.KeychainDenied) {
 		return nil
 	}
 	if len(b.Readings) != 0 || !slices.Contains([]string{
-		"auth_expired", "request_failed", "parse_failed", "not_signed_in", "cli_missing", "rate_limited", "tos_blocked", "disabled",
+		"auth_expired", "request_failed", "parse_failed", "not_signed_in", "keychain_denied", "credential_incomplete",
+		"cli_missing", "rate_limited", "tos_blocked", "disabled",
 	}, b.ErrorCode) {
 		return invalid("An attempt must carry display readings or a recognized failure.")
 	}
@@ -212,7 +218,7 @@ func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTar
 		if err != nil {
 			return noRows(err, "project channel")
 		}
-		if app != target.Route.AppID || !enabled && batch.ErrorCode == "" {
+		if app != target.Route.AppID || !enabled && (batch.ErrorCode == "" || len(batch.Readings) > 0) {
 			return conflict("Display source does not match an enabled project channel.")
 		}
 		key := displayStateKey(target.ProjectID, target.ChannelID, target.Scope, target.Route, batch.Source, batch.AccountRef)
@@ -251,7 +257,7 @@ func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTar
 		if target.Route != b.DisplayRoute() || b.ProviderScope == "" || local && b.LocalSubscription && b.CredentialRef != ref {
 			return conflict("Display reading does not match the program selected for this channel.")
 		}
-		if batch.Source == "web" && batch.ErrorCode == "" {
+		if batch.Source == "web" && len(batch.Readings) > 0 {
 			settings, err := channelCollectorSettings(ctx, tx, target.ChannelID)
 			if err != nil {
 				return err
@@ -310,7 +316,7 @@ func writeDisplayBatch(ctx context.Context, tx *sql.Tx, key sampleStateKey, batc
 	if successID == "" && batch.ErrorCode == "" {
 		return nil // Replaying already committed readings does not extend freshness.
 	}
-	return updateSampleState(ctx, tx, key, batch.AttemptedAt, batch.ErrorCode, successID)
+	return updateSampleState(ctx, tx, key, batch, successID)
 }
 
 // writeDisplayFact adds an idempotent journal fact without updating admission.
@@ -370,7 +376,7 @@ func displaySampleFact(key sampleStateKey, batch DisplaySampleBatch, run, native
 	return f, err
 }
 
-func updateSampleState(ctx context.Context, tx *sql.Tx, key sampleStateKey, attempt, code, event string) error {
+func updateSampleState(ctx context.Context, tx *sql.Tx, key sampleStateKey, batch DisplaySampleBatch, event string) error {
 	// Last success is tracked independently so a delayed success can still
 	// supply the previous value when the newest attempt has failed.
 	newer := instantKeySQL("excluded.latest_attempt_at") + ">" + instantKeySQL("latest_attempt_at")
@@ -378,16 +384,21 @@ func updateSampleState(ctx context.Context, tx *sql.Tx, key sampleStateKey, atte
 		" AND excluded.last_error_code IS NULL"
 	newerSuccess := "excluded.last_success_at IS NOT NULL AND (last_success_at IS NULL OR " +
 		instantKeySQL("excluded.last_success_at") + ">" + instantKeySQL("last_success_at") + ")"
+	newerDenial := "excluded.keychain_denied_at IS NOT NULL AND (keychain_denied_at IS NULL OR " +
+		instantKeySQL("excluded.keychain_denied_at") + ">" + instantKeySQL("keychain_denied_at") + ")"
+	attempt, code := batch.AttemptedAt, batch.ErrorCode
 	_, err := tx.ExecContext(ctx, `INSERT INTO channel_sample_state(project_id,channel_id,source,observation_scope_key,
-		latest_attempt_at,last_success_at,last_error_code,last_error_at,last_success_event_id,binding_revision,binding_identity,account_ref)
-		VALUES(?,?,?,?,?,CASE WHEN ?<>'' THEN ? END,nullif(?,''),CASE WHEN ?<>'' THEN ? END,nullif(?,''),nullif(?,0),?,nullif(?,''))
+		latest_attempt_at,last_success_at,last_error_code,last_error_at,last_success_event_id,binding_revision,binding_identity,account_ref,keychain_denied_at)
+		VALUES(?,?,?,?,?,CASE WHEN ?<>'' THEN ? END,nullif(?,''),CASE WHEN ?<>'' THEN ? END,nullif(?,''),nullif(?,0),?,nullif(?,''),CASE WHEN ? THEN ? END)
 		ON CONFLICT(project_id,channel_id,source,observation_scope_key) DO UPDATE SET
 		latest_attempt_at=CASE WHEN `+newer+` THEN excluded.latest_attempt_at ELSE latest_attempt_at END,
 		last_error_code=CASE WHEN `+newer+` OR `+tiedSuccess+` THEN excluded.last_error_code ELSE last_error_code END,
 		last_error_at=CASE WHEN `+newer+` OR `+tiedSuccess+` THEN excluded.last_error_at ELSE last_error_at END,
 		last_success_at=CASE WHEN `+newerSuccess+` THEN excluded.last_success_at ELSE last_success_at END,
-		last_success_event_id=CASE WHEN `+newerSuccess+` THEN excluded.last_success_event_id ELSE last_success_event_id END
-		WHERE `+newer+` OR (`+tiedSuccess+` AND last_error_code IS NOT NULL) OR (`+newerSuccess+`)`,
-		key.project, key.channel, key.source, key.scope, attempt, event, attempt, code, code, attempt, event, key.revision, key.bindingIdentity, key.accountRef)
+		last_success_event_id=CASE WHEN `+newerSuccess+` THEN excluded.last_success_event_id ELSE last_success_event_id END,
+		keychain_denied_at=CASE WHEN `+newerDenial+` THEN excluded.keychain_denied_at ELSE keychain_denied_at END
+		WHERE `+newer+` OR (`+tiedSuccess+` AND last_error_code IS NOT NULL) OR (`+newerSuccess+`) OR (`+newerDenial+`)`,
+		key.project, key.channel, key.source, key.scope, attempt, event, attempt, code, code, attempt, event, key.revision, key.bindingIdentity, key.accountRef,
+		batch.KeychainDenied, attempt)
 	return err
 }

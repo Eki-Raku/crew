@@ -79,12 +79,11 @@ func TestQuotaProbeCommandReportRedactsAndDoesNotWrite(t *testing.T) {
 	before, ambientBefore := probeFiles(t, home), probeFiles(t, ambient)
 	at := time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC)
 	var credentialReads, webCalls, resolves []string
-	options := func(dir string) quota.ProbeOptions {
+	options := func(local quota.CLICredentials) quota.ProbeOptions {
 		t.Helper()
-		if dir != home {
-			t.Fatalf("probe home = %q, want %q", dir, home)
+		if local.Home != home {
+			t.Fatalf("probe home = %q, want %q", local.Home, home)
 		}
-		local := quota.CLIHomeCredentials(dir)
 		credentials := probeCredentialFunc(func(ctx context.Context, app string) (quota.Credentials, error) {
 			credentialReads = append(credentialReads, app)
 			if app == "antigravity" {
@@ -166,7 +165,7 @@ func TestQuotaProbeCommandReportRedactsAndDoesNotWrite(t *testing.T) {
 		{"window":"five_hour","label":"five_hour","remaining_pct":87.8,"reset_time":"2026-07-02T05:00:00Z","source":"web"},
 		{"window":"seven_day","label":"seven_day","remaining_pct":100.0,"reset_time":null,"source":"web"}]},
 		{"channel":"claude","web":{"code":"auth_expired","http_status":401},"fallback":{},"windows":[]},
-		{"channel":"antigravity","web":{"code":"not_signed_in"},"fallback":{"source":"agy-usage","code":"ok"},"windows":[
+		{"channel":"antigravity","web":{"code":"credential_incomplete"},"fallback":{"source":"agy-usage","code":"ok"},"windows":[
 		{"window":"seven_day","label":"Weekly","remaining_pct":75.0,"reset_time":null,"source":"agy-usage"},
 		{"window":"window_2","label":"window_2","remaining_pct":0.0,"reset_time":null,"source":"agy-usage"}]}]}`
 	var compact bytes.Buffer
@@ -189,7 +188,7 @@ func TestQuotaProbeCommandFallbackFailureAndArguments(t *testing.T) {
 	const private = "fixture-fallback-secret@example.invalid"
 	var out bytes.Buffer
 	var called int
-	opts := func(string) quota.ProbeOptions {
+	opts := func(quota.CLICredentials) quota.ProbeOptions {
 		return quota.ProbeOptions{
 			Fallback: quota.Fallbacks{Codex: probeRateLimitsFunc(func(_ context.Context, program string) (json.RawMessage, string, error) {
 				called++
@@ -211,5 +210,67 @@ func TestQuotaProbeCommandFallbackFailureAndArguments(t *testing.T) {
 	if err := quotaProbeCommand(t.Context(), []string{"--home", t.TempDir(), "--channels", private}, &out, opts); err == nil ||
 		err.Error() != "invalid_arguments" || out.Len() != 0 || called != 1 {
 		t.Fatal("invalid arguments were not rejected with a safe code")
+	}
+}
+
+type probeKeychainDenial struct{}
+
+func (probeKeychainDenial) ExitCode() int { return 51 }
+func (probeKeychainDenial) Error() string { return "fixture-probe-private-stderr" }
+
+func TestQuotaProbeKeychainSwitchesAndRedaction(t *testing.T) {
+	const (
+		keyToken  = "fixture-probe-keychain-token"
+		fileToken = "fixture-probe-file-token"
+	)
+	for _, tc := range []struct {
+		name, env, code string
+		flag            bool
+		calls           int
+	}{
+		{name: "denied", code: quota.KeychainDenied, calls: 1},
+		{name: "flag off", code: "ok", flag: true},
+		{name: "environment off", env: "off", code: "ok"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CREW_QUOTA_KEYCHAIN", tc.env)
+			home := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", home)
+			if err := os.WriteFile(filepath.Join(home, ".credentials.json"),
+				[]byte(`{"claudeAiOauth":{"accessToken":"`+fileToken+`"}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--home", home, "--channels", "claude"}
+			if tc.flag {
+				args = append(args, "--no-keychain")
+			}
+			var calls int
+			opts := func(creds quota.CLICredentials) quota.ProbeOptions {
+				creds.GOOS = "darwin"
+				creds.RunKeychain = func(context.Context, string, ...string) ([]byte, error) {
+					calls++
+					return []byte(`{"claudeAiOauth":{"accessToken":"` + keyToken + `"}}`), probeKeychainDenial{}
+				}
+				client := &http.Client{Transport: probeRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.Header.Get("Authorization") != "Bearer "+fileToken {
+						t.Error("probe did not use the file credential")
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"five_hour":{"utilization":20}}`))}, nil
+				})}
+				return quota.ProbeOptions{Web: quota.NewFetcher(creds, quota.Endpoints{}, client, "fixture")}
+			}
+			var out bytes.Buffer
+			err := quotaProbeCommand(t.Context(), args, &out, opts)
+			for _, secret := range []string{keyToken, fileToken, (probeKeychainDenial{}).Error()} {
+				if strings.Contains(out.String(), secret) || err != nil && strings.Contains(err.Error(), secret) {
+					t.Fatal("probe leaked credential output")
+				}
+			}
+			var report quota.ProbeReport
+			if err != nil || json.Unmarshal(out.Bytes(), &report) != nil || len(report.Channels) != 1 ||
+				report.Channels[0].Web.Code != tc.code || len(report.Channels[0].Windows) != 1 || calls != tc.calls {
+				t.Fatal("unexpected probe result or Keychain call count", err, calls)
+			}
+		})
 	}
 }

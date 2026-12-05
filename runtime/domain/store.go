@@ -32,7 +32,7 @@ var workSQL string
 var monitorSQL string
 
 const applicationID = 0x43525731 // CRW1
-const schemaVersion = 10
+const schemaVersion = 11
 const contractVersion = "crew.v1"
 
 type ChannelProbeRequest struct {
@@ -154,8 +154,30 @@ func initializeControl(tx *sql.Tx) error {
 			return err
 		}
 	}
+	// Version 10 already has the older CHECK constraint on sample errors.
+	var migrateSampleState bool
+	if version == 10 {
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema
+			WHERE type='table' AND name='channel_sample_state')`).Scan(&migrateSampleState)
+		if err != nil {
+			return err
+		}
+		if migrateSampleState {
+			if _, err := tx.Exec("ALTER TABLE channel_sample_state RENAME TO channel_sample_state_v10"); err != nil {
+				return err
+			}
+		}
+	}
 	for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL, quotaProjectionSQL} {
 		if _, err := tx.Exec(statement); err != nil {
+			return err
+		}
+	}
+	if migrateSampleState {
+		const columns = "project_id,channel_id,source,observation_scope_key,latest_attempt_at,last_success_at," +
+			"last_error_code,last_error_at,last_success_event_id,binding_revision,binding_identity,account_ref"
+		if _, err := tx.Exec("INSERT INTO channel_sample_state(" + columns + ") SELECT " + columns +
+			" FROM channel_sample_state_v10; DROP TABLE channel_sample_state_v10"); err != nil {
 			return err
 		}
 	}
@@ -163,7 +185,6 @@ func initializeControl(tx *sql.Tx) error {
 	return err
 }
 
-// Branch builds can already carry v10 while lacking later additive monitor tables.
 func initializedControl(tx *sql.Tx) (int, bool, error) {
 	version, err := controlVersion(tx)
 	if err != nil || version != schemaVersion {
