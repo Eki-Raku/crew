@@ -13,6 +13,7 @@ import type {
   ProjectSnapshot,
   Task,
   TaskCreateInput,
+  TaskEventPage,
   TaskReviewInput,
   Artifact,
 } from './types'
@@ -68,6 +69,7 @@ export interface MVPOperationClient {
   pickMVPBrief(): Promise<BriefPickResult | null>
   readWorkspace(): Promise<{ projects: Project[] }>
   createProject(name: string, directory: string, requestId?: string): Promise<{ project_id: string }>
+  readTaskEvents(projectId: string, range: { from: string; to: string; tz: string }): Promise<TaskEventPage | null>
   readProject(projectId: string): Promise<ProjectSnapshot>
   createPosition(projectId: string, name: string, requestId?: string): Promise<{ position_id: string }>
   saveEmployee(input: EmployeeSaveInput, requestId?: string): Promise<{ employee_id: string }>
@@ -226,6 +228,27 @@ export function createMVPClient(
 
     createProject(name, directory, requestId = newRequestId()) {
       return call<{ project_id: string }>('project.create', { name, directory }, requestId)
+    },
+
+    async readTaskEvents(projectId, range) {
+      const events: TaskEventPage['events'] = []
+      let cursor: string | undefined
+      for (let index = 0; index < 20; index++) {
+        let page: TaskEventPage
+        try {
+          page = await call<TaskEventPage>('task.events.read', {
+            project_id: projectId, ...range, limit: 500, page_cursor: cursor,
+          })
+        } catch (error) {
+          if (index === 0 && error instanceof MVPBridgeError &&
+              (error.code === 'invalid_request' || /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(error.message + ' ' + error.code))) return null
+          throw error
+        }
+        events.push(...page.events)
+        if (page.next_page_cursor === null) return { ...page, events }
+        cursor = page.next_page_cursor
+      }
+      throw new MVPBridgeError('unavailable', '任务事件历史超过 20 页。')
     },
 
     readProject(projectId) {

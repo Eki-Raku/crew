@@ -9,7 +9,8 @@ import { ManagerDesk } from './ManagerDesk'
 import { deskAgenda, deskName, workRows, type WorkRow } from './deskData'
 import { Button } from '@/ui'
 import { ActionBar } from './ActionBar'
-import type { ProjectSnapshot } from '@/features/types'
+import { eventRange } from './dashboardData'
+import type { ProjectSnapshot, TaskEventPage } from '@/features/types'
 import { TopBar } from './TopBar'
 import { FootBar } from './FootBar'
 import { LeftNav } from './LeftNav'
@@ -56,6 +57,8 @@ export function ShellApp() {
   }, [source])
   const client = isSnapshot ? undefined : isDemo ? demoClient : mode === 'desktop' ? liveClient : undefined
   const [requestedProject, setRequestedProject] = useState('')
+  const [eventHistory, setEventHistory] = useState<TaskEventPage | null>()
+  const [eventReadFailed, setEventReadFailed] = useState(false)
   const [raw, setRaw] = useState<ProjectSnapshot>()
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
@@ -98,11 +101,23 @@ export function ShellApp() {
     next.cases = await Promise.all(next.cases.map(async summary =>
       adaptCase(await client.readCase(target.id, summary.id))))
     if (revision !== sequence.current) return
+    if (!isDemo) {
+      try {
+        const history = await client.readTaskEvents(target.id, eventRange(new Date()))
+        if (revision !== sequence.current) return
+        setEventHistory(history)
+        setEventReadFailed(false)
+      } catch {
+        if (revision !== sequence.current) return
+        setEventHistory(previous => previous?.project_id === target.id ? previous : undefined)
+        setEventReadFailed(true)
+      }
+    }
     setRaw(snapshot)
     setProject(next)
     lastOk.current = new Date().toISOString()
     setSync(createLiveSyncState(lastOk.current))
-  }, [client, requestedProject, isSnapshot])
+  }, [client, requestedProject, isSnapshot, isDemo])
   const currentRefresh = useRef(refresh)
   currentRefresh.current = refresh
   const manualRead = useRef(false)
@@ -413,7 +428,7 @@ export function ShellApp() {
             </div>
           </div>
         ) : activePage === 'home' ? (
-          <HomePage now={referenceTime}
+          <HomePage now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
             project={project}
             selection={selection}
             onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}

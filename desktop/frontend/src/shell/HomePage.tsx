@@ -1,6 +1,7 @@
 import { BarChart, ChartLegend, ChartPanel, QuotaBar, StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import type { TaskEventPage } from '@/features/types'
 import type { SnapProject } from '@/frame/chrome'
-import { eventLegend, quotaRow, weeklyEvents, weeklyTokens, type UsageSample } from './dashboardData'
+import { eventLegend, quotaRow, snapshotWeeklyEvents, weeklyEvents, weeklyTokens, type UsageSample } from './dashboardData'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
 import type { Selection } from './ShellApp'
 import { deskAgenda, workRows } from './deskData'
@@ -9,6 +10,8 @@ import { deriveEmployeeStatus } from './employeeStatus'
 import { abbreviateLabel } from '@/ui/charts/fitCenterLabel'
 
 interface HomePageProps {
+  eventPage?: TaskEventPage
+  eventReadFailed?: boolean
   usageSamples?: readonly UsageSample[]
   now?: Date
   project?: SnapProject
@@ -25,6 +28,8 @@ export function HomePage({
   project,
   selection,
   usageSamples = [],
+  eventPage,
+  eventReadFailed,
   onSelectTask,
   onPending,
   now = new Date(),
@@ -66,7 +71,11 @@ export function HomePage({
   const low = quotas.filter(row => row.window && row.window.pct <= 40).length
   const unsampled = quotas.filter(row => row.status === 'unsampled').length
   const tokens = weeklyTokens(usageSamples, now)
-  const weekly = weeklyEvents(project.tasks, now)
+  // Keep the chart on the fetched calendar window if a refresh fails across midnight.
+  const historyDay = eventPage ? new Date(Date.parse(eventPage.coverage.to) - 1) : now
+  const weekly = eventPage ? weeklyEvents(eventPage.events, historyDay, eventPage.tz, eventPage.coverage.status)
+    : eventReadFailed ? { data: [], activity: [] } : snapshotWeeklyEvents(project.tasks, now)
+  const unknownHistory = eventReadFailed || (eventPage && eventPage.coverage.status !== 'complete')
   const pendingSubtitle = `待回复 ${stats.reply} · 待派发 ${stats.dispatch} · 失败 ${stats.failed} · 待签收 ${stats.review}`
 
   // 进行中的任务
@@ -110,6 +119,8 @@ export function HomePage({
               subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
           </div>
           <ChartPanel title="近 7 天任务事件" actions={<div className="cw-shell__chart-readings">
+            {eventReadFailed && <small>{eventPage ? '刷新失败，显示上次事件记录' : '任务事件历史读取失败'}</small>}
+            {!!eventPage?.coverage.undated_results && <small>另有 {eventPage.coverage.undated_results} 条结果缺时间</small>}
             <button onClick={() => onNavigate?.('employees')}>低额度预警 {quotas.some(q => q.window) ? low : '未知'}</button>
             <button onClick={() => onNavigate?.('projects')}>进行中 {stats.running}</button>
             <button onClick={() => {
@@ -121,7 +132,7 @@ export function HomePage({
           </div>}>
             <div className="cw-shell__event-charts">
               <div className="cw-shell__event-chart">
-                <BarChart data={weekly.data} variant="stacked" height={136} emptyLabel="近 7 天没有任务事件" />
+                <BarChart data={weekly.data} variant="stacked" height={136} emptyLabel={unknownHistory ? '任务事件未知' : '近 7 天没有任务事件'} />
                 <ChartLegend items={eventLegend} />
               </div>
               <section aria-label="token 消耗" className="cw-shell__token-panel">
@@ -223,7 +234,7 @@ export function HomePage({
             {weekly.activity.length ? weekly.activity.slice(0, 6).map((event, index) =>
               <div key={index} className="cw-shell__activity-row">
                 <span>{event.label}</span><span title={event.title}>{event.title}</span><ActivityTime value={event.at} />
-              </div>) : <div className="cw-shell__home-empty-panel">近 7 天没有执行记录</div>}
+              </div>) : <div className="cw-shell__home-empty-panel">{unknownHistory ? '执行记录未知' : '近 7 天没有执行记录'}</div>}
           </Panel>
         </div>
       </div>

@@ -268,3 +268,36 @@ export interface CaseDispatchResult {
   case_id: string
   assignments: CaseDispatchAssignmentResult[]
 }
+
+export interface TaskEvent {
+  project_id: string
+  event_id: string
+  seq: number
+  type: 'claimed' | 'delivered' | 'review_passed' | 'returned' | 'failed'
+  task_id: string
+  task_title: string
+  execution_id: string
+  execution_version: number
+  at: string
+  recorded_at: string | null
+  time_basis: 'claim_evidence_at' | 'occurred_at' | 'review_recorded_at' | 'host_confirmed_at'
+  source_offset: string | null
+}
+
+export interface TaskEventPage {
+  project_id: string
+  tz: string
+  high_seq: number
+  generated_at: string
+  events: TaskEvent[]
+  coverage: {
+    from: string
+    to: string
+    verified_from: string | null
+    verified_to: string | null
+    status: 'complete' | 'partial' | 'unknown'
+    undated_results: number
+  }
+  results: { passed: number; returned: number; failed: number; success_rate: number | null }
+  next_page_cursor: string | null
+}

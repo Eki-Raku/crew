@@ -5,7 +5,7 @@ import snapshot from '../src/frame/snapshot.json'
 import { ShellApp } from '../src/shell/ShellApp'
 import { EmployeesPage } from '../src/shell/EmployeesPage'
 import { HomePage } from '../src/shell/HomePage'
-import { weeklyEvents, weeklyTokens, type UsageSample } from '../src/shell/dashboardData'
+import { snapshotWeeklyEvents, weeklyTokens, type UsageSample } from '../src/shell/dashboardData'
 import { FootBar } from '../src/shell/FootBar'
 import { UiProvider } from '../src/ui'
 
@@ -37,7 +37,7 @@ describe('首页监控与员工筛选', () => {
   })
 
   it('同一台北自然日收录带时间的失败，排除窗口前的交付', () => {
-    const report = weeklyEvents([{ id: 't', title: '任务', state: 'failed', latest: null,
+    const report = snapshotWeeklyEvents([{ id: 't', title: '任务', state: 'failed', latest: null,
       executions: [{ id: 'e', ordinal: 1, state: 'failed', claim: { state: 'failed', at: '2026-11-28T16:00:00Z' },
         delivery: { at: '2026-11-28T15:59:59Z' } }] }], new Date('2026-12-05T12:00:00Z'))
     expect(report.data[0]).toMatchObject({ label: '11-29', value: [0, 0, 0, 1] })
