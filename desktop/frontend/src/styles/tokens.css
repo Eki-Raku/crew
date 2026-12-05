@@ -1,169 +1,227 @@
-/* Crew 设计令牌：浅色优先（:root 默认浅色，[data-theme='dark'] 为深色）。所有通用样式只引用这里的变量，业务代码不写死颜色与尺寸。 */
+/* Crew 设计令牌 v0.2.2 — 方向 A：安静的调度台。浅色优先（:root 默认浅色，[data-theme='dark'] 保留占位但未启用）。所有样式只引用变量，不写死颜色与尺寸。 */
 :root {
   color-scheme: light;
 
-  /* 字体 */
-  --cw-font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
-  --cw-font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono',
-    monospace;
+  /* ========== 颜色：方向 A（§4.1） ========== */
+  /* 底色 — 暖中性，像纸面（色相 60°，饱和度 2–7%，合规 ✓） */
+  --cw-canvas: #f6f6f5; /* 画布、左栏、顶栏、脚栏（L 96.5%） */
+  --cw-surface: #ffffff; /* 中栏、右栏、浮层（纯白） */
 
-  --cw-font-size-xs: 12px;
-  --cw-font-size-sm: 13px;
-  --cw-font-size-md: 14px;
-  --cw-font-size-lg: 16px;
-  --cw-font-size-xl: 20px;
-  --cw-font-size-2xl: 24px;
+  /* 半透明填充（alpha 混合后：白底选中 #efefee、canvas 选中 #e6e6e5） */
+  --cw-fill-hover: rgb(20 20 19 / 4%); /* 悬停 */
+  --cw-fill-selected: rgb(20 20 19 / 7%); /* 选中、按下 */
+  --cw-scrim: rgb(20 20 19 / 18%); /* 窄窗覆盖层遮罩 */
 
-  --cw-line-tight: 1.25;
-  --cw-line-base: 1.55;
-  --cw-line-loose: 1.7;
+  /* 边框（暖灰，色相 60°，饱和度 3–7%，合规 ✓） */
+  --cw-border: #e6e6e3; /* 发丝边、分隔线（装饰，无对比度要求） */
+  --cw-border-strong: #d2d2ce; /* 次按钮边、标签边（装饰，白 1.52:1、canvas 1.40:1） */
+  --cw-border-control: #8c8c87; /* 输入框边界（白 3.38:1、canvas 3.12:1，≥ 3:1 ✓） */
 
-  --cw-weight-regular: 400;
-  --cw-weight-medium: 500;
-  --cw-weight-semibold: 600;
+  /* 文字色（暖灰，色相 60°，饱和度 7–10%，合规 ✓） */
+  --cw-text: #1b1b19; /* 正文、标题（白 17.3:1、canvas 16.0:1、白选中 15.0:1、canvas 选中 13.8:1） */
+  --cw-text-2: #4a4a46; /* 次级文字、标签名（白 8.90:1、canvas 8.23:1、白选中 7.73:1、canvas 选中 7.13:1） */
+  --cw-text-3: #62625e; /* 时间、计数、占位、脚栏 11px（白 6.13:1、canvas 5.67:1、白选中 5.33:1、canvas 选中 4.91:1） */
 
-  /* 间距 */
-  --cw-space-1: 4px;
-  --cw-space-2: 8px;
-  --cw-space-3: 12px;
-  --cw-space-4: 16px;
-  --cw-space-5: 20px;
-  --cw-space-6: 24px;
-  --cw-space-8: 32px;
-  --cw-space-10: 40px;
+  /* 强调色 — 靛（色相 243°，饱和度 61%，合规 ✓，只给动作和当前位置） */
+  --cw-accent: #4a44c4; /* 主按钮、链接、焦点、当前导航图标（白 7.20:1、canvas 6.66:1、白选中 6.26:1、canvas 选中 5.77:1） */
+  --cw-accent-hover: #3d37ab; /* 主按钮悬停 */
+  --cw-accent-fill: rgb(74 68 196 / 9%); /* 当前导航图标底（唯一的强调色淡底） */
+  --cw-on-accent: #ffffff; /* 主按钮文字（在 accent 上 7.20:1） */
 
-  /* 圆角：克制的桌面应用尺度 */
-  --cw-radius-sm: 5px;
-  --cw-radius-md: 8px;
-  --cw-radius-lg: 10px;
-  --cw-radius-pill: 999px;
+  /* 状态色（§4.1 配色审计表，各项对比度见 §4.1 表格） */
+  --cw-status-running: #0f6f8a; /* 在做（青蓝，色相 193°，合规 ✓，白 5.74:1、canvas 5.31:1、白选中 4.99:1、canvas 选中 4.60:1） */
+  --cw-status-waiting: #8a5a00; /* 等你（琥珀棕，色相 39°，饱和度 100%，落入禁区，有条件允许：仅用于小面积状态图标 + 文字，配 ! 图标与「等你」文字，不只靠颜色。白 5.93:1、canvas 5.48:1、白选中 5.15:1、canvas 选中 4.75:1） */
+  --cw-status-done: #276b45; /* 完成（绿，色相 145°，合规 ✓，白 6.41:1、canvas 5.93:1、白选中 5.57:1、canvas 选中 5.13:1） */
+  --cw-status-failed: #b3261e; /* 失败、破坏性（红，色相 3°，落入禁区边界，有条件允许：仅用于小面积状态图标 + 文字，配叉图标与「失败」文字。白 6.54:1、canvas 6.05:1、白选中 5.68:1、canvas 选中 5.24:1） */
+  --cw-status-unknown: #62625e; /* 未知（同 text-3，配 ? 图标和「未知」） */
 
-  /* 层级 */
+  /* 焦点 */
+  --cw-focus: #4a44c4; /* 2px 实线焦点环，偏移 2px，仅 :focus-visible */
+
+  /* 层级与阴影（§4.5，只用于浮层、对话框、覆盖栏，静止元素不用阴影） */
+  --cw-shadow-float: 0 4px 16px rgb(20 20 19 / 10%), 0 0 0 1px rgb(20 20 19 / 6%); /* 菜单、弹层、下拉、提示 */
+  --cw-shadow-overlay: -8px 0 24px rgb(20 20 19 / 10%); /* 窄窗覆盖右栏 */
+  --cw-shadow-dialog: 0 12px 40px rgb(20 20 19 / 16%); /* 模态对话框 */
+
+  /* z-index（§4.5） */
   --cw-z-base: 0;
-  --cw-z-sticky: 100;
-  --cw-z-drawer: 200;
-  --cw-z-modal: 300;
-  --cw-z-toast: 400;
+  --cw-z-sticky: 10;
+  --cw-z-overlay: 20;
+  --cw-z-popover: 30;
+  --cw-z-dialog: 40;
+  --cw-z-toast: 50;
 
-  /* 动效 */
-  --cw-duration-fast: 120ms;
-  --cw-duration-base: 180ms;
-  --cw-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* ========== 字体（§4.2） ========== */
+  --cw-font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', system-ui, sans-serif;
+  --cw-font-mono: 'SF Mono', ui-monospace, Menlo, monospace;
 
-  /* 颜色：浅色桌面工作台（左石板侧栏 + 中纯白画布 + 右微灰检查器） */
-  --cw-bg-app: #ffffff;
-  --cw-bg-sidebar: #f4f6f9;
-  --cw-bg-inspector: #f8fafc;
-  --cw-bg-surface: #ffffff;
-  --cw-bg-raised: #ffffff;
-  --cw-bg-inset: #f1f4f9;
-  --cw-bg-hover: rgba(15, 23, 42, 0.045);
-  --cw-bg-active: rgba(15, 23, 42, 0.085);
-  --cw-bg-overlay: rgba(15, 23, 42, 0.36);
+  /* 字号 5 档（§4.2，只用这 5 档） */
+  --cw-size-page: 17px; /* 中栏页面标题 */
+  --cw-size-title: 15px; /* 右栏标题、对话框标题 */
+  --cw-size-body: 13px; /* 正文、列表行、按钮 */
+  --cw-size-small: 12px; /* 次要信息、事实表、sm 按钮 */
+  --cw-size-micro: 11px; /* 分组标题、脚栏、时间 */
 
-  --cw-border: #e2e7ef;
-  --cw-border-strong: #c7d0dd;
+  /* 行高与字重（§4.2） */
+  --cw-line-tight: 1.3; /* page / title */
+  --cw-line-body: 1.5; /* body */
+  --cw-line-small: 1.4; /* small */
+  --cw-line-micro: 1.3; /* micro */
+  --cw-weight-regular: 400;
+  --cw-weight-strong: 600; /* 强调（原 semibold，只用 400 和 600） */
 
-  --cw-text: #0f172a;
-  --cw-text-secondary: #475569;
-  --cw-text-muted: #64748b;
-  --cw-text-inverse: #ffffff;
+  /* ========== 间距（§4.3 刻度：2 / 4 / 8 / 12 / 16 / 24 / 32） ========== */
+  --cw-space-xs: 2px; /* 只用于发丝级微调、阶段条段间距 */
+  --cw-space-1: 4px; /* 图标与文字、徽标内部 */
+  --cw-space-2: 8px; /* 组内 */
+  --cw-space-3: 12px;
+  --cw-space-4: 16px; /* 组间 */
+  --cw-space-6: 24px; /* 段间（操作条与主体） */
+  --cw-space-8: 32px;
 
-  --cw-accent: #2563eb;
-  --cw-accent-hover: #1d4ed8;
-  --cw-accent-weak: rgba(37, 99, 235, 0.1);
-  --cw-accent-text: #1d4ed8;
+  /* ========== 圆角（§4.4，一族圆角 4 / 6 / 8 / full） ========== */
+  --cw-radius-xs: 4px; /* 标签、徽标、身份方块 */
+  --cw-radius-sm: 6px; /* 按钮、输入框、行悬停底 */
+  --cw-radius-md: 8px; /* 菜单、弹层、对话框 */
+  --cw-radius-full: 999px; /* 状态点、头像 */
 
-  --cw-success: #15803d;
-  --cw-success-weak: rgba(21, 128, 61, 0.11);
-  --cw-success-text: #166534;
+  /* ========== 动效（§4.7） ========== */
+  --cw-motion-fast: 100ms; /* 悬停、颜色变化 */
+  --cw-motion-base: 160ms; /* 展开收起、浮层出现、覆盖栏滑入 */
+  --cw-motion-loop: 1.2s; /* 只用于「在做」：旋转弧图标、员工方块角点透明度 */
+  --cw-motion-ease: cubic-bezier(0.2, 0, 0, 1);
 
-  --cw-warning: #b45309;
-  --cw-warning-weak: rgba(180, 83, 9, 0.11);
-  --cw-warning-text: #92400e;
+  /* ========== 布局尺寸（§4.8、§5） ========== */
+  --cw-layout-header: 44px; /* 顶栏（§5.3） */
+  --cw-layout-footer: 24px; /* 脚栏（§5.4） */
+  --cw-layout-chrome-control: 28px; /* frame chrome 控件（顶栏开关、项目按钮） */
+  --cw-layout-control: 32px; /* 业务按钮、输入框、菜单项 */
+  --cw-layout-control-sm: 26px; /* sm 按钮、分体按钮、分段控件（§4.8 例外，不在 4px 网格上） */
+  --cw-layout-nav-row: 40px; /* 左栏导航行、列表行单行、表格行（§4.8 默认） */
+  --cw-layout-row-two-line: 56px; /* 列表行双行 */
+  --cw-layout-nav: 208px; /* 左栏默认宽（可拖 176–280） */
+  --cw-layout-inspector: 320px; /* 右栏默认宽（可拖 280–400） */
+  --cw-layout-breakpoint: 960px; /* 唯一断点（§5.1） */
 
-  --cw-danger: #dc2626;
-  --cw-danger-weak: rgba(220, 38, 38, 0.1);
-  --cw-danger-text: #b91c1c;
+  /* ========== Legacy 别名（兼容旧业务页和 frame.html，§1 步骤 1） ========== */
+  /* 旧 --cw-* 变量名，凡新体系里没有同名的，在此补别名指向新值 */
+  --cw-bg-app: var(--cw-surface); /* 中栏业务主体 */
+  --cw-bg-sidebar: var(--cw-canvas); /* 左栏 */
+  --cw-bg-inspector: var(--cw-surface); /* 右栏 */
+  --cw-bg-surface: var(--cw-surface);
+  --cw-bg-raised: var(--cw-surface);
+  --cw-bg-inset: var(--cw-fill-hover); /* 原 inset 底色改用 fill-hover */
+  --cw-bg-hover: var(--cw-fill-hover);
+  --cw-bg-active: var(--cw-fill-selected);
+  --cw-bg-overlay: var(--cw-scrim);
 
-  --cw-info: #0284c7;
-  --cw-info-weak: rgba(2, 132, 199, 0.11);
-  --cw-info-text: #0369a1;
+  --cw-text-secondary: var(--cw-text-2);
+  --cw-text-muted: var(--cw-text-3);
+  --cw-text-inverse: var(--cw-on-accent);
 
-  --cw-neutral-weak: rgba(15, 23, 42, 0.06);
-  --cw-neutral-text: #475569;
+  --cw-accent-weak: var(--cw-accent-fill);
+  --cw-accent-text: var(--cw-accent); /* 链接色同 accent */
 
-  --cw-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --cw-shadow-md: 0 6px 18px rgba(15, 23, 42, 0.1);
-  --cw-shadow-lg: 0 18px 48px rgba(15, 23, 42, 0.16);
+  --cw-success: var(--cw-status-done);
+  --cw-success-weak: var(--cw-accent-fill); /* 无语义，映射到中性淡填充 */
+  --cw-success-text: var(--cw-status-done);
 
-  --cw-focus-ring: 0 0 0 2px var(--cw-bg-surface), 0 0 0 4px var(--cw-accent);
+  --cw-warning: var(--cw-status-waiting);
+  --cw-warning-weak: var(--cw-accent-fill);
+  --cw-warning-text: var(--cw-status-waiting);
 
-  /* 布局尺度 */
-  --cw-titlebar-height: 44px;
-  --cw-nav-width: 204px;
-  --cw-nav-width-compact: 64px;
-  --cw-aside-width: 332px;
-  --cw-aside-width-compact: 288px;
-  --cw-content-max: 1440px;
+  --cw-danger: var(--cw-status-failed);
+  --cw-danger-weak: var(--cw-accent-fill);
+  --cw-danger-text: var(--cw-status-failed);
+
+  --cw-info: var(--cw-status-running);
+  --cw-info-weak: var(--cw-accent-fill);
+  --cw-info-text: var(--cw-status-running);
+
+  --cw-neutral-weak: var(--cw-fill-hover);
+  --cw-neutral-text: var(--cw-text-2);
+
+  --cw-shadow-sm: var(--cw-shadow-float);
+  --cw-shadow-md: var(--cw-shadow-float);
+  --cw-shadow-lg: var(--cw-shadow-dialog);
+
+  --cw-focus-ring: 0 0 0 2px var(--cw-surface), 0 0 0 4px var(--cw-focus); /* 保留旧格式 */
+
+  /* 旧字号别名 */
+  --cw-font-size-xs: var(--cw-size-micro); /* 11px */
+  --cw-font-size-sm: var(--cw-size-small); /* 12px */
+  --cw-font-size-md: var(--cw-size-body); /* 13px */
+  --cw-font-size-lg: var(--cw-size-title); /* 15px */
+  --cw-font-size-xl: var(--cw-size-page); /* 17px */
+  --cw-font-size-2xl: 20px; /* 旧值保留，不在新 5 档内 */
+
+  /* 旧行高与字重别名 */
+  --cw-line-base: var(--cw-line-body);
+  --cw-line-loose: 1.7; /* 旧值保留，新体系未定义 */
+  --cw-weight-medium: var(--cw-weight-regular); /* 500→400，只用 400 和 600 */
+  --cw-weight-semibold: var(--cw-weight-strong);
+
+  /* 旧间距别名（非刻度值映射到最近刻度） */
+  --cw-space-5: 20px; /* 旧值保留，不在刻度上 */
+  --cw-space-10: 40px; /* 旧值保留 */
+
+  /* 旧圆角别名 */
+  --cw-radius-lg: 10px; /* 旧值保留，不在新体系内 */
+  --cw-radius-pill: var(--cw-radius-full);
+
+  /* 旧 z-index 别名 */
+  --cw-z-drawer: var(--cw-z-overlay);
+  --cw-z-modal: var(--cw-z-dialog);
+
+  /* 旧动效别名 */
+  --cw-duration-fast: var(--cw-motion-fast);
+  --cw-duration-base: var(--cw-motion-base);
+  --cw-ease: var(--cw-motion-ease);
+
+  /* 旧布局别名 */
+  --cw-titlebar-height: var(--cw-layout-header);
+  --cw-nav-width: var(--cw-layout-nav);
+  --cw-nav-width-compact: 64px; /* 旧值保留，新体系未定义 */
+  --cw-aside-width: var(--cw-layout-inspector);
+  --cw-aside-width-compact: 288px; /* 旧值保留，新体系未定义 */
+  --cw-content-max: 1440px; /* 旧值保留，新体系未定义 */
   --cw-page-padding: var(--cw-space-4);
 
-  /* 断点（供文档与 JS 引用，CSS 用媒体查询） */
-  --cw-bp-compact: 1180px;
-  --cw-bp-aside-collapse: 960px;
-  --cw-bp-narrow: 860px;
-  --cw-bp-min: 560px;
+  /* 旧断点别名 */
+  --cw-bp-compact: 1180px; /* 旧值保留，新断点只用 960 */
+  --cw-bp-aside-collapse: var(--cw-layout-breakpoint);
+  --cw-bp-narrow: 860px; /* 旧值保留 */
+  --cw-bp-min: 560px; /* 旧值保留 */
 }
 
+/* ========== 深色变量（§4.1，保留占位但未启用，取值暂时等于浅色，D-073-1） ========== */
 [data-theme='dark'] {
-  color-scheme: dark;
+  color-scheme: light; /* 保持 light，不切换深色 */
 
-  --cw-bg-app: #111318;
-  --cw-bg-sidebar: #0c0e12;
-  --cw-bg-inspector: #14171e;
-  --cw-bg-surface: #181c24;
-  --cw-bg-raised: #1d2129;
-  --cw-bg-inset: #0b0d10;
-  --cw-bg-hover: rgba(255, 255, 255, 0.06);
-  --cw-bg-active: rgba(255, 255, 255, 0.1);
-  --cw-bg-overlay: rgba(4, 6, 9, 0.62);
-
-  --cw-border: #272c35;
-  --cw-border-strong: #39404c;
-
-  --cw-text: #e6e9ee;
-  --cw-text-secondary: #a9b0bb;
-  --cw-text-muted: #7a828e;
-  --cw-text-inverse: #0f1115;
-
-  --cw-accent: #4c8dff;
-  --cw-accent-hover: #6ba0ff;
-  --cw-accent-weak: rgba(76, 141, 255, 0.16);
-  --cw-accent-text: #9cc0ff;
-
-  --cw-success: #3fb950;
-  --cw-success-weak: rgba(63, 185, 80, 0.16);
-  --cw-success-text: #7ee08c;
-
-  --cw-warning: #d29922;
-  --cw-warning-weak: rgba(210, 153, 34, 0.16);
-  --cw-warning-text: #e8c56b;
-
-  --cw-danger: #f85149;
-  --cw-danger-weak: rgba(248, 81, 73, 0.16);
-  --cw-danger-text: #ff9a94;
-
-  --cw-info: #58a6ff;
-  --cw-info-weak: rgba(88, 166, 255, 0.16);
-  --cw-info-text: #9ccaff;
-
-  --cw-neutral-weak: rgba(255, 255, 255, 0.08);
-  --cw-neutral-text: #a9b0bb;
-
-  --cw-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --cw-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.45);
-  --cw-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
-
-  --cw-focus-ring: 0 0 0 2px var(--cw-bg-app), 0 0 0 4px var(--cw-accent);
+  /* 深色未启用，所有取值占位 = 浅色（§4.1 M6）。不写深色专用组件规则，不提供切换入口。阶段 2 固定 light。 */
+  --cw-canvas: #f6f6f5;
+  --cw-surface: #ffffff;
+  --cw-fill-hover: rgb(20 20 19 / 4%);
+  --cw-fill-selected: rgb(20 20 19 / 7%);
+  --cw-scrim: rgb(20 20 19 / 18%);
+  --cw-border: #e6e6e3;
+  --cw-border-strong: #d2d2ce;
+  --cw-border-control: #8c8c87;
+  --cw-text: #1b1b19;
+  --cw-text-2: #4a4a46;
+  --cw-text-3: #62625e;
+  --cw-accent: #4a44c4;
+  --cw-accent-hover: #3d37ab;
+  --cw-accent-fill: rgb(74 68 196 / 9%);
+  --cw-on-accent: #ffffff;
+  --cw-status-running: #0f6f8a;
+  --cw-status-waiting: #8a5a00;
+  --cw-status-done: #276b45;
+  --cw-status-failed: #b3261e;
+  --cw-status-unknown: #62625e;
+  --cw-focus: #4a44c4;
+  --cw-shadow-float: 0 4px 16px rgb(20 20 19 / 10%), 0 0 0 1px rgb(20 20 19 / 6%);
+  --cw-shadow-overlay: -8px 0 24px rgb(20 20 19 / 10%);
+  --cw-shadow-dialog: 0 12px 40px rgb(20 20 19 / 16%);
+  /* （z-index、字体、尺寸不随主题变化，不重复定义） */
 }

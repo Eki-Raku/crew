@@ -1,3 +1,6 @@
+/* Crew 基础样式 v0.2.2 — 现代 reset、字体、焦点环、滚动条、无障碍、工具类。只写全局规则，不写组件样式。 */
+
+/* ========== 现代 reset（§4.2 step 2） ========== */
 *,
 *::before,
 *::after {
@@ -8,15 +11,17 @@ html,
 body,
 #root {
   height: 100%;
+  margin: 0;
 }
 
 body {
   margin: 0;
-  background: var(--cw-bg-app);
+  background: var(--cw-canvas); /* §4.1：画布底色（左栏、顶栏、脚栏同色） */
   color: var(--cw-text);
-  font-family: var(--cw-font-sans);
-  font-size: var(--cw-font-size-md);
-  line-height: var(--cw-line-base);
+  font-family: var(--cw-font-sans); /* §4.2：系统字体栈 */
+  font-size: var(--cw-size-body); /* 13px，D-073-3 现行决定；是否保留 13px 见 §15.1 Q1 */
+  line-height: var(--cw-line-body); /* 1.5 */
+  font-variant-numeric: tabular-nums; /* §4.2：数字、版本号、计数开启等宽数字 */
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow: hidden;
@@ -26,122 +31,91 @@ h1,
 h2,
 h3,
 h4,
+h5,
+h6,
 p,
+ul,
+ol,
 figure {
   margin: 0;
-}
-
-h1 {
-  font-size: var(--cw-font-size-2xl);
-  line-height: var(--cw-line-tight);
-  font-weight: var(--cw-weight-semibold);
-}
-
-h2 {
-  font-size: var(--cw-font-size-xl);
-  line-height: var(--cw-line-tight);
-  font-weight: var(--cw-weight-semibold);
-}
-
-h3 {
-  font-size: var(--cw-font-size-lg);
-  line-height: var(--cw-line-tight);
-  font-weight: var(--cw-weight-semibold);
-}
-
-a {
-  color: var(--cw-accent-text);
-  text-decoration: none;
-}
-
-a:hover {
-  text-decoration: underline;
-}
-
-code,
-kbd,
-samp,
-.cw-mono {
-  font-family: var(--cw-font-mono);
-  font-size: 0.92em;
-}
-
-::selection {
-  background: var(--cw-accent-weak);
-  color: var(--cw-text);
-}
-
-:focus-visible {
-  outline: none;
-  box-shadow: var(--cw-focus-ring);
-  border-radius: var(--cw-radius-sm);
 }
 
 button,
 input,
 select,
 textarea {
-  font: inherit;
+  font: inherit; /* 继承字体 */
   color: inherit;
+  margin: 0;
 }
 
 button {
-  cursor: pointer;
+  all: unset; /* 清除默认样式，业务组件自行定义 */
+  box-sizing: border-box;
 }
 
-button:disabled {
-  cursor: not-allowed;
+/* ========== 焦点环（§4.6、§10：2px 实线，偏移 2px，仅 :focus-visible） ========== */
+:focus-visible {
+  outline: 2px solid var(--cw-focus); /* 靛色 #4a44c4 */
+  outline-offset: 2px;
+  border-radius: var(--cw-radius-sm); /* 6px */
 }
 
-hr {
-  border: 0;
-  border-top: 1px solid var(--cw-border);
-  margin: var(--cw-space-4) 0;
+/* ========== ::selection（§4.2 step 2：靛的浅填充） ========== */
+::selection {
+  background: var(--cw-accent-fill); /* rgb(74 68 196 / 9%) */
+  color: var(--cw-text);
 }
 
-/* 滚动条：桌面端保持可见可拖，窄窗不占位 */
+/* ========== 细滚动条（§4.2 step 2：宽 10，滑块 border-strong，悬停加深） ========== */
+/* Firefox */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--cw-border-strong) transparent;
 }
 
+/* Webkit */
 *::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
 *::-webkit-scrollbar-thumb {
-  background: var(--cw-border-strong);
+  background: var(--cw-border-strong); /* #d2d2ce */
   border: 2px solid transparent;
   background-clip: content-box;
-  border-radius: var(--cw-radius-pill);
+  border-radius: var(--cw-radius-full); /* 999px */
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: var(--cw-text-muted);
+  background: var(--cw-text-3); /* 悬停加深到 #62625e */
   background-clip: content-box;
 }
 
-/* 文本工具类 */
-.cw-truncate {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* ========== 无障碍与动效（§10：prefers-reduced-motion 关闭动画） ========== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
-.cw-wrap-anywhere {
-  overflow-wrap: anywhere;
-  word-break: break-word;
+/* [hidden] 强制隐藏 */
+[hidden] {
+  display: none !important;
 }
 
-.cw-muted {
-  color: var(--cw-text-muted);
+/* ========== 工具类（§4.2 font-variant-numeric、§10 无障碍） ========== */
+/* tabular-nums 已全局应用（body），此类保留以防局部需要显式设置 */
+.cw-tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-.cw-secondary {
-  color: var(--cw-text-secondary);
-}
-
+/* 视觉隐藏（屏幕阅读器可读） */
 .cw-visually-hidden {
   position: absolute;
   width: 1px;
@@ -154,12 +128,30 @@ hr {
   border: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
+/* 文本截断 */
+.cw-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 文本换行 */
+.cw-wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 等宽字体（§4.2：路径、ID、哈希、技术回执） */
+.cw-mono {
+  font-family: var(--cw-font-mono);
+  font-size: var(--cw-size-small); /* 12px */
+}
+
+/* 文字色快捷类（保留旧类名，映射到新变量） */
+.cw-muted {
+  color: var(--cw-text-3);
+}
+
+.cw-secondary {
+  color: var(--cw-text-2);
 }
