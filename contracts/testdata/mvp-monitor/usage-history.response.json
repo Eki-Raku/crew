@@ -1,0 +1,47 @@
+{
+  "ok": true,
+  "data": {
+    "tz": "Asia/Taipei",
+    "from": "2026-07-01T02:00:00Z",
+    "to": "2026-07-01T03:00:00Z",
+    "granularity": "hour",
+    "buckets": [
+      {
+        "start": "2026-07-01T02:00:00Z",
+        "channel_id": "codex",
+        "model": "observed-model",
+        "requests": 1,
+        "fresh_input": 7,
+        "cache_read": 3,
+        "cache_write": null,
+        "output": 5,
+        "input_semantics": "includes_cache",
+        "output_includes_reasoning": true,
+        "estimated": false
+      },
+      {
+        "start": "2026-07-01T02:00:00Z",
+        "channel_id": "codex",
+        "model": null,
+        "requests": 1,
+        "fresh_input": 7,
+        "cache_read": 3,
+        "cache_write": null,
+        "output": 5,
+        "input_semantics": "includes_cache",
+        "output_includes_reasoning": null,
+        "estimated": false
+      }
+    ],
+    "coverage": {
+      "status": "partial",
+      "undated_sessions": 1,
+      "missing_fields": [
+        "cache_write"
+      ],
+      "cache_write_unreported_channels": [
+        "codex"
+      ]
+    }
+  }
+}

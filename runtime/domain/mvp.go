@@ -114,7 +114,7 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 		return MVPFailure("invalid_request", "工作台操作参数格式无效。"), nil
 	}
 	read := req.Op == "workspace.read" || req.Op == "project.read" || req.Op == "case.read" ||
-		req.Op == mvpTaskEventsOp || req.Op == mvpEmployeesOp
+		req.Op == mvpTaskEventsOp || req.Op == mvpEmployeesOp || req.Op == mvpUsageHistoryOp
 	if !read && (strings.TrimSpace(req.ID) == "" || len(req.ID) > 128) {
 		return MVPFailure("invalid_request", "保存操作需要有效的请求编号。"), nil
 	}
@@ -157,6 +157,8 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 		data, err = s.mvpReadTaskEvents(ctx, tx, req.Data, fields)
 	case mvpEmployeesOp:
 		data, err = s.mvpReadEmployees(ctx, tx, req.Data, fields)
+	case mvpUsageHistoryOp:
+		data, err = mvpReadUsageHistory(ctx, tx, req.Data)
 	case "case.read":
 		var view mvpCase
 		view, err = mvpReadCase(ctx, tx, a.Project, caseArgs.Case)

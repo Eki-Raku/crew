@@ -275,22 +275,28 @@ func writeDisplayBatch(ctx context.Context, tx *sql.Tx, key sampleStateKey, batc
 			return invalid("Display receipt contains duplicate readings of one counter or window.")
 		}
 		members[f.EventID] = true
-		seen, err := knownFact(ctx, tx, "resource.observed", f)
+		written, err := writeDisplayFact(ctx, tx, f)
 		if err != nil {
 			return err
 		}
-		if seen {
-			continue
+		if written {
+			successID = f.EventID
 		}
-		if err := appendFact(ctx, tx, "resource.observed", f); err != nil {
-			return err
-		}
-		successID = f.EventID
 	}
 	if successID == "" && batch.ErrorCode == "" {
 		return nil // Replaying already committed readings does not extend freshness.
 	}
 	return updateSampleState(ctx, tx, key, batch.AttemptedAt, batch.ErrorCode, successID)
+}
+
+// writeDisplayFact adds an idempotent journal fact without updating admission.
+func writeDisplayFact(ctx context.Context, tx *sql.Tx, f Fact) (bool, error) {
+	seen, err := knownFact(ctx, tx, "resource.observed", f)
+	if err != nil || seen {
+		return false, err
+	}
+	err = appendFact(ctx, tx, "resource.observed", f)
+	return err == nil, err
 }
 
 func displaySampleFact(key sampleStateKey, batch DisplaySampleBatch, run, native, group string, src source, raw json.RawMessage) (Fact, error) {

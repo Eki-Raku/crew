@@ -18,6 +18,7 @@
 | `artifact.read` | `{project_id, task_id, execution_id, artifact_id}` | `{text, artifact}` |
 | `task.review` | `{project_id, task_id, execution_id, artifact_id, version, outcome, note?}`；`outcome` 为 `accepted` 或 `returned`，退回须填原因 | `{task_id}` |
 | `task.events.read` | `{project_id, from, to, tz?, limit?, page_cursor?}` | `TaskEventPage`，按项目事件序号升序 |
+| `usage.history.read` | `{from, to, tz, channel_ids?, project_id?}` | `TokenUsageHistory`，仅含已归属 Crew 员工的请求用量 |
 
 ```ts
 type Project = { id: string; name: string; directory: string };
@@ -120,6 +121,42 @@ type EmployeePage = {
 `limit` 为 1 至 200 的整数，默认 100。先筛选，再按 `project_id` 和员工 `id` 升序分页。`total` 为筛选后的总数，无匹配时 `employees` 为 `[]`。`revision` 是完整目录内容的稳定摘要，不含生成时间。续页保留相同筛选并原样回传 `next_page_cursor`，其值为 `null` 时已读完。目录变化、游标无效或与当前筛选不符时返回 `cursor_invalid`，客户端从首页重新读取。宿主重启后也从首页读取。
 
 参数无效返回 `invalid_request`，指定的项目未登记时返回 `not_found`。Go 测试生成的请求、成功响应和错误样例位于 [`testdata/mvp-monitor`](testdata/mvp-monitor/)。
+
+## 请求用量历史
+
+`usage.history.read` 可省略 `request_id`。`from` 和 `to` 为带偏移的 RFC 3339 时刻，区间左闭右开，起始须早于结束。`tz` 为必填的 IANA 时区名，例如 `Asia/Taipei`。截止不得晚于起始的当地时间加 31 天，响应中的起止时刻统一为 UTC。省略 `project_id` 查询所有已登记项目。`channel_ids` 按公开渠道 ID 筛选，例如 `codex`，省略时查询全部渠道，空数组匹配零条记录。筛选同时作用于桶和覆盖信息。参数无效返回 `invalid_request`，指定的项目不存在返回 `not_found`。
+
+```ts
+type TokenUsageBucket = {
+  start: string;
+  channel_id: string;
+  model: string | null;
+  requests: number | null;
+  fresh_input: number | null;
+  cache_read: number | null;
+  cache_write: number | null;
+  output: number | null;
+  input_semantics: 'includes_cache' | 'excludes_cache';
+  output_includes_reasoning: boolean | null;
+  estimated: boolean;
+};
+type TokenUsageCoverage = {
+  status: 'complete' | 'partial' | 'unknown';
+  undated_sessions: number;
+  missing_fields: Array<'requests' | 'fresh_input' | 'cache_read' | 'cache_write' | 'output'>;
+  cache_write_unreported_channels: string[];
+};
+type TokenUsageHistory = {
+  tz: string; from: string; to: string; granularity: 'hour';
+  buckets: TokenUsageBucket[]; coverage: TokenUsageCoverage;
+};
+```
+
+每个桶按当地小时、公开渠道 ID、原生模型及 `estimated` 聚合。`start` 是当地小时起点对应的 UTC 时刻，包含查询起点的桶可早于 `from`。夏令时回拨时重复的小时有各自的 UTC 起点。依次按 `start`、`channel_id`、`model`（`null` 在最后）、`estimated`（实测在前）升序排列。未知模型和编排器别名回 `null`。每个返回的桶都有实际记录，`requests` 是去重后的条数。四项 token 分别求和，桶内任何记录缺少某项即回 `null`。实测的零仍返回 `0`。`fresh_input` 已剔除缓存命中。`input_semantics` 记录原生输入口径，Codex 的 `includes_cache` 表示原生值含缓存命中。桶内记录的 `output_includes_reasoning` 不一致或有未知值时，该字段回 `null`。
+
+有归时记录、四个分项均已知且无未归时会话时，`status` 为 `complete`。无已归时记录且无未归时用量证据时为 `unknown`，其余为 `partial`。`undated_sessions` 在筛选范围内按物理渠道和原生会话去重。其发生时间未知，无法判断是否落在所选区间内，因此计入覆盖提示。`missing_fields` 汇总桶中缺失的字段。`cache_write_unreported_channels` 列出本区间有归时记录且缓存写入全部未知的渠道。桶和覆盖列表无内容时返回 `[]`。请求、成功响应和错误样例位于 [`testdata/mvp-monitor`](testdata/mvp-monitor/)。
+
+受信宿主通过 Go `Store.RecordRequestUsage` 提交已解析的单请求增量。提供项目、物理渠道、原生会话和稳定原生回执，员工由 Crew 会话绑定确定。相同键和归一化内容可重放，异值报冲突，无法归属的会话返回 `UsageSessionUnattributedError`。日志解析方负责识别原生回执、处理累计计数及分叉，以及识别编排器别名。`resource.observed` 用 `data.request_usage` 保存员工和原生会话归属。可靠时刻以 UTC 保存，已知的来源偏移一并保存。缺时记录的 `occurred_at` 和 `sampled_at` 均为 `null`。
 
 ## 安全审计任务书与项目经理沟通（18:17 正式验收增量）
 

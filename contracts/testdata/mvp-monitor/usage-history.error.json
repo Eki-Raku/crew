@@ -1,0 +1,20 @@
+{
+  "request": {
+    "op": "usage.history.read",
+    "data": {
+      "channel_ids": [
+        "codex"
+      ],
+      "from": "2026-07-01T10:00:00+08:00",
+      "to": "2026-07-01T10:00:00+08:00",
+      "tz": "Asia/Taipei"
+    }
+  },
+  "response": {
+    "ok": false,
+    "error": {
+      "code": "invalid_request",
+      "message": "查询起止时间须带 RFC 3339 偏移，且起始时间须早于结束时间。"
+    }
+  }
+}

@@ -657,7 +657,7 @@
       "additionalProperties": false,
       "properties": {
         "source": {"$ref":"#/$defs/Id"},
-        "model": {"$ref":"#/$defs/Id"},
+        "model": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "binding_revision": {"$ref":"#/$defs/Revision"},
         "counter_id": {"$ref":"#/$defs/Id"},
         "window": {"$ref":"#/$defs/MeterWindow"},
@@ -1347,10 +1347,18 @@
                 "unit": {"$ref":"#/$defs/Id"},
                 "scope": {"enum":["delta","cumulative","remaining"]},
                 "estimated": {"type":"boolean"},
-                "sampled_at": {"$ref":"#/$defs/Instant"},
+                "sampled_at": {"anyOf":[{"$ref":"#/$defs/Instant"},{"type":"null"}]},
                 "model": {"$ref":"#/$defs/Id"},
                 "valid_until": {"$ref":"#/$defs/Instant"},
                 "meter": {"$ref":"#/$defs/ResourceMeter"},
+                "request_usage": {
+                  "type":"object", "additionalProperties":false,
+                  "properties": {
+                    "employee_id": {"$ref":"#/$defs/Id"},
+                    "native_session_id": {"$ref":"#/$defs/Id"}
+                  },
+                  "required":["employee_id","native_session_id"]
+                },
                 "status": {"enum":["available","exhausted","unknown"]}
               },
               "required": ["channel_id","quota_group_id","measure","value","unit","scope","estimated","sampled_at","status"],
@@ -1358,6 +1366,22 @@
               "if": {"required":["model"]},
               "then": {"properties":{"quota_group_id":{"type":"null"},"measure":{"const":"quota"},"scope":{"const":"remaining"},"estimated":{"const":false}}},
               "allOf": [
+                {
+                  "if": {"required":["request_usage"]},
+                  "then": {
+                    "required":["meter"],
+                    "properties": {
+                      "measure":{"const":"tokens"}, "scope":{"const":"delta"}, "quota_group_id":{"type":"null"},
+                      "meter":{"required":["model","token_breakdown"]}
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "sampled_at":{"$ref":"#/$defs/Instant"},
+                      "meter":{"properties":{"model":{"$ref":"#/$defs/Id"}}}
+                    }
+                  }
+                },
                 {
                   "if": {"required":["meter"]},
                   "then": {
@@ -1391,6 +1415,12 @@
                 }
               ]
             }
+          },
+          "if": {"properties":{"data":{"required":["request_usage"]}}},
+          "then": {
+            "if": {"properties":{"data":{"properties":{"sampled_at":{"type":"null"}}}}},
+            "then": {"properties":{"occurred_at":{"type":"null"}}},
+            "else": {"properties":{"occurred_at":{"$ref":"#/$defs/Instant"}}}
           }
         },
         {

@@ -316,6 +316,25 @@ def verify_journal_examples(validator, rows):
     rejected += 1
     changed(tokens, ("data", "value"), 9007199254740991, valid=True)
     changed(tokens, ("data", "value"), None, valid=True)
+    changed(tokens, ("data", "sampled_at"), None)
+    changed(tokens, (*meter, "model"), None)
+    usage = deepcopy(tokens)
+    usage["data"]["request_usage"] = {"employee_id": "employee-fixture", "native_session_id": "native-session-fixture"}
+    usage["occurred_at"] = usage["data"]["sampled_at"]
+    changed(usage, (*meter, "model"), None, valid=True)
+    changed(usage, (*meter, "model"), None, remove=True)
+    changed(usage, ("data", "request_usage", "employee_id"), None, remove=True)
+    changed(usage, ("data", "request_usage", "native_session_id"), None, remove=True)
+    changed(usage, ("data", "scope"), "cumulative")
+    changed(usage, ("data", "sampled_at"), None)
+    changed(usage, ("occurred_at",), None)
+    undated_usage = deepcopy(usage)
+    undated_usage["occurred_at"] = None
+    undated_usage["data"]["sampled_at"] = None
+    undated_usage["data"]["meter"].pop("sample_offset", None)
+    undated_usage.pop("source_offset", None)
+    undated_usage.pop("time_basis", None)
+    changed(undated_usage, (*meter, "model"), None, valid=True)
     changed(cumulative, (*meter, "counter_id"), None, remove=True)
     changed(cumulative, (*meter, "estimate_method"), None, remove=True)
     changed(window, (*reset, "reset_time"), None, remove=True)

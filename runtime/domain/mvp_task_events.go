@@ -125,15 +125,7 @@ func mvpTaskEventParams(raw json.RawMessage, fields map[string]json.RawMessage) 
 	if lo == "" || hi == "" || instantKey(lo) >= instantKey(hi) {
 		return q, 0, invalid("查询起止时间须带 RFC 3339 偏移，且起始时间须早于结束时间。")
 	}
-	// Compare wall-clock times 31 calendar days apart in the requested zone.
-	local := func(at time.Time) time.Time {
-		at = at.In(loc)
-		return time.Date(at.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(), 0, time.UTC)
-	}
-	_, fromFraction, _ := strings.Cut(instantKey(lo), ".")
-	_, toFraction, _ := strings.Cut(instantKey(hi), ".")
-	last := local(from).AddDate(0, 0, 31)
-	if end := local(to); end.After(last) || end.Equal(last) && toFraction > fromFraction {
+	if !withinMVPLocalDays(from, to, lo, hi, loc, 31) {
 		return q, 0, invalid("查询区间最多为 31 个当地自然日。")
 	}
 	q.From, q.To = lo, hi
@@ -145,6 +137,18 @@ func mvpTaskEventParams(raw json.RawMessage, fields map[string]json.RawMessage) 
 		}
 	}
 	return q, limit, nil
+}
+
+func withinMVPLocalDays(from, to time.Time, lo, hi string, loc *time.Location, days int) bool {
+	// Compare wall-clock times calendar days apart in the requested zone.
+	local := func(at time.Time) time.Time {
+		at = at.In(loc)
+		return time.Date(at.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(), 0, time.UTC)
+	}
+	_, fromFraction, _ := strings.Cut(instantKey(lo), ".")
+	_, toFraction, _ := strings.Cut(instantKey(hi), ".")
+	last, end := local(from).AddDate(0, 0, days), local(to)
+	return end.Before(last) || end.Equal(last) && toFraction <= fromFraction
 }
 
 func (s *Store) mvpDecodeEventCursor(raw json.RawMessage, q mvpEventRange, currentHigh int64) (mvpTaskEventCursor, error) {
