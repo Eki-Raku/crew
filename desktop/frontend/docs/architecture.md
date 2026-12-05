@@ -39,7 +39,7 @@ desktop/frontend/
 │   ├── components/             # 33 个无业务耦合的通用 UI 组件（含新增 Collapsible）
 │   ├── styles/                 # tokens.css（浅色优先）、base.css、layout.css、components.css、path.css
 │   ├── preview/                # 独立预览样例（不进入正式构建产物 dist/）
-│   ├── features/               # [业务工程师独占] 真实业务页面与状态机
+│   ├── features/               # [前端业务负责，现为 Codex GPT-6.2 Astra Low] 真实业务页面与状态机
 │   └── *.js                    # [保留] 旧行为模块，供 npm test（node --test test/*.test.js）回归验证
 ├── test/                       # 旧行为回归测试（25 个用例，直接测 src/*.js，不依赖 dist）
 └── test-ui/                    # 新架构与业务 UI 测试（Vitest + Testing Library + user-event）
@@ -101,7 +101,7 @@ desktop/frontend/
 - `ShellConfig.jumps`：顶栏待办跳转，只做导航，计数为 0 时不渲染。
 - `ShellConfig.statusbar`：底部只读读数，没有数据的项省略，全部为空时整条不渲染。
 - `workspace/versions.ts`：`reviewStance` 等纯函数，保证办理控件只作用于当前查看的版本，签收前必须先查看该版报告。
-- 时间显示统一使用 MiniMax-M4 的 `ActivityTime`。
+- 时间显示统一使用公共组件 `ActivityTime`（`src/components/ActivityTime.tsx`）。
 
 ## 5. 验收检查清单
 
@@ -111,3 +111,11 @@ desktop/frontend/
 4. `npm run build` 生成 `dist/`，确认 `dist/.keep` 保持存在，且 `dist/` 不含 `preview.html`、`setDesktopMock` 或预览样例标识。
 5. `make build`（Wails）产出可运行的 `Crew.app`。
 6. 宽桌面（`1240×810`）与窄桌面（`820×630`）浅色三栏渲染截图复核，以及真实桌面窗口启动验收（从 Finder/本地打开 `Crew.app`，验证中文目录选择、读取/提交/重开恢复）。
+
+## 6. 当前分工（2026-12-05，Drive 05 的 D-075）
+
+- 总控兼项目经理：Armstrong（Grok Bot）
+- 前端架构：Claude Opus 5-5（接替 MiniMax-M4），负责 `src/app/`、`src/components/`、`src/styles/` 等公共层
+- 前端业务：Codex GPT-6.2 Astra Low（Gemini 渠道达到用量上限后接替 Antigravity Gemini 4 Hydrogen），负责 `src/features/`
+- 后端、测试与运维：Codex GPT-6.2 Sol xhigh
+- 顾问：Claude opus
