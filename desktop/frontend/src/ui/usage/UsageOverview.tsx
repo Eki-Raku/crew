@@ -53,13 +53,14 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
   const modelRows = useMemo(() => byModel(buckets, unreportedChannels), [buckets, unreportedChannels])
 
   // 注释
-  const noteLines = useMemo(() => notes(history), [history])
+  const noteLines = useMemo(() => notes(history, channels), [history, channels])
 
   // 格式化
   const tokens = (value: number) => formatTokensCompact(value, locale)
   const exact = (value: number) => new Intl.NumberFormat(locale).format(value)
   const isUnknown = !history || buckets.length === 0
-  const placeholder = isUnknown ? '未知' : undefined
+  const hasNoIncluded = summary.includedBuckets === 0
+  const placeholder = isUnknown ? '未知' : hasNoIncluded ? '—' : undefined
 
   // 渠道筛选芯片
   const handleChannelToggle = (id: string) => {
@@ -132,18 +133,18 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
 
       {/* 指标条 */}
       <MetricStrip
-        realTokens={{ value: placeholder ?? tokens(summary.realTokens), exact: exact(summary.realTokens) }}
-        requests={{ value: placeholder ?? exact(summary.requests), exact: exact(summary.requests) }}
+        realTokens={{ value: placeholder ?? tokens(summary.realTokens), exact: placeholder ? undefined : exact(summary.realTokens) }}
+        requests={{ value: placeholder ?? exact(summary.requests), exact: placeholder ? undefined : exact(summary.requests) }}
         hitRate={{
-          value: formatHitRatePercent(summary.hitRate)
+          value: hasNoIncluded ? '—' : formatHitRatePercent(summary.hitRate)
         }}
-        freshInput={{ value: placeholder ?? tokens(summary.fresh_input), exact: exact(summary.fresh_input) }}
-        output={{ value: placeholder ?? tokens(summary.output), exact: exact(summary.output) }}
+        freshInput={{ value: placeholder ?? tokens(summary.fresh_input), exact: placeholder ? undefined : exact(summary.fresh_input) }}
+        output={{ value: placeholder ?? tokens(summary.output), exact: placeholder ? undefined : exact(summary.output) }}
         cacheWrite={{
           value: placeholder ?? tokens(summary.cache_write),
-          exact: exact(summary.cache_write)
+          exact: placeholder ? undefined : exact(summary.cache_write)
         }}
-        cacheRead={{ value: placeholder ?? tokens(summary.cache_read), exact: exact(summary.cache_read) }}
+        cacheRead={{ value: placeholder ?? tokens(summary.cache_read), exact: placeholder ? undefined : exact(summary.cache_read) }}
         selected={metric}
         onSelect={setMetric}
       />
@@ -187,12 +188,13 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                     ]}
                     items={channelRows.map((r) => {
                       const ch = channels.find((c) => c.id === r.channelId)
+                      const empty = r.includedBuckets === 0
                       return {
                         id: r.channelId,
                         name: ch?.name ?? r.channelId,
-                        requests: exact(r.requests),
-                        tokens: tokens(r.realTokens),
-                        hitRate: r.hitRate !== null ? formatHitRatePercent(r.hitRate) : '—'
+                        requests: empty ? '—' : exact(r.requests),
+                        tokens: empty ? '—' : tokens(r.realTokens),
+                        hitRate: empty || r.hitRate === null ? '—' : formatHitRatePercent(r.hitRate)
                       }
                     })}
                     getRowId={(r: any) => r.id}
@@ -211,13 +213,16 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                       { header: 'Tokens', render: (r: any) => r.tokens, align: 'right' },
                       { header: '命中率', render: (r: any) => r.hitRate, align: 'right' }
                     ]}
-                    items={modelRows.map((r) => ({
-                      id: r.model,
-                      name: r.model,
-                      requests: exact(r.requests),
-                      tokens: tokens(r.realTokens),
-                      hitRate: r.hitRate !== null ? formatHitRatePercent(r.hitRate) : '—'
-                    }))}
+                    items={modelRows.map((r) => {
+                      const empty = r.includedBuckets === 0
+                      return {
+                        id: r.model,
+                        name: r.model,
+                        requests: empty ? '—' : exact(r.requests),
+                        tokens: empty ? '—' : tokens(r.realTokens),
+                        hitRate: empty || r.hitRate === null ? '—' : formatHitRatePercent(r.hitRate)
+                      }
+                    })}
                     getRowId={(r: any) => r.id}
                     aria-label="按模型统计"
                   />

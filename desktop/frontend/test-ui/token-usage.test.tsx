@@ -9,12 +9,9 @@ import { UiProvider } from '../src/ui'
 const project = snapshot.projects[0]
 const now = new Date('2026-12-05T15:59:59Z')
 const notes = [
-  '缺 请求数、缓存写入 分项',
-  '2 个会话未分日，未计入趋势',
-  '1 个渠道不报告缓存写入',
-  '1 条估算记录未计入',
-  '3 条记录缺 token 分项，未计入',
-  '3 条记录缺缓存分项，未计入命中率',
+  '未计入：1 条估算',
+  '2 个会话无法定位到日期，未计入趋势',
+  'Antigravity 订阅 不报告缓存写入，按三项计算',
 ]
 
 afterEach(() => {
@@ -58,16 +55,19 @@ describe('Crew 员工 token 消耗与用量页', () => {
     expect(card.getByRole('button', { name: 'Codex 订阅' })).toBeVisible()
     expect(card.getByRole('button', { name: 'Antigravity 订阅' })).toBeVisible()
 
-    // Exact KPI values from token-usage-history.json (sampled + complete only, no estimates)
-    expect(card.getByRole('button', { name: '真实消耗 64K' })).toBeVisible()
-    expect(card.getByRole('button', { name: '请求数 45' })).toBeVisible()
-    expect(card.getByRole('button', { name: '缓存命中率 27.1%' })).toBeVisible()
-    expect(card.getByTitle('64,000')).toBeInTheDocument()
-    expect(card.getByTitle('45')).toBeInTheDocument()
-    expect(card.getByTitle('27,000')).toBeInTheDocument()
-    expect(card.getByTitle('16,000')).toBeInTheDocument()
+    // Exact KPI values from token-usage-history.json (sampled + complete only, no estimates):
+    // codex (4 fields): 11000 + 24000 + 29000 = 64000 (45 reqs)
+    // antigravity (3 fields, cache_write unreported): 6500 + 14000 + 12000 = 32500 (5 + 0 + 8 = 13 reqs)
+    // total: realTokens = 96500 (96.5K), requests = 58, hitRate = 20000 / (41000 + 8000 + 20000) = 29.0%
+    expect(card.getByRole('button', { name: '真实消耗 96.5K' })).toBeVisible()
+    expect(card.getByRole('button', { name: '请求数 58' })).toBeVisible()
+    expect(card.getByRole('button', { name: '缓存命中率 29.0%' })).toBeVisible()
+    expect(card.getByTitle('96,500')).toBeInTheDocument()
+    expect(card.getByTitle('58')).toBeInTheDocument()
+    expect(card.getByTitle('41,000')).toBeInTheDocument()
+    expect(card.getByTitle('27,500')).toBeInTheDocument()
     expect(card.getByTitle('8,000')).toBeInTheDocument()
-    expect(card.getByTitle('13,000')).toBeInTheDocument()
+    expect(card.getByTitle('20,000')).toBeInTheDocument()
     notes.forEach((line) => expect(card.getByText(line)).toBeVisible())
     expect(card.queryByText('含估算')).toBeNull()
 
@@ -81,15 +81,15 @@ describe('Crew 员工 token 消耗与用量页', () => {
     expect(channelTable.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['名称', '请求数', 'Tokens', '命中率'])
     expect(channelTable.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
       ['Codex 订阅', '45', '64K', '27.1%'],
-      ['Antigravity 订阅', '0', '0', '—'],
+      ['Antigravity 订阅', '13', '32.5K', '33.3%'],
     ])
 
     await user.click(screen.getByRole('tab', { name: '模型' }))
     const modelTable = within(screen.getByRole('table', { name: '按模型统计' }))
     expect(modelTable.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
       ['gpt-6.2-sol', '30', '40K', '26.7%'],
+      ['gemini-4-hydrogen-high', '13', '32.5K', '33.3%'],
       ['(未知)', '15', '24K', '27.8%'],
-      ['gemini-4-hydrogen-high', '0', '0', '—'],
     ])
   })
 

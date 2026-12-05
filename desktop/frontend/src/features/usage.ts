@@ -18,6 +18,8 @@ export interface UsageSummary {
   cache_read: number
   /** 缓存命中率（0–1）= cache_read / (fresh_input + cache_write + cache_read)；分母为 0 时 null */
   hitRate: number | null
+  /** 实际计入汇总的有效桶数量 */
+  includedBuckets: number
   /** 有哪些分项字段在统计时遇到 null 值 */
   partial: { [K in 'requests' | 'fresh_input' | 'cache_read' | 'cache_write' | 'output']?: boolean }
 }
@@ -36,6 +38,7 @@ export interface UsageByChannel {
   requests: number
   realTokens: number
   hitRate: number | null
+  includedBuckets: number
   partial: UsageSummary['partial']
 }
 
@@ -45,15 +48,35 @@ export interface UsageByModel {
   requests: number
   realTokens: number
   hitRate: number | null
+  includedBuckets: number
   partial: UsageSummary['partial']
+}
+
+/** 判断桶是否具备完整 token 分项（不报告缓存写入的渠道仅要求三项） */
+function isTokenBucketComplete(b: TokenUsageBucket, unreportedSet: Set<string>): boolean {
+  if (b.estimated) return false
+  if (b.fresh_input === null || b.cache_read === null || b.output === null) return false
+  return unreportedSet.has(b.channel_id) || b.cache_write !== null
+}
+
+/** 判断桶是否具备完整缓存分项（不报告缓存写入的渠道仅要求新增输入与缓存命中） */
+function isCacheBucketComplete(b: TokenUsageBucket, unreportedSet: Set<string>): boolean {
+  if (b.estimated) return false
+  if (b.fresh_input === null || b.cache_read === null) return false
+  return unreportedSet.has(b.channel_id) || b.cache_write !== null
+}
+
+/** 计算单个完整桶的真实消耗 tokens */
+function bucketRealTokens(b: TokenUsageBucket, unreportedSet: Set<string>): number {
+  const write = unreportedSet.has(b.channel_id) ? 0 : (b.cache_write ?? 0)
+  return (b.fresh_input ?? 0) + (b.output ?? 0) + write + (b.cache_read ?? 0)
 }
 
 /**
  * 聚合桶 → 汇总统计（仅已采样且分项齐全的桶，永不计入估算值）
  * - estimated === true 的桶全部排除
- * - realTokens / 分项 / requests：仅在四项（fresh_input、output、cache_write、cache_read）均已知的桶上累加
- * - 命中率：只在三项（fresh_input、cache_write、cache_read）均已知的桶上计算，从总和推导
- * - cache_write_unreported_channels：这些渠道的 cache_write 视为缺失
+ * - cache_write_unreported_channels：cache_write 不适用，按 fresh_input + cache_read + output 三项计入，命中率分母为 fresh_input + cache_read
+ * - 其他渠道：四项（fresh_input、output、cache_write、cache_read）均非空才计入，命中率分母为 fresh_input + cache_write + cache_read
  */
 export function summarize(buckets: TokenUsageBucket[], cacheWriteUnreportedChannels: string[] = []): UsageSummary {
   let requests = 0
@@ -61,6 +84,7 @@ export function summarize(buckets: TokenUsageBucket[], cacheWriteUnreportedChann
   let cache_read = 0
   let cache_write = 0
   let output = 0
+  let includedBuckets = 0
   const partial: UsageSummary['partial'] = {}
 
   const unreportedSet = new Set(cacheWriteUnreportedChannels)
@@ -72,27 +96,27 @@ export function summarize(buckets: TokenUsageBucket[], cacheWriteUnreportedChann
 
   for (const b of sampled) {
     const isUnreported = unreportedSet.has(b.channel_id)
-    const hasWrite = !isUnreported && b.cache_write !== null
-    const hasCacheFields = b.fresh_input !== null && hasWrite && b.cache_read !== null
-    const hasAllTokens = hasCacheFields && b.output !== null
+    const hasCacheFields = isCacheBucketComplete(b, unreportedSet)
+    const hasAllTokens = isTokenBucketComplete(b, unreportedSet)
 
     if (b.requests === null) partial.requests = true
     if (b.fresh_input === null) partial.fresh_input = true
     if (b.cache_read === null) partial.cache_read = true
-    if (!hasWrite) partial.cache_write = true
+    if (!isUnreported && b.cache_write === null) partial.cache_write = true
     if (b.output === null) partial.output = true
 
     if (hasAllTokens) {
+      includedBuckets += 1
       fresh_input += b.fresh_input!
       output += b.output!
-      cache_write += b.cache_write!
+      cache_write += isUnreported ? 0 : b.cache_write!
       cache_read += b.cache_read!
       if (b.requests !== null) requests += b.requests
     }
 
     if (hasCacheFields) {
       hitRateFresh += b.fresh_input!
-      hitRateWrite += b.cache_write!
+      hitRateWrite += isUnreported ? 0 : b.cache_write!
       hitRateRead += b.cache_read!
     }
   }
@@ -101,7 +125,7 @@ export function summarize(buckets: TokenUsageBucket[], cacheWriteUnreportedChann
   const hitRateCacheable = hitRateFresh + hitRateWrite + hitRateRead
   const hitRate = hitRateCacheable > 0 ? hitRateRead / hitRateCacheable : null
 
-  return { requests, realTokens, fresh_input, output, cache_write, cache_read, hitRate, partial }
+  return { requests, realTokens, fresh_input, output, cache_write, cache_read, hitRate, includedBuckets, partial }
 }
 
 /**
@@ -131,14 +155,7 @@ export function trend(
   const filter = channelIds ? new Set(channelIds) : null
   const unreportedSet = new Set(history.coverage.cache_write_unreported_channels)
   const buckets = history.buckets.filter(
-    (b) =>
-      (!filter || filter.has(b.channel_id)) &&
-      !b.estimated &&
-      b.fresh_input !== null &&
-      b.output !== null &&
-      !unreportedSet.has(b.channel_id) &&
-      b.cache_write !== null &&
-      b.cache_read !== null
+    (b) => (!filter || filter.has(b.channel_id)) && isTokenBucketComplete(b, unreportedSet)
   )
 
   if (range === 'today') {
@@ -196,11 +213,7 @@ export function trend(
       // 按渠道聚合该小时的真实消耗
       const channelMap = new Map<string, number>()
       for (const b of hourBuckets) {
-        const val =
-          (b.fresh_input ?? 0) +
-          (b.output ?? 0) +
-          (b.cache_write ?? 0) +
-          (b.cache_read ?? 0)
+        const val = bucketRealTokens(b, unreportedSet)
         channelMap.set(b.channel_id, (channelMap.get(b.channel_id) ?? 0) + val)
       }
 
@@ -262,11 +275,7 @@ export function trend(
 
       const channelMap = new Map<string, number>()
       for (const b of dayBuckets) {
-        const val =
-          (b.fresh_input ?? 0) +
-          (b.output ?? 0) +
-          (b.cache_write ?? 0) +
-          (b.cache_read ?? 0)
+        const val = bucketRealTokens(b, unreportedSet)
         channelMap.set(b.channel_id, (channelMap.get(b.channel_id) ?? 0) + val)
       }
 
@@ -298,11 +307,14 @@ export function byChannel(buckets: TokenUsageBucket[], cacheWriteUnreportedChann
       requests: s.requests,
       realTokens: s.realTokens,
       hitRate: s.hitRate,
+      includedBuckets: s.includedBuckets,
       partial: s.partial
     })
   }
 
-  return rows.sort((a, b) => b.realTokens - a.realTokens)
+  return rows.sort(
+    (a, b) => (b.includedBuckets > 0 ? 1 : 0) - (a.includedBuckets > 0 ? 1 : 0) || b.realTokens - a.realTokens
+  )
 }
 
 /** 按模型汇总（realTokens desc，排除估算记录） */
@@ -324,70 +336,54 @@ export function byModel(buckets: TokenUsageBucket[], cacheWriteUnreportedChannel
       requests: s.requests,
       realTokens: s.realTokens,
       hitRate: s.hitRate,
+      includedBuckets: s.includedBuckets,
       partial: s.partial
     })
   }
 
-  return rows.sort((a, b) => b.realTokens - a.realTokens)
+  return rows.sort(
+    (a, b) => (b.includedBuckets > 0 ? 1 : 0) - (a.includedBuckets > 0 ? 1 : 0) || b.realTokens - a.realTokens
+  )
 }
 
 /**
- * 生成用量注释（中文）
- * - 缺分项 / 未分日会话 / 渠道不报告缓存写入 / 估算未计入 / 缺 token 分项未计入 / 缺缓存分项未计入命中率
+ * 生成用量注释（中文，至多 3 行）
+ * - 未计入：N 条估算、M 条缺分项（省略 0 项，均为 0 则省略整行）
+ * - K 个会话无法定位到日期，未计入趋势
+ * - <渠道名> 不报告缓存写入，按三项计算
  */
-export function notes(history: TokenUsageHistory | null): string[] {
+export function notes(
+  history: TokenUsageHistory | null,
+  channels: Array<{ id: string; name: string }> = []
+): string[] {
   if (!history || history.buckets.length === 0) return []
 
   const lines: string[] = []
   const cov = history.coverage
   const unreportedSet = new Set(cov.cache_write_unreported_channels)
 
-  if (cov.missing_fields.length > 0) {
-    const names: { [K in typeof cov.missing_fields[number]]: string } = {
-      requests: '请求数',
-      fresh_input: '新增输入',
-      cache_read: '缓存命中',
-      cache_write: '缓存写入',
-      output: '输出'
-    }
-    lines.push(`缺 ${cov.missing_fields.map((f) => names[f]).join('、')} 分项`)
+  const estimatedCount = history.buckets.filter((b) => b.estimated).length
+  const missingTokenCount = history.buckets.filter(
+    (b) => !b.estimated && !isTokenBucketComplete(b, unreportedSet)
+  ).length
+
+  const excludedParts: string[] = []
+  if (estimatedCount > 0) excludedParts.push(`${estimatedCount} 条估算`)
+  if (missingTokenCount > 0) excludedParts.push(`${missingTokenCount} 条缺分项`)
+  if (excludedParts.length > 0) {
+    lines.push(`未计入：${excludedParts.join('、')}`)
   }
 
   if (cov.undated_sessions > 0) {
-    lines.push(`${cov.undated_sessions} 个会话未分日，未计入趋势`)
+    lines.push(`${cov.undated_sessions} 个会话无法定位到日期，未计入趋势`)
   }
 
   if (cov.cache_write_unreported_channels.length > 0) {
-    lines.push(`${cov.cache_write_unreported_channels.length} 个渠道不报告缓存写入`)
-  }
-
-  const estimatedCount = history.buckets.filter((b) => b.estimated).length
-  if (estimatedCount > 0) {
-    lines.push(`${estimatedCount} 条估算记录未计入`)
-  }
-
-  const sampled = history.buckets.filter((b) => !b.estimated)
-  const missingTokenCount = sampled.filter(
-    (b) =>
-      b.fresh_input === null ||
-      b.output === null ||
-      unreportedSet.has(b.channel_id) ||
-      b.cache_write === null ||
-      b.cache_read === null
-  ).length
-  if (missingTokenCount > 0) {
-    lines.push(`${missingTokenCount} 条记录缺 token 分项，未计入`)
-  }
-
-  const missingCacheCount = sampled.filter(
-    (b) =>
-      b.fresh_input === null ||
-      unreportedSet.has(b.channel_id) ||
-      b.cache_write === null ||
-      b.cache_read === null
-  ).length
-  if (missingCacheCount > 0) {
-    lines.push(`${missingCacheCount} 条记录缺缓存分项，未计入命中率`)
+    const nameById = new Map(channels.map((c) => [c.id, c.name]))
+    const uniqueNames = Array.from(new Set(cov.cache_write_unreported_channels)).map(
+      (id) => nameById.get(id) ?? id
+    )
+    lines.push(`${uniqueNames.join('、')} 不报告缓存写入，按三项计算`)
   }
 
   return lines

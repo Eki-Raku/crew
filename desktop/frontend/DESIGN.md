@@ -1142,18 +1142,21 @@ z 层：`base 0 / sticky 10 / overlay 20 / popover 30 / dialog 40 / toast 50`。
 - `TokenUsageBucket`：一个桶 = 一小时的一个渠道×模型的归属用量（start UTC instant, channel_id, model, requests, fresh_input, cache_read, cache_write, output, input_semantics, output_includes_reasoning, estimated）
 - `TokenUsageHistory`：用量历史（tz, from, to, granularity: 'hour', buckets, coverage: { status, undated_sessions, missing_fields, cache_write_unreported_channels }）
 
-**统计口径（仅已采样且可归属日期的实测数据，永不估算）**：所有汇总指标、趋势柱、渠道/模型行与请求数均严格排除 `estimated: true` 的估算桶（改为注释「N 条估算记录未计入」）。真实消耗（`realTokens`）、趋势柱与请求数仅计入四项 token 分项（`fresh_input`、`output`、`cache_write`、`cache_read`）全部非空且已采样的桶，缺分项的桶不参与累计并注释「N 条记录缺 token 分项，未计入」。缓存命中率仅在 `fresh_input`、`cache_write`、`cache_read` 三项均非空的桶上从总和重新推导（不平均各桶比率），无可用桶时总览显示「未知」、渠道/模型行显示「—」，跳过桶注释「N 条记录缺缓存分项，未计入命中率」。界面不展示任何带 `*` 标记的局部值或估算值。
+**统计口径（仅已采样且可归属日期的实测数据，永不估算）**：所有汇总指标、趋势柱、渠道/模型行与请求数均严格排除 `estimated: true` 的估算桶。位于 `coverage.cache_write_unreported_channels` 的渠道其 `cache_write` 属于不适用分项（非缺失）：`fresh_input`、`cache_read`、`output` 三项非空即计入，真实消耗 = `fresh_input + cache_read + output`，命中率分母 = `fresh_input + cache_read`；其余渠道仍要求四项非空才计入。实际计入桶数为 0 的 KPI 与渠道/模型行在请求数、Tokens、命中率均显示「—」（不显示「0」）；已计入桶的实测总和为 0 时仍显示「0」。界面不展示任何带 `*` 标记的局部值或估算值。
 
 **指标定义**（CC Switch 口径）：
-- **realTotalTokens**（真实消耗）= fresh_input + output + cache_write + cache_read（新增输入 + 输出 + 缓存写入 + 缓存命中）
-- **cacheHitRate**（缓存命中率，0–1）= cache_read / (fresh_input + cache_write + cache_read)；无三项齐全桶或分母为 0 时 null
+- **realTotalTokens**（真实消耗）= fresh_input + output + cache_write + cache_read（不报告缓存写入的渠道按 fresh_input + cache_read + output 三项计算）
+- **cacheHitRate**（缓存命中率，0–1）= cache_read / (fresh_input + cache_write + cache_read)（不报告缓存写入的渠道分母为 fresh_input + cache_read）；无可用桶或分母为 0 时 null
 
 **趋势规则**（DST-safe，用 Intl 解析时区）：
 - 当天：24 hourly points（HH:00），按 tz 本地小时
 - 7 天：7 daily points（MM-DD），按 tz 本地日期分组
 - 每点按渠道堆叠，空点是 `[]`（除非 coverage complete 且应有桶但无桶，则为 0）
 
-**注释生成**（中文）：缺分项 / 未分日会话 / 渠道不报告缓存写入 / N 条估算记录未计入 / N 条记录缺 token 分项，未计入 / N 条记录缺缓存分项，未计入命中率
+**注释生成**（中文，至多 3 行、无重复、按序输出）：
+1. `未计入：N 条估算、M 条缺分项`（省略为 0 的部分，均为 0 则省略整行）
+2. `K 个会话无法定位到日期，未计入趋势`
+3. `<渠道名> 不报告缓存写入，按三项计算`（渠道显示名以 `、` 连接）
 
 **format 函数**（`src/features/usage.ts`）：
 - `formatTokensCompact(value, locale)`：1 万以下带千分位，以上压缩为 K/M
