@@ -13,23 +13,19 @@ describe('usage feature', () => {
   test('summarize aggregates buckets with exact values', () => {
     const result = summarize(history.buckets, unreportedChannels)
 
-    // Exact calculations from fixture
-    expect(result.requests).toBe(10 + 5 + 15 + 8 + 20) // null skipped (antigravity 10:00 is null, codex 04:00 is null)
-    expect(result.fresh_input).toBe(5000 + 3000 + 8000 + 10000 + 5000 + 6000 + 12000)
-    expect(result.cache_read).toBe(2000 + 1500 + 3000 + 5000 + 3000 + 2500 + 6000)
-    // cache_write: antigravity is unreported, so only codex buckets count
-    expect(result.cache_write).toBe(1000 + 2000 + 3000 + 4000)
-    expect(result.output).toBe(3000 + 2000 + 4000 + 6000 + 6000 + 3500 + 7000)
-    expect(result.realTokens).toBe(result.fresh_input + result.output + result.cache_write + result.cache_read)
+    // Only non-estimated buckets with all 4 token fields non-null count:
+    // codex 2026-12-03T02:00Z, codex 2026-12-05T10:00Z, codex 2026-12-05T12:00Z
+    expect(result.requests).toBe(10 + 15 + 20)
+    expect(result.fresh_input).toBe(5000 + 10000 + 12000)
+    expect(result.cache_read).toBe(2000 + 5000 + 6000)
+    expect(result.cache_write).toBe(1000 + 3000 + 4000)
+    expect(result.output).toBe(3000 + 6000 + 7000)
+    expect(result.realTokens).toBe(64000)
 
-    // Hit rate = cache_read / (fresh_input + cache_write + cache_read), only over buckets with all three known
-    // codex buckets: 02:00 (all known), 05:00 (all known), 10:00 (all known), 12:00 (all known)
-    const knownFresh = 5000 + 8000 + 10000 + 12000
-    const knownWrite = 1000 + 2000 + 3000 + 4000
-    const knownRead = 2000 + 3000 + 5000 + 6000
-    expect(result.hitRate).toBeCloseTo(knownRead / (knownFresh + knownWrite + knownRead), 4)
+    // Hit rate = cache_read / (fresh_input + cache_write + cache_read) over the 3 valid codex buckets
+    expect(result.hitRate).toBeCloseTo(13000 / (27000 + 8000 + 13000), 4)
 
-    // Partial flags
+    // Partial flags still record field absence
     expect(result.partial.requests).toBe(true)
     expect(result.partial.cache_write).toBe(true)
   })
@@ -42,10 +38,10 @@ describe('usage feature', () => {
     expect(result[23].label).toBe('23:00')
 
     // 2026-12-05T10:00:00Z = 18:00 Taipei (+8)
-    // Find that point (hour 10 UTC = 18 local) — has both codex and antigravity buckets
+    // Only codex 10:00 bucket has all 4 token fields (antigravity lacks cache_write)
     const point18 = result[18]
     const totalValue = point18.stacks.reduce((sum, s) => sum + s.value, 0)
-    expect(totalValue).toBe((10000 + 5000 + 3000 + 6000) + (5000 + 3000 + 6000))
+    expect(totalValue).toBe(10000 + 5000 + 3000 + 6000)
   })
 
   test('trend 7d returns 7 daily labels with exact values', () => {
@@ -55,14 +51,11 @@ describe('usage feature', () => {
     // Labels should be MM-DD format
     expect(result[0].label).toMatch(/^\d{2}-\d{2}$/)
 
-    // Day 2026-12-05 should have 4 buckets (10:00 codex, 10:00 antigravity, 11:00, 12:00)
+    // Day 2026-12-05 has 2 valid codex buckets (10:00, 12:00); antigravity buckets lack cache_write
     const day5 = result.find((p) => p.label === '12-05')
     expect(day5).not.toBeUndefined()
     const totalValue = day5!.stacks.reduce((sum, s) => sum + s.value, 0)
-    // Buckets at 10:00 (codex + antigravity), 11:00, 12:00
-    expect(totalValue).toBe(
-      (10000 + 5000 + 3000 + 6000) + (5000 + 3000 + 6000) + (6000 + 2500 + 3500) + (12000 + 6000 + 4000 + 7000)
-    )
+    expect(totalValue).toBe((10000 + 5000 + 3000 + 6000) + (12000 + 6000 + 4000 + 7000))
   })
 
   test('trend with channel filter changes totals exactly', () => {
@@ -73,9 +66,9 @@ describe('usage feature', () => {
     const codexTotal = codexOnly.reduce((sum, p) => sum + p.stacks.reduce((s, st) => s + st.value, 0), 0)
 
     expect(codexTotal).toBe(
-      (5000 + 2000 + 1000 + 3000) + (8000 + 3000 + 2000 + 4000) + (10000 + 5000 + 3000 + 6000) + (12000 + 6000 + 4000 + 7000)
+      (5000 + 2000 + 1000 + 3000) + (10000 + 5000 + 3000 + 6000) + (12000 + 6000 + 4000 + 7000)
     )
-    expect(allTotal).toBe(codexTotal + (3000 + 1500 + 2000) + (5000 + 3000 + 6000) + (6000 + 2500 + 3500))
+    expect(allTotal).toBe(codexTotal)
   })
 
   test('byChannel returns exact rows sorted by realTokens desc', () => {
@@ -87,10 +80,13 @@ describe('usage feature', () => {
 
     const codex = result[0]
     expect(codex.requests).toBe(10 + 15 + 20)
-    expect(codex.realTokens).toBe(
-      (5000 + 2000 + 1000 + 3000) + (8000 + 3000 + 2000 + 4000) + (10000 + 5000 + 3000 + 6000) + (12000 + 6000 + 4000 + 7000)
-    )
-    expect(codex.hitRate).not.toBeNull()
+    expect(codex.realTokens).toBe(64000)
+    expect(codex.hitRate).toBeCloseTo(13000 / 48000, 4)
+
+    const antigravity = result[1]
+    expect(antigravity.requests).toBe(0)
+    expect(antigravity.realTokens).toBe(0)
+    expect(antigravity.hitRate).toBeNull()
   })
 
   test('byModel returns exact rows sorted by realTokens desc', () => {
@@ -98,7 +94,7 @@ describe('usage feature', () => {
 
     expect(result.length).toBe(3)
     const models = result.map(r => r.model)
-    expect(models).toEqual(['gpt-6.2-sol', 'gemini-4-hydrogen-high', '(未知)'])
+    expect(models).toEqual(['gpt-6.2-sol', '(未知)', 'gemini-4-hydrogen-high'])
   })
 
   test('notes returns exact lines', () => {
@@ -108,7 +104,9 @@ describe('usage feature', () => {
       '缺 请求数、缓存写入 分项',
       '2 个会话未分日，未计入趋势',
       '1 个渠道不报告缓存写入',
-      '含估算'
+      '1 条估算记录未计入',
+      '3 条记录缺 token 分项，未计入',
+      '3 条记录缺缓存分项，未计入命中率'
     ])
   })
 
@@ -118,12 +116,11 @@ describe('usage feature', () => {
     expect(formatTokensCompact(1234567)).toBe('1.23M')
   })
 
-  test('formatHitRatePercent formats to 1 decimal with partial marker', () => {
-    expect(formatHitRatePercent(0.5, false)).toBe('50.0%')
-    expect(formatHitRatePercent(0.9865, false)).toBe('98.7%')
-    expect(formatHitRatePercent(0.9995, false)).toBe('100%')
-    expect(formatHitRatePercent(0.5, true)).toBe('50.0%*')
-    expect(formatHitRatePercent(null, false)).toBe('未知')
+  test('formatHitRatePercent formats to 1 decimal without partial marker', () => {
+    expect(formatHitRatePercent(0.5)).toBe('50.0%')
+    expect(formatHitRatePercent(0.9865)).toBe('98.7%')
+    expect(formatHitRatePercent(0.9995)).toBe('100%')
+    expect(formatHitRatePercent(null)).toBe('未知')
   })
 
   test('trend handles DST correctly (America/New_York 2026-03-08)', () => {
@@ -290,5 +287,45 @@ describe('UsageOverview', () => {
     const tableContainer = container.querySelector('.ui-data-table')
     expect(tableContainer).not.toBeNull()
     expect(container.textContent).toContain('Codex')
+  })
+
+  test('no valid cache buckets shows 未知 on summary and — on row', () => {
+    const missingCacheHistory: TokenUsageHistory = {
+      tz: 'Asia/Taipei',
+      from: '2026-12-05T00:00:00Z',
+      to: '2026-12-05T23:59:59Z',
+      granularity: 'hour',
+      buckets: [
+        {
+          start: '2026-12-05T10:00:00Z',
+          channel_id: 'antigravity',
+          model: 'gemini-4-hydrogen-high',
+          requests: 4,
+          fresh_input: 1000,
+          cache_read: 500,
+          cache_write: null,
+          output: 200,
+          input_semantics: 'excludes_cache',
+          output_includes_reasoning: null,
+          estimated: false
+        }
+      ],
+      coverage: {
+        status: 'partial',
+        undated_sessions: 0,
+        missing_fields: ['cache_write'],
+        cache_write_unreported_channels: ['antigravity']
+      }
+    }
+
+    const { getByRole, getAllByRole, getByText } = render(
+      <UsageOverview history={missingCacheHistory} channels={channels} variant="page" />
+    )
+
+    expect(getByRole('button', { name: '缓存命中率 未知' }).getAttribute('aria-pressed')).toBe('false')
+    expect(getByText('1 条记录缺 token 分项，未计入').textContent).toBe('1 条记录缺 token 分项，未计入')
+    expect(getByText('1 条记录缺缓存分项，未计入命中率').textContent).toBe('1 条记录缺缓存分项，未计入命中率')
+    const rows = getAllByRole('row')
+    expect(rows[1].textContent).toBe('Antigravity00—')
   })
 })

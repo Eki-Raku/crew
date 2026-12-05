@@ -58,8 +58,6 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
   // 格式化
   const tokens = (value: number) => formatTokensCompact(value, locale)
   const exact = (value: number) => new Intl.NumberFormat(locale).format(value)
-  const hitRateKnown = summary.fresh_input + summary.cache_write + summary.cache_read > 0
-  const hitRatePartial = summary.partial.fresh_input || summary.partial.cache_write || summary.partial.cache_read
   const isUnknown = !history || buckets.length === 0
   const placeholder = isUnknown ? '未知' : undefined
 
@@ -90,15 +88,6 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
       return { label: p.label, value }
     })
   }, [trendData, metric])
-
-  // 命中率帮助
-  const cacheWriteHelp = summary.partial.cache_write
-    ? { title: '缓存写入', body: '部分渠道不报告缓存写入' }
-    : undefined
-
-  const hitRateHelp = hitRatePartial
-    ? { title: '缓存命中率', body: '部分渠道缺缓存分项' }
-    : undefined
 
   if (isUnknown) {
     return (
@@ -146,15 +135,13 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
         realTokens={{ value: placeholder ?? tokens(summary.realTokens), exact: exact(summary.realTokens) }}
         requests={{ value: placeholder ?? exact(summary.requests), exact: exact(summary.requests) }}
         hitRate={{
-          value: hitRateKnown ? formatHitRatePercent(summary.hitRate, hitRatePartial) : '—',
-          help: hitRateHelp
+          value: formatHitRatePercent(summary.hitRate)
         }}
         freshInput={{ value: placeholder ?? tokens(summary.fresh_input), exact: exact(summary.fresh_input) }}
         output={{ value: placeholder ?? tokens(summary.output), exact: exact(summary.output) }}
         cacheWrite={{
           value: placeholder ?? tokens(summary.cache_write),
-          exact: exact(summary.cache_write),
-          help: cacheWriteHelp
+          exact: exact(summary.cache_write)
         }}
         cacheRead={{ value: placeholder ?? tokens(summary.cache_read), exact: exact(summary.cache_read) }}
         selected={metric}
@@ -200,13 +187,12 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                     ]}
                     items={channelRows.map((r) => {
                       const ch = channels.find((c) => c.id === r.channelId)
-                      const hitRatePartial = !!r.partial.fresh_input || !!r.partial.cache_write || !!r.partial.cache_read
                       return {
                         id: r.channelId,
                         name: ch?.name ?? r.channelId,
                         requests: exact(r.requests),
                         tokens: tokens(r.realTokens),
-                        hitRate: r.hitRate !== null ? formatHitRatePercent(r.hitRate, hitRatePartial) : '—'
+                        hitRate: r.hitRate !== null ? formatHitRatePercent(r.hitRate) : '—'
                       }
                     })}
                     getRowId={(r: any) => r.id}
@@ -230,7 +216,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                       name: r.model,
                       requests: exact(r.requests),
                       tokens: tokens(r.realTokens),
-                      hitRate: r.hitRate !== null ? formatHitRatePercent(r.hitRate, !!r.partial.fresh_input || !!r.partial.cache_write || !!r.partial.cache_read) : '—'
+                      hitRate: r.hitRate !== null ? formatHitRatePercent(r.hitRate) : '—'
                     }))}
                     getRowId={(r: any) => r.id}
                     aria-label="按模型统计"

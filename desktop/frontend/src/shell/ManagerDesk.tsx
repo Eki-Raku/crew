@@ -23,7 +23,7 @@ export function ManagerDesk({ name, rows, selected, onSelect, onBack, orphan, sn
       <h1 className="cw-shell__page-title">{name} · 办理</h1>
       {snapshot && <span className="cw-shell__meta cw-shell__desk-snapshot">只读快照</span>}
     </div>
-    {orphan && <p>数据里没有负责的项目经理</p>}
+    {orphan && <p className="cw-shell__desk-subtitle">数据里没有负责的项目经理</p>}
     <div className="cw-shell__home-stats-grid cw-shell__desk-stats">{AGENDA_ORDER.map(kind =>
       <StatCard key={kind} label={kindLabels[kind]} value={pending.filter(row => row.pending === kind).length}
         className={filter === kind ? 'cw-shell__filter-active' : undefined}

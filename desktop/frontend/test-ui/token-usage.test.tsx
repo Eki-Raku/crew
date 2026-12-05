@@ -12,7 +12,9 @@ const notes = [
   '缺 请求数、缓存写入 分项',
   '2 个会话未分日，未计入趋势',
   '1 个渠道不报告缓存写入',
-  '含估算',
+  '1 条估算记录未计入',
+  '3 条记录缺 token 分项，未计入',
+  '3 条记录缺缓存分项，未计入命中率',
 ]
 
 afterEach(() => {
@@ -56,17 +58,18 @@ describe('Crew 员工 token 消耗与用量页', () => {
     expect(card.getByRole('button', { name: 'Codex 订阅' })).toBeVisible()
     expect(card.getByRole('button', { name: 'Antigravity 订阅' })).toBeVisible()
 
-    // Exact KPI values from token-usage-history.json
-    expect(card.getByRole('button', { name: '真实消耗 114K' })).toBeVisible()
-    expect(card.getByRole('button', { name: '请求数 58' })).toBeVisible()
-    expect(card.getByRole('button', { name: '缓存命中率 26.2%*' })).toBeVisible()
-    expect(card.getByTitle('113,500')).toBeInTheDocument()
-    expect(card.getByTitle('58')).toBeInTheDocument()
-    expect(card.getByTitle('49,000')).toBeInTheDocument()
-    expect(card.getByTitle('31,500')).toBeInTheDocument()
-    expect(card.getByTitle('10,000')).toBeInTheDocument()
-    expect(card.getByTitle('23,000')).toBeInTheDocument()
+    // Exact KPI values from token-usage-history.json (sampled + complete only, no estimates)
+    expect(card.getByRole('button', { name: '真实消耗 64K' })).toBeVisible()
+    expect(card.getByRole('button', { name: '请求数 45' })).toBeVisible()
+    expect(card.getByRole('button', { name: '缓存命中率 27.1%' })).toBeVisible()
+    expect(card.getByTitle('64,000')).toBeInTheDocument()
+    expect(card.getByTitle('45')).toBeInTheDocument()
+    expect(card.getByTitle('27,000')).toBeInTheDocument()
+    expect(card.getByTitle('16,000')).toBeInTheDocument()
+    expect(card.getByTitle('8,000')).toBeInTheDocument()
+    expect(card.getByTitle('13,000')).toBeInTheDocument()
     notes.forEach((line) => expect(card.getByText(line)).toBeVisible())
+    expect(card.queryByText('含估算')).toBeNull()
 
     // 点击「查看明细」跳转到「用量」页
     await user.click(card.getByRole('button', { name: '查看明细' }))
@@ -77,16 +80,16 @@ describe('Crew 员工 token 消耗与用量页', () => {
     const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))
     expect(channelTable.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['名称', '请求数', 'Tokens', '命中率'])
     expect(channelTable.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
-      ['Codex 订阅', '45', '81K', '26.2%'],
-      ['Antigravity 订阅', '13', '32.5K', '—'],
+      ['Codex 订阅', '45', '64K', '27.1%'],
+      ['Antigravity 订阅', '0', '0', '—'],
     ])
 
     await user.click(screen.getByRole('tab', { name: '模型' }))
     const modelTable = within(screen.getByRole('table', { name: '按模型统计' }))
     expect(modelTable.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
-      ['gpt-6.2-sol', '30', '57K', '25.6%'],
-      ['gemini-4-hydrogen-high', '13', '32.5K', '—'],
+      ['gpt-6.2-sol', '30', '40K', '26.7%'],
       ['(未知)', '15', '24K', '27.8%'],
+      ['gemini-4-hydrogen-high', '0', '0', '—'],
     ])
   })
 

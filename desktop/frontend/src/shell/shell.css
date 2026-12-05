@@ -508,18 +508,26 @@
 .cw-shell__home-dashboard { container-type: inline-size; }
 .cw-shell__home-summary {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-bottom: 16px;
 }
 .cw-shell__home-stats-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
-.cw-shell__home-stats-grid .ui-stat-card { min-width: 0; }
+.cw-shell__home-stats-grid .ui-stat-card {
+  min-width: 0;
+  gap: 2px;
+  padding: 10px 12px;
+}
+.cw-shell__home-stats-grid .ui-stat-card__value {
+  font-size: 22px;
+  line-height: 1.2;
+}
 .cw-shell__pending-stat { min-width: 0; }
-.cw-shell__pending-stat > .ui-stat-card { width: 100%; height: 100%; }
+.cw-shell__pending-stat > .ui-stat-card { width: 100%; }
 .cw-shell__home-stats-grid .ui-stat-card__subtitle,
 .cw-shell__activity-row > span:nth-child(2) {
   white-space: nowrap;
@@ -564,7 +572,7 @@
 .cw-shell__employees-icon-list .cw-shell__employee-icon-item { width: 100%; text-align: left; }
 .cw-shell__list-container .ui-toolbar, .cw-shell__list-container .ui-toolbar__filters { flex-wrap: wrap; }
 @container (max-width: 680px) {
-  .cw-shell__home-summary { grid-template-columns: minmax(0, 1fr); }
+  .cw-shell__home-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* 数据面板区（12 栅格：第一排 7+5，第二排 7+5）*/
@@ -1110,6 +1118,16 @@
   align-items: center;
   gap: 12px;
   margin-bottom: 24px;
+}
+
+.cw-shell__desk-heading:has(+ .cw-shell__desk-subtitle) {
+  margin-bottom: var(--cw-space-1);
+}
+
+.cw-shell__desk-subtitle {
+  font-size: var(--cw-size-small);
+  color: var(--cw-text-2);
+  margin: 0 0 var(--cw-space-4);
 }
 
 .cw-shell__desk-snapshot {
