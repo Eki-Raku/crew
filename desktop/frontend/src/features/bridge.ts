@@ -16,6 +16,7 @@ import type {
   TaskCreateInput,
   TaskEventPage,
   TaskReviewInput,
+  TokenUsageHistory,
   Artifact,
 } from './types'
 
@@ -72,6 +73,7 @@ export interface MVPOperationClient {
   createProject(name: string, directory: string, requestId?: string): Promise<{ project_id: string }>
   readEmployees(): Promise<EmployeePage | null>
   readTaskEvents(projectId: string, range: { from: string; to: string; tz: string }): Promise<TaskEventPage | null>
+  readUsageHistory(range: { from: string; to: string; tz: string }): Promise<TokenUsageHistory | null>
   readProject(projectId: string): Promise<ProjectSnapshot>
   createPosition(projectId: string, name: string, requestId?: string): Promise<{ position_id: string }>
   saveEmployee(input: EmployeeSaveInput, requestId?: string): Promise<{ employee_id: string }>
@@ -278,6 +280,25 @@ export function createMVPClient(
         cursor = page.next_page_cursor
       }
       throw new MVPBridgeError('unavailable', '任务事件历史超过 20 页。')
+    },
+
+    async readUsageHistory(range) {
+      try {
+        return await call<TokenUsageHistory>('usage.history.read', {
+          from: range.from,
+          to: range.to,
+          tz: range.tz,
+        })
+      } catch (error) {
+        if (
+          error instanceof MVPBridgeError &&
+          (error.code === 'invalid_request' ||
+            /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(error.message + ' ' + error.code))
+        ) {
+          return null
+        }
+        throw error
+      }
     },
 
     readProject(projectId) {

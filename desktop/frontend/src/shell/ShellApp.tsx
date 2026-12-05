@@ -9,6 +9,7 @@ import { ManagerDesk } from './ManagerDesk'
 import { deskAgenda, deskName, workRows, type WorkRow } from './deskData'
 import { ActionBar } from './ActionBar'
 import { eventRange } from './dashboardData'
+import { usageRange } from '@/features/usageRange'
 import type { EmployeePage, ProjectSnapshot, TaskEventPage, TokenUsageHistory } from '@/features/types'
 import { TopBar } from './TopBar'
 import { FootBar } from './FootBar'
@@ -103,6 +104,7 @@ export function ShellApp() {
   const [directoryFailed, setDirectoryFailed] = useState(false)
   const [eventHistory, setEventHistory] = useState<TaskEventPage | null>()
   const [eventReadFailed, setEventReadFailed] = useState(false)
+  const [realTokenHistory, setRealTokenHistory] = useState<TokenUsageHistory | null>(null)
   const [raw, setRaw] = useState<ProjectSnapshot>()
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
@@ -170,12 +172,52 @@ export function ShellApp() {
   }, [client, requestedProject, isSnapshot, isDemo])
   const currentRefresh = useRef(refresh)
   currentRefresh.current = refresh
+  const usageInFlight = useRef(false)
+  const usageSequence = useRef(0)
+  const fetchUsageHistory = useCallback(async () => {
+    if (isSnapshot || previewTokens || !client) return
+    if (usageInFlight.current) return
+    usageInFlight.current = true
+    const seq = ++usageSequence.current
+    try {
+      const next = await client.readUsageHistory(usageRange())
+      if (seq !== usageSequence.current) return
+      setRealTokenHistory(next)
+    } catch {
+      // 失败时保留上次有效用量；若从未成功过则维持 null（界面显示未知）
+    } finally {
+      if (seq === usageSequence.current) {
+        usageInFlight.current = false
+      }
+    }
+  }, [client, isSnapshot, previewTokens])
+  const currentFetchUsage = useRef(fetchUsageHistory)
+  currentFetchUsage.current = fetchUsageHistory
   const manualRead = useRef(false)
   const afterWrite = useCallback(async () => {
     manualRead.current = true
-    try { await currentRefresh.current() }
+    try { await Promise.all([currentRefresh.current(), currentFetchUsage.current()]) }
     finally { manualRead.current = false }
   }, [])
+  useEffect(() => {
+    if (isSnapshot || previewTokens || !client) return
+    void fetchUsageHistory()
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchUsageHistory()
+      }
+    }, 5 * 60 * 1000)
+    return () => {
+      usageSequence.current++
+      usageInFlight.current = false
+      window.clearInterval(timer)
+    }
+  }, [client, isSnapshot, previewTokens, fetchUsageHistory])
+  useEffect(() => {
+    if (activePage === 'home' || activePage === 'usage') {
+      void fetchUsageHistory()
+    }
+  }, [activePage, fetchUsageHistory])
   useEffect(() => {
     let reading = false
     let active = true
@@ -244,7 +286,8 @@ export function ShellApp() {
     setHistory(entries => entries.map((entry, i) => i === historyIndex ? { ...entry, selection: next } : entry))
     if (row) setInspectorCollapsed(false)
   }
-  const tokenHistory = import.meta.env.DEV && previewTokens && project?.id === snapshotData.projects[0].id ? tokenFixture : null
+  const isPreviewTokens = import.meta.env.DEV && previewTokens && project?.id === snapshotData.projects[0].id
+  const tokenHistory = isPreviewTokens ? tokenFixture : isSnapshot ? null : realTokenHistory
   const effectiveDirectory = import.meta.env.DEV && previewEmployees ? employeesFixture : directory
   const employeesPreview = import.meta.env.DEV && previewEmployees && effectiveDirectory !== null
   const referenceTime = sync.kind === 'snapshot' ? new Date(sync.at) : new Date()
@@ -453,7 +496,7 @@ export function ShellApp() {
             </div>
           </div>
         ) : activePage === 'home' ? (
-          <HomePage tokenHistory={tokenHistory} tokenPreview={tokenHistory !== null} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
+          <HomePage tokenHistory={tokenHistory} tokenPreview={isPreviewTokens} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
             project={project}
             selection={selection}
             onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}
@@ -470,7 +513,7 @@ export function ShellApp() {
           <UsagePage
             history={tokenHistory}
             channels={project.channels}
-            preview={tokenHistory !== null}
+            preview={isPreviewTokens}
           />
         ) : activePage === 'employees' ? (
           <>

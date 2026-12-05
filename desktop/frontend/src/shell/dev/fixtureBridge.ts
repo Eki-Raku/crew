@@ -8,6 +8,7 @@ import type {
   Position,
   Project,
   Task,
+  TokenUsageHistory,
 } from '@/features/types'
 
 interface FixtureState {
@@ -21,6 +22,7 @@ interface FixtureState {
   pickDirectoryQueue: string[]
   pickBriefQueue: Array<BriefPickResult | ''>
   dispatchCalls: Array<{ op: string; request_id?: string; data: Record<string, unknown> }>
+  tokenHistory?: TokenUsageHistory
 }
 
 export function createFixtureBridge(seed?: Partial<FixtureState>): {
@@ -420,6 +422,19 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
             found.state = 'dispatched'
           }
           return ok({ case_id: cid, assignments: results })
+        }
+
+        case 'usage.history.read': {
+          if (state.tokenHistory) return ok(state.tokenHistory)
+          const previewTokens =
+            import.meta.env.DEV &&
+            typeof window !== 'undefined' &&
+            new URLSearchParams(window.location.search).get('preview') === 'tokens'
+          if (previewTokens) {
+            const { default: history } = await import('../../../test-ui/fixtures/token-usage-history.json')
+            return ok(history)
+          }
+          return fail('invalid_request', `未知操作：${req.op}`)
         }
 
         default:

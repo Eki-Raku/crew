@@ -1142,6 +1142,8 @@ z 层：`base 0 / sticky 10 / overlay 20 / popover 30 / dialog 40 / toast 50`。
 - `TokenUsageBucket`：一个桶 = 一小时的一个渠道×模型的归属用量（start UTC instant, channel_id, model, requests, fresh_input, cache_read, cache_write, output, input_semantics, output_includes_reasoning, estimated）
 - `TokenUsageHistory`：用量历史（tz, from, to, granularity: 'hour', buckets, coverage: { status, undated_sessions, missing_fields, cache_write_unreported_channels }）
 
+**数据来源与刷新时机**：真实模式调用 `usage.history.read`（不传 `project_id` 与 `channel_ids`，查询近 7 个本地日）于应用启动、打开首页或「用量」页、执行刷新动作及窗口可见时每 5 分钟单飞拉取，失败时保留上次有效数据、无数据则显示未知。
+
 **统计口径（仅已采样且可归属日期的实测数据，永不估算）**：所有汇总指标、趋势柱、渠道/模型行与请求数均严格排除 `estimated: true` 的估算桶。位于 `coverage.cache_write_unreported_channels` 的渠道其 `cache_write` 属于不适用分项（非缺失）：`fresh_input`、`cache_read`、`output` 三项非空即计入，真实消耗 = `fresh_input + cache_read + output`，命中率分母 = `fresh_input + cache_read`；其余渠道仍要求四项非空才计入。实际计入桶数为 0 的 KPI 与渠道/模型行在请求数、Tokens、命中率均显示「—」（不显示「0」）；已计入桶的实测总和为 0 时仍显示「0」。界面不展示任何带 `*` 标记的局部值或估算值。
 
 **指标定义**（CC Switch 口径）：
