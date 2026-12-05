@@ -1,10 +1,12 @@
 /** 新外壳主入口 */
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { bridgeMode } from '@/app/bridge'
 import { createMVPClient } from '@/features/bridge'
 import type { SnapProject, SyncState } from '@/frame/chrome'
 import { buildAgenda, buildFooter } from '@/frame/chrome'
-import { adaptProjectSnapshot, createLiveSyncState } from './data'
+import { adaptCase, adaptProjectSnapshot, createLiveSyncState } from './data'
+import { ActionBar } from './ActionBar'
+import type { ProjectSnapshot } from '@/features/types'
 import { TopBar } from './TopBar'
 import { FootBar } from './FootBar'
 import { LeftNav } from './LeftNav'
@@ -33,8 +35,24 @@ interface NavigationHistory {
 
 export function ShellApp() {
   const mode = bridgeMode()
-  const isSnapshot = mode === 'browser' && new URLSearchParams(window.location.search).get('data') === 'snapshot'
-
+  const source = new URLSearchParams(window.location.search).get('data')
+  const isSnapshot = source === 'snapshot'
+  const isDemo = import.meta.env.DEV && source === 'demo'
+  const liveClient = useMemo(() => createMVPClient(), [])
+  const [demoClient, setDemoClient] = useState<typeof liveClient>()
+  useEffect(() => {
+    let active = true
+    if (import.meta.env.DEV && source === 'demo') {
+      void import('./dev/demoBridge').then(({ createDemoBridge }) => {
+        const { bridge } = createDemoBridge()
+        if (active) setDemoClient(createMVPClient(() => bridge))
+      })
+    }
+    return () => { active = false }
+  }, [source])
+  const client = isSnapshot ? undefined : isDemo ? demoClient : mode === 'desktop' && liveClient.hasBridge() ? liveClient : undefined
+  const [requestedProject, setRequestedProject] = useState('')
+  const [raw, setRaw] = useState<ProjectSnapshot>()
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
   const [activePage, setActivePage] = useState<Page>('home')
@@ -48,67 +66,68 @@ export function ShellApp() {
   const [historyIndex, setHistoryIndex] = useState(0)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
 
-  // 加载数据
-  useEffect(() => {
+  const caseId = selection?.kind === 'case' ? selection.id : undefined
+  const sequence = useRef(0)
+  const lastOk = useRef<string>(undefined)
+  const refresh = useCallback(async () => {
+    const revision = ++sequence.current
     if (isSnapshot) {
-      // 快照模式：加载 snapshot.json 的所有项目
-      const data = snapshotData as any
-      if (data.projects && data.projects.length > 0) {
-        setAllProjects(data.projects.map((p: any) => ({ id: p.id, name: p.name, directory: p.directory })))
-        const proj = data.projects[0]
-        setProject({
-          id: proj.id,
-          name: proj.name,
-          directory: proj.directory,
-          positions: proj.positions || [],
-          employees: proj.employees || [],
-          cases: proj.cases || [],
-          tasks: proj.tasks || [],
-          channels: proj.channels || [],
-          materials: proj.materials || [],
-        })
-      }
+      const projects = snapshotData.projects
+      setAllProjects(projects)
+      setProject((projects.find(p => p.id === requestedProject) ?? projects[0]) as SnapProject)
       return
     }
-
-    if (mode === 'browser') {
-      // 浏览器模式：不加载数据
+    if (!client) return
+    const workspace = await client.readWorkspace()
+    if (revision !== sequence.current) return
+    setAllProjects(workspace.projects)
+    const target = workspace.projects.find(p => p.id === requestedProject) ?? workspace.projects[0]
+    if (!target) {
+      setProject(undefined)
+      setRaw(undefined)
       return
     }
-
-    // 桌面模式：轮询读取
-    const client = createMVPClient()
-    let lastOkAt: string | undefined
-    let currentProjectId: string | undefined
-
+    const snapshot = await client.readProject(target.id)
+    const next = adaptProjectSnapshot(snapshot)
+    if (revision !== sequence.current) return
+    let detailError: unknown
+    // 首页待办需要经理最后一轮回复和方案分工；其他页只读取选中的任务书。
+    next.cases = await Promise.all(next.cases.map(async summary => {
+      const neededForAgenda = activePage === 'home' && ['discussing', 'ready_to_dispatch'].includes(summary.state)
+      if (summary.id !== caseId && !neededForAgenda) return summary
+      try { return adaptCase(await client.readCase(target.id, summary.id)) }
+      catch (error) { detailError = error; return summary }
+    }))
+    if (revision !== sequence.current) return
+    setRaw(snapshot)
+    setProject(next)
+    if (detailError) throw detailError
+    lastOk.current = new Date().toISOString()
+    setSync(createLiveSyncState(lastOk.current))
+  }, [client, requestedProject, caseId, activePage, isSnapshot])
+  const currentRefresh = useRef(refresh)
+  currentRefresh.current = refresh
+  const manualRead = useRef(false)
+  const afterWrite = useCallback(async () => {
+    manualRead.current = true
+    try { await currentRefresh.current() }
+    finally { manualRead.current = false }
+  }, [])
+  useEffect(() => {
+    let reading = false
+    let active = true
     const poll = async () => {
-      try {
-        const workspace = await client.readWorkspace()
-        setAllProjects(workspace.projects.map((p) => ({ id: p.id, name: p.name, directory: p.directory })))
-
-        if (workspace.projects.length === 0) {
-          setSync(createLiveSyncState(lastOkAt))
-          return
-        }
-
-        const projectId = currentProjectId ?? workspace.projects[0].id
-        currentProjectId = projectId
-
-        const snapshot = await client.readProject(projectId)
-        const adapted = adaptProjectSnapshot(snapshot)
-        setProject(adapted)
-        lastOkAt = new Date().toISOString()
-        setSync(createLiveSyncState(lastOkAt))
-      } catch (error) {
-        const errorMsg = error instanceof Error ? error.message : String(error)
-        setSync(createLiveSyncState(lastOkAt, errorMsg))
-      }
+      if (reading || manualRead.current) return
+      reading = true
+      try { await refresh() }
+      catch (error) {
+        if (active) setSync(createLiveSyncState(lastOk.current, error instanceof Error ? error.message : String(error)))
+      } finally { reading = false }
     }
-
-    poll()
-    const timer = setInterval(poll, 3000)
-    return () => clearInterval(timer)
-  }, [mode, isSnapshot])
+    void poll()
+    const timer = client ? window.setInterval(poll, 1000) : undefined
+    return () => { active = false; sequence.current++; window.clearInterval(timer) }
+  }, [client, refresh])
 
   // 导航历史
   const navigate = useCallback((page: Page, newSelection?: Selection) => {
@@ -147,7 +166,7 @@ export function ShellApp() {
   const baseFooter = buildFooter({ projects: project ? [project] : [], sync }, project, new Date())
   // 浏览器模式且非快照：明确告知未连接桌面宿主（不改共享的 buildFooter 口径）
   const footerReadings: typeof baseFooter =
-    mode === 'browser' && !isSnapshot && baseFooter.length === 0
+    mode === 'browser' && !isSnapshot && !isDemo && baseFooter.length === 0
       ? [{ id: 'sync', short: '未连接桌面宿主', tone: 'neutral', title: '同步状态', details: [{ label: '说明', value: '在 Crew 桌面窗口中运行才能读取本机项目。' }] }]
       : baseFooter
 
@@ -207,19 +226,25 @@ export function ShellApp() {
   )
 
   const handleProjectClick = useCallback(() => {
-    if (mode === 'browser' && !isSnapshot) {
+    if (mode === 'browser' && !isSnapshot && !isDemo) {
       // 浏览器模式无项目时不打开菜单
       return
     }
     setProjectMenuOpen(true)
-  }, [mode, isSnapshot])
+  }, [mode, isSnapshot, isDemo])
 
   const handleProjectSwitch = useCallback((projectId: string) => {
-    // TODO: 实现项目切换逻辑
-    // 当前只支持快照模式，桌面模式需要调用 client.readProject(projectId)
-    console.log('切换到项目', projectId)
+    if (projectId !== project?.id) {
+      sequence.current++
+      setRequestedProject(projectId)
+      setProject(undefined)
+      setRaw(undefined)
+      setSelection(null)
+      setHistory([{ page: activePage }])
+      setHistoryIndex(0)
+    }
     setProjectMenuOpen(false)
-  }, [])
+  }, [project?.id, activePage])
 
   // 快捷键
   useShortcuts({
@@ -242,6 +267,7 @@ export function ShellApp() {
     <div className="cw-shell" data-nav-collapsed={navCollapsed} data-inspector-collapsed={inspectorCollapsed}>
       {/* 顶栏 */}
       <TopBar
+        demo={isDemo}
         navCollapsed={navCollapsed}
         inspectorCollapsed={inspectorCollapsed}
         onToggleNav={() => setNavCollapsed(!navCollapsed)}
@@ -254,8 +280,8 @@ export function ShellApp() {
         onProjectClick={handleProjectClick}
         nextAction={agenda.next ? { verb: nextVerb, title: agenda.next.title } : null}
         pendingCount={agenda.total}
-        onNextClick={() => {}}
-        onPendingClick={() => {}}
+        onNextClick={() => agenda.next && navigate('home', { kind: agenda.next.targetType === 'case' ? 'case' : 'task', id: agenda.next.targetId })}
+        onPendingClick={() => navigate('home')}
         hasSelection={!!selection}
       />
 
@@ -295,7 +321,7 @@ export function ShellApp() {
                   fontSize: '13px',
                 }}
               >
-                {mode === 'browser' && !isSnapshot ? '未连接桌面宿主' : '无项目'}
+                {mode === 'browser' && !isSnapshot && !isDemo ? '未连接桌面宿主' : '无项目'}
               </div>
             ) : (
               allProjects.map((p) => (
@@ -345,7 +371,10 @@ export function ShellApp() {
 
       {/* 中栏 */}
       <div className="cw-shell__main">
-        {mode === 'browser' && !isSnapshot ? (
+        {project && <ActionBar key={[project.id, selection?.kind, selection?.id].join('/')}
+          project={project} raw={raw} selection={selection} client={client} snapshot={isSnapshot} refresh={afterWrite} />}
+        {sync.kind === 'live' && sync.error && <div className="cw-shell__inline-error" role="alert">{sync.error}</div>}
+        {mode === 'browser' && !isSnapshot && !isDemo ? (
           <div className="cw-shell__page-content">
             <EmptyState
               title="未连接桌面宿主"
@@ -380,17 +409,6 @@ export function ShellApp() {
           />
         ) : (
           <>
-            <div className="cw-shell__page-header">
-              <div className="cw-shell__page-header-status">
-                <span style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>
-                  {activePage === 'conversations' ? '对话'
-                  : activePage === 'delivery' ? '交付'
-                  : activePage === 'channels' ? '渠道与额度'
-                  : activePage === 'settings' ? '设置'
-                  : ''}
-                </span>
-              </div>
-            </div>
             <div className="cw-shell__page-content">
               <div className="cw-shell__list-container">
                 <h1 className="cw-shell__page-title">

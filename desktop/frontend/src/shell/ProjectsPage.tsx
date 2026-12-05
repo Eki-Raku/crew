@@ -125,10 +125,6 @@ export function ProjectsPage({ project, selectedId, onSelect }: ProjectsPageProp
   return (
     <>
       {/* 操作条空，页面标题在内容区 */}
-      <div className="cw-shell__page-header">
-        <div className="cw-shell__page-header-status" />
-      </div>
-
       <div className="cw-shell__page-content">
         <div className="cw-shell__list-container" onKeyDown={handleKeyDown} tabIndex={0}>
           <h1 className="cw-shell__page-title">项目空间</h1>

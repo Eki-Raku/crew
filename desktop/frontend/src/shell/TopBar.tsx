@@ -3,6 +3,7 @@ import { IconButton } from '@/ui'
 import { ChevronLeft, ChevronRight, Menu, PanelLeft, PanelRight } from '@/ui/icons'
 
 interface TopBarProps {
+  demo?: boolean
   navCollapsed: boolean
   inspectorCollapsed: boolean
   onToggleNav: () => void
@@ -21,6 +22,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  demo,
   navCollapsed,
   inspectorCollapsed,
   onToggleNav,
@@ -68,6 +70,7 @@ export function TopBar({
         </button>
       </div>
 
+      {demo && <strong className="cw-shell__demo">演示数据 · 操作只改内存，不会真正执行</strong>}
       {/* Main */}
       <div className="cw-shell__top-main">
         {hasNext ? (
@@ -75,8 +78,7 @@ export function TopBar({
             <button
               className="cw-split-btn__main"
               onClick={onNextClick}
-              disabled
-              title="办理功能迁入中"
+
               style={{
                 height: '26px',
                 padding: '0 10px',
@@ -86,8 +88,8 @@ export function TopBar({
                 borderRight: 'none',
                 background: 'var(--cw-surface)',
                 color: 'var(--cw-text)',
-                cursor: 'not-allowed',
-                opacity: 0.45,
+                cursor: 'pointer',
+
                 maxWidth: '320px',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -99,8 +101,7 @@ export function TopBar({
             <button
               className="cw-split-btn__menu"
               onClick={onPendingClick}
-              disabled
-              title="办理功能迁入中"
+
               style={{
                 height: '26px',
                 padding: '0 8px',
@@ -109,8 +110,8 @@ export function TopBar({
                 border: '1px solid var(--cw-border)',
                 background: 'var(--cw-surface)',
                 color: 'var(--cw-status-waiting)',
-                cursor: 'not-allowed',
-                opacity: 0.45,
+                cursor: 'pointer',
+
                 fontVariantNumeric: 'tabular-nums',
                 display: 'flex',
                 alignItems: 'center',

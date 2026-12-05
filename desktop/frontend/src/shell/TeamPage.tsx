@@ -1,5 +1,5 @@
 /** 团队页：按岗位分组列员工 + 共享上下文空间（0.4.0）*/
-import { List, Row, StatusSquare, EmptyState, Button } from '@/ui'
+import { List, Row, StatusSquare, EmptyState } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
 import { deriveEmployeeStatus } from './employeeStatus'
 
@@ -58,20 +58,6 @@ export function TeamPage({ project, onSelectEmployee }: TeamPageProps) {
   return (
     <>
       {/* 操作条空，页面标题在内容区 */}
-      <div className="cw-shell__page-header">
-        <div className="cw-shell__page-header-status" />
-        <div className="cw-shell__page-header-actions">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled
-            aria-label="调整组织架构（功能迁入中）"
-          >
-            调整组织架构
-          </Button>
-        </div>
-      </div>
-
       <div className="cw-shell__page-content">
         <div className="cw-shell__list-container">
           <h1 className="cw-shell__page-title">团队</h1>

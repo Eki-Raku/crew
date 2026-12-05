@@ -1,5 +1,5 @@
 /** 首页：等你处理、智能体健康、低额度预警、进行中的任务、统计（0.4.0）*/
-import { List, Row, StatusSquare, StageBar, Button, EmptyState } from '@/ui'
+import { List, Row, StatusSquare, StageBar, EmptyState } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
 import { buildAgenda, channelQuota } from '@/frame/chrome'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
@@ -124,20 +124,6 @@ export function HomePage({
   return (
     <>
       {/* 操作条：主操作是处理第一件待办 */}
-      <div className="cw-shell__page-header">
-        <div className="cw-shell__page-header-status" />
-        <div className="cw-shell__page-header-actions">
-          <Button
-            variant="primary"
-            size="sm"
-            disabled
-            aria-label="处理第一件待办（办理功能迁入中）"
-          >
-            {agenda.next ? nextVerb : '无待办'}
-          </Button>
-        </div>
-      </div>
-
       <div className="cw-shell__page-content">
         <div className="cw-shell__home-container">
           {/* 页面标题 */}

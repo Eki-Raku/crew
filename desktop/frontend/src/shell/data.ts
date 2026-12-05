@@ -149,3 +149,25 @@ export function adaptProjectSnapshot(snapshot: ProjectSnapshot): SnapProject {
 export function createLiveSyncState(lastOkAt?: string, error?: string): SyncState {
   return { kind: 'live', lastOkAt, error }
 }
+
+export function adaptCase(detail: import('@/features/types').AuditCase): SnapCase {
+  const turns = detail.turns.map(turn => ({
+    id: turn.id, action: turn.action, text: turn.text, reply: turn.reply, questions: turn.questions,
+    failed: Boolean(turn.error || turn.execution.state === 'failed'),
+    at: turn.execution.delivery?.occurred_at, recordedAt: turn.execution.delivery?.recorded_at,
+    seq: turn.execution.delivery?.event_seq,
+  }))
+  const last = turns.at(-1)
+  const plan = detail.plan
+  return {
+    id: detail.id, title: detail.title, state: detail.state, turns,
+    lastTurn: last ? { replied: Boolean(last.reply || last.questions?.length), failed: last.failed, at: last.at } : null,
+    managerId: detail.manager_id, employeeIds: detail.employee_ids,
+    brief: { ...detail.brief, bytes: new TextEncoder().encode(detail.brief.markdown).length },
+    planVersion: plan?.version ?? null,
+    assignmentTaskIds: plan?.assignments.map(a => a.task_id) ?? [],
+    plan: plan ? { ...plan, assignments: plan.assignments.map(a => ({
+      employeeId: a.employee_id, taskId: a.task_id, scope: a.scope, title: a.title, digest: a.context_digest,
+    })) } : null,
+  }
+}
