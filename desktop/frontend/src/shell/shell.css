@@ -1478,3 +1478,9 @@
   font-size: 12px;
   color: var(--cw-status-failed);
 }
+
+.cw-shell__quota-muted-note {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--cw-text-3);
+}

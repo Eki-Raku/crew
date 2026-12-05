@@ -4,10 +4,11 @@ import userEvent from '@testing-library/user-event'
 import fixture from './fixtures/token-usage-history.json'
 import quotaStatusFixture from '../../../contracts/testdata/mvp-monitor/quota-status.response.json'
 import snapshot from '../src/frame/snapshot.json'
-import { UiProvider } from '../src/ui'
+import { UiProvider, Switch } from '../src/ui'
 import { UsageOverview } from '../src/ui/usage/UsageOverview'
 import { createMVPClient } from '../src/features/bridge'
-import { buildQuotaHistorySeries } from '../src/features/quota'
+import { buildQuotaHistorySeries, formatQuotaLocalDateTime, quotaErrorLabel } from '../src/features/quota'
+import { notes } from '../src/features/usage'
 import type { QuotaReading, QuotaStatusResult, TokenUsageHistory } from '../src/features/types'
 import { HomePage } from '../src/shell/HomePage'
 import { UsagePage } from '../src/shell/UsagePage'
@@ -225,5 +226,263 @@ describe('D. Settings page quota controls', () => {
 
     await vi.advanceTimersByTimeAsync(1)
     expect(refreshBtn).not.toBeDisabled()
+  })
+
+  it('hides stale error after newer success (same or other source), shows error when newer, and maps success source labels', () => {
+    const noopUpdate = vi.fn(async (channelId: string, webReadEnabled: boolean): Promise<QuotaStatusResult> => ({
+      channel_id: channelId,
+      settings: { web_read_enabled: webReadEnabled, disabled_reason: null },
+      readings: [],
+      channel_sample_state: [],
+    }))
+    const noopRefresh = vi.fn(async () => null)
+
+    const webSuccessAt = '2026-12-05T17:45:00Z'
+    const olderCliErrorAt = '2026-12-05T17:40:00Z'
+    const newerCliErrorAt = '2026-12-05T17:50:00Z'
+
+    const { rerender } = render(
+      <UiProvider>
+        <SettingsPage
+          projectId="p1"
+          channels={[
+            { id: 'codex', name: 'Codex 订阅', provider: 'codex' },
+            { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity' },
+            { id: 'claude', name: 'Claude 订阅', provider: 'claude' },
+            { id: 'custom-a', name: 'Custom A', provider: 'codex' },
+          ]}
+          quotaByChannel={{
+            'p1:codex': {
+              channel_id: 'p1:codex',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'web', last_success_at: webSuccessAt, last_error_code: 'not_signed_in', last_error_at: olderCliErrorAt },
+                { source: 'app-server', last_error_code: 'not_signed_in', last_error_at: olderCliErrorAt },
+              ],
+            },
+            'p1:antigravity': {
+              channel_id: 'p1:antigravity',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'agy-usage', last_success_at: webSuccessAt },
+              ],
+            },
+            'p1:claude': {
+              channel_id: 'p1:claude',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'stream-json', last_success_at: webSuccessAt },
+              ],
+            },
+            'p1:custom-a': {
+              channel_id: 'p1:custom-a',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'app-server', last_success_at: webSuccessAt },
+              ],
+            },
+          }}
+          onUpdateQuotaSettings={noopUpdate}
+          onRefreshQuota={noopRefresh}
+        />
+      </UiProvider>,
+    )
+
+    const formatted = formatQuotaLocalDateTime(webSuccessAt)
+    expect(screen.getByText(`最近成功：${formatted} · 网页`)).toBeVisible()
+    expect(screen.getByText(`最近成功：${formatted} · agy usage`)).toBeVisible()
+    expect(screen.getByText(`最近成功：${formatted} · 会话日志`)).toBeVisible()
+    expect(screen.getByText(`最近成功：${formatted} · 官方 CLI`)).toBeVisible()
+    expect(screen.queryByText('最近错误：未登录')).toBeNull()
+
+    // Newer error on app-server after web success -> error is shown
+    rerender(
+      <UiProvider>
+        <SettingsPage
+          projectId="p1"
+          channels={[{ id: 'codex', name: 'Codex 订阅', provider: 'codex' }]}
+          quotaByChannel={{
+            'p1:codex': {
+              channel_id: 'p1:codex',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'web', last_success_at: webSuccessAt },
+                { source: 'app-server', last_error_code: 'not_signed_in', last_error_at: newerCliErrorAt },
+              ],
+            },
+          }}
+          onUpdateQuotaSettings={noopUpdate}
+          onRefreshQuota={noopRefresh}
+        />
+      </UiProvider>,
+    )
+
+    expect(screen.getByText('最近错误：未登录')).toBeVisible()
+  })
+
+  it('renders Claude keychain note, new error code labels, and Antigravity credential_incomplete muted line instead of error', () => {
+    expect(quotaErrorLabel('keychain_denied')).toBe('钥匙串访问被拒绝，可在系统弹窗中重新允许')
+    expect(quotaErrorLabel('credential_incomplete')).toBe('登录信息缺少网页读取所需字段，已改用 agy usage')
+
+    const noopUpdate = vi.fn(async (channelId: string, webReadEnabled: boolean): Promise<QuotaStatusResult> => ({
+      channel_id: channelId,
+      settings: { web_read_enabled: webReadEnabled, disabled_reason: null },
+      readings: [],
+      channel_sample_state: [],
+    }))
+    const noopRefresh = vi.fn(async () => null)
+
+    render(
+      <UiProvider>
+        <SettingsPage
+          projectId="p1"
+          channels={[
+            { id: 'claude', name: 'Claude 订阅', provider: 'claude' },
+            { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity' },
+          ]}
+          quotaByChannel={{
+            'p1:claude': {
+              channel_id: 'p1:claude',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'web', last_error_code: 'keychain_denied', last_error_at: '2026-12-05T17:40:00Z' },
+              ],
+            },
+            'p1:antigravity': {
+              channel_id: 'p1:antigravity',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'web', last_error_code: 'credential_incomplete', last_error_at: '2026-12-05T17:40:00Z' },
+                { source: 'agy-usage', last_success_at: '2026-12-05T17:45:00Z' },
+              ],
+            },
+          }}
+          onUpdateQuotaSettings={noopUpdate}
+          onRefreshQuota={noopRefresh}
+        />
+      </UiProvider>,
+    )
+
+    expect(
+      screen.getByText('首次读取会请求访问钥匙串中的 Claude Code 登录信息，请在系统弹窗中点“允许”。Crew 只在读取时使用，不保存。'),
+    ).toBeVisible()
+    expect(screen.getByText('最近错误：钥匙串访问被拒绝，可在系统弹窗中重新允许')).toBeVisible()
+    expect(screen.getByText('网页读取不可用：登录信息缺少所需字段，当前通过 agy usage 读取')).toBeVisible()
+    expect(screen.queryByText('最近错误：登录信息缺少网页读取所需字段，已改用 agy usage')).toBeNull()
+  })
+
+  it('shows Antigravity muted line when web is not_signed_in and fallback agy-usage has newer success', () => {
+    const noopUpdate = vi.fn(async (channelId: string, webReadEnabled: boolean): Promise<QuotaStatusResult> => ({
+      channel_id: channelId,
+      settings: { web_read_enabled: webReadEnabled, disabled_reason: null },
+      readings: [],
+      channel_sample_state: [],
+    }))
+    const noopRefresh = vi.fn(async () => null)
+
+    render(
+      <UiProvider>
+        <SettingsPage
+          projectId="p1"
+          channels={[{ id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity' }]}
+          quotaByChannel={{
+            'p1:antigravity': {
+              channel_id: 'p1:antigravity',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [
+                { source: 'web', last_error_code: 'not_signed_in', last_error_at: '2026-12-05T17:40:00Z' },
+                { source: 'agy-usage', last_success_at: '2026-12-05T17:45:00Z' },
+              ],
+            },
+          }}
+          onUpdateQuotaSettings={noopUpdate}
+          onRefreshQuota={noopRefresh}
+        />
+      </UiProvider>,
+    )
+
+    expect(screen.getByText('网页读取不可用：登录信息缺少所需字段，当前通过 agy usage 读取')).toBeVisible()
+    expect(screen.queryByText('最近错误：未登录')).toBeNull()
+  })
+
+  it('Switch component exposes role="switch", aria-checked, disabled state, and toggles on Space and Enter', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+
+    const { rerender } = render(
+      <UiProvider>
+        <Switch checked={false} onChange={onChange} label="网页读取" aria-label="Codex 网页读取" />
+      </UiProvider>,
+    )
+
+    const sw = screen.getByRole('switch', { name: 'Codex 网页读取' })
+    expect(sw.tagName).toBe('BUTTON')
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+    expect(sw).not.toBeDisabled()
+
+    sw.focus()
+    await user.keyboard(' ')
+    expect(onChange).toHaveBeenNthCalledWith(1, true)
+
+    rerender(
+      <UiProvider>
+        <Switch checked={true} onChange={onChange} label="网页读取" aria-label="Codex 网页读取" />
+      </UiProvider>,
+    )
+    expect(sw.getAttribute('aria-checked')).toBe('true')
+
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenNthCalledWith(2, false)
+
+    rerender(
+      <UiProvider>
+        <Switch checked={true} onChange={onChange} disabled label="网页读取" aria-label="Codex 网页读取" />
+      </UiProvider>,
+    )
+    expect(sw).toBeDisabled()
+  })
+
+  it('token notes use channelShortName for unreported channels', () => {
+    const history: TokenUsageHistory = {
+      tz: 'Asia/Taipei',
+      from: '2026-12-05T00:00:00Z',
+      to: '2026-12-05T23:59:59Z',
+      granularity: 'hour',
+      buckets: [
+        {
+          start: '2026-12-05T00:00:00Z',
+          channel_id: 'antigravity',
+          model: 'gemini-4',
+          requests: 1,
+          fresh_input: 100,
+          cache_read: 50,
+          cache_write: null,
+          output: 20,
+          input_semantics: 'excludes_cache',
+          output_includes_reasoning: null,
+          estimated: false,
+        },
+      ],
+      coverage: {
+        status: 'complete',
+        undated_sessions: 0,
+        missing_fields: [],
+        cache_write_unreported_channels: ['antigravity', 'codex'],
+      },
+    }
+
+    const lines = notes(history, [
+      { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity' },
+      { id: 'codex', name: 'Codex 订阅', provider: 'codex' },
+    ])
+    expect(lines).toEqual(['Antigravity、Codex 不报告缓存写入，按三项计算'])
   })
 })

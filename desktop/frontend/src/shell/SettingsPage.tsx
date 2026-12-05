@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, ChannelIcon, channelShortName, EmptyState, SettingsGroup } from '@/ui'
+import { Button, ChannelIcon, channelShortName, EmptyState, resolveChannelMarkKind, SettingsGroup, Switch } from '@/ui'
 import type { QuotaStatusResult } from '@/features/types'
-import { formatQuotaLocalDateTime, physicalChannelId, quotaErrorLabel } from '@/features/quota'
+import { physicalChannelId, resolveChannelSampleSummary } from '@/features/quota'
 import type { SnapChannel } from '@/frame/chrome'
 
 export interface SettingsPageProps {
@@ -108,14 +108,8 @@ export function SettingsPage({
               const isTosBlocked = disabledReason === 'tos_blocked'
 
               const sampleStates = status?.channel_sample_state ?? []
-              const latestSuccess = sampleStates
-                .map((s) => s.last_success_at)
-                .filter((v): v is string => Boolean(v))
-                .sort((a, b) => Date.parse(b) - Date.parse(a))[0]
-              const latestErrorState = sampleStates
-                .filter((s) => Boolean(s.last_error_code))
-                .sort((a, b) => Date.parse(b.last_error_at ?? '') - Date.parse(a.last_error_at ?? ''))[0]
-              const errorText = quotaErrorLabel(latestErrorState?.last_error_code)
+              const summary = resolveChannelSampleSummary(sampleStates, ch)
+              const isClaude = resolveChannelMarkKind(ch.id, ch.provider) === 'claude'
               const inlineError = inlineErrors[ch.id]
 
               return (
@@ -127,9 +121,19 @@ export function SettingsPage({
                     </div>
                     <div className="cw-shell__settings-quota-meta">
                       <span>每 15 分钟自动采集 · 手动刷新间隔不少于 30 秒</span>
-                      <span>最近成功：{latestSuccess ? formatQuotaLocalDateTime(latestSuccess) : '未知'}</span>
-                      {errorText && <span>最近错误：{errorText}</span>}
+                      <span>最近成功：{summary.latestSuccessText}</span>
+                      {summary.activeErrorText && <span>最近错误：{summary.activeErrorText}</span>}
                     </div>
+                    {summary.antigravityWebUnavailableNote && (
+                      <div className="cw-shell__quota-muted-note">
+                        {summary.antigravityWebUnavailableNote}
+                      </div>
+                    )}
+                    {isClaude && (
+                      <div className="cw-shell__quota-muted-note">
+                        首次读取会请求访问钥匙串中的 Claude Code 登录信息，请在系统弹窗中点“允许”。Crew 只在读取时使用，不保存。
+                      </div>
+                    )}
                     {isTosBlocked && (
                       <div className="cw-shell__quota-tos-note" role="status">
                         <span>厂商拒绝·已自动关闭</span>
@@ -149,16 +153,12 @@ export function SettingsPage({
                     )}
                   </div>
                   <div className="cw-shell__settings-quota-controls">
-                    <label className="cw-shell__settings-toggle">
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        aria-label={`${shortName} 网页读取`}
-                        checked={webReadEnabled}
-                        onChange={(e) => void handleToggle(ch, e.target.checked)}
-                      />
-                      <span>网页读取</span>
-                    </label>
+                    <Switch
+                      checked={webReadEnabled}
+                      onChange={(next) => void handleToggle(ch, next)}
+                      label="网页读取"
+                      aria-label={`${shortName} 网页读取`}
+                    />
                     <Button
                       variant="secondary"
                       size="sm"

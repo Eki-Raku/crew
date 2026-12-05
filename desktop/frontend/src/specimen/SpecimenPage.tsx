@@ -1,5 +1,6 @@
 /** Crew 样板页主组件 — DESIGN.md 0.3.0 验收版 */
 import { useState } from 'react'
+import { Switch } from '@/ui'
 import { TopBar, FootBar } from './Chrome'
 import { LeftNav } from './LeftNav'
 import { Inspector } from './Inspector'
@@ -109,6 +110,9 @@ function TypeSection() {
 
 /** 3. 按钮与输入 */
 function ButtonsSection() {
+  const [webReadOn, setWebReadOn] = useState(true)
+  const [webReadOff, setWebReadOff] = useState(false)
+
   return (
     <section style={{ padding: '0 0 24px', borderBottom: '1px solid var(--cw-border)', marginBottom: '24px' }}>
       <h2 style={{ fontSize: '15px', fontWeight: 600, marginBottom: '12px', color: 'var(--cw-text)' }}>
@@ -223,6 +227,15 @@ function ButtonsSection() {
               border: '1px solid var(--cw-border-control)',
             }}
           />
+        </div>
+
+        <div>
+          <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cw-text-2)', marginBottom: '8px' }}>开关 Switch（32×18）</div>
+          <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
+            <Switch checked={webReadOn} onChange={setWebReadOn} label="开启" />
+            <Switch checked={webReadOff} onChange={setWebReadOff} label="关闭" />
+            <Switch checked={true} onChange={() => {}} disabled label="禁用" />
+          </div>
         </div>
       </div>
     </section>

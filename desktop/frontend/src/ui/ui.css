@@ -1906,3 +1906,69 @@ button.ui-readout:focus-visible {
 /* measured charts */
 .ui-bar-chart, .ui-line-chart { width: 100%; min-width: 0; }
 .ui-bar-chart svg, .ui-line-chart svg { display: block; }
+
+/* Switch（32×18 轨道） */
+.ui-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cw-space-2);
+}
+
+.ui-switch__track {
+  position: relative;
+  box-sizing: border-box;
+  width: 32px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--cw-border-control);
+  border-radius: var(--cw-radius-full);
+  background: var(--cw-fill-selected);
+  cursor: pointer;
+  flex: none;
+  transition: background var(--cw-motion-fast) var(--cw-motion-ease),
+    border-color var(--cw-motion-fast) var(--cw-motion-ease);
+}
+
+.ui-switch__track:focus-visible {
+  outline: 2px solid var(--cw-focus);
+  outline-offset: 2px;
+}
+
+.ui-switch__thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--cw-surface);
+  transition: transform var(--cw-motion-base) var(--cw-motion-ease),
+    background var(--cw-motion-fast) var(--cw-motion-ease);
+}
+
+.ui-switch__track[aria-checked='true'] {
+  background: var(--cw-accent);
+  border-color: var(--cw-accent);
+}
+
+.ui-switch__track[aria-checked='true'] .ui-switch__thumb {
+  transform: translateX(14px);
+  background: var(--cw-on-accent);
+}
+
+.ui-switch__track:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ui-switch__label {
+  font-size: var(--cw-size-body);
+  color: var(--cw-text-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ui-switch--disabled .ui-switch__label {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

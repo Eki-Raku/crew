@@ -43,6 +43,8 @@ export type QuotaErrorCode =
   | 'rate_limited'
   | 'tos_blocked'
   | 'disabled'
+  | 'keychain_denied'
+  | 'credential_incomplete'
   | string
 
 export interface QuotaSettings {

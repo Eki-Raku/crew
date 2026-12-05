@@ -11,7 +11,7 @@ const now = new Date('2026-12-05T15:59:59Z')
 const notes = [
   '未计入：1 条估算',
   '2 个会话无法定位到日期，未计入趋势',
-  'Antigravity 订阅 不报告缓存写入，按三项计算',
+  'Antigravity 不报告缓存写入，按三项计算',
 ]
 
 afterEach(() => {

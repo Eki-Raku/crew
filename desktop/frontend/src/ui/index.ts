@@ -16,6 +16,9 @@ export type { TextInputProps } from './TextInput'
 export { SplitButton } from './SplitButton'
 export type { SplitButtonProps, SplitButtonMenuItem } from './SplitButton'
 
+export { Switch } from './Switch'
+export type { SwitchProps } from './Switch'
+
 // List Components
 export { List, Row } from './List'
 export type { ListProps, RowProps, ListHandle } from './List'

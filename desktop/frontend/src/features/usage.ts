@@ -1,6 +1,7 @@
 // Adapted from CC Switch (MIT, (c) 2025 Jason Young): usage.ts, usageTable.ts, format.ts
 
 import type { TokenUsageBucket, TokenUsageHistory } from './types'
+import { channelShortName } from '../ui/icons'
 
 /** 聚合汇总（contracts 统计指标口径） */
 export interface UsageSummary {
@@ -354,7 +355,7 @@ export function byModel(buckets: TokenUsageBucket[], cacheWriteUnreportedChannel
  */
 export function notes(
   history: TokenUsageHistory | null,
-  channels: Array<{ id: string; name: string }> = []
+  channels: Array<{ id: string; name: string; provider?: string }> = []
 ): string[] {
   if (!history || history.buckets.length === 0) return []
 
@@ -379,9 +380,9 @@ export function notes(
   }
 
   if (cov.cache_write_unreported_channels.length > 0) {
-    const nameById = new Map(channels.map((c) => [c.id, c.name]))
-    const uniqueNames = Array.from(new Set(cov.cache_write_unreported_channels)).map(
-      (id) => nameById.get(id) ?? id
+    const channelById = new Map(channels.map((c) => [c.id, c]))
+    const uniqueNames = Array.from(new Set(cov.cache_write_unreported_channels)).map((id) =>
+      channelShortName(channelById.get(id) ?? { id })
     )
     lines.push(`${uniqueNames.join('、')} 不报告缓存写入，按三项计算`)
   }

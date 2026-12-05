@@ -1,4 +1,5 @@
-import type { QuotaReading, QuotaStatusResult } from './types'
+import type { QuotaReading, QuotaSampleState, QuotaStatusResult } from './types'
+import { resolveChannelMarkKind } from '../ui/icons'
 
 export const QUOTA_ERROR_LABELS: Record<string, string> = {
   auth_expired: '登录已过期',
@@ -9,6 +10,101 @@ export const QUOTA_ERROR_LABELS: Record<string, string> = {
   rate_limited: '请求过于频繁',
   tos_blocked: '厂商拒绝·已自动关闭',
   disabled: '已关闭',
+  keychain_denied: '钥匙串访问被拒绝，可在系统弹窗中重新允许',
+  credential_incomplete: '登录信息缺少网页读取所需字段，已改用 agy usage',
+}
+
+export const QUOTA_SOURCE_LABELS: Record<string, string> = {
+  web: '网页',
+  'agy-usage': 'agy usage',
+  'app-server': '官方 CLI',
+  rollout: '会话日志',
+  'stream-json': '会话日志',
+}
+
+export function quotaSourceLabel(source?: string | null): string | null {
+  if (!source) return null
+  return QUOTA_SOURCE_LABELS[source] ?? source
+}
+
+export interface ChannelSampleSummary {
+  latestSuccessAt: string | null
+  latestSuccessSource: string | null
+  latestSuccessText: string
+  activeErrorCode: string | null
+  activeErrorText: string | null
+  antigravityWebUnavailableNote: string | null
+}
+
+export const ANTIGRAVITY_WEB_UNAVAILABLE_NOTE =
+  '网页读取不可用：登录信息缺少所需字段，当前通过 agy usage 读取'
+
+/** 从 channel_sample_state 汇总最近成功（含来源）、有效错误（过滤过期错误）与 Antigravity 网页不可用提示 */
+export function resolveChannelSampleSummary(
+  sampleStates: QuotaSampleState[],
+  channel?: { id?: string; provider?: string },
+): ChannelSampleSummary {
+  const latestSuccessState = sampleStates
+    .filter((s) => Boolean(s.last_success_at) && Number.isFinite(Date.parse(s.last_success_at!)))
+    .sort((a, b) => Date.parse(b.last_success_at!) - Date.parse(a.last_success_at!))[0]
+
+  const latestSuccessAt = latestSuccessState?.last_success_at ?? null
+  const latestSuccessMs = latestSuccessAt ? Date.parse(latestSuccessAt) : null
+  const latestSuccessSource = latestSuccessState?.source ?? null
+  const sourceLabel = quotaSourceLabel(latestSuccessSource)
+  const latestSuccessText = latestSuccessAt
+    ? sourceLabel
+      ? `${formatQuotaLocalDateTime(latestSuccessAt)} · ${sourceLabel}`
+      : formatQuotaLocalDateTime(latestSuccessAt)
+    : '未知'
+
+  const webState = sampleStates.find((s) => s.source === 'web')
+  const webErrMs = webState?.last_error_at ? Date.parse(webState.last_error_at) : NaN
+  const webOkMs = webState?.last_success_at ? Date.parse(webState.last_success_at) : NaN
+  const webErrorIsActive =
+    Boolean(webState?.last_error_code) &&
+    (!Number.isFinite(webOkMs) || (Number.isFinite(webErrMs) && webErrMs > webOkMs))
+
+  const hasNewerFallbackSuccess = sampleStates.some(
+    (s) =>
+      s.source !== 'web' &&
+      Boolean(s.last_success_at) &&
+      Number.isFinite(Date.parse(s.last_success_at!)) &&
+      (!Number.isFinite(webErrMs) || Date.parse(s.last_success_at!) > webErrMs),
+  )
+
+  const isAntigravity = resolveChannelMarkKind(channel?.id, channel?.provider) === 'antigravity'
+  const showWebUnavailableNote =
+    webErrorIsActive &&
+    (webState?.last_error_code === 'credential_incomplete' ||
+      (isAntigravity && webState?.last_error_code === 'not_signed_in' && hasNewerFallbackSuccess))
+
+  const activeErrorState = sampleStates
+    .filter((s) => {
+      if (!s.last_error_code) return false
+      if (showWebUnavailableNote && s.source === 'web') return false
+      const errMs = s.last_error_at ? Date.parse(s.last_error_at) : NaN
+      const ownOkMs = s.last_success_at ? Date.parse(s.last_success_at) : NaN
+      if (Number.isFinite(errMs)) {
+        const laterThanOwnSuccess = !Number.isFinite(ownOkMs) || errMs > ownOkMs
+        const noNewerChannelSuccess = latestSuccessMs === null || errMs >= latestSuccessMs
+        return laterThanOwnSuccess && noNewerChannelSuccess
+      }
+      return !Number.isFinite(ownOkMs) && latestSuccessMs === null
+    })
+    .sort((a, b) => Date.parse(b.last_error_at ?? '') - Date.parse(a.last_error_at ?? ''))[0]
+
+  const activeErrorCode = activeErrorState?.last_error_code ?? null
+  const activeErrorText = quotaErrorLabel(activeErrorCode)
+
+  return {
+    latestSuccessAt,
+    latestSuccessSource,
+    latestSuccessText,
+    activeErrorCode,
+    activeErrorText,
+    antigravityWebUnavailableNote: showWebUnavailableNote ? ANTIGRAVITY_WEB_UNAVAILABLE_NOTE : null,
+  }
 }
 
 export function quotaErrorLabel(code?: string | null): string | null {
