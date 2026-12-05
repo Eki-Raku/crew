@@ -1,0 +1,61 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+
+	"crew.local/runtime/discovery"
+	"crew.local/runtime/execution"
+	"crew.local/runtime/quota"
+)
+
+func localQuotaProbe(home string) quota.ProbeOptions {
+	version := "0.0.0-dev"
+	if build, ok := debug.ReadBuildInfo(); ok && build.Main.Version != "" && build.Main.Version != "(devel)" {
+		version = build.Main.Version
+	}
+	cli := execution.ReadOnlyQuotaCLI{Home: home}
+	return quota.ProbeOptions{
+		Web:      quota.NewFetcher(quota.CLIHomeCredentials(home), quota.Endpoints{}, nil, version),
+		Fallback: quota.Fallbacks{Codex: cli, Commands: cli},
+		Resolve:  func(app string) (string, error) { return discovery.LocalExecutableInHome(app, home) },
+	}
+}
+
+func quotaProbeCommand(ctx context.Context, args []string, out io.Writer, options func(string) quota.ProbeOptions) error {
+	flags := flag.NewFlagSet("quota-probe", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	home := flags.String("home", "", "")
+	selected := flags.String("channels", "codex,claude,antigravity", "")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *home == "" {
+		return errors.New("invalid_arguments")
+	}
+	dir, err := filepath.Abs(*home)
+	if err != nil {
+		return errors.New("invalid_arguments")
+	}
+	var channels []string
+	seen := map[string]bool{}
+	for _, raw := range strings.Split(*selected, ",") {
+		app := strings.TrimSpace(raw)
+		switch app {
+		case "codex", "claude", "antigravity":
+		default:
+			return errors.New("invalid_arguments")
+		}
+		if !seen[app] {
+			channels = append(channels, app)
+			seen[app] = true
+		}
+	}
+	if err := json.NewEncoder(out).Encode(quota.Probe(ctx, channels, options(dir))); err != nil {
+		return errors.New("output_failed")
+	}
+	return nil
+}

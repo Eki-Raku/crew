@@ -15,7 +15,7 @@ import (
 	"crew.local/runtime/quota"
 )
 
-var updateQuotaGolden = flag.Bool("update-quota-golden", false, "regenerate the quota status fixture")
+var updateQuotaGolden = flag.Bool("update-quota-golden", false, "regenerate the quota fixtures")
 
 func quotaTestProject(t *testing.T, store *domain.Store) string {
 	t.Helper()
@@ -71,16 +71,25 @@ func TestDesktopQuotaStatusGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertQuotaGolden(t, "quota-status.response.json", raw, out)
+	settings := `{"op":"quota.settings.update","data":{"project_id":"` + project + `","channel_id":"` + physical + `","web_read_enabled":true}}`
+	if reply, err := d.CallMVP(settings); err != nil || !bytes.Contains([]byte(reply), []byte(`"web_read_enabled":true`)) {
+		t.Fatalf("re-enable %s %v", reply, err)
+	}
+}
+
+func assertQuotaGolden(t *testing.T, name string, request json.RawMessage, response string) {
+	t.Helper()
 	type fixture struct {
 		Request  json.RawMessage `json:"request"`
 		Response json.RawMessage `json:"response"`
 	}
-	got, err := json.MarshalIndent(fixture{raw, json.RawMessage(out)}, "", "  ")
+	got, err := json.MarshalIndent(fixture{request, json.RawMessage(response)}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got = append(got, '\n')
-	path := filepath.Join("..", "contracts", "testdata", "mvp-monitor", "quota-status.response.json")
+	path := filepath.Join("..", "contracts", "testdata", "mvp-monitor", name)
 	if *updateQuotaGolden {
 		if err := os.WriteFile(path, got, 0644); err != nil {
 			t.Fatal(err)
@@ -90,9 +99,89 @@ func TestDesktopQuotaStatusGolden(t *testing.T) {
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("quota fixture mismatch (%v)\n%s", err, got)
 	}
-	settings := `{"op":"quota.settings.update","data":{"project_id":"` + project + `","channel_id":"` + physical + `","web_read_enabled":true}}`
-	if reply, err := d.CallMVP(settings); err != nil || !bytes.Contains([]byte(reply), []byte(`"web_read_enabled":true`)) {
-		t.Fatalf("re-enable %s %v", reply, err)
+}
+
+func TestDesktopQuotaHistoryGolden(t *testing.T) {
+	store, err := domain.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	project := quotaTestProject(t, store)
+	physical := project + ":codex"
+	targets, err := store.QuotaTargets(t.Context(), noQuotaCLI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var target domain.QuotaTarget
+	for _, candidate := range targets {
+		if candidate.ChannelID == physical {
+			target = candidate
+		}
+	}
+	at := time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)
+	record := func(stamp time.Time, windows ...string) {
+		t.Helper()
+		batch := domain.QuotaDisplayBatch(physical, "web", "", "", stamp, nil)
+		for _, window := range windows {
+			sample := `{"channel_id":"` + physical + `","quota_group_id":null,"measure":"quota","value":0.75,
+				"unit":"fraction","scope":"remaining","estimated":false,"status":"available","sampled_at":"` + batch.AttemptedAt + `",
+				"meter":{"source":"web","window":{"id":"` + window + `","label":"` + window + `"}}}`
+			batch.Readings = append(batch.Readings, json.RawMessage(sample))
+		}
+		if err := store.RecordManualDisplay(t.Context(), target.ManualDisplayTarget, batch, noQuotaCLI); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(at, "seven_day", "five_hour")
+	record(at.Add(time.Minute), "five_hour")
+	record(at.Add(2*time.Minute), "five_hour")
+	d := &Desktop{ctx: t.Context(), org: organization{store: store}}
+	call := func(project, channel, from, to string) (json.RawMessage, string) {
+		t.Helper()
+		data, err := json.Marshal(map[string]string{"project_id": project, "channel_id": channel, "from": from, "to": to})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := json.Marshal(domain.MVPRequest{Op: domain.MVPQuotaHistoryOp, Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := d.CallMVP(string(req))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req, out
+	}
+	req, out := call(project, physical, "2026-07-02T08:00:00+08:00", "2026-07-02T08:02:00+08:00")
+	assertQuotaGolden(t, "quota-history.response.json", req, out)
+
+	if err := store.CompactQuotaDisplay(t.Context(), at.Add(91*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	_, out = call(project, physical, "2026-07-02T00:00:00Z", "2026-07-02T00:02:00Z")
+	var compacted struct {
+		Data struct{ Readings []domain.QuotaReading }
+	}
+	if err := json.Unmarshal([]byte(out), &compacted); err != nil || len(compacted.Data.Readings) != 1 ||
+		compacted.Data.Readings[0].Window != "seven_day" {
+		t.Fatalf("compacted history: %s (%v)", out, err)
+	}
+	for _, test := range []struct{ name, project, channel, from, to, want string }{
+		{"empty", project, project + ":antigravity", "2026-07-02T00:00:00Z", "2026-08-02T00:00:00Z", `"readings":[]`},
+		{"project missing", "missing-project", physical, "2026-07-02T00:00:00Z", "2026-07-03T00:00:00Z", `"code":"not_found"`},
+		{"slug", project, "codex", "2026-07-02T00:00:00Z", "2026-07-03T00:00:00Z", `"code":"not_found"`},
+		{"missing offset", project, physical, "2026-07-02T00:00:00", "2026-07-03T00:00:00Z", `"code":"invalid_request"`},
+		{"invalid offset", project, physical, "2026-07-02T00:00:00+00:60", "2026-07-03T00:00:00Z", `"code":"invalid_request"`},
+		{"same instant", project, physical, "2026-07-02T08:00:00+08:00", "2026-07-02T00:00:00Z", `"code":"invalid_request"`},
+		{"31 days plus fractional second", project, physical, "2026-07-02T00:00:00Z", "2026-08-02T00:00:00.0000000001Z", `"code":"invalid_request"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, out := call(test.project, test.channel, test.from, test.to)
+			if !bytes.Contains([]byte(out), []byte(test.want)) {
+				t.Fatalf("history: %s", out)
+			}
+		})
 	}
 }
 

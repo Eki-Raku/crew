@@ -28,6 +28,16 @@ func Scan(ctx context.Context) []Application { return ScanWithPaths(ctx, nil) }
 
 // LocalExecutable locates one executable without probing an account or model.
 func LocalExecutable(app, selected string) (string, error) {
+	home, _ := os.UserHomeDir()
+	return localExecutable(app, selected, home)
+}
+
+// LocalExecutableInHome uses the same search with an explicit home directory.
+func LocalExecutableInHome(app, home string) (string, error) {
+	return localExecutable(app, "", home)
+}
+
+func localExecutable(app, selected, home string) (string, error) {
 	name := "codex"
 	switch app {
 	case "codex":
@@ -45,7 +55,7 @@ func LocalExecutable(app, selected string) (string, error) {
 	if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
 		return path, nil
 	}
-	for _, dir := range knownDirs() {
+	for _, dir := range knownDirs(home) {
 		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 			return path, nil
 		}
@@ -56,11 +66,11 @@ func LocalExecutable(app, selected string) (string, error) {
 // ScanWithPaths gives an explicitly selected executable precedence over discovery.
 // An invalid selection stays visible so the user can repair it.
 func ScanWithPaths(ctx context.Context, selected map[string]string) []Application {
-	return scan(ctx, selected, knownDirs())
+	home, _ := os.UserHomeDir()
+	return scan(ctx, selected, knownDirs(home))
 }
 
-func knownDirs() []string {
-	home, _ := os.UserHomeDir()
+func knownDirs(home string) []string {
 	var dirs []string
 	if runtime.GOOS != "windows" {
 		dirs = []string{"/opt/homebrew/bin", "/usr/local/bin"}

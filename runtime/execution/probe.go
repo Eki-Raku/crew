@@ -123,7 +123,7 @@ func probeCodex(ctx context.Context, program string) (ChannelProbe, error) {
 	return codexAccount(ctx, program, true)
 }
 func codexAccount(ctx context.Context, program string, catalog bool) (ChannelProbe, error) {
-	return readCodexAccount(ctx, program, catalog, nil)
+	return readCodexAccount(codexAccountCommand(ctx, program), catalog, nil)
 }
 
 type codexDisplayQuota struct {
@@ -134,14 +134,21 @@ type codexDisplayQuota struct {
 // ReadCodexDisplayQuota does a read-only account check over the existing
 // app-server transport. Its output is display evidence only.
 func ReadCodexDisplayQuota(ctx context.Context, program string) (json.RawMessage, string, error) {
+	return readCodexDisplayQuota(codexAccountCommand(ctx, program))
+}
+
+func readCodexDisplayQuota(cmd *exec.Cmd) (json.RawMessage, string, error) {
 	var result codexDisplayQuota
-	_, err := readCodexAccount(ctx, program, false, &result)
+	_, err := readCodexAccount(cmd, false, &result)
 	return result.WindowData, result.AccountID, err
 }
 
-func readCodexAccount(ctx context.Context, program string, catalog bool, display *codexDisplayQuota) (ChannelProbe, error) {
+func codexAccountCommand(ctx context.Context, program string) *exec.Cmd {
+	return probeCommand(ctx, program, "app-server", "--listen", "stdio://", "-c", `model_provider="openai"`)
+}
+
+func readCodexAccount(cmd *exec.Cmd, catalog bool, display *codexDisplayQuota) (ChannelProbe, error) {
 	p := ChannelProbe{Connection: "unavailable"}
-	cmd := probeCommand(ctx, program, "app-server", "--listen", "stdio://", "-c", `model_provider="openai"`)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return p, err

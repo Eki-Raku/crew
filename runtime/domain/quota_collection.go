@@ -15,6 +15,11 @@ import (
 
 const CollectorScope = "local-quota-collector"
 
+type quotaQueryer interface {
+	queryer
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 type QuotaTarget struct {
 	ManualDisplayTarget
 	Enabled  bool
@@ -22,7 +27,11 @@ type QuotaTarget struct {
 }
 
 func (s *Store) QuotaTargets(ctx context.Context, resolve MVPExecutable) ([]QuotaTarget, error) {
-	rows, err := s.db.QueryContext(ctx, `WITH placements AS (
+	return quotaTargets(ctx, s.db, resolve, "", "")
+}
+
+func quotaTargets(ctx context.Context, db quotaQueryer, resolve MVPExecutable, project, channel string) ([]QuotaTarget, error) {
+	rows, err := db.QueryContext(ctx, `WITH placements AS (
 		SELECT m.project_id,c.id FROM mvp_projects m JOIN channels c ON c.id=m.project_id||':'||c.app_id
 		UNION SELECT p.project_id,e.channel_id FROM employees e JOIN positions p ON p.id=e.position_id
 	)
@@ -32,7 +41,8 @@ func (s *Store) QuotaTargets(ctx context.Context, resolve MVPExecutable) ([]Quot
 	LEFT JOIN mvp_projects m ON m.project_id=x.project_id AND c.id=m.project_id||':'||c.app_id
 	LEFT JOIN channel_collector_settings cs ON cs.channel_id=c.id
 	WHERE c.kind='subscription' AND c.app_id IN ('codex','claude','antigravity')
-		AND c.credential_ref='os-profile:'||c.app_id||'-default' ORDER BY c.id,x.project_id`)
+		AND c.credential_ref='os-profile:'||c.app_id||'-default'
+		AND (?1='' OR x.project_id=?1) AND (?2='' OR c.id=?2) ORDER BY c.id,x.project_id`, project, channel)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +62,7 @@ func (s *Store) QuotaTargets(ctx context.Context, resolve MVPExecutable) ([]Quot
 				t.Route = b.DisplayRoute()
 			}
 		} else {
-			b, err := checkedBinding(ctx, s.db, t.ChannelID)
+			b, err := checkedBinding(ctx, db, t.ChannelID)
 			if err != nil {
 				var problem *failure
 				if errors.As(err, &problem) {

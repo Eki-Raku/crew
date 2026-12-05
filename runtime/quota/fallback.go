@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 
-	"crew.local/runtime/domain"
 	q "crew.local/runtime/internal/quotareading"
 )
 
@@ -24,9 +23,9 @@ type Fallbacks struct {
 	Commands CommandRunner
 }
 
-func (f Fallbacks) read(ctx context.Context, t domain.QuotaTarget) (string, readResult) {
+func (f Fallbacks) read(ctx context.Context, app, program string) (string, readResult) {
 	var name string
-	switch t.Route.AppID {
+	switch app {
 	case "codex":
 		name = "app-server"
 		if f.Codex == nil {
@@ -41,13 +40,13 @@ func (f Fallbacks) read(ctx context.Context, t domain.QuotaTarget) (string, read
 		// Claude streams and Codex rollouts enter through their native receipts.
 		return "", readResult{}
 	}
-	if t.Route.ExecutablePath == "" {
+	if program == "" {
 		return name, readResult{Code: CLIMissing}
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	if name == "app-server" {
-		body, account, err := f.Codex.ReadRateLimits(ctx, t.Route.ExecutablePath)
+		body, account, err := f.Codex.ReadRateLimits(ctx, program)
 		defer clear(body)
 		if err != nil {
 			return name, readResult{Code: commandError(err)}
@@ -57,7 +56,7 @@ func (f Fallbacks) read(ctx context.Context, t domain.QuotaTarget) (string, read
 		}
 		return name, complete(readResult{AccountRef: accountRef(account)}, q.Codex(body))
 	}
-	raw, err := f.Commands.Run(ctx, t.Route.ExecutablePath, "usage", "--json")
+	raw, err := f.Commands.Run(ctx, program, "usage", "--json")
 	defer clear(raw)
 	if err != nil {
 		return name, readResult{Code: commandError(err)}

@@ -1,0 +1,46 @@
+{
+  "request": {
+    "op": "quota.history.read",
+    "data": {
+      "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:codex",
+      "from": "2026-07-02T08:00:00+08:00",
+      "project_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c",
+      "to": "2026-07-02T08:02:00+08:00"
+    }
+  },
+  "response": {
+    "ok": true,
+    "data": {
+      "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:codex",
+      "readings": [
+        {
+          "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:codex",
+          "source": "web",
+          "window": "five_hour",
+          "label": "five_hour",
+          "remaining_fraction": 0.75,
+          "sampled_at": "2026-07-02T00:00:00Z",
+          "reset_time": null
+        },
+        {
+          "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:codex",
+          "source": "web",
+          "window": "seven_day",
+          "label": "seven_day",
+          "remaining_fraction": 0.75,
+          "sampled_at": "2026-07-02T00:00:00Z",
+          "reset_time": null
+        },
+        {
+          "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:codex",
+          "source": "web",
+          "window": "five_hour",
+          "label": "five_hour",
+          "remaining_fraction": 0.75,
+          "sampled_at": "2026-07-02T00:01:00Z",
+          "reset_time": null
+        }
+      ]
+    }
+  }
+}

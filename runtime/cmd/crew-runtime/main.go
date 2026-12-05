@@ -25,6 +25,9 @@ func main() {
 	}
 }
 func run(a []string) error {
+	if len(a) > 0 && a[0] == "quota-probe" {
+		return quotaProbeCommand(context.Background(), a[1:], os.Stdout, localQuotaProbe)
+	}
 	if len(a) > 0 && a[0] == "usage-scan" {
 		return usageScanCommand(context.Background(), a[1:], os.Stdout)
 	}
@@ -120,7 +123,7 @@ func run(a []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(s)
 	}
-	return errors.New("usage: crew-runtime scan | usage-scan --machine-dir DIR --home DIR [--dry-run] | mvp ABSOLUTE_STORE < request.json | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
+	return errors.New("usage: crew-runtime scan | usage-scan --machine-dir DIR --home DIR [--dry-run] | quota-probe --home DIR [--channels codex,claude,antigravity] | mvp ABSOLUTE_STORE < request.json | start ROOT < request.json | observe ROOT RUN [LAST_OBSERVATION] | watch ROOT RUN OBSERVER_DIR | reconnect ROOT OBSERVER_DIR")
 }
 
 func mvpCommand(machine string) error {

@@ -121,11 +121,15 @@ func quotaReadings(rows *sql.Rows) ([]QuotaReading, error) {
 // QuotaDisplayHistory reads the retention projection. A curve starts a new
 // segment when its account, reset or used fraction changes as specified.
 func (s *Store) QuotaDisplayHistory(ctx context.Context, project, channel string, from, to time.Time) ([]QuotaReading, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT body FROM events e WHERE project_id=?1 AND `+quotaChannel+`=?2 AND `+quotaDisplayPredicate+
+	return quotaDisplayHistory(ctx, s.db, project, channel, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+}
+
+func quotaDisplayHistory(ctx context.Context, db quotaQueryer, project, channel, from, to string) ([]QuotaReading, error) {
+	rows, err := db.QueryContext(ctx, `SELECT body FROM events e WHERE project_id=?1 AND `+quotaChannel+`=?2 AND `+quotaDisplayPredicate+
 		` AND `+resourceHistoryInstant+`>=?3 AND `+resourceHistoryInstant+`<?4
 		AND (`+resourceHistoryInstant+`>=coalesce((SELECT `+instantKeySQL("cutoff")+` FROM quota_display_retention WHERE singleton=1),'')
 			OR EXISTS(SELECT 1 FROM quota_display_hourly h WHERE h.project_id=e.project_id AND h.event_id=e.event_id))
-		ORDER BY `+resourceHistoryInstant+`,seq`, project, channel, instantKey(from.UTC().Format(time.RFC3339Nano)), instantKey(to.UTC().Format(time.RFC3339Nano)))
+		ORDER BY `+resourceHistoryInstant+`,seq`, project, channel, instantKey(from), instantKey(to))
 	if err != nil {
 		return nil, err
 	}
