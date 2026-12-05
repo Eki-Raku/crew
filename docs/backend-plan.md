@@ -13,6 +13,12 @@
 4. **禁止事项**：不提交到 master；CI 与单测不调用真实 CLI 或供应商；不引入任何种子/占位数值；未证实字段一律 null / unknown。
 5. **每片验收**：`go test ./...`（runtime 与 desktop）、`python3 contracts/verify.py`、前端 `npm run typecheck && npm run test:ui && npm test && npm run build` 全绿；有界面变化的片由 PM 截图核对后再进入下一片。
 
+
+## 产品负责人决定（2026-12-05，覆盖正文 §3、§9 的默认值）
+
+1. **额度后台定时采集**，用于连续曲线。凡有可证实额度读数的渠道都纳入：Codex、Antigravity 现在可读；Claude 目前没有可归属的额度来源（见 §3），有来源后自动纳入，在此之前保持未采样。默认每 15 分钟一次，间隔可配置；手动刷新立即读并重置该渠道计时。约束：不得频繁调用 CLI（同渠道串行、全局错峰、失败指数退避上限 2 小时、执行占用 CLI 时顺延）；读失败不产生数值事实；测试一律用假时钟与假采集器，不调用真实 CLI。归属第 5 片（额度窗口持久化 + 后台采集器），依赖第 3、4 片；第 6 片把 Codex 额度接入同一调度器。
+2. **token 不完整时**：首页只显示能确定日期的已采样用量，并注明缺失分项和未分日条数；不按天均摊、不按比例补齐。
+
 ## 1. 现状盘点
 
 | 前端需求原名 | 已有事实与代码位置 | 交付缺口 |
@@ -203,11 +209,11 @@ Sol xhigh 按下表顺序实施，每片约半天至一天。每片交付可从�
 |---|---|---|---|---|
 | **Slice 1 · 项目任务事件历史，含失败时间**（1 天） | runtime/domain/{mvp_times,mvp_views,mvp,results}.go、runtime/projectrun/artifact.go、contracts/mvp.md；桌面沿用 desktop/mvp.go，shell/{dashboardData,HomePage}.ts(x) 接线 | domain 的两版执行/失败/旧缺时/水位页测试；task.events.read 宿主 golden 驱动首页 Vitest | 打开有历史的项目，在正确的台北日期看到一次真实失败及相应执行版本，领取可在动态找到，退回与再签收分开。按 §5 回 events、coverage、results；旧缺时只报告缺口。可直接读 v9。 | 无 |
 | 2 · 登记日志与用量契约（0.5 天） | contracts/{v1.schema.json,mvp.md,verify.py,examples/}、runtime/domain/{ownership,facts}.go | verify 正负例、旧许可负例、偏移往返及幂等重放 | 新旧事件合法，模型计量与模型许可分别满足约束；任何新失败都有可说明来源的时间。 | 1 |
-| 3 · v10 升级与显示用事实写入（1 天） | runtime/domain/{store,resources,results}.go、迁移 SQL 与测试 | TestMonitorMigration、资源权限和重放测试 | 旧库副本重复打开内容一致；执行/无执行两类显示样本能落库，调度用准入值不受影响。 | 2 |
-| 4 · 用量历史读回与归日（1 天） | runtime/domain/{resources,mvp}.go、新历史查询文件、contracts/testdata/mvp-monitor、shell/dashboardData.ts | 累计基线、乱序、重置、缓存、跨日和分页 golden + Vitest | resource.history.read 从库中返回真实原值和可加差值，首页能区分未知、实测零及估算。 | 3 |
-| 5 · Antigravity 窗口持久化（0.5–1 天） | desktop/mvp_channel_details.go、runtime/execution/quota.go、runtime/domain/mvp_views.go | 零轮次、多组、TTL、并发刷新失败及重开测试 | 一次主动刷新、重开后历史仍可读；首页与脚栏选择同一有效最小窗口。无上游证据时保持未采样。 | 3、4 |
-| 6 · Codex 订阅运行的计量回执（1 天） | runtime/execution/{adapters,run,mvp_assignment,probe,quota}.go、runtime/projectrun/{artifact,bridge}.go、desktop/mvp_channel_details.go | 脱敏 stdout、双轮次、重复 Sync、账户窗口独立测试 | 已证实的字段进入真实执行的历史；无回执或不明分项留空。普通页面读取不会调用 CLI。 | 3、4 |
-| 7 · 指定 Codex provider 的 rollout（0.5–1 天） | runtime/execution/{provider_quota,codex_provider}.go、runtime/projectrun/quota.go | 多来源同轮、无匹配模型、续接、有效期和原许可回归 | 同一轮只写一次，用量、原生窗口及许可各自可追源；/models 不参与计量。 | 4、6 |
+| 3 · v10 升级与显示用事实写入（1 天） | runtime/domain/{store,resources,results}.go、迁移 SQL 与测试 | TestMonitorMigration、资源权限和重放测试 | 旧库副本重复打开内容一致；执行/无执行两类显示样本能落库，调度用准入值不受影响。另建 `quota_collector_settings`（或 settings 键）保存后台采集间隔，默认 15 分钟，可配置。 | 2 |
+| 4 · 用量历史读回与归日（1 天） | runtime/domain/{resources,mvp}.go、新历史查询文件、contracts/testdata/mvp-monitor、shell/dashboardData.ts | 累计基线、乱序、重置、缓存、跨日和分页 golden + Vitest | resource.history.read 从库中返回真实原值和可加差值，首页能区分未知、实测零及估算。token 汇总只计可归日的已采样用量，并回传缺失分项与未分日条数（产品负责人已定）。 | 3 |
+| 5 · Antigravity 窗口持久化（0.5–1 天）（含后台额度采集器） | desktop/mvp_channel_details.go、runtime/execution/quota.go、runtime/domain/mvp_views.go | 零轮次、多组、TTL、并发刷新失败及重开测试；后台调度器用假时钟 + 假采集器测试：间隔、错峰、退避、手动刷新插队、桌面关闭/休眠后恢复 | 一次主动刷新、重开后历史仍可读；首页与脚栏选择同一有效最小窗口。无上游证据时保持未采样。后台采集器：对支持额度读取的渠道每 15 分钟读一次（可配置），手动刷新立即读；同渠道串行、失败指数退避（上限 2 小时），不在执行繁忙时抢 CLI；不支持的渠道不调度。 | 3、4 |
+| 6 · Codex 订阅运行的计量回执（1 天） | runtime/execution/{adapters,run,mvp_assignment,probe,quota}.go、runtime/projectrun/{artifact,bridge}.go、desktop/mvp_channel_details.go | 脱敏 stdout、双轮次、重复 Sync、账户窗口独立测试 | 已证实的字段进入真实执行的历史；无回执或不明分项留空。普通页面读取不会调用 CLI。Codex 额度窗口接入第 5 片的后台采集器。 | 3、4 |
+| 7 · 指定 Codex provider 的 rollout（0.5–1 天） | runtime/execution/{provider_quota,codex_provider}.go、runtime/projectrun/quota.go | 多来源同轮、无匹配模型、续接、有效期和原许可回归 | 同一轮只写一次，用量、原生窗口及许可各自可追源；/models 不参与计量。沿用已有等待额度监控的调度，不重复采集。 | 4、6 |
 | 8 · Claude 运行计量与无来源渠道（0.5 天） | runtime/execution/{adapters,run,claude_probe}.go、runtime/projectrun/bridge.go | Claude result/modelUsage、探测轮排除、Antigravity/Grok 无 token | 只有已绑定业务执行回执产生 Claude 数值，其他未支持项保持 unknown。 | 4、6 |
 | 9 · 跨项目员工目录（1 天） | runtime/domain/{mvp,mvp_views,views}.go、shell/{data,EmployeesPage,ShellApp}.ts(x) | 两项目同名员工、分页和 Inspector fixture | workspace.employees.read 可按字段筛选；姓名相同的两人可分别跳转到其项目，员工行展示本人的渠道和岗位。 | 1（PM 调整：quota 先回 `{"status":"unknown"}`，5 完成后再接窗口投影） |
 | 10 · 活动页刷新与有项目 Wails 验收（1 天） | runtime/domain/mvp_views.go、desktop/mvp.go、shell/{ShellApp,data}.ts(x)、宿主 golden 与既有 UI 测试 | 5 秒定时器/写后立即回读、并发切换、过期/恢复、§7 的 Wails 路径 | 首页、脚栏、员工 Inspector 同步时间一致；失败保留最近一次成功，后台不轮询。以有项目的同版宿主记录核对结果和仍缺来源的渠道。 | 1、4、5、9；已接入的 6–8 随版本复核 |
@@ -216,7 +222,7 @@ Sol xhigh 按下表顺序实施，每片约半天至一天。每片交付可从�
 
 **实施风险。** MVP 项目渠道名与设备绑定 ID 不同；额度共享和跨项目筛选都必须保留真实绑定。SQLite 事件序号是项目内序号，客户端跨项目复用会漏数据。独立进程可能晚于桌面写入；排序、水位、幂等与升级须用多进程测试。原生日志格式和计数口径随 CLI 版本变化，缺少同版本字段证据就交付相应空态。新旧 Wails 客户端共存时，识别不支持的新 op，显示能力不可用并保留已有项目阅读路径。
 
-### 需要产品负责人决定
+### 需要产品负责人决定（已于 2026-12-05 决定，见文首「产品负责人决定」）
 
 1. **额度多久主动采一次？** 建议沿用当前“用户点击刷新才读取账号额度，五分钟内复用”的行为，真实执行产生的回执随执行入库。若希望闲置时也有连续的额度曲线，可另行决定哪些渠道允许后台读取及频率。工作台每五秒回读现有数据可独立落地。
 2. **旧记录不足时如何展示 token 总量？** 建议只展示可明确归日的“已采样用量”，提供缺失分项和未分日条数；无可归属样本显示“未采样”。默认不按天均摊跨日累计差，也不按比例补齐未接入渠道。由此得到的数字可从项目日志复核。
