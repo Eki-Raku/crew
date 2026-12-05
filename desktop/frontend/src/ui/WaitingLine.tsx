@@ -17,11 +17,11 @@ export function WaitingLine({ employeeId, employeeName, object, isWaitingYou }: 
   return (
     <div className={className}>
       <IconAlertCircle size={14} />
-      <span style={{ fontWeight: 'var(--cw-weight-medium)' }}>等</span>
       {isWaitingYou ? (
-        <span style={{ fontWeight: 'var(--cw-weight-medium)' }}>你</span>
+        <span style={{ fontWeight: 'var(--cw-weight-medium)' }}>等你</span>
       ) : (
         <>
+          <span style={{ fontWeight: 'var(--cw-weight-medium)' }}>等</span>
           <StatusSquare
             employeeId={employeeId}
             employeeName={displayName}

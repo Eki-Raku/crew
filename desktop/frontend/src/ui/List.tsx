@@ -7,6 +7,7 @@ export interface RowProps {
   title: ReactNode
   secondary?: ReactNode
   trailing?: ReactNode
+  actions?: ReactNode
   selected?: boolean
   disabled?: boolean
   onClick?: () => void
@@ -18,6 +19,7 @@ export function Row({
   title,
   secondary,
   trailing,
+  actions,
   selected = false,
   disabled = false,
   onClick,
@@ -27,28 +29,7 @@ export function Row({
     .filter(Boolean)
     .join(' ')
 
-  if (twoLine) {
-    return (
-      <button
-        type="button"
-        role="option"
-        className={className}
-        data-row-id={id}
-        aria-selected={selected}
-        aria-disabled={disabled}
-        onClick={disabled ? undefined : onClick}
-        tabIndex={-1}
-      >
-        <div className="ui-row__content">
-          <div className="ui-row__title">{title}</div>
-          {secondary && <div className="ui-row__secondary">{secondary}</div>}
-        </div>
-        {trailing && <div className="ui-row__trailing" style={{ width: '120px', flexShrink: 0 }}>{trailing}</div>}
-      </button>
-    )
-  }
-
-  return (
+  const rowContent = twoLine ? (
     <button
       type="button"
       role="option"
@@ -59,18 +40,48 @@ export function Row({
       onClick={disabled ? undefined : onClick}
       tabIndex={-1}
     >
-      <div className="ui-row__content" style={{ flex: 1, minWidth: 0 }}>
+      <div className="ui-row__content">
+        <div className="ui-row__title">{title}</div>
+        {secondary && <div className="ui-row__secondary">{secondary}</div>}
+      </div>
+      {trailing && <div className="ui-row__trailing">{trailing}</div>}
+    </button>
+  ) : (
+    <button
+      type="button"
+      role="option"
+      className={className}
+      data-row-id={id}
+      aria-selected={selected}
+      aria-disabled={disabled}
+      onClick={disabled ? undefined : onClick}
+      tabIndex={-1}
+    >
+      <div className="ui-row__content">
         {title}
         {secondary && (
           <>
-            <span className="ui-row__separator">·</span>
+            {(typeof secondary === 'string' || typeof secondary === 'number') && (
+              <span className="ui-row__separator">·</span>
+            )}
             {secondary}
           </>
         )}
       </div>
-      {trailing && <div className="ui-row__trailing" style={{ width: '120px', flexShrink: 0 }}>{trailing}</div>}
+      {trailing && <div className="ui-row__trailing">{trailing}</div>}
     </button>
   )
+
+  if (actions) {
+    return (
+      <div className="ui-row-wrap">
+        {rowContent}
+        {actions}
+      </div>
+    )
+  }
+
+  return rowContent
 }
 
 export interface ListHandle {
