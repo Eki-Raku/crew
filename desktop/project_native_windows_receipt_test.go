@@ -52,9 +52,19 @@ func TestWindowsNativeStartupFixture(t *testing.T) {
 		_ = startup.report(windowsWindowCLI)
 	case "stale":
 		_, _ = io.WriteString(os.Stdout, "expired-ticket started\n")
-	case "late-start", "start":
+	case "late-start", "gated-start", "start":
 		if mode == "late-start" {
 			time.Sleep(windowsFixtureDelay)
+		}
+		if mode == "gated-start" {
+			// Announce that the helper is running, then hold the receipt until
+			// the test has observed the caller give up.
+			if err := writeWindowsFixtureFile(root, nonce+".waiting", ""); err != nil {
+				t.Fatal(err)
+			}
+			if !waitWindowsFixtureFile(filepath.Join(root, nonce+".release"), 10*time.Second) {
+				t.Fatal("gated helper was never released")
+			}
 		}
 		cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsNativeStartupFixture$", "--", "cli", nonce, root)
 		cmd.Dir = root
@@ -67,7 +77,7 @@ func TestWindowsNativeStartupFixture(t *testing.T) {
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, nonce+".result"), []byte(outcome), 0600); err != nil {
+		if err := writeWindowsFixtureFile(root, nonce+".result", outcome); err != nil {
 			t.Fatal(err)
 		}
 	default:
@@ -107,11 +117,25 @@ func TestWindowsNativeStartupWaitsForCLI(t *testing.T) {
 
 func TestWindowsNativeStartupTimeoutIsolatedFromRetry(t *testing.T) {
 	root := windowsStartupFixtureRoot(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Millisecond)
+	// The caller's deadline expires only after the helper is demonstrably
+	// running, and the helper replies only after the caller has given up, so
+	// the reply is late by construction rather than by a timing window.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := startWindowsNativeHelper(ctx, "old-ticket", windowsStartupFixtureCommand(root, "late-start", "old-ticket"))
+	go func() {
+		if waitWindowsFixtureFile(filepath.Join(root, "old-ticket.waiting"), 10*time.Second) {
+			cancel()
+		}
+	}()
+	err := startWindowsNativeHelper(ctx, "old-ticket", windowsStartupFixtureCommand(root, "gated-start", "old-ticket"))
 	if !errors.Is(err, windowsWindowTimeout) {
 		t.Fatalf("late reply returned %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, "old-ticket.waiting")); statErr != nil {
+		t.Fatal("caller gave up before the helper started", statErr)
+	}
+	if err := writeWindowsFixtureFile(root, "old-ticket.release", ""); err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancelRetry := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancelRetry()
@@ -189,14 +213,47 @@ func finishWindowsStartupFixture(t *testing.T, root, nonce, want string) {
 			t.Fatal(err)
 		}
 	}
-	for stop := time.Now().Add(3 * time.Second); time.Now().Before(stop); {
-		if result, err := os.ReadFile(filepath.Join(root, nonce+".result")); err == nil {
-			if string(result) != want {
-				t.Fatalf("CLI final state %q, want %q", result, want)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	path := filepath.Join(root, nonce+".result")
+	if !waitWindowsFixtureFile(path, 10*time.Second) {
+		t.Fatal("helper did not reap the CLI")
 	}
-	t.Fatal("helper did not reap the CLI")
+	// Results are published by rename, so a visible file is complete.
+	result, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(result) != want {
+		t.Fatalf("CLI final state %q, want %q", result, want)
+	}
+}
+
+// writeWindowsFixtureFile publishes a fixture file atomically: readers either
+// see no file or its full contents, never a created-but-unwritten file.
+func writeWindowsFixtureFile(root, name, body string) error {
+	tmp, err := os.CreateTemp(root, "."+name+".*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.WriteString(body)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), filepath.Join(root, name))
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// waitWindowsFixtureFile waits for another process to publish path; the limit
+// only bounds a broken run and is not part of what any test asserts.
+func waitWindowsFixtureFile(path string, limit time.Duration) bool {
+	for stop := time.Now().Add(limit); time.Now().Before(stop); time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
+	return false
 }
