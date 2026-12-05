@@ -32,3 +32,22 @@ CREATE TABLE IF NOT EXISTS quota_collector_settings (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     interval_minutes INTEGER NOT NULL CHECK(typeof(interval_minutes)='integer' AND interval_minutes BETWEEN 5 AND 1440)
 );
+
+CREATE TABLE IF NOT EXISTS usage_scan_checkpoints (
+    provider TEXT NOT NULL,
+    file_identity TEXT NOT NULL,
+    root_key TEXT NOT NULL,
+    path_key TEXT NOT NULL,
+    size INTEGER NOT NULL CHECK(size>=0),
+    mtime_ns INTEGER NOT NULL,
+    byte_offset INTEGER NOT NULL CHECK(byte_offset>=0 AND byte_offset<=size),
+    head_digest TEXT NOT NULL,
+    offset_digest TEXT NOT NULL,
+    parser_state TEXT NOT NULL CHECK(json_valid(parser_state)),
+    revision INTEGER NOT NULL CHECK(revision>0),
+    tombstone INTEGER NOT NULL CHECK(tombstone IN (0,1)),
+    PRIMARY KEY(provider,file_identity)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS usage_scan_active_path
+    ON usage_scan_checkpoints(path_key) WHERE tombstone=0;

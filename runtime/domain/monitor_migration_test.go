@@ -169,7 +169,7 @@ func TestMonitorMigration(t *testing.T) {
 			t.Errorf("changed rows in %s: got %v, want %v", table, after[table], oldRows)
 		}
 	}
-	for _, newTable := range []string{"channel_sample_state", "channel_collector_settings", "quota_collector_settings"} {
+	for _, newTable := range []string{"channel_sample_state", "channel_collector_settings", "quota_collector_settings", "usage_scan_checkpoints"} {
 		if rows, found := after[newTable]; !found || len(rows) != 0 {
 			t.Errorf("new table %s missing or populated: %v", newTable, rows)
 		}
@@ -383,5 +383,28 @@ func TestMonitorHistoryQueryPlans(t *testing.T) {
 	rows, err = s.ReadResourceHistory(context.Background(), project, start, "2026-01-02T00:00:01.0000000001Z", 4)
 	if err != nil || len(rows) != 1 || !bytes.Contains(rows[0], []byte("legacy-permit")) {
 		t.Fatalf("resource exclusive bound or watermark lost: %s (%v)", rows, err)
+	}
+}
+
+func TestMonitorMigrationCompletesPriorBranchV10(t *testing.T) {
+	dir := monitorFixture(t, monitorV9Fixture)
+	original := monitorOpen(t, dir)
+	if _, err := original.db.Exec("DROP TABLE usage_scan_checkpoints"); err != nil {
+		t.Fatal(err)
+	}
+	monitorIntegrity(t, original.db, 10)
+	prior := monitorTableState(t, original.db)
+	if err := original.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := monitorOpen(t, dir)
+	monitorIntegrity(t, reopened.db, 10)
+	state := monitorTableState(t, reopened.db)
+	if checkpoints, found := state["usage_scan_checkpoints"]; !found || len(checkpoints) != 0 {
+		t.Fatalf("checkpoint table missing or populated: %v", checkpoints)
+	}
+	delete(state, "usage_scan_checkpoints")
+	if !reflect.DeepEqual(state, prior) {
+		t.Fatal("completing the branch v10 schema changed prior rows")
 	}
 }

@@ -128,15 +128,15 @@ func (s *Store) initialize() error {
 	if err != nil {
 		return err
 	}
-	version, err := controlVersion(read)
+	_, ready, err := initializedControl(read)
 	read.Rollback()
-	if err != nil || version == schemaVersion {
+	if err != nil || ready {
 		return err
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		// Another process may have upgraded the database while we were waiting.
-		version, err := controlVersion(tx)
-		if err != nil || version == schemaVersion {
+		version, ready, err := initializedControl(tx)
+		if err != nil || ready {
 			return err
 		}
 		if version < 9 {
@@ -152,6 +152,17 @@ func (s *Store) initialize() error {
 		_, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
 		return err
 	})
+}
+
+// Some development stores already ran the branch-only v10 migration.
+func initializedControl(tx *sql.Tx) (int, bool, error) {
+	version, err := controlVersion(tx)
+	if err != nil || version != schemaVersion {
+		return version, false, err
+	}
+	var ready bool
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='usage_scan_checkpoints')`).Scan(&ready)
+	return version, ready, err
 }
 
 func controlVersion(tx *sql.Tx) (int, error) {

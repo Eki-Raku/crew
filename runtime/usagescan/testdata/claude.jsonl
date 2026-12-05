@@ -1,0 +1,4 @@
+{"type":"user","sessionId":"claude-fixture"}
+{"type":"assistant","sessionId":"claude-fixture","timestamp":"2026-07-01T10:05:00+08:00","requestId":"fixture-request","message":{"id":"msg-one","role":"assistant","model":"claude-fixture-model","usage":{"input_tokens":5,"output_tokens":7,"cache_read_input_tokens":2,"cache_creation_input_tokens":3}}}
+{"type":"assistant","sessionId":"claude-fixture","timestamp":"2026-07-01T10:05:03+08:00","message":{"id":"msg-one","role":"assistant","model":"claude-fixture-model","usage":{"input_tokens":5,"output_tokens":7,"cache_read_input_tokens":2,"cache_creation_input_tokens":3}}}
+{"type":"assistant","sessionId":"claude-fixture","message":{"id":"msg-undated","role":"assistant","model":"claude-fixture-model","usage":{"input_tokens":8000,"output_tokens":8000}}}
