@@ -1,6 +1,17 @@
 /** 新外壳 — 顶栏组件 */
-import { IconButton } from '@/ui'
-import { ChevronLeft, ChevronRight, Menu, PanelLeft, PanelRight } from '@/ui/icons'
+import { useRef, useState } from 'react'
+import { IconButton, Menu } from '@/ui'
+import { ChevronLeft, ChevronRight, Menu as MenuIcon, PanelLeft, PanelRight } from '@/ui/icons'
+import type { AgendaItem, AgendaKind, SnapProject } from '@/frame/chrome'
+import { HandlingPopover } from './HandlingPopover'
+import type { HandlingContext } from './ProjectsPage'
+
+const KIND_LABEL: Record<AgendaKind, string> = {
+  reply: '待回复',
+  dispatch: '待派发',
+  failed: '失败',
+  review: '待签收',
+}
 
 interface TopBarProps {
   demo?: boolean
@@ -16,6 +27,10 @@ interface TopBarProps {
   onProjectClick: () => void
   nextAction?: { verb: string; title: string } | null
   pendingCount?: number
+  pendingItems?: AgendaItem[]
+  project?: SnapProject
+  handling?: HandlingContext
+  onHandled?: (targetKey: string, message: string) => void
   onNextClick: () => void
   onPendingClick: () => void
   hasSelection: boolean
@@ -35,10 +50,94 @@ export function TopBar({
   onProjectClick,
   nextAction,
   pendingCount,
+  pendingItems = [],
+  project,
+  handling,
+  onHandled,
   onNextClick,
   onPendingClick,
 }: TopBarProps) {
   const hasNext = nextAction != null && (pendingCount ?? 0) > 0
+  const pendingBtnRef = useRef<HTMLButtonElement>(null)
+  const [popoverOpen, setPopoverOpen] = useState(false)
+  const [activeTarget, setActiveTarget] = useState<{
+    kind: 'case' | 'task'
+    id: string
+    pending?: AgendaKind
+  } | null>(null)
+
+  const pendingTriggerButton = (
+    <button
+      ref={pendingBtnRef}
+      type="button"
+      className="cw-split-btn__menu"
+      style={{
+        height: '26px',
+        padding: '0 8px',
+        fontSize: '12px',
+        borderRadius: '0 6px 6px 0',
+        border: '1px solid var(--cw-border)',
+        background: 'var(--cw-surface)',
+        color: 'var(--cw-status-waiting)',
+        cursor: 'pointer',
+
+        fontVariantNumeric: 'tabular-nums',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '4px',
+      }}
+    >
+      待办 {pendingCount}
+      <ChevronRight size={14} style={{ transform: 'rotate(90deg)' }} />
+    </button>
+  )
+
+  const pendingMenu =
+    pendingItems.length > 0 ? (
+      <Menu
+        trigger={pendingTriggerButton}
+        groups={[
+          {
+            items: pendingItems.map(item => ({
+              id: item.key,
+              label: `${item.title} · ${KIND_LABEL[item.kind] ?? item.kind}`,
+              onSelect: () => {
+                setActiveTarget({ kind: item.targetType, id: item.targetId, pending: item.kind })
+                setPopoverOpen(true)
+              },
+            })),
+          },
+          {
+            items: [{ id: 'view-all', label: '查看全部', onSelect: onPendingClick }],
+          },
+        ]}
+      />
+    ) : (
+      <button
+        ref={pendingBtnRef}
+        type="button"
+        className="cw-split-btn__menu"
+        onClick={onPendingClick}
+        style={{
+          height: '26px',
+          padding: '0 8px',
+          fontSize: '12px',
+          borderRadius: '0 6px 6px 0',
+          border: '1px solid var(--cw-border)',
+          background: 'var(--cw-surface)',
+          color: 'var(--cw-status-waiting)',
+          cursor: 'pointer',
+
+          fontVariantNumeric: 'tabular-nums',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '4px',
+        }}
+      >
+        待办 {pendingCount}
+        <ChevronRight size={14} style={{ transform: 'rotate(90deg)' }} />
+      </button>
+    )
 
   return (
     <div className="cw-shell__top">
@@ -66,7 +165,7 @@ export function TopBar({
         />
         <button className="cw-shell__project-btn" onClick={onProjectClick} title={projectName}>
           <span>{projectName}</span>
-          <Menu size={14} />
+          <MenuIcon size={14} />
         </button>
       </div>
 
@@ -78,7 +177,6 @@ export function TopBar({
             <button
               className="cw-split-btn__main"
               onClick={onNextClick}
-
               style={{
                 height: '26px',
                 padding: '0 10px',
@@ -98,29 +196,26 @@ export function TopBar({
             >
               {nextAction.verb}「{nextAction.title}」
             </button>
-            <button
-              className="cw-split-btn__menu"
-              onClick={onPendingClick}
-
-              style={{
-                height: '26px',
-                padding: '0 8px',
-                fontSize: '12px',
-                borderRadius: '0 6px 6px 0',
-                border: '1px solid var(--cw-border)',
-                background: 'var(--cw-surface)',
-                color: 'var(--cw-status-waiting)',
-                cursor: 'pointer',
-
-                fontVariantNumeric: 'tabular-nums',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-              }}
-            >
-              待办 {pendingCount}
-              <ChevronRight size={14} style={{ transform: 'rotate(90deg)' }} />
-            </button>
+            {project && handling && activeTarget ? (
+              <HandlingPopover
+                project={project}
+                raw={handling.raw}
+                client={handling.client}
+                snapshot={handling.snapshot}
+                refresh={handling.refresh}
+                target={activeTarget}
+                open={popoverOpen}
+                onOpenChange={nextOpen => {
+                  setPopoverOpen(nextOpen)
+                  if (!nextOpen) setActiveTarget(null)
+                }}
+                onReturnFocus={() => pendingBtnRef.current?.focus()}
+                onHandled={onHandled}
+                anchor={<span style={{ display: 'inline-flex' }}>{pendingMenu}</span>}
+              />
+            ) : (
+              pendingMenu
+            )}
           </>
         ) : pendingCount !== undefined ? (
           <div

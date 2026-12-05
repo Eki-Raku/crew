@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { BarChart, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import { UsageOverview } from '@/ui/usage/UsageOverview'
 import type { TaskEventPage, TokenUsageHistory } from '@/features/types'
@@ -7,6 +8,8 @@ import { latestOf, executionAt, employeeOf } from '@/frame/overview'
 import type { Selection } from './ShellApp'
 import { deskAgenda, workRows } from './deskData'
 import { deriveEmployeeStatus } from './employeeStatus'
+import { HandlingPopover } from './HandlingPopover'
+import type { HandlingContext } from './ProjectsPage'
 
 interface HomePageProps {
   eventPage?: TaskEventPage
@@ -22,6 +25,9 @@ interface HomePageProps {
   onSelectEmployee?: (employeeId: string) => void
   onSelectChannel?: (channelId: string) => void
   onNavigate?: (page: 'employees' | 'team' | 'projects' | 'usage') => void
+  handling?: HandlingContext
+  confirmed?: Record<string, string>
+  onHandled?: (targetKey: string, message: string) => void
 }
 
 export function HomePage({
@@ -35,7 +41,11 @@ export function HomePage({
   onPending,
   now = new Date(),
   onNavigate,
+  handling,
+  confirmed,
+  onHandled,
 }: HomePageProps) {
+  const [openKey, setOpenKey] = useState<string | null>(null)
   if (!project) {
     return (
       <div className="cw-shell__page-content">
@@ -91,6 +101,8 @@ export function HomePage({
   const syncTime: string | null = null
 
   const rows = workRows(project)
+  const confirmedList = confirmed ? Object.values(confirmed) : []
+  const confirmedBadge = confirmedList[confirmedList.length - 1]
   function openPending(item?: typeof agenda.next) {
     if (item) onPending?.(item.targetType, item.targetId)
   }
@@ -137,10 +149,13 @@ export function HomePage({
         {/* 数据面板区（12 栅格：第一排 7+5，第二排 7+5）*/}
         <div className="cw-shell__home-panels">
           <Panel title="等你处理" className="cw-shell__home-panel-span-7"
-            headerAction={agenda.total > 6 && (
-              <button type="button" className="cw-shell__home-panel-link"
-                onClick={() => onNavigate?.('projects')}>查看全部 {agenda.total} 件</button>
-            )}>
+            headerAction={<>
+              {confirmedBadge && <span role="status" className="cw-shell__handled-badge">{confirmedBadge}</span>}
+              {agenda.total > 6 && (
+                <button type="button" className="cw-shell__home-panel-link"
+                  onClick={() => onNavigate?.('projects')}>查看全部 {agenda.total} 件</button>
+              )}
+            </>}>
             {pendingItems.length === 0 ? (
               <div className="cw-shell__home-empty-panel">现在没有需要你处理的事</div>
             ) : (
@@ -156,6 +171,38 @@ export function HomePage({
                   { header: '负责人', render: item => rows.find(row => row.id === item.targetId && row.kind === item.targetType)?.employee ?? '未知', width: '72px' },
                   { header: '时间', render: (item) => item.at ? <ActivityTime value={item.at} /> : '未知',
                     width: '88px', align: 'right' as const },
+                  { header: '', width: '76px', align: 'right' as const, render: (item) => {
+                      const key = item.targetType + ':' + item.targetId
+                      const confirmedText = confirmed?.[key]
+                      if (confirmedText) {
+                        return <span role="status" className="cw-shell__handled-badge">{confirmedText}</span>
+                      }
+                      if (!handling) return null
+                      return (
+                        <span onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+                          <HandlingPopover
+                            project={project}
+                            raw={handling.raw}
+                            client={handling.client}
+                            snapshot={handling.snapshot}
+                            refresh={handling.refresh}
+                            target={{ kind: item.targetType, id: item.targetId, pending: item.kind }}
+                            open={openKey === key}
+                            onOpenChange={nextOpen => setOpenKey(nextOpen ? key : null)}
+                            onHandled={onHandled}
+                            trigger={
+                              <button
+                                type="button"
+                                className="ui-button ui-button--secondary ui-button--sm cw-shell__handle-btn"
+                              >
+                                办理
+                              </button>
+                            }
+                          />
+                        </span>
+                      )
+                    },
+                  },
                 ]}
                 getRowId={(item) => item.targetId}
                 selectedId={selection?.kind === 'task' ? selection.id

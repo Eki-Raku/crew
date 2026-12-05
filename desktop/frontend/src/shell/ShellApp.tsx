@@ -7,7 +7,6 @@ import { buildFooter } from '@/frame/chrome'
 import { adaptCase, adaptProjectSnapshot, createLiveSyncState } from './data'
 import { ManagerDesk } from './ManagerDesk'
 import { deskAgenda, deskName, workRows, type WorkRow } from './deskData'
-import { Button } from '@/ui'
 import { ActionBar } from './ActionBar'
 import { eventRange } from './dashboardData'
 import type { EmployeePage, ProjectSnapshot, TaskEventPage, TokenUsageHistory } from '@/features/types'
@@ -354,6 +353,33 @@ export function ShellApp() {
     : agenda.next?.kind === 'failed' ? '处理'
     : '回复'
 
+  const [confirmed, setConfirmed] = useState<Record<string, string>>({})
+  const confirmTimers = useRef<Record<string, number>>({})
+  const handleHandled = useCallback((key: string, message: string) => {
+    if (confirmTimers.current[key]) window.clearTimeout(confirmTimers.current[key])
+    setConfirmed(prev => ({ ...prev, [key]: message }))
+    confirmTimers.current[key] = window.setTimeout(() => {
+      setConfirmed(prev => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+      delete confirmTimers.current[key]
+    }, 3000)
+  }, [])
+  useEffect(() => {
+    const timers = confirmTimers.current
+    return () => {
+      for (const timer of Object.values(timers)) window.clearTimeout(timer)
+    }
+  }, [])
+
+  const handlingContext = useMemo(
+    () => (client || isSnapshot ? { raw, client, snapshot: isSnapshot, refresh: afterWrite } : undefined),
+    [afterWrite, client, isSnapshot, raw],
+  )
+  const pendingItems = useMemo(() => agenda.groups.flatMap(group => group.items), [agenda])
+
   const isWide = typeof window !== 'undefined' && window.innerWidth >= 960
 
   return (
@@ -373,8 +399,12 @@ export function ShellApp() {
         onProjectClick={handleProjectClick}
         nextAction={agenda.next ? { verb: nextVerb, title: agenda.next.title } : null}
         pendingCount={project || empty ? agenda.total : undefined}
+        pendingItems={pendingItems}
+        project={project}
+        handling={handlingContext}
+        onHandled={handleHandled}
         onNextClick={() => openDesk(rows.find(row => row.kind === agenda.next?.targetType && row.id === agenda.next.targetId))}
-        onPendingClick={() => navigate('home')}
+        onPendingClick={() => navigate('projects')}
         hasSelection={!!selection}
       />
 
@@ -467,9 +497,6 @@ export function ShellApp() {
         {/* 首页不显示 ActionBar（办理归属管理岗，见 DESIGN.md 0.5.0）*/}
         {project && activePage === 'team' && desk !== undefined && selectedRow?.owner === desk && (client || isSnapshot) && <ActionBar key={[project.id, selection?.kind, selection?.id].join('/')}
           project={project} raw={raw} selection={selection} client={client} snapshot={isSnapshot} refresh={afterWrite} />}
-        {project && activePage === 'projects' && selectedRow?.pending && <div className="cw-shell__page-header">
-          <Button variant="secondary" onClick={() => openDesk(selectedRow)}>去 {deskName(project, selectedRow.owner)} 办理</Button>
-        </div>}
         {sync.kind === 'live' && sync.error && <div className="cw-shell__inline-error" role="alert">{sync.error}</div>}
         {!project ? (
           <div className="cw-shell__page-content">
@@ -492,6 +519,9 @@ export function ShellApp() {
             onSelectEmployee={handleSelectEmployee}
             onSelectChannel={handleSelectChannel}
             onNavigate={(page) => navigate(page)}
+            handling={handlingContext}
+            confirmed={confirmed}
+            onHandled={handleHandled}
           />
         ) : activePage === 'usage' ? (
           <UsagePage
@@ -524,6 +554,9 @@ export function ShellApp() {
                 handleSelectCase(id)
               }
             }}
+            handling={handlingContext}
+            confirmed={confirmed}
+            onHandled={handleHandled}
           />
         ) : (
           <>

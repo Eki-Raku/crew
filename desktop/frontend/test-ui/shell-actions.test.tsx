@@ -21,13 +21,14 @@ async function select(title: string) {
   await projects()
   fireEvent.click(await screen.findByRole('row', { name: new RegExp(title) }))
   expect(document.querySelector('.cw-shell__page-header-actions')).toBeNull()
-  fireEvent.click(buttonMatchingDesk())
-  expect(await screen.findByRole('table', { name: '管理岗待办' })).toBeVisible()
+  fireEvent.click(button('团队'))
+  const deskButton = title === '整理交付目录' ? button('待办 1') : button(/^待办 [23]$/)
+  fireEvent.click(deskButton)
+  const deskTable = await screen.findByRole('table', { name: '管理岗待办' })
+  expect(deskTable).toBeVisible()
+  fireEvent.click(within(deskTable).getByRole('row', { name: new RegExp(title) }))
 }
-function buttonMatchingDesk() {
-  return screen.getByRole('button', { name: /^去 .+ 办理$/ })
-}
-function button(name: string) { return screen.getByRole('button', { name }) }
+function button(name: string | RegExp) { return screen.getByRole('button', { name }) }
 async function projects() {
   fireEvent.click(await screen.findByRole('button', { name: /项目空间/ }))
 }
