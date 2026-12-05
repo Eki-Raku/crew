@@ -100,7 +100,7 @@ export { fitCenterLabel } from './charts/fitCenterLabel'
 export type { FitCenterLabelInput, FitCenterLabelOutput } from './charts/fitCenterLabel'
 
 export { LineChart, Sparkline } from './charts/LineChart'
-export type { LineChartProps, LineChartDataPoint } from './charts/LineChart'
+export type { LineChartProps, LineChartDataPoint, LineChartSeries } from './charts/LineChart'
 
 export { BarChart } from './charts/BarChart'
 export type { BarChartProps, BarChartDataPoint, BarChartVariant } from './charts/BarChart'

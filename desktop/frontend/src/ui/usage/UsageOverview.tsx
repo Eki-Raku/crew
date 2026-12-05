@@ -5,17 +5,47 @@ import type { TokenUsageHistory } from '../../features/types'
 import { summarize, trend, byChannel, byModel, notes, formatTokensCompact, formatHitRatePercent } from '../../features/usage'
 import { MetricStrip } from './MetricStrip'
 import { BarChart } from '../charts/BarChart'
+import { ChartLegend } from '../charts/ChartLegend'
 import { DataTable } from '../DataTable'
 import { SegmentedControl } from '../SegmentedControl'
 import { Tabs } from '../Tabs'
-import { ChannelIcon } from '../icons'
+import { ChannelIcon, channelShortName, resolveChannelMarkKind } from '../icons'
 
 type UsageMetric = 'realTokens' | 'requests' | 'hitRate'
 
-function shortChannelLabel(name: string): string | null {
-  const stripped = name.endsWith(' 订阅') ? name.slice(0, -' 订阅'.length).trim() : name.trim()
-  if (!stripped || stripped.length > 10) return null
-  return stripped
+const CHANNEL_ORDER: Record<string, number> = {
+  codex: 0,
+  claude: 1,
+  antigravity: 2,
+}
+
+const CHANNEL_COLORS: Record<string, string> = {
+  codex: 'var(--ui-chart-1)',
+  antigravity: 'var(--ui-chart-2)',
+  claude: 'var(--ui-chart-3)',
+}
+
+const FALLBACK_CHART_COLORS = [
+  'var(--ui-chart-4)',
+  'var(--ui-chart-5)',
+  'var(--ui-chart-6)',
+]
+
+export function sortChannelsForChart<T extends { id: string; provider?: string }>(channels: T[]): T[] {
+  return [...channels].sort((a, b) => {
+    const ka = resolveChannelMarkKind(a.id, a.provider) ?? a.id
+    const kb = resolveChannelMarkKind(b.id, b.provider) ?? b.id
+    const oa = ka in CHANNEL_ORDER ? CHANNEL_ORDER[ka] : 3
+    const ob = kb in CHANNEL_ORDER ? CHANNEL_ORDER[kb] : 3
+    if (oa !== ob) return oa - ob
+    return a.id.localeCompare(b.id)
+  })
+}
+
+export function channelChartColor(channel: { id: string; provider?: string }, fallbackIndex = 0): string {
+  const kind = resolveChannelMarkKind(channel.id, channel.provider)
+  if (kind && kind in CHANNEL_COLORS) return CHANNEL_COLORS[kind]
+  return FALLBACK_CHART_COLORS[fallbackIndex % FALLBACK_CHART_COLORS.length]
 }
 
 export interface UsageOverviewProps {
@@ -77,25 +107,28 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
     if (next.size > 0) setSelectedChannels(next)
   }
 
-  // 趋势图数据（按选中指标）
+  // 可见渠道（按固定顺序：codex, claude, antigravity, 其余按 id）
+  const orderedChannels = useMemo(() => sortChannelsForChart(channels), [channels])
+  const visibleChannels = useMemo(
+    () => orderedChannels.filter((ch) => selectedChannels.has(ch.id)),
+    [orderedChannels, selectedChannels]
+  )
+
+  // 趋势图数据（按渠道堆叠）
   const chartData = useMemo(() => {
     return trendData.map((p) => {
-      const totalValue = p.stacks.reduce((sum, s) => sum + s.value, 0)
-      let value: number
-
-      if (metric === 'realTokens') {
-        value = totalValue
-      } else if (metric === 'requests') {
-        // 请求数需要从桶聚合（趋势暂不直接提供）
-        value = 0 // 简化实现：趋势图暂不显示请求数
-      } else {
-        // hitRate 选中时仍画 tokens，不画命中率线（保持简单）
-        value = totalValue
+      if (metric === 'requests' || p.stacks.length === 0 || visibleChannels.length === 0) {
+        return { label: p.label, value: [] as number[] }
       }
-
-      return { label: p.label, value }
+      const stackMap = new Map(p.stacks.map((s) => [s.channelId, s.value]))
+      const values = visibleChannels.map((ch) => stackMap.get(ch.id) ?? 0)
+      const colors = visibleChannels.map((ch, idx) => channelChartColor(ch, idx))
+      const total = values.reduce((sum, v) => sum + v, 0)
+      const parts = visibleChannels.map((ch, idx) => `${channelShortName(ch)}: ${tokens(values[idx])}`)
+      const tooltip = `${p.label} · ${parts.join(' · ')} · 总计: ${tokens(total)}`
+      return { label: p.label, value: values, color: colors, tooltip }
     })
-  }, [trendData, metric])
+  }, [trendData, metric, visibleChannels, locale])
 
   if (isUnknown) {
     return (
@@ -125,8 +158,8 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
           onChange={(v) => setRange(v as 'today' | '7d')}
         />
         <div className="ui-usage-overview__channels">
-          {channels.map((ch) => {
-            const shortLabel = shortChannelLabel(ch.name)
+          {orderedChannels.map((ch) => {
+            const shortLabel = channelShortName(ch)
             return (
               <button
                 key={ch.id}
@@ -137,7 +170,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                 onClick={() => handleChannelToggle(ch.id)}
               >
                 <ChannelIcon id={ch.id} provider={ch.provider} size={14} />
-                {shortLabel && <span>{shortLabel}</span>}
+                <span>{shortLabel}</span>
               </button>
             )
           })}
@@ -165,12 +198,24 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
       {/* 趋势图 */}
       <BarChart
         data={chartData}
-        variant="single"
+        variant="stacked"
         height={132}
         emptyLabel="暂无数据"
         formatValue={tokens}
+        seriesLabels={visibleChannels.map((ch) => channelShortName(ch))}
         className="ui-usage-overview__chart"
       />
+      {visibleChannels.length > 0 && (
+        <ChartLegend
+          className="ui-usage-overview__legend"
+          items={visibleChannels.map((ch, idx) => ({
+            label: channelShortName(ch),
+            title: ch.name,
+            color: channelChartColor(ch, idx),
+            icon: <ChannelIcon id={ch.id} provider={ch.provider} size={14} />,
+          }))}
+        />
+      )}
 
       {/* 注释 */}
       {noteLines.length > 0 && (
@@ -197,7 +242,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                       {
                         header: '名称',
                         render: (r: any) => (
-                          <span className="ui-usage-overview__channel-cell">
+                          <span className="ui-usage-overview__channel-cell" title={r.fullName} aria-label={r.fullName}>
                             <ChannelIcon id={r.id} provider={r.provider} size={14} />
                             <span>{r.name}</span>
                           </span>
@@ -211,10 +256,13 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                     items={channelRows.map((r) => {
                       const ch = channels.find((c) => c.id === r.channelId)
                       const empty = r.includedBuckets === 0
+                      const fullName = ch?.name ?? r.channelId
+                      const shortName = channelShortName({ id: r.channelId, provider: ch?.provider, name: fullName })
                       return {
                         id: r.channelId,
                         provider: ch?.provider,
-                        name: ch?.name ?? r.channelId,
+                        fullName,
+                        name: shortName,
                         requests: empty ? '—' : exact(r.requests),
                         tokens: empty ? '—' : tokens(r.realTokens),
                         hitRate: empty || r.hitRate === null ? '—' : formatHitRatePercent(r.hitRate)

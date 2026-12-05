@@ -8,9 +8,11 @@ export interface ReadoutProps {
   icon?: ReactNode
   tone?: 'neutral' | 'warning' | 'danger'
   details?: ReactNode
+  title?: string
+  ariaLabel?: string
 }
 
-export function Readout({ text, icon, tone = 'neutral', details }: ReadoutProps) {
+export function Readout({ text, icon, tone = 'neutral', details, title, ariaLabel }: ReadoutProps) {
   const className = [
     'ui-readout',
     tone === 'warning' ? 'ui-readout--warning' : '',
@@ -31,7 +33,7 @@ export function Readout({ text, icon, tone = 'neutral', details }: ReadoutProps)
     return (
       <Popover
         trigger={
-          <button type="button" className={className}>
+          <button type="button" className={className} title={title} aria-label={ariaLabel}>
             {inner}
           </button>
         }
@@ -41,5 +43,5 @@ export function Readout({ text, icon, tone = 'neutral', details }: ReadoutProps)
     )
   }
 
-  return <span className={className}>{inner}</span>
+  return <span className={className} title={title} aria-label={ariaLabel}>{inner}</span>
 }

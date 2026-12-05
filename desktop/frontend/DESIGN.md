@@ -1136,14 +1136,24 @@ z 层：`base 0 / sticky 10 / overlay 20 / popover 30 / dialog 40 / toast 50`。
 
 **新增组件**：
 - **MetricStrip**：指标条（4 主指标：真实消耗、请求数、缓存命中率；+ 可展开的 4 子指标：新增输入、输出、缓存写入、缓存命中），选中指标下沿 2px 线，大数值 + 标签，可选 help popover。窄模式（< 360px）2 列布局。
-- **UsageOverview**：用量总览（card/page 两变体），MetricStrip + SegmentedControl（当天/7 天）+ 渠道 FilterChips + BarChart（按选中指标）+ 注释行。page 变体增加 Tabs（渠道/模型）+ DataTable。未知态：「未知」+ 「暂无 Crew 员工用量采样」，无 svg。
-- **渠道印记（ChannelIcon）**：渠道图标采用 Crew 自有字母缩写印记（monogram，非厂商注册商标），定义于 `src/ui/icons.tsx`（`IconChannelCodex` / `IconChannelClaude` / `IconChannelAntigravity` / `ChannelIcon`），未知渠道回退为首字母圆圈。
+- **UsageOverview**：用量总览（card/page 两变体），MetricStrip + SegmentedControl（当天/7 天）+ 渠道 FilterChips + 堆叠 `BarChart`（`variant="stacked"`，按固定顺序 `codex → claude → antigravity → 其它` 分渠道着 `--ui-chart-1..6` 色，tooltip 展示分渠道数值与总计）+ `ChartLegend` + 注释行。page 变体增加 Tabs（渠道/模型）+ DataTable。未知态：「未知」+ 「暂无 Crew 员工用量采样」，无 svg。
+- **渠道印记与短名统一（`ChannelIcon` + `channelShortName`）**：渠道图标采用 Crew 自有字母缩写印记（monogram，非厂商注册商标），定义于 `src/ui/icons.tsx`；筛选芯片、图例、渠道表首列、首页额度预警、脚栏读数（`[icon] Codex 72%`）统一显示 `ChannelIcon + channelShortName`（`codex→Codex`、`claude→Claude`、`antigravity→Antigravity`、其余去末尾「 订阅」），完整名称放于 `title`/`aria-label`。
 
 **数据类型**（`src/features/types.ts`）：
 - `TokenUsageBucket`：一个桶 = 一小时的一个渠道×模型的归属用量（start UTC instant, channel_id, model, requests, fresh_input, cache_read, cache_write, output, input_semantics, output_includes_reasoning, estimated）
 - `TokenUsageHistory`：用量历史（tz, from, to, granularity: 'hour', buckets, coverage: { status, undated_sessions, missing_fields, cache_write_unreported_channels }）
 
 **数据来源与刷新时机**：真实模式调用 `usage.history.read`（不传 `project_id` 与 `channel_ids`，查询近 7 个本地日）于应用启动、打开首页或「用量」页、执行刷新动作及窗口可见时每 5 分钟单飞拉取，失败时保留上次有效数据、无数据则显示未知。
+
+### 6.31 渠道额度监控与设置（`quota.*`）
+
+- **Bridge 操作**：`quota.status.read`、`quota.refresh`、`quota.settings.update`、`quota.history.read`（物理渠道 ID `<project_id>:<channel>`；未知操作 / `invalid_request` 返回 `null`，界面如实展示「未知」或「额度历史暂不可用」）。
+- **轮询与状态保持**：应用启动、打开首页/用量/设置页、窗口恢复可见及可见状态下每 60 秒单飞拉取 `quota.status.read`，忽略过期响应，失败时保留上次有效读数。
+- **展示位置**：
+  - 首页「额度预警」面板：按渠道选最低剩余窗口，展示剩余百分比、窗口标签（`5 小时`/`7 天`/`其它`）、本地重置时间、非 `web` 来源徽标、超 30 分钟标「采样于 N 分钟前」，无读数显示「未采样」。
+  - 脚栏与员工列表：脚栏显示 `[icon] Codex 72%` 紧凑读数；员工页额度列展示该员工渠道最低剩余百分比或「未知」。
+  - 用量页「额度」分区：按渠道切换最近 7 天各窗口剩余百分比折线图（`LineChart` 多系列），重置（`reset_time` 变化或剩余比例跃升 ≥ 20 个百分点）及采样间隔 > 2 小时处断线。
+  - 设置页「额度采集」：按渠道提供「网页读取」开关、30 秒冷却的「立即刷新」按钮、最近成功时间、错误码中文映射，以及 `tos_blocked` 琥珀色提示与「重新开启」按钮。
 
 **统计口径（仅已采样且可归属日期的实测数据，永不估算）**：所有汇总指标、趋势柱、渠道/模型行与请求数均严格排除 `estimated: true` 的估算桶。位于 `coverage.cache_write_unreported_channels` 的渠道其 `cache_write` 属于不适用分项（非缺失）：`fresh_input`、`cache_read`、`output` 三项非空即计入，真实消耗 = `fresh_input + cache_read + output`，命中率分母 = `fresh_input + cache_read`；其余渠道仍要求四项非空才计入。实际计入桶数为 0 的 KPI 与渠道/模型行在请求数、Tokens、命中率均显示「—」（不显示「0」）；已计入桶的实测总和为 0 时仍显示「0」。界面不展示任何带 `*` 标记的局部值或估算值。
 

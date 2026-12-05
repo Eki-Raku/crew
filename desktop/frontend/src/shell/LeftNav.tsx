@@ -33,6 +33,7 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
   // 更多菜单（仅保留已实现页面）
   const morePages: Array<{ page: Page; label: string }> = [
     { page: 'usage', label: '用量' },
+    { page: 'settings', label: '设置' },
   ]
 
   return (

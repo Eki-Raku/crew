@@ -7,6 +7,8 @@ export interface ProgressBarProps {
   value: number | null
   /** 标签（左侧） */
   label?: string
+  /** 标签完整提示（tooltip/aria，默认同 label） */
+  labelTitle?: string
   /** 标签前置图标 */
   labelIcon?: ReactNode
   /** 阈值，低于此值用 warning/danger 状态色 */
@@ -25,6 +27,7 @@ export interface ProgressBarProps {
 export function ProgressBar({
   value,
   label,
+  labelTitle,
   labelIcon,
   threshold,
   emptyLabel = '未知',
@@ -51,7 +54,7 @@ export function ProgressBar({
   return (
     <div className={`ui-progress-bar ${className ?? ''}`.trim()} role="img" aria-label={label ? `${label}: ${isUnknown ? emptyLabel : `${pct}%`}` : isUnknown ? emptyLabel : `${pct}%`}>
       {label && (
-        <div className="ui-progress-bar__label" title={label}>
+        <div className="ui-progress-bar__label" title={labelTitle ?? label} aria-label={labelTitle ?? label}>
           {labelIcon && <span className="ui-progress-bar__label-icon">{labelIcon}</span>}
           <span className="ui-progress-bar__label-text">{label}</span>
         </div>

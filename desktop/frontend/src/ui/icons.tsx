@@ -282,26 +282,43 @@ export interface ChannelIconProps {
   [key: string]: unknown
 }
 
-function resolveChannelMarkKind(id?: string, provider?: string): 'codex' | 'claude' | 'antigravity' | null {
+export type ChannelMarkKind = 'codex' | 'claude' | 'antigravity'
+
+export function resolveChannelMarkKind(id?: string, provider?: string): ChannelMarkKind | null {
   const candidates = [provider, id]
     .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
     .map((v) => v.trim().toLowerCase())
 
   for (const c of candidates) {
-    if (c === 'codex' || c.startsWith('codex-') || c.startsWith('codex_')) return 'codex'
+    if (c === 'codex' || c.startsWith('codex-') || c.startsWith('codex_') || c.endsWith(':codex')) return 'codex'
     if (
       c === 'claude' ||
       c === 'anthropic' ||
       c.startsWith('claude-') ||
       c.startsWith('claude_') ||
       c.startsWith('anthropic-') ||
-      c.startsWith('anthropic_')
+      c.startsWith('anthropic_') ||
+      c.endsWith(':claude') ||
+      c.endsWith(':anthropic')
     ) {
       return 'claude'
     }
-    if (c === 'antigravity' || c.startsWith('antigravity-') || c.startsWith('antigravity_')) return 'antigravity'
+    if (c === 'antigravity' || c.startsWith('antigravity-') || c.startsWith('antigravity_') || c.endsWith(':antigravity')) {
+      return 'antigravity'
+    }
   }
   return null
+}
+
+/** 渠道短名：codex -> Codex, claude -> Claude, antigravity -> Antigravity；未知渠道去掉末尾「 订阅」 */
+export function channelShortName(channel: { id?: string; name?: string; provider?: string }): string {
+  const kind = resolveChannelMarkKind(channel.id, channel.provider)
+  if (kind === 'codex') return 'Codex'
+  if (kind === 'claude') return 'Claude'
+  if (kind === 'antigravity') return 'Antigravity'
+  const raw = (channel.name ?? channel.id ?? '').trim()
+  const stripped = raw.endsWith(' 订阅') ? raw.slice(0, -' 订阅'.length).trim() : raw
+  return stripped || (channel.id?.trim() || '未知')
 }
 
 /** 按渠道 id / provider 渲染 Crew 自有印记，未知渠道回退为首字母圆圈 */

@@ -80,8 +80,8 @@ describe('Crew 员工 token 消耗与用量页', () => {
     const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))
     expect(channelTable.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['名称', '请求数', 'Tokens', '命中率'])
     expect(channelTable.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
-      ['Codex 订阅', '45', '64K', '27.1%'],
-      ['Antigravity 订阅', '13', '32.5K', '33.3%'],
+      ['Codex', '45', '64K', '27.1%'],
+      ['Antigravity', '13', '32.5K', '33.3%'],
     ])
 
     await user.click(screen.getByRole('tab', { name: '模型' }))

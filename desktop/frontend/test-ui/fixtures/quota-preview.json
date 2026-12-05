@@ -1,0 +1,85 @@
+{
+  "statusByChannel": {
+    "codex": {
+      "channel_id": "codex",
+      "settings": { "web_read_enabled": true, "disabled_reason": null },
+      "readings": [
+        {
+          "channel_id": "codex",
+          "source": "web",
+          "window": "five_hour",
+          "label": "five_hour",
+          "remaining_fraction": 0.72,
+          "sampled_at": "2026-12-05T15:50:00Z",
+          "reset_time": "2026-12-05T18:00:00Z"
+        },
+        {
+          "channel_id": "codex",
+          "source": "web",
+          "window": "seven_day",
+          "label": "seven_day",
+          "remaining_fraction": 0.85,
+          "sampled_at": "2026-12-05T15:50:00Z",
+          "reset_time": "2026-12-10T00:00:00Z"
+        }
+      ],
+      "channel_sample_state": [
+        {
+          "source": "web",
+          "latest_attempt_at": "2026-12-05T15:50:00Z",
+          "last_success_at": "2026-12-05T15:50:00Z",
+          "last_error_code": null,
+          "last_error_at": null
+        }
+      ]
+    },
+    "antigravity": {
+      "channel_id": "antigravity",
+      "settings": { "web_read_enabled": true, "disabled_reason": null },
+      "readings": [
+        {
+          "channel_id": "antigravity",
+          "source": "cli",
+          "window": "five_hour",
+          "label": "five_hour",
+          "remaining_fraction": 0.34,
+          "sampled_at": "2026-12-05T15:45:00Z",
+          "reset_time": "2026-12-05T17:30:00Z"
+        }
+      ],
+      "channel_sample_state": [
+        {
+          "source": "cli",
+          "latest_attempt_at": "2026-12-05T15:45:00Z",
+          "last_success_at": "2026-12-05T15:45:00Z",
+          "last_error_code": null,
+          "last_error_at": null
+        }
+      ]
+    }
+  },
+  "historyByChannel": {
+    "codex": {
+      "channel_id": "codex",
+      "readings": [
+        { "channel_id": "codex", "source": "web", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.92, "sampled_at": "2026-12-05T10:00:00Z", "reset_time": "2026-12-05T13:00:00Z" },
+        { "channel_id": "codex", "source": "web", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.65, "sampled_at": "2026-12-05T11:00:00Z", "reset_time": "2026-12-05T13:00:00Z" },
+        { "channel_id": "codex", "source": "web", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.41, "sampled_at": "2026-12-05T12:00:00Z", "reset_time": "2026-12-05T13:00:00Z" },
+        { "channel_id": "codex", "source": "web", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.96, "sampled_at": "2026-12-05T13:30:00Z", "reset_time": "2026-12-05T18:00:00Z" },
+        { "channel_id": "codex", "source": "web", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.84, "sampled_at": "2026-12-05T14:30:00Z", "reset_time": "2026-12-05T18:00:00Z" },
+        { "channel_id": "codex", "source": "web", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.72, "sampled_at": "2026-12-05T15:50:00Z", "reset_time": "2026-12-05T18:00:00Z" },
+        { "channel_id": "codex", "source": "web", "window": "seven_day", "label": "seven_day", "remaining_fraction": 0.91, "sampled_at": "2026-12-05T10:00:00Z", "reset_time": "2026-12-10T00:00:00Z" },
+        { "channel_id": "codex", "source": "web", "window": "seven_day", "label": "seven_day", "remaining_fraction": 0.88, "sampled_at": "2026-12-05T12:00:00Z", "reset_time": "2026-12-10T00:00:00Z" },
+        { "channel_id": "codex", "source": "web", "window": "seven_day", "label": "seven_day", "remaining_fraction": 0.85, "sampled_at": "2026-12-05T15:50:00Z", "reset_time": "2026-12-10T00:00:00Z" }
+      ]
+    },
+    "antigravity": {
+      "channel_id": "antigravity",
+      "readings": [
+        { "channel_id": "antigravity", "source": "cli", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.78, "sampled_at": "2026-12-05T12:00:00Z", "reset_time": "2026-12-05T17:30:00Z" },
+        { "channel_id": "antigravity", "source": "cli", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.56, "sampled_at": "2026-12-05T13:30:00Z", "reset_time": "2026-12-05T17:30:00Z" },
+        { "channel_id": "antigravity", "source": "cli", "window": "five_hour", "label": "five_hour", "remaining_fraction": 0.34, "sampled_at": "2026-12-05T15:45:00Z", "reset_time": "2026-12-05T17:30:00Z" }
+      ]
+    }
+  }
+}

@@ -1,7 +1,14 @@
 import { useState } from 'react'
-import { BarChart, ChannelIcon, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import { BarChart, ChannelIcon, channelShortName, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import { UsageOverview } from '@/ui/usage/UsageOverview'
-import type { TaskEventPage, TokenUsageHistory } from '@/features/types'
+import type { QuotaStatusResult, TaskEventPage, TokenUsageHistory } from '@/features/types'
+import {
+  formatQuotaResetShort,
+  physicalChannelId,
+  quotaStaleMinutes,
+  quotaWindowLabel,
+  selectLowestQuotaReading,
+} from '@/features/quota'
 import type { SnapProject } from '@/frame/chrome'
 import { eventLegend, quotaRow, snapshotWeeklyEvents, weeklyEvents } from './dashboardData'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
@@ -16,6 +23,7 @@ interface HomePageProps {
   eventReadFailed?: boolean
   tokenHistory: TokenUsageHistory | null
   tokenPreview?: boolean
+  quotaByChannel?: Record<string, QuotaStatusResult | null>
   now?: Date
   project?: SnapProject
   selection: Selection
@@ -35,6 +43,7 @@ export function HomePage({
   selection,
   tokenHistory,
   tokenPreview,
+  quotaByChannel,
   eventPage,
   eventReadFailed,
   onSelectTask,
@@ -83,7 +92,41 @@ export function HomePage({
   )
   const healthValue = employees.length ? `${available.length} / ${employees.length}` : '未知'
   const healthSubtitle = employees.length ? '可用 / 总数' : '未配置员工'
-  const quotas = channels.map(channel => quotaRow(channel, now))
+  const quotas = channels.map((channel) => {
+    const liveStatus =
+      quotaByChannel?.[channel.id] ??
+      quotaByChannel?.[physicalChannelId(project.id, channel.id)]
+    if (liveStatus !== undefined) {
+      const lowest = liveStatus ? selectLowestQuotaReading(liveStatus.readings) : null
+      if (!lowest) {
+        return {
+          channel,
+          status: 'unsampled' as const,
+          window: null,
+          description: '未采样',
+          sampledAt: null as string | null,
+          source: null as string | null,
+        }
+      }
+      const pct = Math.max(0, Math.min(100, Math.round(lowest.remaining_fraction * 100)))
+      const windowLabel = quotaWindowLabel(lowest.window)
+      const reset = formatQuotaResetShort(lowest.reset_time) ?? undefined
+      return {
+        channel,
+        status: 'measured' as const,
+        window: { label: windowLabel, pct, reset },
+        description: `${windowLabel} 剩余 ${pct}%${reset ? `（重置 ${reset}）` : ''}`,
+        sampledAt: lowest.sampled_at,
+        source: lowest.source,
+      }
+    }
+    const row = quotaRow(channel, now)
+    return {
+      ...row,
+      sampledAt: channel.quota?.sampled_at ?? null,
+      source: channel.quota?.source ?? null,
+    }
+  })
   const low = quotas.filter(row => row.window && row.window.pct <= 40).length
   const unsampled = quotas.filter(row => row.status === 'unsampled').length
   const hasTokenData = !!tokenHistory && tokenHistory.buckets.length > 0
@@ -231,16 +274,33 @@ export function HomePage({
           <Panel title="额度预警" className="cw-shell__home-panel-span-5"
             headerAction={<span>渠道 {stats.channelCount} · 低额度 {low} · 未采样 {unsampled}</span>}>
             {quotas.length === 0 && <div className="cw-shell__home-empty-panel">未配置渠道</div>}
-            {quotas.map(({ channel, window, description, status }) => (
-              <div key={channel.id} className="cw-shell__quota-row" title={description}>
-                <QuotaBar label={channel.name}
-                  labelIcon={<ChannelIcon id={channel.id} provider={channel.provider} size={14} />}
-                  value={window ? window.pct / 100 : null}
-                  emptyLabel={description} showPercentage threshold={{ warning: 0.4, danger: 0.2 }} />
-                <small>{window && `${window.label} · 重置 ${window.reset ?? '未知'} · `}
-                  采样时间 {status === 'unsampled' ? '未知' : <ActivityTime value={channel.quota?.sampled_at ?? null} />}</small>
-              </div>
-            ))}
+            {quotas.map(({ channel, window, description, status, sampledAt, source }) => {
+              const staleMinutes = status === 'measured' ? quotaStaleMinutes(sampledAt, now) : null
+              return (
+                <div key={channel.id} className="cw-shell__quota-row" title={description}>
+                  <QuotaBar
+                    label={channelShortName(channel)}
+                    labelTitle={channel.name}
+                    labelIcon={<ChannelIcon id={channel.id} provider={channel.provider} size={14} />}
+                    value={window ? window.pct / 100 : null}
+                    emptyLabel={description}
+                    showPercentage
+                    threshold={{ warning: 0.4, danger: 0.2 }}
+                  />
+                  <small>
+                    {window && `${window.label} · 重置 ${window.reset ?? '未知'} · `}
+                    {source && source !== 'web' && (
+                      <span className="cw-shell__quota-source">{source} · </span>
+                    )}
+                    {status === 'unsampled'
+                      ? '采样时间 未知'
+                      : staleMinutes !== null
+                        ? `采样于 ${staleMinutes} 分钟前`
+                        : <>采样时间 <ActivityTime value={sampledAt ?? null} /></>}
+                  </small>
+                </div>
+              )
+            })}
           </Panel>
 
           <Panel title="进行中的任务" className="cw-shell__home-panel-span-7">

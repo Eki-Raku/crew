@@ -150,6 +150,7 @@ describe('盲审控件与布局修复回归测试', () => {
     )
 
     expect(JSON.parse(localStorage.getItem(PINS_STORAGE_KEY) || '[]')).toEqual([
+      { kind: 'page', id: 'settings', label: '设置' },
       { kind: 'page', id: 'usage', label: '用量' },
     ])
 
@@ -159,10 +160,10 @@ describe('盲审控件与布局修复回归测试', () => {
       pointerType: 'mouse',
     })
     expect(await screen.findByRole('menuitem', { name: '用量' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: '设置' })).toBeVisible()
     expect(screen.queryByRole('menuitem', { name: '对话' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: '交付' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: '渠道与额度' })).toBeNull()
-    expect(screen.queryByRole('menuitem', { name: '设置' })).toBeNull()
   })
 
   it('6. 经理工作台有「← 团队」返回按钮、列表容器与卡片下边距，且右栏空状态按场景区分', async () => {

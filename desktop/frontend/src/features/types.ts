@@ -34,6 +34,58 @@ export interface ChannelQuota {
   windows?: ChannelQuotaWindow[]
 }
 
+export type QuotaErrorCode =
+  | 'auth_expired'
+  | 'request_failed'
+  | 'parse_failed'
+  | 'not_signed_in'
+  | 'cli_missing'
+  | 'rate_limited'
+  | 'tos_blocked'
+  | 'disabled'
+  | string
+
+export interface QuotaSettings {
+  web_read_enabled: boolean
+  disabled_reason?: QuotaErrorCode | null
+}
+
+export interface QuotaReading {
+  channel_id: string
+  source: string
+  window: string
+  label: string
+  remaining_fraction: number
+  sampled_at: string
+  reset_time: string | null
+  group?: string
+  account_ref?: string | null
+}
+
+export interface QuotaSampleState {
+  source: string
+  latest_attempt_at?: string | null
+  last_success_at?: string | null
+  last_error_code?: QuotaErrorCode | null
+  last_error_at?: string | null
+  last_success_event_id?: string | null
+  binding_revision?: string | null
+  binding_identity?: string | null
+  account_ref?: string | null
+}
+
+export interface QuotaStatusResult {
+  channel_id: string
+  settings: QuotaSettings
+  readings: QuotaReading[]
+  channel_sample_state: QuotaSampleState[]
+}
+
+export interface QuotaHistoryResult {
+  channel_id: string
+  readings: QuotaReading[]
+}
+
 export interface ChannelInspectResult {
   model?: ChannelModelInfo
   quota?: ChannelQuota

@@ -12,6 +12,8 @@ import type {
   MVPResponse,
   Project,
   ProjectSnapshot,
+  QuotaHistoryResult,
+  QuotaStatusResult,
   Task,
   TaskCreateInput,
   TaskEventPage,
@@ -74,6 +76,18 @@ export interface MVPOperationClient {
   readEmployees(): Promise<EmployeePage | null>
   readTaskEvents(projectId: string, range: { from: string; to: string; tz: string }): Promise<TaskEventPage | null>
   readUsageHistory(range: { from: string; to: string; tz: string }): Promise<TokenUsageHistory | null>
+  readQuotaStatus(projectId: string, channelId: string): Promise<QuotaStatusResult | null>
+  refreshQuota(projectId: string, channelId: string): Promise<QuotaStatusResult | null>
+  updateQuotaSettings(
+    projectId: string,
+    channelId: string,
+    webReadEnabled: boolean,
+  ): Promise<QuotaStatusResult>
+  readQuotaHistory(
+    projectId: string,
+    channelId: string,
+    range: { from: string; to: string },
+  ): Promise<QuotaHistoryResult | null>
   readProject(projectId: string): Promise<ProjectSnapshot>
   createPosition(projectId: string, name: string, requestId?: string): Promise<{ position_id: string }>
   saveEmployee(input: EmployeeSaveInput, requestId?: string): Promise<{ employee_id: string }>
@@ -288,6 +302,70 @@ export function createMVPClient(
           from: range.from,
           to: range.to,
           tz: range.tz,
+        })
+      } catch (error) {
+        if (
+          error instanceof MVPBridgeError &&
+          (error.code === 'invalid_request' ||
+            /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(error.message + ' ' + error.code))
+        ) {
+          return null
+        }
+        throw error
+      }
+    },
+
+    async readQuotaStatus(projectId, channelId) {
+      try {
+        return await call<QuotaStatusResult>('quota.status.read', {
+          project_id: projectId,
+          channel_id: channelId,
+        })
+      } catch (error) {
+        if (
+          error instanceof MVPBridgeError &&
+          (error.code === 'invalid_request' ||
+            /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(error.message + ' ' + error.code))
+        ) {
+          return null
+        }
+        throw error
+      }
+    },
+
+    async refreshQuota(projectId, channelId) {
+      try {
+        return await call<QuotaStatusResult>('quota.refresh', {
+          project_id: projectId,
+          channel_id: channelId,
+        })
+      } catch (error) {
+        if (
+          error instanceof MVPBridgeError &&
+          (error.code === 'invalid_request' ||
+            /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(error.message + ' ' + error.code))
+        ) {
+          return null
+        }
+        throw error
+      }
+    },
+
+    updateQuotaSettings(projectId, channelId, webReadEnabled) {
+      return call<QuotaStatusResult>('quota.settings.update', {
+        project_id: projectId,
+        channel_id: channelId,
+        web_read_enabled: webReadEnabled,
+      })
+    },
+
+    async readQuotaHistory(projectId, channelId, range) {
+      try {
+        return await call<QuotaHistoryResult>('quota.history.read', {
+          project_id: projectId,
+          channel_id: channelId,
+          from: range.from,
+          to: range.to,
         })
       } catch (error) {
         if (

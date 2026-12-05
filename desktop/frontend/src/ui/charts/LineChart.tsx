@@ -7,8 +7,20 @@ export interface LineChartDataPoint {
   label?: string
 }
 
+export interface LineChartSeries {
+  label: string
+  color: string
+  segments: LineChartDataPoint[][]
+}
+
 export interface LineChartProps {
-  data: LineChartDataPoint[]
+  data?: LineChartDataPoint[]
+  /** 多系列分段折线（支持断点/重置断线） */
+  series?: LineChartSeries[]
+  /** 固定 Y 轴范围 */
+  yDomain?: [number, number]
+  /** 固定 X 轴数值范围 */
+  xDomain?: [number, number]
   /** 宽度（默认 100%） */
   width?: number | string
   /** 高度 */
@@ -27,7 +39,10 @@ export interface LineChartProps {
 }
 
 export function LineChart({
-  data,
+  data = [],
+  series,
+  yDomain,
+  xDomain,
   width = '100%',
   height = 160,
   showGrid = true,
@@ -38,7 +53,11 @@ export function LineChart({
   className,
 }: LineChartProps) {
   const [measureRef, measured] = useMeasuredWidth<HTMLDivElement>()
-  if (data.length < 2) {
+  const totalSeriesPoints = series
+    ? series.reduce((sum, s) => sum + s.segments.reduce((acc, seg) => acc + seg.length, 0), 0)
+    : data.length
+
+  if (totalSeriesPoints < 2) {
     return (
       <div ref={measureRef} className={`ui-line-chart ui-line-chart--empty ${className ?? ''}`.trim()} style={{ height }}>
         <div className="ui-line-chart__empty-label">{emptyLabel}</div>
@@ -46,15 +65,74 @@ export function LineChart({
     )
   }
 
-  const padding = { top: 16, right: 16, bottom: showXAxis ? 32 : 16, left: showYAxis ? 48 : 16 }
+  const padding = { top: 16, right: 16, bottom: showXAxis ? 32 : 16, left: showYAxis ? 40 : 16 }
   const chartWidth = typeof width === 'number' ? width : Math.max(120, measured)
   const chartHeight = height
   const plotWidth = chartWidth - padding.left - padding.right
   const plotHeight = chartHeight - padding.top - padding.bottom
 
+  const gridLines = showGrid ? Array.from({ length: 5 }, (_, i) => {
+    const y = padding.top + (plotHeight / 4) * i
+    return <line key={i} x1={padding.left} y1={y} x2={padding.left + plotWidth} y2={y} stroke="var(--cw-border)" strokeWidth="1" />
+  }) : null
+
+  if (series) {
+    const allPoints = series.flatMap((s) => s.segments.flat())
+    const yValues = allPoints.map((d) => d.y)
+    const yMin = yDomain ? yDomain[0] : Math.min(...yValues, 0)
+    const yMax = yDomain ? yDomain[1] : Math.max(...yValues, 100)
+    const yRange = yMax - yMin || 1
+
+    const xNumbers = allPoints.map((d) => (typeof d.x === 'number' ? d.x : Date.parse(String(d.x))))
+    const xMin = xDomain ? xDomain[0] : Math.min(...xNumbers)
+    const xMax = xDomain ? xDomain[1] : Math.max(...xNumbers)
+    const xRange = xMax - xMin || 1
+
+    const projectX = (xVal: number | string) => {
+      const n = typeof xVal === 'number' ? xVal : Date.parse(String(xVal))
+      return padding.left + ((n - xMin) / xRange) * plotWidth
+    }
+    const projectY = (yVal: number) =>
+      padding.top + plotHeight - ((yVal - yMin) / yRange) * plotHeight
+
+    return (
+      <div ref={measureRef} className={`ui-line-chart ${className ?? ''}`.trim()} role="img" aria-label={`折线图，${totalSeriesPoints} 个数据点`}>
+        <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
+          <title>{`折线图：${totalSeriesPoints} 个数据点`}</title>
+          {gridLines}
+          {showYAxis && Array.from({ length: 5 }, (_, i) => {
+            const y = padding.top + (plotHeight / 4) * i
+            const val = Math.round(yMax - (yRange / 4) * i)
+            return (
+              <text key={i} x={padding.left - 6} y={y + 4} textAnchor="end" fontSize="11" fill="var(--cw-text-3)">
+                {val}%
+              </text>
+            )
+          })}
+          {series.map((s, sIdx) => (
+            <g key={sIdx} data-series={s.label}>
+              {s.segments.map((seg, segIdx) => {
+                if (seg.length < 2) return null
+                const pathD = seg
+                  .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${projectX(p.x)} ${projectY(p.y)}`)
+                  .join(' ')
+                return <path key={segIdx} d={pathD} fill="none" stroke={s.color} strokeWidth="2" />
+              })}
+              {s.segments.flat().map((p, pIdx) => (
+                <circle key={pIdx} cx={projectX(p.x)} cy={projectY(p.y)} r="3" fill={s.color}>
+                  {p.label && <title>{p.label}</title>}
+                </circle>
+              ))}
+            </g>
+          ))}
+        </svg>
+      </div>
+    )
+  }
+
   const yValues = data.map((d) => d.y)
-  const yMin = Math.min(...yValues, 0)
-  const yMax = Math.max(...yValues)
+  const yMin = yDomain ? yDomain[0] : Math.min(...yValues, 0)
+  const yMax = yDomain ? yDomain[1] : Math.max(...yValues)
   const yRange = yMax - yMin || 1
 
   const xStep = plotWidth / (data.length - 1)
@@ -67,11 +145,6 @@ export function LineChart({
     .join(' ')
 
   const pathD = `M ${points.replace(/,/g, ' ').replace(/ /g, ' L ')}`
-
-  const gridLines = showGrid ? Array.from({ length: 5 }, (_, i) => {
-    const y = padding.top + (plotHeight / 4) * i
-    return <line key={i} x1={padding.left} y1={y} x2={padding.left + plotWidth} y2={y} stroke="var(--cw-border)" strokeWidth="1" />
-  }) : null
 
   return (
     <div ref={measureRef} className={`ui-line-chart ${className ?? ''}`.trim()} role="img" aria-label={`折线图，${data.length} 个数据点`}>

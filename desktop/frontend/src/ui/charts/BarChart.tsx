@@ -6,6 +6,7 @@ export interface BarChartDataPoint {
   label: string
   value: number | number[]
   color?: string | string[]
+  tooltip?: string
 }
 
 export type BarChartVariant = 'single' | 'grouped' | 'stacked'
@@ -141,7 +142,7 @@ export function BarChart({
             const barColor = Array.isArray(colors) ? colors[j] : colors[0]
             return (
               <rect key={j} x={x} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-                <title>{`${d.label} - ${seriesLabels?.[j] ?? `系列 ${j + 1}`}: ${(formatValue ?? String)(v)}`}</title>
+                <title>{d.tooltip ?? `${d.label} - ${seriesLabels?.[j] ?? `系列 ${j + 1}`}: ${(formatValue ?? String)(v)}`}</title>
               </rect>
             )
           })}

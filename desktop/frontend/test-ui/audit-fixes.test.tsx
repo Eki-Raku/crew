@@ -375,7 +375,7 @@ describe('盲审修复回归测试', () => {
     const ticks = Array.from(container.querySelectorAll('text[text-anchor="end"]'), (el) => el.textContent)
     expect(ticks).toEqual(['80K', '60K', '40K', '20K', '0'])
     const barTitles = Array.from(container.querySelectorAll('rect title'), (el) => el.textContent)
-    expect(barTitles[6]).toBe('12-05: 80K')
+    expect(barTitles).toEqual(['12-05 · Codex: 80K · 总计: 80K'])
   })
 
   it('12. UsageOverview / Home(?data=snapshot&preview=tokens) 不触发 React 布尔属性空字符串警告', () => {

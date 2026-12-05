@@ -1,11 +1,15 @@
 /** 新外壳 — 脚栏组件（0.6.0 丰富读数）*/
-import { ChannelIcon, ProgressBar, Readout } from '@/ui'
+import { ChannelIcon, channelShortName, ProgressBar, Readout } from '@/ui'
 import type { FooterReading, SnapChannel } from '@/frame/chrome'
+import type { QuotaStatusResult } from '@/features/types'
+import { lowestPctFromStatus, physicalChannelId, quotaWindowLabel, selectLowestQuotaReading } from '@/features/quota'
 
 import { quotaRow } from './dashboardData'
 
 interface FootBarProps {
   channels?: SnapChannel[]
+  projectId?: string
+  quotaByChannel?: Record<string, QuotaStatusResult | null>
   now?: Date
   readings: FooterReading[]
   /** 额外数据用于显示更多读数 */
@@ -16,21 +20,30 @@ interface FootBarProps {
   }
 }
 
-export function FootBar({ readings, extraData, channels, now = new Date() }: FootBarProps) {
+export function FootBar({ readings, extraData, channels, projectId, quotaByChannel, now = new Date() }: FootBarProps) {
   return (
     <div className="cw-shell__foot">
       {readings.map((r) => {
         if (r.id === 'quota' && channels) return channels.map(channel => {
+          const liveStatus = quotaByChannel?.[channel.id] ?? (projectId ? quotaByChannel?.[physicalChannelId(projectId, channel.id)] : undefined)
+          const livePct = liveStatus !== undefined ? lowestPctFromStatus(liveStatus) : null
+          const liveLowest = liveStatus ? selectLowestQuotaReading(liveStatus.readings) : null
           const { window, description } = quotaRow(channel, now)
-          return <Readout key={channel.id} text={channel.name + ' · ' + (window ? window.pct + '%' : description)}
+          const pct = liveStatus !== undefined ? livePct : (window?.pct ?? null)
+          const shortName = channelShortName(channel)
+          const text = pct !== null ? `${shortName} ${pct}%` : `${shortName} ${liveStatus !== undefined ? '未采样' : description}`
+          const detailText = liveStatus !== undefined
+            ? (liveLowest ? `${quotaWindowLabel(liveLowest.window)} 剩余 ${pct}%` : '未采样')
+            : (r.details.find(detail => detail.label === channel.name)?.value ?? description)
+          return <Readout key={channel.id} text={text} title={channel.name} ariaLabel={channel.name}
             icon={
               <>
                 <ChannelIcon id={channel.id} provider={channel.provider} size={14} />
-                {window && <ProgressBar className="cw-shell__mini-quota" value={window.pct / 100}
+                {pct !== null && <ProgressBar className="cw-shell__mini-quota" value={pct / 100}
                   threshold={{ warning: 0.4, danger: 0.2 }} />}
               </>
             }
-            details={<div>{r.details.find(detail => detail.label === channel.name)?.value ?? description}</div>} />
+            details={<div>{detailText}</div>} />
         })
         const details = r.details && r.details.length > 0 && (
           <div className="cw-shell__foot-details">

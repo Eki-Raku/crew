@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ChannelIcon, IconChannelAntigravity, IconChannelClaude, IconChannelCodex, UiProvider } from '../src/ui'
+import { ChannelIcon, IconChannelAntigravity, IconChannelClaude, IconChannelCodex, UiProvider, channelShortName } from '../src/ui'
 import { UsageOverview } from '../src/ui/usage/UsageOverview'
 import { HomePage } from '../src/shell/HomePage'
 import { FootBar } from '../src/shell/FootBar'
@@ -59,6 +59,15 @@ describe('ChannelIcon', () => {
     expect(svgs[1].getAttribute('data-channel-icon')).toBe('fallback')
     expect(svgs[1].textContent).toBe('O')
   })
+
+  test('channelShortName maps codex/claude/antigravity and strips 订阅 suffix for unknown channels', () => {
+    expect(channelShortName({ id: 'codex', name: 'Codex 订阅', provider: 'codex' })).toBe('Codex')
+    expect(channelShortName({ id: 'mvp-project-1:codex', name: '任意名称' })).toBe('Codex')
+    expect(channelShortName({ id: 'claude-main', name: 'Claude 订阅', provider: 'anthropic' })).toBe('Claude')
+    expect(channelShortName({ id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity' })).toBe('Antigravity')
+    expect(channelShortName({ id: 'custom-1', name: 'OpenRouter 订阅' })).toBe('OpenRouter')
+    expect(channelShortName({ id: 'custom-2', name: 'LocalLLM' })).toBe('LocalLLM')
+  })
 })
 
 describe('ChannelIcon integration in UsageOverview, HomePage, and FootBar', () => {
@@ -85,7 +94,7 @@ describe('ChannelIcon integration in UsageOverview, HomePage, and FootBar', () =
 
     expect(agChip.getAttribute('title')).toBe('Antigravity 订阅')
     expect(agChip.getAttribute('aria-label')).toBe('Antigravity 订阅')
-    expect(agChip.textContent).toBe('')
+    expect(agChip.textContent).toBe('Antigravity')
     expect(agChip.querySelector('svg')?.getAttribute('data-channel-icon')).toBe('antigravity')
 
     const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))
@@ -110,7 +119,8 @@ describe('ChannelIcon integration in UsageOverview, HomePage, and FootBar', () =
     )
 
     const quotaLabels = Array.from(homeContainer.querySelectorAll('.ui-progress-bar__label'))
-    expect(quotaLabels.map((el) => el.textContent)).toEqual(['Codex 订阅', 'Antigravity 订阅'])
+    expect(quotaLabels.map((el) => el.textContent)).toEqual(['Codex', 'Antigravity'])
+    expect(quotaLabels.map((el) => el.getAttribute('title'))).toEqual(['Codex 订阅', 'Antigravity 订阅'])
     expect(quotaLabels.map((el) => el.querySelector('svg')?.getAttribute('data-channel-icon'))).toEqual([
       'codex',
       'antigravity',

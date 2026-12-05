@@ -6,7 +6,7 @@ import { ShellApp } from '../src/shell/ShellApp'
 import { EmployeesPage } from '../src/shell/EmployeesPage'
 import { snapshotWeeklyEvents } from '../src/shell/dashboardData'
 import { FootBar } from '../src/shell/FootBar'
-import { UiProvider } from '../src/ui'
+import { UiProvider, channelShortName } from '../src/ui'
 
 const project = snapshot.projects[0]
 
@@ -28,10 +28,10 @@ describe('首页监控与员工筛选', () => {
     expect(screen.queryByText('近 7 天没有执行记录')).toBeNull()
     expect(container.querySelector('.cw-shell__activity-row time')).toHaveAttribute('datetime', '2026-12-04T11:59:12.9905Z')
     const rows = Array.from(container.querySelectorAll('.cw-shell__quota-row'))
-    expect(rows.map(row => row.querySelector('.ui-progress-bar__label')?.textContent)).toEqual(project.channels.map(c => c.name))
+    expect(rows.map(row => row.querySelector('.ui-progress-bar__label')?.textContent)).toEqual(project.channels.map(c => channelShortName(c)))
     rows.forEach(row => expect(row).toHaveTextContent('未采样采样时间 未知'))
     const footer = container.querySelector('.cw-shell__foot')!
-    project.channels.forEach(c => expect(footer).toHaveTextContent(c.name + ' · 未采样'))
+    project.channels.forEach(c => expect(footer).toHaveTextContent(channelShortName(c) + ' 未采样'))
     expect(footer.querySelector('.ui-progress-bar')).toBeNull()
   })
 
@@ -48,7 +48,7 @@ describe('首页监控与员工筛选', () => {
       windows: [{ remaining_fraction: 0.7 }, { remaining_fraction: 0.15 }] } }]}
       readings={[{ id: 'quota', short: '', title: '额度', details: [], tone: 'neutral' }]} />)
     expect(screen.getByRole('img', { name: '15%' })).toBeVisible()
-    expect(screen.getByText('订阅 · 15%')).toBeVisible()
+    expect(screen.getByText('订阅 15%')).toBeVisible()
   })
 
   it('按渠道分组，缺字段归未知；名字和模型可组合筛选', async () => {

@@ -16,7 +16,7 @@ function isPin(v: unknown): v is Pin {
   return (p.kind === 'page' || p.kind === 'conversation') && typeof p.id === 'string' && typeof p.label === 'string'
 }
 
-const HIDDEN_PLACEHOLDER_PAGES = new Set(['conversations', 'delivery', 'channels', 'settings'])
+const HIDDEN_PLACEHOLDER_PAGES = new Set(['conversations', 'delivery', 'channels'])
 
 function loadPins(): Pin[] {
   try {

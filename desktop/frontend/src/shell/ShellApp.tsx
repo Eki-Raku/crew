@@ -10,7 +10,15 @@ import { deskAgenda, deskName, workRows, type WorkRow } from './deskData'
 import { ActionBar } from './ActionBar'
 import { eventRange } from './dashboardData'
 import { usageRange } from '@/features/usageRange'
-import type { EmployeePage, ProjectSnapshot, TaskEventPage, TokenUsageHistory } from '@/features/types'
+import { physicalChannelId } from '@/features/quota'
+import type {
+  EmployeePage,
+  ProjectSnapshot,
+  QuotaHistoryResult,
+  QuotaStatusResult,
+  TaskEventPage,
+  TokenUsageHistory,
+} from '@/features/types'
 import { TopBar } from './TopBar'
 import { FootBar } from './FootBar'
 import { LeftNav } from './LeftNav'
@@ -20,6 +28,7 @@ import { EmployeesPage } from './EmployeesPage'
 import { TeamPage } from './TeamPage'
 import { ProjectsPage } from './ProjectsPage'
 import { UsagePage } from './UsagePage'
+import { SettingsPage } from './SettingsPage'
 import { Inspector } from './Inspector'
 import { EmptyState } from '@/ui'
 import { useShortcuts } from './useShortcuts'
@@ -62,6 +71,10 @@ export function ShellApp() {
   const requestedPage = import.meta.env.DEV ? searchParams.get('page') : null
   const initialPage: Page = requestedPage && DEV_PAGES.has(requestedPage as Page) ? (requestedPage as Page) : 'home'
   const [tokenFixture, setTokenFixture] = useState<TokenUsageHistory | null>(null)
+  const [quotaPreviewFixture, setQuotaPreviewFixture] = useState<{
+    statusByChannel: Record<string, QuotaStatusResult>
+    historyByChannel: Record<string, QuotaHistoryResult>
+  } | null>(null)
   const [employeesFixture, setEmployeesFixture] = useState<EmployeePage | null>(null)
   useEffect(() => {
     let active = true
@@ -69,8 +82,15 @@ export function ShellApp() {
       void import('../../test-ui/fixtures/token-usage-history.json').then(({ default: history }) => {
         if (active) setTokenFixture(history as TokenUsageHistory)
       })
+      void import('../../test-ui/fixtures/quota-preview.json').then(({ default: quotaData }) => {
+        if (active) setQuotaPreviewFixture(quotaData as {
+          statusByChannel: Record<string, QuotaStatusResult>
+          historyByChannel: Record<string, QuotaHistoryResult>
+        })
+      })
     } else {
       setTokenFixture(null)
+      setQuotaPreviewFixture(null)
     }
     return () => { active = false }
   }, [previewTokens])
@@ -105,6 +125,9 @@ export function ShellApp() {
   const [eventHistory, setEventHistory] = useState<TaskEventPage | null>()
   const [eventReadFailed, setEventReadFailed] = useState(false)
   const [realTokenHistory, setRealTokenHistory] = useState<TokenUsageHistory | null>(null)
+  const [realQuotaByChannel, setRealQuotaByChannel] = useState<Record<string, QuotaStatusResult | null>>({})
+  const [realQuotaHistoryByChannel, setRealQuotaHistoryByChannel] = useState<Record<string, QuotaHistoryResult | null>>({})
+  const [selectedQuotaChannelId, setSelectedQuotaChannelId] = useState<string | undefined>(undefined)
   const [raw, setRaw] = useState<ProjectSnapshot>()
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
@@ -218,6 +241,112 @@ export function ShellApp() {
       void fetchUsageHistory()
     }
   }, [activePage, fetchUsageHistory])
+
+  const quotaInFlight = useRef(false)
+  const quotaSequence = useRef(0)
+  const fetchQuotaStatuses = useCallback(async () => {
+    if (isSnapshot || previewTokens || !client || !project || project.channels.length === 0) return
+    if (quotaInFlight.current) return
+    quotaInFlight.current = true
+    const seq = ++quotaSequence.current
+    try {
+      const entries = await Promise.all(
+        project.channels.map(async (ch) => {
+          const physId = physicalChannelId(project.id, ch.id)
+          try {
+            const res = await client.readQuotaStatus(project.id, physId)
+            return { chId: ch.id, physId, res, ok: true as const }
+          } catch {
+            return { chId: ch.id, physId, res: null, ok: false as const }
+          }
+        })
+      )
+      if (seq !== quotaSequence.current) return
+      setRealQuotaByChannel((prev) => {
+        const next = { ...prev }
+        for (const item of entries) {
+          if (item.ok) {
+            next[item.chId] = item.res
+            next[item.physId] = item.res
+          }
+        }
+        return next
+      })
+    } finally {
+      if (seq === quotaSequence.current) {
+        quotaInFlight.current = false
+      }
+    }
+  }, [client, isSnapshot, previewTokens, project])
+
+  useEffect(() => {
+    if (isSnapshot || previewTokens || !client || !project) return
+    void fetchQuotaStatuses()
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchQuotaStatuses()
+      }
+    }, 60 * 1000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchQuotaStatuses()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      quotaSequence.current++
+      quotaInFlight.current = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [client, isSnapshot, previewTokens, project, fetchQuotaStatuses])
+
+  useEffect(() => {
+    if (activePage === 'home' || activePage === 'usage' || activePage === 'settings') {
+      void fetchQuotaStatuses()
+    }
+  }, [activePage, fetchQuotaStatuses])
+
+  const activeQuotaChannelId = selectedQuotaChannelId ?? project?.channels[0]?.id
+  const quotaHistorySeq = useRef(0)
+  useEffect(() => {
+    if (activePage !== 'usage' || isSnapshot || previewTokens || !client || !project || !activeQuotaChannelId) return
+    const seq = ++quotaHistorySeq.current
+    const physId = physicalChannelId(project.id, activeQuotaChannelId)
+    const to = new Date()
+    const from = new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000)
+    void client.readQuotaHistory(project.id, physId, {
+      from: from.toISOString(),
+      to: to.toISOString(),
+    }).then((res) => {
+      if (seq !== quotaHistorySeq.current) return
+      setRealQuotaHistoryByChannel((prev) => ({
+        ...prev,
+        [activeQuotaChannelId]: res,
+        [physId]: res,
+      }))
+    }).catch(() => {
+      // 保留上次有效历史
+    })
+  }, [activePage, isSnapshot, previewTokens, client, project, activeQuotaChannelId])
+
+  const handleUpdateQuotaSettings = useCallback(async (channelId: string, webReadEnabled: boolean) => {
+    if (!client || !project) {
+      throw new Error('未连接桌面宿主')
+    }
+    const updated = await client.updateQuotaSettings(project.id, channelId, webReadEnabled)
+    setRealQuotaByChannel((prev) => ({ ...prev, [channelId]: updated }))
+    return updated
+  }, [client, project])
+
+  const handleRefreshQuota = useCallback(async (channelId: string) => {
+    if (!client || !project) return null
+    const updated = await client.refreshQuota(project.id, channelId)
+    if (updated) {
+      setRealQuotaByChannel((prev) => ({ ...prev, [channelId]: updated }))
+    }
+    return updated
+  }, [client, project])
   useEffect(() => {
     let reading = false
     let active = true
@@ -288,6 +417,12 @@ export function ShellApp() {
   }
   const isPreviewTokens = import.meta.env.DEV && previewTokens && project?.id === snapshotData.projects[0].id
   const tokenHistory = isPreviewTokens ? tokenFixture : isSnapshot ? null : realTokenHistory
+  const quotaByChannel = isPreviewTokens && quotaPreviewFixture
+    ? quotaPreviewFixture.statusByChannel
+    : realQuotaByChannel
+  const quotaHistoryByChannel = isPreviewTokens && quotaPreviewFixture
+    ? quotaPreviewFixture.historyByChannel
+    : realQuotaHistoryByChannel
   const effectiveDirectory = import.meta.env.DEV && previewEmployees ? employeesFixture : directory
   const employeesPreview = import.meta.env.DEV && previewEmployees && effectiveDirectory !== null
   const referenceTime = sync.kind === 'snapshot' ? new Date(sync.at) : new Date()
@@ -496,7 +631,7 @@ export function ShellApp() {
             </div>
           </div>
         ) : activePage === 'home' ? (
-          <HomePage tokenHistory={tokenHistory} tokenPreview={isPreviewTokens} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
+          <HomePage tokenHistory={tokenHistory} tokenPreview={isPreviewTokens} quotaByChannel={quotaByChannel} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
             project={project}
             selection={selection}
             onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}
@@ -513,12 +648,15 @@ export function ShellApp() {
           <UsagePage
             history={tokenHistory}
             channels={project.channels}
+            quotaHistoryByChannel={quotaHistoryByChannel}
+            selectedQuotaChannelId={activeQuotaChannelId}
+            onSelectQuotaChannel={setSelectedQuotaChannelId}
             preview={isPreviewTokens}
           />
         ) : activePage === 'employees' ? (
           <>
             {directoryFailed && <div role="status">{directory ? '刷新失败，显示上次员工目录' : '员工目录读取失败'}</div>}
-            <EmployeesPage directory={effectiveDirectory} preview={employeesPreview} now={referenceTime} selectedId={selection?.id} project={project}
+            <EmployeesPage directory={effectiveDirectory} quotaByChannel={quotaByChannel} preview={employeesPreview} now={referenceTime} selectedId={selection?.id} project={project}
               onSelectEmployee={(id, projectId) => {
                 if (projectId && projectId !== project?.id) handleProjectSwitch(projectId)
                 handleSelectEmployee(id)
@@ -544,6 +682,14 @@ export function ShellApp() {
             confirmed={confirmed}
             onHandled={handleHandled}
           />
+        ) : activePage === 'settings' ? (
+          <SettingsPage
+            projectId={project.id}
+            channels={project.channels}
+            quotaByChannel={quotaByChannel}
+            onUpdateQuotaSettings={handleUpdateQuotaSettings}
+            onRefreshQuota={handleRefreshQuota}
+          />
         ) : (
           <>
             <div className="cw-shell__page-content">
@@ -552,7 +698,6 @@ export function ShellApp() {
                   {activePage === 'conversations' ? '对话'
                   : activePage === 'delivery' ? '交付'
                   : activePage === 'channels' ? '渠道与额度'
-                  : activePage === 'settings' ? '设置'
                   : ''}
                 </h1>
                 <EmptyState
@@ -560,7 +705,6 @@ export function ShellApp() {
                     activePage === 'conversations' ? '与经理和员工的会话历史会放在这里'
                     : activePage === 'delivery' ? '所有交付产物与版本会放在这里'
                     : activePage === 'channels' ? '各渠道的订阅、模型与额度采样会放在这里'
-                    : activePage === 'settings' ? '项目设置、成员权限、通知会放在这里'
                     : ''
                   }
                 />
@@ -595,7 +739,7 @@ export function ShellApp() {
       )}
 
       {/* 脚栏 */}
-      <FootBar channels={project?.channels} now={referenceTime} readings={footerReadings} extraData={{
+      <FootBar channels={project?.channels} projectId={project?.id} quotaByChannel={quotaByChannel} now={referenceTime} readings={footerReadings} extraData={{
         runningCount: project || empty ? runningCount : undefined,
         pendingCount,
         source: dataSource,

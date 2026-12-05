@@ -7,6 +7,8 @@ import type {
   MVPDesktopBridge,
   Position,
   Project,
+  QuotaReading,
+  QuotaStatusResult,
   Task,
   TokenUsageHistory,
 } from '@/features/types'
@@ -23,6 +25,8 @@ interface FixtureState {
   pickBriefQueue: Array<BriefPickResult | ''>
   dispatchCalls: Array<{ op: string; request_id?: string; data: Record<string, unknown> }>
   tokenHistory?: TokenUsageHistory
+  quotaStatusByChannel?: Record<string, QuotaStatusResult>
+  quotaHistoryByChannel?: Record<string, QuotaReading[]>
 }
 
 export function createFixtureBridge(seed?: Partial<FixtureState>): {
@@ -435,6 +439,58 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
             return ok(history)
           }
           return fail('invalid_request', `未知操作：${req.op}`)
+        }
+
+        case 'quota.status.read': {
+          const cid = String(d.channel_id)
+          const existing = state.quotaStatusByChannel?.[cid]
+          if (existing) return ok(existing)
+          return ok({
+            channel_id: cid,
+            settings: { web_read_enabled: true, disabled_reason: null },
+            readings: [],
+            channel_sample_state: [],
+          } satisfies QuotaStatusResult)
+        }
+
+        case 'quota.refresh': {
+          const cid = String(d.channel_id)
+          const existing = state.quotaStatusByChannel?.[cid] ?? {
+            channel_id: cid,
+            settings: { web_read_enabled: true, disabled_reason: null },
+            readings: [],
+            channel_sample_state: [],
+          }
+          return ok(existing)
+        }
+
+        case 'quota.settings.update': {
+          const cid = String(d.channel_id)
+          const enabled = Boolean(d.web_read_enabled)
+          state.quotaStatusByChannel = state.quotaStatusByChannel ?? {}
+          const prev = state.quotaStatusByChannel[cid] ?? {
+            channel_id: cid,
+            settings: { web_read_enabled: enabled, disabled_reason: null },
+            readings: [],
+            channel_sample_state: [],
+          }
+          const updated: QuotaStatusResult = {
+            ...prev,
+            settings: {
+              web_read_enabled: enabled,
+              disabled_reason: enabled && prev.settings.disabled_reason === 'tos_blocked' ? null : prev.settings.disabled_reason ?? null,
+            },
+          }
+          state.quotaStatusByChannel[cid] = updated
+          return ok(updated)
+        }
+
+        case 'quota.history.read': {
+          const cid = String(d.channel_id)
+          return ok({
+            channel_id: cid,
+            readings: state.quotaHistoryByChannel?.[cid] ?? [],
+          })
         }
 
         default:

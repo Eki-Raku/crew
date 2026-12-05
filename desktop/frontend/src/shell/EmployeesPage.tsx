@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { ActivityTime, EmptyState, FilterChips, GroupBySelect, GroupedList, SearchInput, StatusBadge, StatusSquare, Toolbar } from '@/ui'
 import { channelQuotaText, type SnapProject } from '@/frame/chrome'
-import type { EmployeePage } from '@/features/types'
+import type { EmployeePage, QuotaStatusResult } from '@/features/types'
+import { lowestPctFromStatus, physicalChannelId } from '@/features/quota'
 import { deriveEmployeeStatus } from './employeeStatus'
 
 const groupOptions = [
@@ -9,8 +10,8 @@ const groupOptions = [
   { value: 'channel', label: '按渠道' }, { value: 'position', label: '按角色' },
 ]
 
-export function EmployeesPage({ project, directory, preview, onSelectEmployee, selectedId, now = new Date() }: {
-  project?: SnapProject; directory?: EmployeePage | null; preview?: boolean; onSelectEmployee?: (id: string, projectId?: string) => void; selectedId?: string; now?: Date
+export function EmployeesPage({ project, directory, quotaByChannel, preview, onSelectEmployee, selectedId, now = new Date() }: {
+  project?: SnapProject; directory?: EmployeePage | null; quotaByChannel?: Record<string, QuotaStatusResult | null>; preview?: boolean; onSelectEmployee?: (id: string, projectId?: string) => void; selectedId?: string; now?: Date
 }) {
   const [group, setGroup] = useState('none')
   const [query, setQuery] = useState('')
@@ -57,6 +58,12 @@ export function EmployeesPage({ project, directory, preview, onSelectEmployee, s
           const channel = person.projectId === project?.id
             ? project?.channels.find(c => c.id === person.channelId)
             : undefined
+          const channelKey = 'channel_key' in person && typeof person.channel_key === 'string' ? person.channel_key : undefined
+          const liveQuota =
+            (channelKey ? quotaByChannel?.[channelKey] : undefined) ??
+            quotaByChannel?.[person.channelId] ??
+            (person.projectId ? quotaByChannel?.[physicalChannelId(person.projectId, person.channelId)] : undefined)
+          const livePct = lowestPctFromStatus(liveQuota)
           const meta = [person.positionName, person.channelName, person.modelLabel]
           if (directory && group !== 'project') meta.push(person.projectName)
           return <button className="cw-shell__employee-icon-item" aria-pressed={person.id === selectedId}
@@ -65,9 +72,9 @@ export function EmployeesPage({ project, directory, preview, onSelectEmployee, s
             <span className="cw-shell__employee-icon-info"><strong className="cw-shell__employee-icon-name">{person.name}</strong>
               <span className="cw-shell__employee-icon-meta">{meta.join(' · ')}</span></span>
             {activity && <><small>最近活动 <ActivityTime value={activity.lastAt} /></small>
-            <small>额度 {channel ? channelQuotaText(channel, now) : '未知'}</small>
+            <small>额度 {livePct !== null ? `${livePct}%` : channel ? channelQuotaText(channel, now) : '未知'}</small>
             <StatusBadge status={activity.status} /></>}
-            {directory && <><small>额度未知</small>{channel?.enabled === false && <small>渠道已停用</small>}</>}
+            {directory && <><small>{livePct !== null ? `额度 ${livePct}%` : '额度未知'}</small>{channel?.enabled === false && <small>渠道已停用</small>}</>}
           </button>
         }} />
     </>}
