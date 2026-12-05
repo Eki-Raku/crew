@@ -1,12 +1,15 @@
-import { BarChart, ChartLegend, ChartPanel, QuotaBar, Ring, StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import { BarChart, ChartLegend, ChartPanel, QuotaBar, StatCard, Panel, DataTable, StatusBadge, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
-import { eventLegend, quotaRow, weeklyEvents } from './dashboardData'
+import { eventLegend, quotaRow, weeklyEvents, weeklyTokens, type UsageSample } from './dashboardData'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
 import type { Selection } from './ShellApp'
 import { deskAgenda, workRows } from './deskData'
 import { deriveEmployeeStatus } from './employeeStatus'
 
+import { abbreviateLabel } from '@/ui/charts/fitCenterLabel'
+
 interface HomePageProps {
+  usageSamples?: readonly UsageSample[]
   now?: Date
   project?: SnapProject
   selection: Selection
@@ -21,6 +24,7 @@ interface HomePageProps {
 export function HomePage({
   project,
   selection,
+  usageSamples = [],
   onSelectTask,
   onPending,
   now = new Date(),
@@ -61,6 +65,7 @@ export function HomePage({
   const quotas = channels.map(channel => quotaRow(channel, now))
   const low = quotas.filter(row => row.window && row.window.pct <= 40).length
   const unsampled = quotas.filter(row => row.status === 'unsampled').length
+  const tokens = weeklyTokens(usageSamples, now)
   const weekly = weeklyEvents(project.tasks, now)
   const pendingSubtitle = `待回复 ${stats.reply} · 待派发 ${stats.dispatch} · 失败 ${stats.failed} · 待签收 ${stats.review}`
 
@@ -115,11 +120,24 @@ export function HomePage({
             <button onClick={() => onNavigate?.('employees')}>渠道数 {stats.channelCount}</button>
           </div>}>
             <div className="cw-shell__event-charts">
-              <BarChart data={weekly.data} variant="stacked" height={136} emptyLabel="近 7 天没有任务事件" />
-              <Ring value={weekly.rate} size={72} centerSubLabel="成功率"
-                centerLabel={weekly.rate === null ? undefined : Math.round(weekly.rate * 100) + '%'} />
+              <div className="cw-shell__event-chart">
+                <BarChart data={weekly.data} variant="stacked" height={136} emptyLabel="近 7 天没有任务事件" />
+                <ChartLegend items={eventLegend} />
+              </div>
+              <section aria-label="token 消耗" className="cw-shell__token-panel">
+                <div className="cw-shell__token-head">
+                  <span>token 消耗</span>
+                  <span>近 7 天{tokens.estimated ? ' · 含估算' : ''}</span>
+                </div>
+                {tokens.data.length ? <>
+                  <div className="cw-shell__token-total"><strong title={String(tokens.total)}>{abbreviateLabel(String(tokens.total))}</strong> tokens</div>
+                  <BarChart data={tokens.data} height={88} showGrid={false} />
+                </> : <>
+                  <div className="cw-shell__token-total"><strong>未知</strong></div>
+                  <div className="cw-shell__token-note">暂无用量采样</div>
+                </>}
+              </section>
             </div>
-            <ChartLegend items={eventLegend} />
           </ChartPanel>
         </div>
 

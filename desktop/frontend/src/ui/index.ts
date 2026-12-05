@@ -96,6 +96,8 @@ export type { ProgressBarProps } from './charts/ProgressBar'
 
 export { Ring } from './charts/Ring'
 export type { RingProps, RingSegment } from './charts/Ring'
+export { fitCenterLabel } from './charts/fitCenterLabel'
+export type { FitCenterLabelInput, FitCenterLabelOutput } from './charts/fitCenterLabel'
 
 export { LineChart, Sparkline } from './charts/LineChart'
 export type { LineChartProps, LineChartDataPoint } from './charts/LineChart'

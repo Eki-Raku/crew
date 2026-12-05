@@ -1,4 +1,6 @@
-/** 柱状图 — 单系列、分组、堆叠三种；空数据 → 空状态 */
+import { useMeasuredWidth } from './useMeasuredWidth'
+import { estimateTextWidth } from './fitCenterLabel'
+/** 柱状图 — 单系列、分组、堆叠三种；空数据 → 空状态；自动防标签溢出 */
 
 export interface BarChartDataPoint {
   label: string
@@ -35,16 +37,20 @@ export function BarChart({
   emptyLabel = '暂无数据',
   className,
 }: BarChartProps) {
+  const [measureRef, measured] = useMeasuredWidth<HTMLDivElement>()
   if (data.length === 0) {
     return (
-      <div className={`ui-bar-chart ui-bar-chart--empty ${className ?? ''}`.trim()} style={{ height }}>
+      <div ref={measureRef} className={`ui-bar-chart ui-bar-chart--empty ${className ?? ''}`.trim()} style={{ height }}>
         <div className="ui-bar-chart__empty-label">{emptyLabel}</div>
       </div>
     )
   }
 
-  const padding = { top: 16, right: 16, bottom: 40, left: 48 }
-  const chartWidth = typeof width === 'number' ? width : 400
+  // 左侧留白按 y 轴最大刻度的文字宽度计算（不固定 48px）
+  const yMaxForPad = data.reduce((m, d) => Math.max(m, typeof d.value === 'number' ? d.value : (variant === 'stacked' ? d.value.reduce((a, b) => a + b, 0) : Math.max(...d.value))), 0) || 1
+  const halfLabel = Math.ceil(Math.max(...data.map((d) => estimateTextWidth(d.label, 11))) / 2)
+  const padding = { top: 12, right: Math.max(8, halfLabel), bottom: 28, left: Math.max(showGrid ? Math.ceil(estimateTextWidth(String(Math.round(yMaxForPad)), 11)) + 14 : 8, halfLabel) }
+  const chartWidth = typeof width === 'number' ? width : Math.max(120, measured)
   const chartHeight = height
   const plotWidth = chartWidth - padding.left - padding.right
   const plotHeight = chartHeight - padding.top - padding.bottom
@@ -60,6 +66,13 @@ export function BarChart({
     }
   })
   yMax = yMax || 1
+  // 刻度取整：4 段，每段为 1/2/3/4/5×10^k，避免出现 7.5 被四舍五入成 8 这类假刻度
+  {
+    const raw = yMax / 4
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)))
+    const step = ([1, 2, 2.5, 3, 4, 5, 10].map((m) => m * mag).find((v) => v >= raw && (mag >= 1 ? Number.isInteger(v) : true)) ?? 10 * mag)
+    yMax = (raw < 1 ? 1 : step) * 4
+  }
 
   const barGroupWidth = plotWidth / data.length
   const barPadding = barGroupWidth * 0.2
@@ -72,14 +85,19 @@ export function BarChart({
       <g key={i}>
         <line x1={padding.left} y1={y} x2={padding.left + plotWidth} y2={y} stroke="var(--cw-border)" strokeWidth="1" />
         <text x={padding.left - 8} y={y + 4} textAnchor="end" fontSize="11" fill="var(--cw-text-3)">
-          {Math.round(value)}
+          {Number.isInteger(value) ? value : value.toFixed(1)}
         </text>
       </g>
     )
   }) : null
 
+  // X 轴标签密度：按可用宽度计算步长，保证标签互不重叠（DESIGN §15A）
+  const maxLabelWidth = Math.max(...data.map((d) => estimateTextWidth(d.label, 11))) + 6
+  const labelStep = Math.max(1, Math.ceil((maxLabelWidth * data.length) / Math.max(1, plotWidth)))
+
   const bars = data.map((d, i) => {
     const x = padding.left + i * barGroupWidth + barPadding / 2
+    const showLabel = i % labelStep === 0
 
     if (typeof d.value === 'number') {
       const barHeight = (d.value / yMax) * plotHeight
@@ -90,9 +108,17 @@ export function BarChart({
           <rect x={x} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
             <title>{`${d.label}: ${d.value}`}</title>
           </rect>
-          <text x={x + barWidth / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="var(--cw-text-2)">
-            {d.label}
-          </text>
+          {showLabel && (
+            <text x={x + barWidth / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="var(--cw-text-2)">
+              {d.label}
+              {!showLabel && <title>{d.label}</title>}
+            </text>
+          )}
+          {!showLabel && (
+            <text x={x + barWidth / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="transparent" pointerEvents="none">
+              <title>{d.label}</title>
+            </text>
+          )}
         </g>
       )
     }
@@ -115,9 +141,16 @@ export function BarChart({
               </rect>
             )
           })}
-          <text x={x + barWidth / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="var(--cw-text-2)">
-            {d.label}
-          </text>
+          {showLabel && (
+            <text x={x + barWidth / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="var(--cw-text-2)">
+              {d.label}
+            </text>
+          )}
+          {!showLabel && (
+            <text x={x + barWidth / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="transparent" pointerEvents="none">
+              <title>{d.label}</title>
+            </text>
+          )}
         </g>
       )
     }
@@ -136,16 +169,23 @@ export function BarChart({
             </rect>
           )
         })}
-        <text x={x + (barWidth * values.length) / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="var(--cw-text-2)">
-          {d.label}
-        </text>
+        {showLabel && (
+          <text x={x + (barWidth * values.length) / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="var(--cw-text-2)">
+            {d.label}
+          </text>
+        )}
+        {!showLabel && (
+          <text x={x + (barWidth * values.length) / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="transparent" pointerEvents="none">
+            <title>{d.label}</title>
+          </text>
+        )}
       </g>
     )
   })
 
   return (
-    <div className={`ui-bar-chart ${className ?? ''}`.trim()} role="img" aria-label={`柱状图，${data.length} 个数据点`}>
-      <svg width={width} height={height} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
+    <div ref={measureRef} className={`ui-bar-chart ${className ?? ''}`.trim()} role="img" aria-label={`柱状图，${data.length} 个数据点`}>
+      <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
         <title>{`柱状图：${data.length} 个分类`}</title>
         {gridLines}
         {bars}

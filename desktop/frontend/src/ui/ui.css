@@ -575,6 +575,11 @@
   border: none;
   cursor: pointer;
   transition: background var(--cw-motion-fast) var(--cw-motion-ease);
+  min-width: 0;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ui-readout:hover {
@@ -857,7 +862,7 @@
   padding: var(--cw-space-3);
 }
 
-/* ========== StatCard（0.6.0）========== */
+/* StatCard（0.6.0）========== */
 .ui-stat-card {
   display: flex;
   flex-direction: column;
@@ -885,6 +890,9 @@
   font-size: var(--cw-size-small);
   color: var(--cw-text-2);
   font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ui-stat-card__value {
@@ -899,6 +907,9 @@
   font-size: var(--cw-size-small);
   color: var(--cw-text-2);
   line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ui-stat-card__chart {
@@ -1059,6 +1070,7 @@
   border-radius: var(--cw-radius-sm);
   background: transparent;
   overflow: hidden;
+  max-width: 100%;
 }
 
 .ui-segmented-control__option {
@@ -1075,6 +1087,10 @@
   cursor: pointer;
   transition: all var(--cw-motion-fast) var(--cw-motion-ease);
   position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ui-segmented-control__option + .ui-segmented-control__option {
@@ -1108,6 +1124,8 @@
   align-items: center;
   justify-content: space-between;
   margin-bottom: var(--cw-space-3);
+  gap: var(--cw-space-2);
+  flex-wrap: wrap;
 }
 
 .ui-chart-panel__title {
@@ -1115,11 +1133,17 @@
   font-weight: 600;
   color: var(--cw-text);
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .ui-chart-panel__actions {
   display: flex;
   gap: var(--cw-space-2);
+  flex-shrink: 0;
 }
 
 .ui-chart-panel__body {
@@ -1136,6 +1160,9 @@
 .ui-progress-bar__label {
   font-size: 12px;
   color: var(--cw-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ui-progress-bar__track-wrapper {
@@ -1182,27 +1209,33 @@
   justify-content: center;
 }
 
-.ui-ring__center {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
+.ui-ring--label-center {
+  /* center 模式：标签在环内，由 SVG text 渲染 */
 }
 
-.ui-ring__center-label {
-  font-size: 28px;
+.ui-ring--label-side {
+  /* side 模式：标签在环右侧 */
+  gap: var(--cw-space-2);
+}
+
+.ui-ring__side-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ui-ring__side-value {
+  font-size: 13px;
   font-weight: 600;
   color: var(--cw-text);
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  line-height: 1.2;
 }
 
-.ui-ring__center-sub {
+.ui-ring__side-sub {
   font-size: 11px;
   color: var(--cw-text-2);
-  margin-top: 2px;
+  line-height: 1.2;
 }
 
 /* LineChart / Sparkline */
@@ -1248,6 +1281,8 @@
   display: flex;
   align-items: center;
   gap: var(--cw-space-1);
+  min-width: 0;
+  max-width: 200px;
 }
 
 .ui-chart-legend__marker {
@@ -1260,6 +1295,9 @@
 .ui-chart-legend__label {
   font-size: 11px;
   color: var(--cw-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ========== Toolbar Components（0.7.0）========== */
@@ -1384,6 +1422,7 @@
   display: flex;
   gap: var(--cw-space-2);
   flex-wrap: wrap;
+  overflow: hidden;
 }
 
 .ui-filter-chip {
@@ -1399,6 +1438,8 @@
   color: var(--cw-text-2);
   cursor: pointer;
   transition: all var(--cw-motion-fast) var(--cw-motion-ease);
+  min-width: 0;
+  max-width: 160px;
 }
 
 .ui-filter-chip:hover {
@@ -1418,7 +1459,9 @@
 }
 
 .ui-filter-chip__label {
-  /* 标签文字 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* GroupedList */
@@ -1471,3 +1514,7 @@
   /* 由调用方渲染的项目 */
 }
 
+
+/* measured charts */
+.ui-bar-chart, .ui-line-chart { width: 100%; min-width: 0; }
+.ui-bar-chart svg, .ui-line-chart svg { display: block; }

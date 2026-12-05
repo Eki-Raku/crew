@@ -1,5 +1,5 @@
 ---
-version: 0.7.0
+version: 0.7.1
 name: Crew Desktop
 status: final-choices-locked
 date: 2026-12-05
@@ -58,7 +58,7 @@ motion: { fast: 100ms, base: 160ms, ease: "cubic-bezier(0.2, 0, 0, 1)" }
 
 | 项 | 值 |
 |---|---|
-| 版本 | 0.7.0 |
+| 版本 | 0.7.1 |
 | 适用 | `desktop/frontend` 的公共层（`src/styles`、`src/components`、`src/app` 外壳、`src/frame` 顶栏脚栏的 token 迁移） |
 | 不适用 | 业务页内容编排（由前端业务 Codex GPT-6.2 Astra Low 按本文的组件接入） |
 | 主题 | 只做浅色；深色变量保留名字，取值暂等于浅色（§4.1） |
@@ -1471,9 +1471,101 @@ npm run test:ui     # UI 测试必须通过
 
 ---
 
+## 15A. 图表组件防溢出规则（0.7.1，硬性条款）
+
+**背景**：首页 Ring（约 56px 宽）中心大数字「50%」和副标签「成功率」溢出到圆环外面。产品负责人原话：「你看那个环状图，它里面的字都已经撑到外面来了，能按照这样的方法去制作这个组件吗？肯定不行的呀。」
+
+**规则（适用所有图表、工具条、统计卡片、面板头部）**：
+
+1. **不得溢出**：任何文字不得超出其容器。
+   - 环形图中心文字不得溢出内圈（内圈直径 = size - 2×strokeWidth - 2×padding）
+   - 柱状图 x 轴标签不得相互重叠或溢出图表区域
+   - 面板头部标题不得溢出面板宽度
+   - 进度条/额度条的标签不得溢出轨道宽度
+   - 图例标签不得溢出图例容器
+
+2. **Ring 防溢出实现**：
+   - 由 `fitCenterLabel()` 纯函数计算适配后的字号、文本、副标签显示与模式
+   - 小尺寸（< 72px）自动使用 side 模式（数值与标签放在环右侧，不压环）
+   - 中大尺寸使用 center 模式，字号 = min(设计字号, 按可用宽度和字符数估算的字号)
+   - 可用区域 = 内圈内切正方形（边长 = 内圈直径 ÷ √2）；文字宽度保守估算（中文 1.0em、数字 0.62em、其他 0.6em）
+   - 副标签宽度也要放得下，且大数字 + 副标签两行总高 ≤ 可用高度，否则副标签不进圈
+   - 低于最小字号（10px）时改为缩写（如 1.2k、12%）；仍放不下则只显示数值、隐藏副标签
+   - 副标签只有在内圈高度足够（两行都放得下）时显示，否则隐藏并放进 `<title>`/aria 文本，保证信息不丢
+   - 缩写后仍放不下则截断加省略号；最后手段：SVG `clipPath` 裁到内圈
+   - 文字块整体垂直居中
+
+3. **BarChart 防溢出实现**：
+   - 图表按容器真实像素宽度绘制（`useMeasuredWidth`），SVG 不得整体缩放，否则轴文字会被缩到看不清
+   - x 轴标签步长按可用宽度计算（标签宽度 × 个数 ÷ 绘图宽度，向上取整），保证互不重叠；未显示的标签放进 `<title>`
+   - 左右留白按 y 轴最大刻度文字宽度和半个 x 轴标签宽度计算，首尾标签不出图
+   - y 轴 4 段刻度取整（1/2/2.5/3/4/5×10^k），不得出现四舍五入后的假刻度
+   - y 轴刻度标签右对齐、不超出左侧 padding
+   - 柱上数值超出柱宽时省略（当前版本不显示柱上数值）
+
+4. **其他组件防溢出**：
+   - **ProgressBar / QuotaBar**：label 单行省略（`overflow: hidden; text-overflow: ellipsis; white-space: nowrap`），鼠标悬停显示完整 label（通过 `title` 属性）
+   - **ChartPanel 头部**：title 单行省略且 `flex: 1 1 auto; min-width: 0`，actions 区 `flex-shrink: 0`，窄宽度时自动换行
+   - **ChartLegend**：每个 item `max-width: 200px`，label 单行省略，支持 `flex-wrap: wrap` 自动换行
+   - **StatCard**：label 和 subtitle 单行省略
+   - **FilterChips / SegmentedControl**：每个选项 `max-width: 160px`，label 单行省略
+   - **Readout**：`max-width: 160px`，单行省略
+
+5. **新增图表/改尺寸时的强制流程**：
+   - 必须通过适配函数（如 `fitCenterLabel`）计算文字尺寸
+   - 必须通过测试（覆盖 size 48/56/72/120/200 与值「50%」「100%」「12345」「未知」）
+   - 评审截图需在 1440px 与 1280px 宽各检查一次
+
+6. **测试要求**：
+   - 所有图表组件必须有防溢出单元测试
+   - Ring：测试 size 48/56/72/120/200 与不同长度的 centerLabel/centerSubLabel
+   - BarChart：测试数据点 5、7、10 与不同宽度（300、400、600）
+   - ProgressBar：测试长标签（> 20 字符）
+   - 断言：估算文字宽度 ≤ 可用宽度、文字高度 ≤ 可用高度、小尺寸时 mode=side 或隐藏副标签
+   - 禁止削弱测试：不得在断言周围加 `if` 条件守卫、不得改为 `>=0` 恒真断言、不得改为 `expect(true)`
+
+---
+
 ## 16. 变更记录
 
-### 0.7.0（本版，2026-12-05）
+### 0.7.1（本版，2026-12-05）
+
+**图表组件防溢出（硬性条款）**
+
+产品负责人原话：「你看那个环状图，它里面的字都已经撑到外面来了，能按照这样的方法去制作这个组件吗？肯定不行的呀。」
+
+1. **新增 §15A 图表组件防溢出规则**：
+   - 任何文字不得超出其容器（环内文字不出内圈、轴标签不出图表、面板头读数不出面板）
+   - Ring 由 `fitCenterLabel()` 纯函数自动适配：小尺寸（< 72px）使用 side 模式（标签在环右侧），中大尺寸自动计算字号和副标签显示，超宽时缩写或隐藏副标签
+   - BarChart 数据点 > 7 时自动隔一取一显示 x 轴标签，未显示标签放进 `<title>`
+   - 其他组件（ProgressBar、ChartPanel、ChartLegend、StatCard、FilterChips、SegmentedControl、Readout）单行省略且换行适配
+   - 新增图表/改尺寸必须通过适配函数与测试；评审截图需在 1440 与 1280 宽各检查一次
+
+2. **修改 `src/ui/charts/Ring.tsx`**：
+   - 新增 `src/ui/charts/fitCenterLabel.ts` 纯函数
+   - 支持 `labelPosition="auto" | "center" | "side"` prop
+   - center 模式使用 SVG text 渲染并添加 clipPath 防溢出
+   - side 模式标签在环右侧，不压环
+
+3. **修改 `src/ui/charts/BarChart.tsx`**：
+   - 数据点 > 7 时 x 轴标签隔一取一
+   - 未显示标签保留 `<title>` 保证可访问性
+
+4. **修改 `src/ui/charts/ProgressBar.tsx`**：
+   - label 添加单行省略与 `title` 属性
+
+5. **修改 `src/ui/ui.css`**：
+   - Ring、ChartPanel、ChartLegend、StatCard、FilterChips、SegmentedControl、Readout 添加省略样式
+
+6. **新增 `test-ui/chart-overflow.test.tsx`**：
+   - 测试 `fitCenterLabel` 纯函数（覆盖 size 48/56/72/120/200 与不同值）
+   - 测试 Ring 渲染（小尺寸 side 模式、大尺寸显示副标签）
+   - 测试 BarChart 标签密度（≤7 全显示、>7 隔一取一）
+   - 测试 ProgressBar 长标签省略
+
+7. **文首版本号**：version 改 0.7.1；§1 表格版本改 0.7.1。
+
+### 0.7.0（2026-12-05）
 
 **新增图表与工具条组件**
 

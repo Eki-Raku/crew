@@ -71,10 +71,9 @@ describe('Chart Components', () => {
         </UiProvider>
       )
       expect(screen.getByText('未知')).toBeTruthy()
-      // 不应该有数据弧
-      const circles = container.querySelectorAll('circle')
-      // 应该只有底轨，没有数据段
-      expect(circles.length).toBe(1)
+      // 不应该有数据弧（只有底轨，可能有 clipPath 圆）
+      const dataArcs = container.querySelectorAll('circle[stroke]:not([stroke="var(--cw-fill-selected)"])')
+      expect(dataArcs.length).toBe(0)
     })
 
     it('renders with multiple segments', () => {

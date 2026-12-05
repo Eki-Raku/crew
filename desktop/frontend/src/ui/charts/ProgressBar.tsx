@@ -1,4 +1,4 @@
-/** 进度条 / 额度条（§6A）— 值 0–1 或 null；null 时画虚线空轨 + 文字「未采样」「未知」 */
+/** 进度条 / 额度条（§6A）— 值 0–1 或 null；null 时画虚线空轨 + 文字「未采样」「未知」；长标签自动省略 */
 
 export interface ProgressBarProps {
   /** 进度值 0–1，null 时显示未知状态 */
@@ -45,7 +45,7 @@ export function ProgressBar({
 
   return (
     <div className={`ui-progress-bar ${className ?? ''}`.trim()} role="img" aria-label={label ? `${label}: ${isUnknown ? emptyLabel : `${pct}%`}` : isUnknown ? emptyLabel : `${pct}%`}>
-      {label && <div className="ui-progress-bar__label">{label}</div>}
+      {label && <div className="ui-progress-bar__label" title={label}>{label}</div>}
       <div className="ui-progress-bar__track-wrapper">
         <div className="ui-progress-bar__track" style={{ height }}>
           {isUnknown ? (

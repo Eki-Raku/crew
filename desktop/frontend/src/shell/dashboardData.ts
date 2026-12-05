@@ -25,7 +25,7 @@ export function weeklyEvents(tasks: SnapTask[], now: Date) {
     label: day.slice(5), value: [0, 0, 0, 0], color: eventLegend.map(item => item.color),
   }))
   const activity: { title: string; label: string; at: string }[] = []
-  const totals = [0, 0, 0, 0]
+  let hasEvents = false
   for (const task of tasks) {
     function record(at: string | null | undefined, series: number) {
       if (!at) return
@@ -36,7 +36,7 @@ export function weeklyEvents(tasks: SnapTask[], now: Date) {
       activity.push({ at, title: task.title, label: series < 0 ? '领取' : eventLegend[series].label })
       if (series < 0) return
       data[day].value[series]++
-      totals[series]++
+      hasEvents = true
     }
     for (const execution of task.executions ?? []) {
       record(execution.claim?.at, execution.claim?.state === 'failed' ? 3 : -1)
@@ -45,7 +45,51 @@ export function weeklyEvents(tasks: SnapTask[], now: Date) {
       if (execution.review?.outcome === 'returned') record(execution.review.at, 2)
     }
   }
-  const outcomes = totals[1] + totals[2] + totals[3]
   activity.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-  return { data: totals.some(Boolean) ? data : [], activity, rate: outcomes ? totals[1] / outcomes : null }
+  return { data: hasEvents ? data : [], activity }
+}
+
+/** 首页所需的 resource.observed 投影。当前宿主尚未提供历史。 */
+export interface UsageSample {
+  measure: 'tokens' | 'credits' | 'quota' | 'cost'
+  channel_id: string
+  model?: string
+  execution_id?: string
+  quota_group_id: string | null
+  unit: string
+  value: number | null
+  scope: 'delta' | 'cumulative' | 'remaining'
+  estimated: boolean
+  sampled_at: string
+  status: 'available' | 'exhausted' | 'unknown'
+}
+
+export function weeklyTokens(samples: readonly UsageSample[], now: Date) {
+  const end = now.getTime()
+  const firstDay = taipeiDay.format(end - 6 * 86400000)
+  const days = new Map<string, number>()
+  const previous = new Map<string, UsageSample>()
+  let estimated = false
+  let total = 0
+  const ordered = samples.filter(s => s.measure === 'tokens' && s.scope !== 'remaining'
+    && Date.parse(s.sampled_at) <= end).sort((a, b) => Date.parse(a.sampled_at) - Date.parse(b.sampled_at))
+  for (const sample of ordered) {
+    if (sample.value === null || !Number.isFinite(sample.value) || sample.value < 0 || sample.status === 'unknown') continue
+    const day = taipeiDay.format(Date.parse(sample.sampled_at))
+    let amount = sample.value
+    let approximate = sample.estimated
+    if (sample.scope === 'cumulative') {
+      const key = JSON.stringify([sample.channel_id, sample.model, sample.unit, sample.execution_id, sample.quota_group_id])
+      const baseline = previous.get(key)
+      previous.set(key, sample)
+      if (baseline?.value == null || amount < baseline.value) continue
+      amount -= baseline.value
+      approximate ||= baseline.estimated
+    }
+    if (day < firstDay) continue
+    days.set(day, (days.get(day) ?? 0) + amount)
+    total += amount
+    estimated ||= approximate
+  }
+  return { total, estimated, data: Array.from(days, ([day, value]) => ({ label: day.slice(5), value })) }
 }

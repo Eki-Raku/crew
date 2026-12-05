@@ -1,3 +1,4 @@
+import { useMeasuredWidth } from './useMeasuredWidth'
 /** 折线图 / 迷你折线图（Sparkline）— 点数 < 2 → 空状态 */
 
 export interface LineChartDataPoint {
@@ -36,16 +37,17 @@ export function LineChart({
   emptyLabel = '数据不足',
   className,
 }: LineChartProps) {
+  const [measureRef, measured] = useMeasuredWidth<HTMLDivElement>()
   if (data.length < 2) {
     return (
-      <div className={`ui-line-chart ui-line-chart--empty ${className ?? ''}`.trim()} style={{ height }}>
+      <div ref={measureRef} className={`ui-line-chart ui-line-chart--empty ${className ?? ''}`.trim()} style={{ height }}>
         <div className="ui-line-chart__empty-label">{emptyLabel}</div>
       </div>
     )
   }
 
   const padding = { top: 16, right: 16, bottom: showXAxis ? 32 : 16, left: showYAxis ? 48 : 16 }
-  const chartWidth = typeof width === 'number' ? width : 400
+  const chartWidth = typeof width === 'number' ? width : Math.max(120, measured)
   const chartHeight = height
   const plotWidth = chartWidth - padding.left - padding.right
   const plotHeight = chartHeight - padding.top - padding.bottom
@@ -72,8 +74,8 @@ export function LineChart({
   }) : null
 
   return (
-    <div className={`ui-line-chart ${className ?? ''}`.trim()} role="img" aria-label={`折线图，${data.length} 个数据点`}>
-      <svg width={width} height={height} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
+    <div ref={measureRef} className={`ui-line-chart ${className ?? ''}`.trim()} role="img" aria-label={`折线图，${data.length} 个数据点`}>
+      <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
         <title>{`折线图：${data.length} 个数据点，最小值 ${yMin}，最大值 ${yMax}`}</title>
         {gridLines}
         <path d={pathD} fill="none" stroke={color} strokeWidth="2" />
