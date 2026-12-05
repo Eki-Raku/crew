@@ -7,7 +7,7 @@
 
 方案通过，以下调整优先于正文：
 
-1. **派发顺序**：1 → 9 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 10。跨项目员工目录（9）不依赖额度窗口：员工行的 quota 先返回 `{"status":"unknown"}`，5 完成后补投影。产品负责人明确要求员工按项目/渠道/角色分组、按名字/模型筛选，提前交付。
+1. **派发顺序**：1 → 9 → 2 → 3 → 4 → 4b → 5 → 6 → 7 → 8 → 10（4b 见「第二批」）。跨项目员工目录（9）不依赖额度窗口：员工行的 quota 先返回 `{"status":"unknown"}`，5 完成后补投影。产品负责人明确要求员工按项目/渠道/角色分组、按名字/模型筛选，提前交付。
 2. **分工**：每片的后端交付物 = Go 实现 + 测试 + `CallMVP` op + 宿主 golden JSON（放 `contracts/testdata/mvp-monitor/`，同一份 JSON 驱动前端 Vitest）。表中列出的 `desktop/frontend/src/shell/*` 接线由前端业务工程师按 golden JSON 完成，后端实施者不改前端文件。
 3. **成功率**：`results` / `success_rate` 仅作复核字段保留，首页不展示（产品负责人已否决该指标）。
 4. **禁止事项**：不提交到 master；CI 与单测不调用真实 CLI 或供应商；不引入任何种子/占位数值；未证实字段一律 null / unknown。
@@ -16,8 +16,58 @@
 
 ## 产品负责人决定（2026-12-05，覆盖正文 §3、§9 的默认值）
 
-1. **额度后台定时采集**，用于连续曲线。凡有可证实额度读数的渠道都纳入：Codex、Antigravity 现在可读；Claude 目前没有可归属的额度来源（见 §3），有来源后自动纳入，在此之前保持未采样。默认每 15 分钟一次，间隔可配置；手动刷新立即读并重置该渠道计时。约束：不得频繁调用 CLI（同渠道串行、全局错峰、失败指数退避上限 2 小时、执行占用 CLI 时顺延）；读失败不产生数值事实；测试一律用假时钟与假采集器，不调用真实 CLI。归属第 5 片（额度窗口持久化 + 后台采集器），依赖第 3、4 片；第 6 片把 Codex 额度接入同一调度器。
+1. **额度后台定时采集**，用于连续曲线。（读取方式已由下一节「第二批」改为网页接口 + 官方/被动回落，Claude 也纳入。）默认每 15 分钟一次，间隔可配置；手动刷新立即读并重置该渠道计时。约束：不得频繁调用 CLI（同渠道串行、全局错峰、失败指数退避上限 2 小时、执行占用 CLI 时顺延）；读失败不产生数值事实；测试一律用假时钟与假采集器，不调用真实 CLI。归属第 5 片（额度窗口持久化 + 后台采集器），依赖第 3、4 片；第 6 片把 Codex 额度接入同一调度器。
 2. **token 不完整时**：首页只显示能确定日期的已采样用量，并注明缺失分项和未分日条数；不按天均摊、不按比例补齐。
+
+
+## 调研结论与产品负责人决定（2026-12-05 第二批，覆盖正文 §3 与第 3–8 片；与上一节冲突时以本节为准）
+
+依据：Antumi 0.22.4 / CC Switch 4.0.47 调研（只读），产品负责人三条答复。
+
+### A. 额度读取：跟随 CC Switch 走厂商网页接口（产品负责人已知悉条款风险并决定采用）
+
+| 渠道 | 请求（与 CC Switch 一致） | 凭据从哪读（按需、只读） | 解析 |
+|---|---|---|---|
+| Codex | `GET https://chatgpt.com/backend-api/wham/usage`，`Authorization: Bearer`，`ChatGPT-Account-Id` | `~/.codex/auth.json`，或 macOS Keychain service `Codex Auth` | `rate_limit.primary_window/secondary_window.{used_percent,limit_window_seconds,reset_at}` |
+| Claude | `GET https://api.anthropic.com/api/oauth/usage`，`anthropic-beta: oauth-2025-04-20` | Keychain `Claude Code-credentials`，或 `~/.claude/.credentials.json` 的 `claudeAiOauth.accessToken` | `five_hour`、`seven_day`、`seven_day_opus/sonnet`、`limits[]`（`utilization` 为百分数） |
+| Antigravity | `loadCodeAssist` 取 project → `POST cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` | Antigravity 凭据文件中的 refresh token，内存中换取访问令牌 | `groups[].buckets[].{remainingFraction,window,resetTime}`，忽略 `disabled` |
+
+精确的请求头与解析以 CC Switch 源码为准（`src-tauri/src/services/subscription.rs`、`services/claude_account/usage.rs`、`commands/codex_oauth.rs`），实施时写成带版本号的脱敏 fixture。
+
+硬性约束（PM）：
+1. 令牌只在发请求那一刻从 CLI 自己的存储读取，留在内存，用完即弃；**不得写入 Crew 数据库、日志、错误信息、崩溃报告、golden fixture**；日志与错误中对 Authorization、token 字段做脱敏。
+2. **不改写任何 CLI 的凭据存储**。Claude/Codex 的访问令牌过期时 Crew 不自行刷新（刷新会轮换 refresh token、导致 CLI 自身登录失效），记 `auth_expired` 并回落到下方的官方/被动来源，等 CLI 自己刷新后再读。Antigravity 的 Google 访问令牌只在内存换取，不回写。
+3. User-Agent 如实写 `Crew/<版本>`，不伪装官方客户端。
+4. 设置中每个渠道一个开关「通过网页接口读取额度」，默认开启；关闭后只用官方/被动来源。
+5. 官方/被动来源保留为回落：Codex app-server `account/rateLimits/read` 与 rollout `token_count.rate_limits`；Antigravity `agy usage --json`；Claude stream-json `rate_limit_event`（`unifiedWindows.{five_hour,seven_day}.{utilization 0–1, resetsAt 秒}`，字段缺失即忽略）。被动读数只更新被点名的窗口、只接受更新的样本。每条样本标 `source`（`web` / `app-server` / `rollout` / `agy-usage` / `stream-json`）。
+6. 节奏：后台每 15 分钟（可配置），手动刷新立即读但有 **30 秒下限**（30 秒内重复点击返回已有读数），同渠道单飞合并，请求超时 15 秒。401/403/429 指数退避（1→5→15→30 分钟…上限 2 小时）；**响应含 `TOS_VIOLATION` 或同类封禁的 403：立即自动关闭该渠道的网页读取，界面显示原因，需用户手动重新开启**。
+7. 测试只用 fixture 与假 HTTP 服务、假凭据源、假时钟；不发真实网络请求，不读真实 Keychain/凭据文件。
+
+### B. 窗口与历史
+- 按窗口时长分类（300 分钟 = 5 小时，10080 分钟 = 每周），不按 primary/secondary 位置；Pro 可能只有每周窗口。
+- 已用 0% 时的占位重置时间存 null。样本键含账号身份（已验证的账号 ID/邮箱的哈希，不存令牌）；重置时间变化、已用比例下降或换号时曲线断开。
+- 保留：原始样本至少 90 天，更早的降采样为小时级（每小时保留最小剩余比例与最后一条）。
+- `last_error_code` 枚举：`auth_expired / request_failed / parse_failed / not_signed_in / cli_missing / rate_limited / tos_blocked / disabled`。
+
+### C. token
+- 首页 token **只算 Crew 员工的用量**：只有能用 Crew 已记录的原生会话 ID（Codex thread、Claude session、agy 会话）归属的记录才入库与汇总；暂不做「本机全部用量」切换，扫描器不导入未归属的会话内容。
+- 只显示可归日的已采样用量，注明缺失分项和未分日条数（如「N 个会话只有累计用量，未计入每日趋势」）。
+- 存四项：`fresh_input`、`cache_read`、`cache_write`、`output`，附 `input_semantics`（Codex = `includes_cache`，原始 input 含缓存读，入库前拆出；Claude / Antigravity = `excludes_cache`）与 `output_includes_reasoning`。
+- Antigravity **有** token 来源：`~/.gemini/antigravity*/brain/<会话>/.system_generated/logs/transcript_full.jsonl` 中 `PLANNER_RESPONSE/DONE` 行的 `input_tokens/output_tokens/cache_read_tokens/cache_write_tokens?/model/created_at/step_index`；模型为编排器别名时留 unknown；`CANCELED/ERROR` 不计。
+- 去重键：Claude `message.id`(+`requestId`)；Codex 计数器签名 + 会话 + 时间；Antigravity `会话:step_index`。Codex 分叉/续接（`forked_from_id`、`spawned_from`）须校验，避免重复计父线程。同一轮执行回执与日志只取一种。
+
+### D. 切片调整（覆盖 §8 对应行）
+派发顺序：1 → 9 → 2 → 3 → 4 → 4b → 5 → 6 → 7 → 8 → 10。
+
+| 切片 | 调整 |
+|---|---|
+| 3 | 加：额度样本保留与降采样；设置项（每渠道网页读取开关默认开、采集间隔默认 15 分钟）；`channel_sample_state` 错误枚举按 B。 |
+| 4 | 加：四项 token + `input_semantics` + `output_includes_reasoning`；首页汇总只算已归属 Crew 员工的样本。 |
+| **4b（新增，0.5–1 天）** | 本机日志扫描器：Claude `~/.claude/projects`、Codex `~/.codex/sessions` + `archived_sessions`（含 `.zst`）、Antigravity brain 日志。断点（文件 id/size/mtime/offset/首 4KB 与 offset 前 4KB 摘要 + 解析器状态），记录与游标同事务；读取中文件变化则放弃本次；超长行跳过仍推进；墓碑防复活。只导入 Crew 已知会话。后台每 10 分钟 + 首页打开时一次（30 秒下限），慢扫描不排队。测试用脱敏日志 fixture。依赖 3、4。 |
+| 5 | 改为：后台额度采集器 + 网页接口读取（Codex、Antigravity）+ 回落链。调度、退避、TOS 封禁自动关闭、30 秒下限、单飞全部用假时钟/假 HTTP 测试。 |
+| 6 | 加：Codex rollout `token_count.rate_limits` 被动额度样本；与 4b 共用解析器；app-server 作回落。 |
+| 7 | 不变（与 4b 共用 rollout 解析器）。 |
+| 8 | 加：Claude 网页额度读取（`api/oauth/usage`）+ stream-json `rate_limit_event` 被动样本 + `result.modelUsage`；三者来源分别标注、同一轮不叠加。 |
 
 ## 1. 现状盘点
 
