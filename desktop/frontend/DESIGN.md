@@ -1137,6 +1137,7 @@ z 层：`base 0 / sticky 10 / overlay 20 / popover 30 / dialog 40 / toast 50`。
 **新增组件**：
 - **MetricStrip**：指标条（4 主指标：真实消耗、请求数、缓存命中率；+ 可展开的 4 子指标：新增输入、输出、缓存写入、缓存命中），选中指标下沿 2px 线，大数值 + 标签，可选 help popover。窄模式（< 360px）2 列布局。
 - **UsageOverview**：用量总览（card/page 两变体），MetricStrip + SegmentedControl（当天/7 天）+ 渠道 FilterChips + BarChart（按选中指标）+ 注释行。page 变体增加 Tabs（渠道/模型）+ DataTable。未知态：「未知」+ 「暂无 Crew 员工用量采样」，无 svg。
+- **渠道印记（ChannelIcon）**：渠道图标采用 Crew 自有字母缩写印记（monogram，非厂商注册商标），定义于 `src/ui/icons.tsx`（`IconChannelCodex` / `IconChannelClaude` / `IconChannelAntigravity` / `ChannelIcon`），未知渠道回退为首字母圆圈。
 
 **数据类型**（`src/features/types.ts`）：
 - `TokenUsageBucket`：一个桶 = 一小时的一个渠道×模型的归属用量（start UTC instant, channel_id, model, requests, fresh_input, cache_read, cache_write, output, input_semantics, output_includes_reasoning, estimated）

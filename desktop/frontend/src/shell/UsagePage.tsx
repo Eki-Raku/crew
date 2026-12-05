@@ -3,7 +3,7 @@ import type { TokenUsageHistory } from '@/features/types'
 
 interface UsagePageProps {
   history: TokenUsageHistory | null
-  channels: Array<{ id: string; name: string }>
+  channels: Array<{ id: string; name: string; provider?: string }>
   preview?: boolean
 }
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BarChart, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import { BarChart, ChannelIcon, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import { UsageOverview } from '@/ui/usage/UsageOverview'
 import type { TaskEventPage, TokenUsageHistory } from '@/features/types'
 import type { SnapProject } from '@/frame/chrome'
@@ -233,7 +233,9 @@ export function HomePage({
             {quotas.length === 0 && <div className="cw-shell__home-empty-panel">未配置渠道</div>}
             {quotas.map(({ channel, window, description, status }) => (
               <div key={channel.id} className="cw-shell__quota-row" title={description}>
-                <QuotaBar label={channel.name} value={window ? window.pct / 100 : null}
+                <QuotaBar label={channel.name}
+                  labelIcon={<ChannelIcon id={channel.id} provider={channel.provider} size={14} />}
+                  value={window ? window.pct / 100 : null}
                   emptyLabel={description} showPercentage threshold={{ warning: 0.4, danger: 0.2 }} />
                 <small>{window && `${window.label} · 重置 ${window.reset ?? '未知'} · `}
                   采样时间 {status === 'unsampled' ? '未知' : <ActivityTime value={channel.quota?.sampled_at ?? null} />}</small>

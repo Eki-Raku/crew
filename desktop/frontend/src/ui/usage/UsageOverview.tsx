@@ -8,14 +8,21 @@ import { BarChart } from '../charts/BarChart'
 import { DataTable } from '../DataTable'
 import { SegmentedControl } from '../SegmentedControl'
 import { Tabs } from '../Tabs'
+import { ChannelIcon } from '../icons'
 
 type UsageMetric = 'realTokens' | 'requests' | 'hitRate'
+
+function shortChannelLabel(name: string): string | null {
+  const stripped = name.endsWith(' 订阅') ? name.slice(0, -' 订阅'.length).trim() : name.trim()
+  if (!stripped || stripped.length > 10) return null
+  return stripped
+}
 
 export interface UsageOverviewProps {
   /** 用量历史数据（null = 未知） */
   history: TokenUsageHistory | null
   /** 渠道列表（用于筛选与显示名） */
-  channels: Array<{ id: string; name: string }>
+  channels: Array<{ id: string; name: string; provider?: string }>
   /** 变体：card（首页卡片）或 page（完整页面） */
   variant: 'card' | 'page'
   /** 点击「查看明细」回调（仅 card 变体） */
@@ -118,16 +125,22 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
           onChange={(v) => setRange(v as 'today' | '7d')}
         />
         <div className="ui-usage-overview__channels">
-          {channels.map((ch) => (
-            <button
-              key={ch.id}
-              type="button"
-              className={`ui-usage-overview__channel-chip ${selectedChannels.has(ch.id) ? 'ui-usage-overview__channel-chip--selected' : ''}`.trim()}
-              onClick={() => handleChannelToggle(ch.id)}
-            >
-              {ch.name}
-            </button>
-          ))}
+          {channels.map((ch) => {
+            const shortLabel = shortChannelLabel(ch.name)
+            return (
+              <button
+                key={ch.id}
+                type="button"
+                title={ch.name}
+                aria-label={ch.name}
+                className={`ui-usage-overview__channel-chip ${selectedChannels.has(ch.id) ? 'ui-usage-overview__channel-chip--selected' : ''}`.trim()}
+                onClick={() => handleChannelToggle(ch.id)}
+              >
+                <ChannelIcon id={ch.id} provider={ch.provider} size={14} />
+                {shortLabel && <span>{shortLabel}</span>}
+              </button>
+            )
+          })}
         </div>
       </div>
 
@@ -181,7 +194,16 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                 content: (
                   <DataTable
                     columns={[
-                      { header: '名称', render: (r: any) => r.name, align: 'left' },
+                      {
+                        header: '名称',
+                        render: (r: any) => (
+                          <span className="ui-usage-overview__channel-cell">
+                            <ChannelIcon id={r.id} provider={r.provider} size={14} />
+                            <span>{r.name}</span>
+                          </span>
+                        ),
+                        align: 'left'
+                      },
                       { header: '请求数', render: (r: any) => r.requests, align: 'right' },
                       { header: 'Tokens', render: (r: any) => r.tokens, align: 'right' },
                       { header: '命中率', render: (r: any) => r.hitRate, align: 'right' }
@@ -191,6 +213,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                       const empty = r.includedBuckets === 0
                       return {
                         id: r.channelId,
+                        provider: ch?.provider,
                         name: ch?.name ?? r.channelId,
                         requests: empty ? '—' : exact(r.requests),
                         tokens: empty ? '—' : tokens(r.realTokens),

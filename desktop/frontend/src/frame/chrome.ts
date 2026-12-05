@@ -119,6 +119,7 @@ export interface SnapQuotaWindow {
 export interface SnapChannel {
   id: string
   name: string
+  provider?: string
   enabled?: boolean
   quota?: {
     status?: string

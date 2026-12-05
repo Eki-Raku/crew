@@ -200,3 +200,142 @@ export function PanelRight({ size = 16, ...props }: { size?: 14 | 16; [key: stri
     </svg>
   )
 }
+
+export interface ChannelMarkProps {
+  size?: number
+  [key: string]: unknown
+}
+
+/** Crew 自有渠道印记（monogram）：Codex -> CX */
+export function IconChannelCodex({ size = 14, ...props }: ChannelMarkProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-channel-icon="codex"
+      {...props}
+    >
+      <rect x="0.75" y="0.75" width="12.5" height="12.5" rx="3" />
+      <path d="M6 4.75H4.25a1 1 0 0 0-1 1v2.5a1 1 0 0 0 1 1H6" />
+      <path d="M7.5 4.75l3.25 4.5M10.75 4.75l-3.25 4.5" />
+    </svg>
+  )
+}
+
+/** Crew 自有渠道印记（monogram）：Claude / Anthropic -> CL */
+export function IconChannelClaude({ size = 14, ...props }: ChannelMarkProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-channel-icon="claude"
+      {...props}
+    >
+      <rect x="0.75" y="0.75" width="12.5" height="12.5" rx="3" />
+      <path d="M6 4.75H4.25a1 1 0 0 0-1 1v2.5a1 1 0 0 0 1 1H6" />
+      <path d="M7.75 4.75v4.5h3" />
+    </svg>
+  )
+}
+
+/** Crew 自有渠道印记（monogram）：Antigravity -> AG */
+export function IconChannelAntigravity({ size = 14, ...props }: ChannelMarkProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-channel-icon="antigravity"
+      {...props}
+    >
+      <rect x="0.75" y="0.75" width="12.5" height="12.5" rx="3" />
+      <path d="M3.25 9.25 4.75 4.75 6.25 9.25M3.7 7.8h2.1" />
+      <path d="M10.75 5.4V4.75H8.5a1 1 0 0 0-1 1v2.5a1 1 0 0 0 1 1h2.25V7.1H9.4" />
+    </svg>
+  )
+}
+
+export interface ChannelIconProps {
+  id?: string
+  provider?: string
+  size?: number
+  [key: string]: unknown
+}
+
+function resolveChannelMarkKind(id?: string, provider?: string): 'codex' | 'claude' | 'antigravity' | null {
+  const candidates = [provider, id]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim().toLowerCase())
+
+  for (const c of candidates) {
+    if (c === 'codex' || c.startsWith('codex-') || c.startsWith('codex_')) return 'codex'
+    if (
+      c === 'claude' ||
+      c === 'anthropic' ||
+      c.startsWith('claude-') ||
+      c.startsWith('claude_') ||
+      c.startsWith('anthropic-') ||
+      c.startsWith('anthropic_')
+    ) {
+      return 'claude'
+    }
+    if (c === 'antigravity' || c.startsWith('antigravity-') || c.startsWith('antigravity_')) return 'antigravity'
+  }
+  return null
+}
+
+/** 按渠道 id / provider 渲染 Crew 自有印记，未知渠道回退为首字母圆圈 */
+export function ChannelIcon({ id, provider, size = 14, ...props }: ChannelIconProps) {
+  const kind = resolveChannelMarkKind(id, provider)
+  if (kind === 'codex') return <IconChannelCodex size={size} {...props} />
+  if (kind === 'claude') return <IconChannelClaude size={size} {...props} />
+  if (kind === 'antigravity') return <IconChannelAntigravity size={size} {...props} />
+
+  const fallbackSource = (id ?? provider ?? '?').trim()
+  const letter = (fallbackSource[0] ?? '?').toUpperCase()
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+      data-channel-icon="fallback"
+      {...props}
+    >
+      <circle cx="7" cy="7" r="6" stroke="currentColor" strokeWidth="1.2" />
+      <text
+        x="7"
+        y="7"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill="currentColor"
+        fontSize="7.5"
+        fontWeight="600"
+        fontFamily="system-ui, sans-serif"
+      >
+        {letter}
+      </text>
+    </svg>
+  )
+}

@@ -1,10 +1,14 @@
 /** 进度条 / 额度条（§6A）— 值 0–1 或 null；null 时画虚线空轨 + 文字「未采样」「未知」；长标签自动省略 */
 
+import type { ReactNode } from 'react'
+
 export interface ProgressBarProps {
   /** 进度值 0–1，null 时显示未知状态 */
   value: number | null
   /** 标签（左侧） */
   label?: string
+  /** 标签前置图标 */
+  labelIcon?: ReactNode
   /** 阈值，低于此值用 warning/danger 状态色 */
   threshold?: { warning?: number; danger?: number }
   /** null 时的空状态文案，默认「未知」 */
@@ -21,6 +25,7 @@ export interface ProgressBarProps {
 export function ProgressBar({
   value,
   label,
+  labelIcon,
   threshold,
   emptyLabel = '未知',
   showValue,
@@ -45,7 +50,12 @@ export function ProgressBar({
 
   return (
     <div className={`ui-progress-bar ${className ?? ''}`.trim()} role="img" aria-label={label ? `${label}: ${isUnknown ? emptyLabel : `${pct}%`}` : isUnknown ? emptyLabel : `${pct}%`}>
-      {label && <div className="ui-progress-bar__label" title={label}>{label}</div>}
+      {label && (
+        <div className="ui-progress-bar__label" title={label}>
+          {labelIcon && <span className="ui-progress-bar__label-icon">{labelIcon}</span>}
+          <span className="ui-progress-bar__label-text">{label}</span>
+        </div>
+      )}
       <div className="ui-progress-bar__track-wrapper">
         <div className="ui-progress-bar__track" style={{ height }}>
           {isUnknown ? (
