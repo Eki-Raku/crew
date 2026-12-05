@@ -29,7 +29,19 @@ func syncRun(ctx context.Context, store *domain.Store, root, run string, history
 	if history {
 		return runErr
 	}
-	return errors.Join(runErr, syncDisplayBatches(ctx, store, root, run, s))
+	return errors.Join(runErr, syncDisplayBatches(ctx, store, root, run, s), syncCodexUsage(ctx, store, root, run, s))
+}
+
+func syncCodexUsage(ctx context.Context, store *domain.Store, root, run string, s execution.Snapshot) error {
+	if s.Request.Harness != "codex" || s.Request.Managed == nil || !s.Request.Managed.Intent {
+		return nil
+	}
+	return execution.VisitCodexUsage(root, run, func(native string, turn domain.CodexTurnUsage) error {
+		if native == "" || native != s.Session || s.Request.Run != run {
+			return errors.New("usage receipt does not match the host's native session")
+		}
+		return store.RecordCodexTurnUsage(ctx, s.Request.DisplayTarget(native), turn)
+	})
 }
 
 func syncDisplayBatches(ctx context.Context, store *domain.Store, root, run string, s execution.Snapshot) error {

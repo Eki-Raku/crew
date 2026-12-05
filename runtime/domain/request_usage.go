@@ -140,6 +140,9 @@ func recordRequestUsage(ctx context.Context, tx *sql.Tx, u NativeRequestUsage, l
 		}
 		sampledAt = &stamp
 		f.TimeBasis = "source"
+		if u.Source == "codex-stream-json" {
+			f.TimeBasis = "host_confirmed"
+		}
 		switch f.SourceOffset {
 		case "-00:00":
 			f.SourceOffset = ""

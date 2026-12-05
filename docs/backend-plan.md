@@ -71,8 +71,8 @@
 | 4 | 加：四项 token + `input_semantics` + `output_includes_reasoning`；首页汇总只算已归属 Crew 员工的样本。 |
 | **4b（新增，0.5–1 天）** | 本机日志扫描器：Claude `~/.claude/projects`、Codex `~/.codex/sessions` + `archived_sessions`（含 `.zst`）、Antigravity brain 日志。断点（文件 id/size/mtime/offset/首 4KB 与 offset 前 4KB 摘要 + 解析器状态），记录与游标同事务；读取中文件变化则放弃本次；超长行跳过仍推进；墓碑防复活。只导入 Crew 已知会话。后台每 10 分钟 + 首页打开时一次（30 秒下限），慢扫描不排队。测试用脱敏日志 fixture。依赖 3、4。 |
 | 5 | 改为：后台额度采集器 + 网页接口读取（Codex、Antigravity）+ 回落链。调度、退避、TOS 封禁自动关闭、30 秒下限、单飞全部用假时钟/假 HTTP 测试。 |
-| 6 | 加：Codex rollout `token_count.rate_limits` 被动额度样本；与 4b 共用解析器；app-server 作回落。 |
-| 7 | 不变（与 4b 共用 rollout 解析器）。 |
+| 6 | 已实现：Codex 三来源按时长归类；rollout 随 4b 扫描写入被动额度；app-server 回落避让运行；运行用量和 rollout 同轮只保留先入库来源。 |
+| 7 | 已实现：指定 Codex provider 复用 4b 扫描器，匹配绑定的 provider 后记录原生用量和额度窗口；模型目录仅用于许可。 |
 | 8 | 加：Claude 网页额度读取（`api/oauth/usage`）+ stream-json `rate_limit_event` 被动样本 + `result.modelUsage`；三者来源分别标注、同一轮不叠加。 |
 
 ## 1. 现状盘点

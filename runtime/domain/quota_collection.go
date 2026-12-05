@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	q "crew.local/runtime/internal/quotareading"
@@ -130,7 +131,7 @@ func QuotaDisplayBatch(channel, src, account, code string, at time.Time, windows
 	return b
 }
 
-func recordRolloutQuota(ctx context.Context, tx *sql.Tx, project, channel, native string, readings map[string]q.TimedWindow) error {
+func codexRolloutBindings(ctx context.Context, tx *sql.Tx, project, channel, native string) ([]ChannelBinding, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.intent FROM executions e JOIN events b
 		ON b.project_id=e.project_id AND b.event_id='bind:'||e.id
 		WHERE e.project_id=? AND e.launch_attempted=1
@@ -138,53 +139,120 @@ func recordRolloutQuota(ctx context.Context, tx *sql.Tx, project, channel, nativ
 		AND json_extract(b.body,'$.event')='execution.started'
 		AND json_extract(b.body,'$.data.session.native_id')=?`, project, channel, native)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
-	var routes []DispatchIntent
+	var routes []ChannelBinding
 	for rows.Next() {
 		var run string
 		var raw []byte
 		var in DispatchIntent
 		if err := rows.Scan(&run, &raw); err != nil {
-			return err
+			return nil, err
 		}
 		if err := json.Unmarshal(raw, &in); err != nil {
-			return err
+			return nil, err
 		}
 		if in.ProjectID == project && in.ExecutionID == run && in.Binding.ChannelID == channel &&
-			in.Binding.Kind == "subscription" && in.Binding.AppID == "codex" {
-			routes = append(routes, in)
+			in.Binding.AppID == "codex" && codexMeteringBinding(in.Binding) {
+			routes = append(routes, in.Binding)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return err
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
-	// A resumed native session may span multiple bindings. We can only
-	// attribute rollout windows when all those bindings agree.
+	if err := rows.Err(); err != nil || len(routes) != 0 {
+		return routes, err
+	}
+	// A registered unmanaged session can also supply quota when its owner
+	// still names the verified channel route.
+	var kind, ref, scope string
+	var local bool
+	err = tx.QueryRowContext(ctx, `SELECT c.kind,c.credential_ref,o.provider_scope,
+		EXISTS(SELECT 1 FROM mvp_projects p WHERE p.project_id=o.project_id AND c.id=p.project_id||':codex')
+		FROM session_owners o JOIN employees w ON w.id=o.employee_id JOIN channels c ON c.id=w.channel_id
+		WHERE o.project_id=? AND c.id=? AND o.harness='codex' AND o.native_id=?`, project, channel, native).
+		Scan(&kind, &ref, &scope, &local)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if local && kind == "subscription" && ref == "os-profile:codex-default" && scope == ref {
+		return []ChannelBinding{{ChannelID: channel, AppID: "codex", Kind: kind,
+			CredentialRef: ref, ProviderScope: scope, LocalSubscription: true}}, nil
+	}
+	b, err := latestBinding(ctx, tx, channel)
+	if err != nil {
+		var unavailable *failure
+		if errors.As(err, &unavailable) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if b.AppID == "codex" && b.ProviderScope == scope && codexMeteringBinding(b) {
+		return []ChannelBinding{b}, nil
+	}
+	return nil, nil
+}
+
+func codexMeteringBinding(b ChannelBinding) bool {
+	return b.Kind == "subscription" || (b.Kind == "api" || b.Kind == "relay") &&
+		strings.HasPrefix(b.CredentialRef, "codex-provider:")
+}
+
+func codexRolloutProviderMatches(routes []ChannelBinding, providerRef string) bool {
+	for _, route := range routes {
+		provider, custom := strings.CutPrefix(route.CredentialRef, "codex-provider:")
+		if custom && providerRef != fmt.Sprintf("%x", sha256.Sum256([]byte(provider))) {
+			return false
+		}
+	}
+	return true
+}
+
+func recordRolloutQuota(ctx context.Context, tx *sql.Tx, project, channel, native string, routes []ChannelBinding, readings map[[3]string]q.TimedWindow) error {
+	// A resumed native session may span multiple bindings. Attribute its quota
+	// windows only when all frozen routes agree.
 	if len(routes) == 0 {
 		return nil
 	}
-	b := routes[0].Binding
-	for _, in := range routes[1:] {
-		if in.Binding.DisplayRoute() != b.DisplayRoute() {
+	b := routes[0]
+	for _, route := range routes[1:] {
+		if route.DisplayRoute() != b.DisplayRoute() {
 			return nil
 		}
 	}
-	batches := map[time.Time][]q.Window{}
+	type observation struct {
+		account string
+		time.Time
+	}
+	batches := map[observation][]q.Window{}
 	for _, sample := range readings {
-		batches[sample.At] = append(batches[sample.At], sample.Window)
+		key := observation{sample.AccountRef, sample.At.UTC()}
+		batches[key] = append(batches[key], sample.Window)
 	}
-	key := displayStateKey(project, channel, CollectorScope, b.DisplayRoute(), "rollout", "")
-	var times []time.Time
-	for at := range batches {
-		times = append(times, at)
+	stamps := make([]observation, 0, len(batches))
+	for stamp := range batches {
+		stamps = append(stamps, stamp)
 	}
-	sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
-	for _, at := range times {
-		windows := batches[at]
-		sort.Slice(windows, func(i, j int) bool { return windows[i].ID < windows[j].ID })
-		batch := QuotaDisplayBatch(channel, "rollout", "", "", at, windows)
+	sort.Slice(stamps, func(i, j int) bool {
+		if stamps[i].Equal(stamps[j].Time) {
+			return stamps[i].account < stamps[j].account
+		}
+		return stamps[i].Before(stamps[j].Time)
+	})
+	for _, stamp := range stamps {
+		windows := batches[stamp]
+		sort.Slice(windows, func(i, j int) bool {
+			if windows[i].ID == windows[j].ID {
+				return windows[i].Group < windows[j].Group
+			}
+			return windows[i].ID < windows[j].ID
+		})
+		key := displayStateKey(project, channel, CollectorScope, b.DisplayRoute(), "rollout", stamp.account)
+		batch := QuotaDisplayBatch(channel, "rollout", stamp.account, "", stamp.Time, windows)
 		batch.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(native+"\x00"+batch.ID)))
 		if err := writeDisplayBatch(ctx, tx, key, batch, "", "", b.QuotaGroupID, source{"aggregator", CollectorScope}); err != nil {
 			return err

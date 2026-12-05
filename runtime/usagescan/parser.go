@@ -12,9 +12,9 @@ import (
 )
 
 type parserState struct {
-	DiscardLine bool        `json:"discard_line,omitempty"`
-	QuotaParsed bool        `json:"quota_parsed,omitempty"`
-	Codex       *codexState `json:"codex,omitempty"`
+	DiscardLine  bool        `json:"discard_line,omitempty"`
+	QuotaVersion int         `json:"quota_version,omitempty"`
+	Codex        *codexState `json:"codex,omitempty"`
 }
 
 func (s *parserState) parse(session Session, line []byte, now time.Time) *Record {
@@ -171,6 +171,11 @@ func (c *codexCounters) valid() *codexCounters {
 	return c
 }
 
+const codexQuotaVersion = 1
+
+var codexAccountID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
+var codexModel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$`)
+
 type codexEvent struct {
 	Type, Timestamp string
 	Payload         struct {
@@ -179,6 +184,8 @@ type codexEvent struct {
 		SpawnedFrom                json.RawMessage `json:"spawned_from"`
 		SourceRaw                  json.RawMessage `json:"source"`
 		Rate                       json.RawMessage `json:"rate_limits"`
+		AccountID                  json.RawMessage `json:"account_id"`
+		ModelProvider              string          `json:"model_provider"`
 		Info                       *struct {
 			Total *codexCounters `json:"total_token_usage"`
 			Last  *codexCounters `json:"last_token_usage"`
@@ -212,9 +219,11 @@ type codexState struct {
 	Total       *codexCounters `json:"total,omitempty"`
 	SeenCounter bool           `json:"seen_counter,omitempty"`
 	ChildTurn   bool           `json:"child_turn,omitempty"`
+	AccountRef  string         `json:"account_ref,omitempty"`
+	ProviderRef string         `json:"provider_ref,omitempty"`
 }
 
-func (s *codexState) parse(native string, line []byte, now time.Time, quota map[string]q.TimedWindow) *Record {
+func (s *codexState) parse(native string, line []byte, now time.Time, quota map[[3]string]q.TimedWindow) *Record {
 	var e codexEvent
 	if json.Unmarshal(line, &e) != nil {
 		s.Total = nil
@@ -228,6 +237,10 @@ func (s *codexState) parse(native string, line []byte, now time.Time, quota map[
 			return nil
 		}
 		s.Bound = true
+		s.AccountRef = rolloutAccount(p.AccountID)
+		if p.ModelProvider != "" {
+			s.ProviderRef = digest([]byte(p.ModelProvider))
+		}
 		s.HasParent = e.hasParent()
 		if s.HasParent {
 			// The rollout envelope records creation of this log. Use the
@@ -247,16 +260,33 @@ func (s *codexState) parse(native string, line []byte, now time.Time, quota map[
 	at, dated := logTime(e.Timestamp, now)
 	beforeFork := s.HasParent && (s.Started == nil || dated && !at.After(*s.Started))
 	if e.Type == "turn_context" && !beforeFork {
-		s.Model = p.Model
+		s.Model = safeCodexModel(p.Model)
 		s.ChildTurn = s.ChildTurn || dated
 	}
 	if e.Type != "event_msg" || p.Type != "token_count" {
 		return nil
 	}
 	if quota != nil && dated && !beforeFork && (!s.HasParent || s.ChildTurn) {
+		var rate struct {
+			AccountID json.RawMessage `json:"account_id"`
+		}
+		_ = json.Unmarshal(p.Rate, &rate)
+		account := s.AccountRef
+		if len(p.AccountID) > 0 {
+			account = rolloutAccount(p.AccountID)
+		}
+		if len(rate.AccountID) > 0 {
+			ref := rolloutAccount(rate.AccountID)
+			if len(p.AccountID) > 0 && account != ref {
+				account = ""
+			} else {
+				account = ref
+			}
+		}
 		for _, window := range q.Codex(p.Rate) {
-			if prior, ok := quota[window.ID]; !ok || at.After(prior.At) {
-				quota[window.ID] = q.TimedWindow{At: at, Window: window}
+			key := [3]string{window.ID, window.Group, account}
+			if prior, ok := quota[key]; !ok || at.After(prior.At) {
+				quota[key] = q.TimedWindow{At: at, Window: window, AccountRef: account}
 			}
 		}
 	}
@@ -295,7 +325,7 @@ func (s *codexState) parse(native string, line []byte, now time.Time, quota map[
 	if count == nil {
 		return nil
 	}
-	model := p.Model
+	model := safeCodexModel(p.Model)
 	if model == "" {
 		model = s.Model
 	}
@@ -319,6 +349,21 @@ func (s *codexState) parse(native string, line []byte, now time.Time, quota map[
 		return nil
 	}
 	return r
+}
+
+func rolloutAccount(raw json.RawMessage) string {
+	var id string
+	if json.Unmarshal(raw, &id) != nil || !codexAccountID.MatchString(id) {
+		return ""
+	}
+	return digest([]byte(id))
+}
+
+func safeCodexModel(model string) string {
+	if codexModel.MatchString(model) {
+		return model
+	}
+	return ""
 }
 
 // A decreasing cumulative counter is a reset. Use a separately reported

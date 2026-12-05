@@ -585,3 +585,44 @@ func TestQuotaCredentialRedactionInStore(t *testing.T) {
 		t.Fatal("secret leaked to status or logs")
 	}
 }
+
+func TestCodexAppServerWeeklyFallbackDefersWhileBusy(t *testing.T) {
+	for _, webEnabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(webEnabled), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := newMemoryStore("codex")
+				store.target.Settings.WebReadEnabled = webEnabled
+				store.busy = true
+				calls := 0
+				web := fakeFetcher(fakeCredentials(), func(*http.Request) (*http.Response, error) {
+					return reply(500, "{}"), nil
+				})
+				fake := appServerFunc(func(_ context.Context, program string) (json.RawMessage, string, error) {
+					calls++
+					if program != "fake-cli" {
+						t.Fatalf("program %s", program)
+					}
+					return json.RawMessage(`{"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":10080,"resetsAt":1783555200}}}`), "fixture@example.invalid", nil
+				})
+				c := Start(t.Context(), Options{Store: store, Web: web, Fallback: Fallbacks{Codex: fake}, Ticks: make(chan time.Time)})
+				defer func() { <-c.Stop() }()
+				synctest.Wait()
+				if calls != 0 {
+					t.Fatal("fallback entered a busy CLI")
+				}
+				store.busy = false
+				time.Sleep(refreshFloor)
+				if _, err := c.Refresh(t.Context(), "p", "c"); err != nil {
+					t.Fatal(err)
+				}
+				batch := store.records[len(store.records)-1]
+				if calls != 1 || batch.Source != "app-server" || len(batch.Readings) != 1 ||
+					batch.AccountRef != accountRef("fixture@example.invalid") ||
+					!bytes.Contains(batch.Readings[0], []byte(`"id":"seven_day"`)) ||
+					bytes.Contains(batch.Readings[0], []byte("reset_time")) {
+					t.Fatalf("calls %d, fallback %+v", calls, batch)
+				}
+			})
+		})
+	}
+}

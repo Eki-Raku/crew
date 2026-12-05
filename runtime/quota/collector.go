@@ -262,13 +262,24 @@ func (c *Collector) collect(targets []domain.QuotaTarget, s *schedule, work *fli
 		work.err = c.record(targets, "web", result, now)
 	}
 	if work.err == nil && t.Enabled && (!attempted || result.Code != "") && c.ctx.Err() == nil && c.nativeMu.TryLock() {
-		busy, err := c.opt.Store.QuotaProgramBusy(c.ctx, t.Route.ExecutablePath)
-		work.err = err
-		if err == nil && !busy {
-			src, fallback := c.opt.Fallback.read(c.ctx, t.Route.AppID, t.Route.ExecutablePath)
-			if src != "" {
-				work.err = c.record(targets, src, fallback, now)
+		var src string
+		var fallback readResult
+		read := func() {
+			busy, err := c.opt.Store.QuotaProgramBusy(c.ctx, t.Route.ExecutablePath)
+			work.err = err
+			if err == nil && !busy {
+				src, fallback = c.opt.Fallback.read(c.ctx, t.Route.AppID, t.Route.ExecutablePath)
 			}
+		}
+		if gate, ok := c.opt.Store.(interface{ WithIdleCodexCLI(func()) error }); ok && t.Route.AppID == "codex" {
+			if err := gate.WithIdleCodexCLI(read); err != nil {
+				work.err = err
+			}
+		} else {
+			read()
+		}
+		if src != "" {
+			work.err = c.record(targets, src, fallback, now)
 		}
 		c.nativeMu.Unlock()
 	}

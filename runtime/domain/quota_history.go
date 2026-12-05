@@ -33,12 +33,13 @@ var quotaProjectionSQL = `CREATE INDEX IF NOT EXISTS quota_display_channel_time
 
 func passiveWindowIsNewer(ctx context.Context, tx *sql.Tx, f Fact) (bool, error) {
 	var newer bool
-	// An unidentified passive receipt cannot replace a newer verified-account
-	// window. A known account is compared only to that account's own history.
+	// Rollout snapshots are compared within their own account. Keep the
+	// existing fallback for unidentified Claude stream measurements.
 	err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM events WHERE project_id=?1 AND `+quotaDisplayPredicate+
 		` AND `+quotaChannel+`=json_extract(?2,'$.channel_id')
 		AND `+quotaRevision+`=coalesce(json_extract(?2,'$.meter.binding_revision'),0)
-		AND (json_extract(?2,'$.meter.account_ref') IS NULL OR `+quotaAccount+`=json_extract(?2,'$.meter.account_ref'))
+		AND (`+quotaAccount+`=coalesce(json_extract(?2,'$.meter.account_ref'),'')
+			OR (json_extract(?2,'$.meter.source')='stream-json' AND json_extract(?2,'$.meter.account_ref') IS NULL))
 		AND `+quotaWindow+`=json_extract(?2,'$.meter.window.id')
 		AND `+quotaGroup+`=coalesce(json_extract(?2,'$.meter.window.group'),'')
 		AND `+quotaModel+`=coalesce(json_extract(?2,'$.meter.model'),'')

@@ -54,14 +54,15 @@ type Checkpoint struct {
 }
 
 type Change struct {
-	Prior, Next Checkpoint
-	Retire      Checkpoint // Replaced physical file at the same path, if any.
-	Session     Session
-	Target      Target
-	Records     []Record
-	Quota       map[string]q.TimedWindow
-	Replay      func(func(Record) error) error // Stream a validated batch into the store.
-	Verify      func() error                   // Check the source again before committing.
+	Prior, Next      Checkpoint
+	Retire           Checkpoint // Replaced physical file at the same path, if any.
+	Session          Session
+	Target           Target
+	Records          []Record
+	CodexProviderRef string // Hash of the bound rollout header model_provider.
+	Quota            map[[3]string]q.TimedWindow
+	Replay           func(func(Record) error) error // Stream a validated batch into the store.
+	Verify           func() error                   // Check the source again before committing.
 }
 
 var (

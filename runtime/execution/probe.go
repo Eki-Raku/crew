@@ -192,16 +192,16 @@ func readCodexAccount(cmd *exec.Cmd, catalog bool, display *codexDisplayQuota) (
 	var account struct{ Account struct{ Type, Email string } }
 	if display != nil {
 		if call("account/read", map[string]bool{"refreshToken": false}, &account) && account.Account.Type == "chatgpt" {
-			var limits struct {
-				AccountID  string
-				RateLimits json.RawMessage
+			var limits json.RawMessage
+			if !call("account/rateLimits/read", struct{}{}, &limits) {
+				return p, failure("native_probe_failed")
 			}
-			if call("account/rateLimits/read", struct{}{}, &limits) {
-				display.WindowData = limits.RateLimits
-				display.AccountID = limits.AccountID
-				if display.AccountID == "" {
-					display.AccountID = account.Account.Email
-				}
+			display.WindowData = limits
+			var identity struct{ AccountID string }
+			_ = json.Unmarshal(limits, &identity)
+			display.AccountID = identity.AccountID
+			if display.AccountID == "" {
+				display.AccountID = account.Account.Email
 			}
 		}
 		return p, nil

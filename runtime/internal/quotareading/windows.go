@@ -2,8 +2,12 @@
 package quotareading
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"math"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -76,47 +80,142 @@ type codexWindow struct {
 	ResetApp     int64    `json:"resetsAt"`
 }
 type codexWindows struct {
-	Primary, Secondary *codexWindow
-	PrimaryWeb         *codexWindow `json:"primary_window"`
-	SecondaryWeb       *codexWindow `json:"secondary_window"`
+	Primary      json.RawMessage `json:"primary"`
+	Secondary    json.RawMessage `json:"secondary"`
+	PrimaryWeb   json.RawMessage `json:"primary_window"`
+	SecondaryWeb json.RawMessage `json:"secondary_window"`
+	LimitID      string          `json:"limit_id"`
+	LimitIDApp   string          `json:"limitId"`
 }
 
-// Codex window fields and duration classification adapted from CC Switch
-// (MIT), src-tauri/src/services/subscription.rs. CLI variants use minutes.
+var codexLabel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 ._()/+-]{0,95}$`)
+
+// Codex normalizes subscription web, app-server and rollout rate limits.
+// Each named bucket has its own windows, even when durations coincide.
 func Codex(raw []byte) []Window {
-	var reply codexWindows
-	if json.Unmarshal(raw, &reply) != nil {
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(raw, &envelope) != nil {
 		return nil
 	}
 	var out []Window
-	seen := map[string]bool{}
-	for _, w := range []*codexWindow{reply.PrimaryWeb, reply.SecondaryWeb, reply.Primary, reply.Secondary} {
-		if w == nil {
-			continue
+	seen := map[[2]string]bool{}
+	appendBucket := func(raw json.RawMessage, name string) {
+		var bucket codexWindows
+		if json.Unmarshal(raw, &bucket) != nil {
+			return
 		}
-		used, seconds, reset := w.Used, w.Seconds, w.ResetWeb
-		if used == nil {
-			used = w.UsedApp
+		if name == "" {
+			name = firstNonempty(bucket.LimitID, bucket.LimitIDApp)
 		}
-		if seconds == 0 && w.Minutes > 0 && w.Minutes <= 525600 {
-			seconds = w.Minutes * 60
+		if name == "codex" {
+			name = ""
 		}
-		if seconds == 0 && w.MinutesApp > 0 && w.MinutesApp <= 525600 {
-			seconds = w.MinutesApp * 60
+		if name != "" && !codexLabel.MatchString(name) {
+			digest := sha256.Sum256([]byte(name))
+			name = fmt.Sprintf("limit-%x", digest[:8])
 		}
-		if reset == 0 {
-			reset = max(w.ResetRollout, w.ResetApp)
-		}
-		if !Fraction(used, 100) || seconds <= 0 {
-			continue
-		}
-		id := DurationID(seconds)
-		if !seen[id] {
-			seen[id] = true
-			out = append(out, Used(id, "", *used, 100, ResetUnix(reset)))
+		for _, item := range []json.RawMessage{bucket.PrimaryWeb, bucket.SecondaryWeb, bucket.Primary, bucket.Secondary} {
+			window, ok := decodeCodexWindow(item, name)
+			key := [2]string{window.ID, window.Group}
+			if ok && !seen[key] {
+				seen[key] = true
+				out = append(out, window)
+			}
 		}
 	}
+	appendBucket(raw, "")
+	appendBucket(envelope["rate_limit"], "")
+	appendBucket(envelope["rateLimits"], "")
+
+	var additional []json.RawMessage
+	_ = json.Unmarshal(envelope["additional_rate_limits"], &additional)
+	for _, raw := range additional {
+		var bucket struct {
+			ID      string          `json:"limit_id"`
+			Feature string          `json:"metered_feature"`
+			Name    string          `json:"limit_name"`
+			Rate    json.RawMessage `json:"rate_limit"`
+		}
+		if json.Unmarshal(raw, &bucket) == nil {
+			appendBucket(bucket.Rate, firstNonempty(bucket.ID, bucket.Feature, bucket.Name))
+		}
+	}
+	var named map[string]json.RawMessage
+	_ = json.Unmarshal(envelope["rateLimitsByLimitId"], &named)
+	// Web responses can also carry separate named *_rate_limit objects.
+	top := make([]string, 0, len(envelope))
+	for name := range envelope {
+		if _, ok := strings.CutSuffix(name, "_rate_limit"); ok {
+			top = append(top, name)
+		}
+	}
+	sort.Strings(top)
+	for _, name := range top {
+		appendBucket(envelope[name], strings.TrimSuffix(name, "_rate_limit"))
+	}
+	names := make([]string, 0, len(named))
+	for name := range named {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		appendBucket(named[name], name)
+	}
 	return out
+}
+
+func firstNonempty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func decodeCodexWindow(raw json.RawMessage, name string) (Window, bool) {
+	var w codexWindow
+	if json.Unmarshal(raw, &w) != nil {
+		return Window{}, false
+	}
+	used := w.Used
+	if used == nil {
+		used = w.UsedApp
+	}
+	seconds := w.Seconds
+	if seconds == 0 {
+		minutes := w.Minutes
+		if minutes == 0 {
+			minutes = w.MinutesApp
+		}
+		if minutes > 0 && minutes <= 9007199254740991/60 {
+			seconds = minutes * 60
+		}
+	}
+	if !Fraction(used, 100) || seconds <= 0 {
+		return Window{}, false
+	}
+	reset := w.ResetWeb
+	if reset == 0 {
+		reset = max(w.ResetRollout, w.ResetApp)
+	}
+	id, label, group := DurationID(seconds), name, name
+	switch id {
+	case "five_hour", "seven_day":
+		if label == "" {
+			label = id
+		}
+	default:
+		id = "other"
+		label = strconv.FormatFloat(float64(seconds)/60, 'f', -1, 64) + "m"
+		group = label
+		if name != "" {
+			group = name + " / " + label
+		}
+	}
+	window := Used(id, group, *used, 100, ResetUnix(reset))
+	window.Label = label
+	return window, true
 }
 
 func ClaudeStream(raw []byte, native string) []Window {
@@ -165,6 +264,7 @@ func NamedDuration(name string, seconds int64) string {
 }
 
 type TimedWindow struct {
-	At     time.Time
-	Window Window
+	At         time.Time
+	Window     Window
+	AccountRef string
 }

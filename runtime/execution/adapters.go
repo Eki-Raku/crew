@@ -184,6 +184,8 @@ type nativeStream struct {
 	keySource                            string
 	actualModel, assistantText           string
 	requireText                          bool
+	codexTurnEnded                       bool
+	codexUsage                           *domain.CodexTurnUsage
 }
 type nativeEvent struct {
 	ParentToolUseID *string `json:"parent_tool_use_id"`
@@ -194,13 +196,14 @@ type nativeEvent struct {
 		InputTokens, OutputTokens int64
 	} `json:"modelUsage"`
 
-	Type         string `json:"type"`
-	Subtype      string `json:"subtype"`
-	Event        string `json:"event"`
-	Thread       string `json:"thread_id"`
-	Session      string `json:"session_id"`
-	Conversation string `json:"conversation_id"`
-	Cwd          string `json:"cwd"`
+	Usage        json.RawMessage `json:"usage"`
+	Type         string          `json:"type"`
+	Subtype      string          `json:"subtype"`
+	Event        string          `json:"event"`
+	Thread       string          `json:"thread_id"`
+	Session      string          `json:"session_id"`
+	Conversation string          `json:"conversation_id"`
+	Cwd          string          `json:"cwd"`
 	Init         struct {
 		Cwd string `json:"cwd"`
 	} `json:"init"`
@@ -231,8 +234,12 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 	}
 	var id, cwd string
 	kind = e.Type
+	s.codexUsage = nil
 	switch s.provider {
 	case "codex":
+		if kind == "turn.started" {
+			s.codexTurnEnded = false
+		}
 		if kind == "thread.started" {
 			if e.Thread == "" {
 				return "", "", failure("missing_native_session")
@@ -244,6 +251,10 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			if s.session == "" {
 				return "", "", failure("missing_native_session")
 			}
+			if !s.codexTurnEnded {
+				s.codexUsage = parseCodexUsage(e.Usage)
+			}
+			s.codexTurnEnded = true
 			s.complete = true
 		}
 		if kind == "turn.failed" {

@@ -52,3 +52,16 @@ CREATE TABLE IF NOT EXISTS usage_scan_checkpoints (
 
 CREATE UNIQUE INDEX IF NOT EXISTS usage_scan_active_path
     ON usage_scan_checkpoints(path_key) WHERE tombstone=0;
+
+CREATE TABLE IF NOT EXISTS codex_run_usage_spans (
+    project_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    native_id TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    PRIMARY KEY(project_id,event_id),
+    FOREIGN KEY(project_id,event_id) REFERENCES events(project_id,event_id)
+);
+CREATE INDEX IF NOT EXISTS codex_run_usage_session
+    ON codex_run_usage_spans(project_id,channel_id,native_id);

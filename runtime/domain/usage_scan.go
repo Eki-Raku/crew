@@ -101,14 +101,29 @@ func applyUsageScan(ctx context.Context, tx *sql.Tx, change usagescan.Change) (i
 	if err := saveUsageCheckpoint(ctx, tx, change.Prior, change.Next); err != nil {
 		return 0, err
 	}
+	var routes []ChannelBinding
+	if provider == usagescan.Codex {
+		routes, err = codexRolloutBindings(ctx, tx, target.ProjectID, target.ChannelID, native)
+		if err != nil {
+			return 0, err
+		}
+		if !codexRolloutProviderMatches(routes, change.CodexProviderRef) {
+			return 0, change.Verify()
+		}
+	}
 	written := 0
 	add := func(r usagescan.Record) error {
-		added, err := recordRequestUsage(ctx, tx, NativeRequestUsage{
+		usage := NativeRequestUsage{
 			ProjectID: target.ProjectID, ChannelID: target.ChannelID, NativeSessionID: native,
 			ReceiptID: r.ReceiptID, Source: r.Source, Model: r.Model, OccurredAt: r.OccurredAt, SourceOffset: r.SourceOffset,
 			InputTokens: r.Input, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite, Output: r.Output,
 			TotalTokens: r.Total, OutputIncludesReasoning: r.OutputIncludesReasoning,
-		}, true)
+		}
+		covered, err := codexTurnCovered(ctx, tx, usage)
+		if err != nil || covered {
+			return err
+		}
+		added, err := recordRequestUsage(ctx, tx, usage, true)
 		if added {
 			written++
 		}
@@ -125,7 +140,7 @@ func applyUsageScan(ctx context.Context, tx *sql.Tx, change usagescan.Change) (i
 		}
 	}
 	if len(change.Quota) != 0 {
-		if err := recordRolloutQuota(ctx, tx, target.ProjectID, target.ChannelID, native, change.Quota); err != nil {
+		if err := recordRolloutQuota(ctx, tx, target.ProjectID, target.ChannelID, native, routes, change.Quota); err != nil {
 			return 0, err
 		}
 	}

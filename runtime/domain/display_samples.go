@@ -290,13 +290,6 @@ func writeDisplayBatch(ctx context.Context, tx *sql.Tx, key sampleStateKey, batc
 		}
 		members[f.EventID] = true
 		if batch.Source == "rollout" || batch.Source == "stream-json" {
-			seen, err := knownFact(ctx, tx, "resource.observed", f)
-			if err != nil {
-				return err
-			}
-			if seen {
-				continue
-			}
 			newer, err := passiveWindowIsNewer(ctx, tx, f)
 			if err != nil {
 				return err

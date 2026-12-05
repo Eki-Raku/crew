@@ -141,8 +141,7 @@ func (f *Fetcher) codex(ctx context.Context, c Credentials, ref string) readResu
 		return result
 	}
 	var payload struct {
-		AccountID string          `json:"account_id"`
-		Rate      json.RawMessage `json:"rate_limit"`
+		AccountID string `json:"account_id"`
 	}
 	if json.Unmarshal(body, &payload) != nil {
 		result.Code = ParseFailed
@@ -155,7 +154,7 @@ func (f *Fetcher) codex(ctx context.Context, c Credentials, ref string) readResu
 		}
 		result.AccountRef = accountRef(payload.AccountID, c.AccessToken, c.RefreshToken)
 	}
-	return complete(result, q.Codex(payload.Rate))
+	return complete(result, q.Codex(body))
 }
 
 func (f *Fetcher) claude(ctx context.Context, c Credentials, ref string) readResult {

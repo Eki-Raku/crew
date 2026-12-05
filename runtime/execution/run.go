@@ -269,6 +269,13 @@ func host(root, run string, trigger func(Request, func(string, string, string, i
 			return failure("channel_reverification_required")
 		}
 	}
+	if store != nil && r.upstream() == "codex" {
+		release, err := store.HoldCodexExecution(ctx)
+		if err != nil {
+			return failure("native_cli_gate_unavailable")
+		}
+		defer release()
+	}
 	if r.LocalSubscription {
 		if _, err := exec.LookPath(r.Executable); err != nil {
 			return failure("executable_unavailable")
@@ -339,14 +346,19 @@ func runLocalTurn(ctx context.Context, root, dir, program, output, stderr string
 		return nativeStream{}, false, err
 	}
 	defer pipe.Close()
+	var turnStart time.Time
+	start := func() error {
+		turnStart = time.Now().UTC().Truncate(time.Millisecond)
+		return tree.start()
+	}
 	if first {
-		err = admitted(ctx, store, r, dutyMode, tree.start)
+		err = admitted(ctx, store, r, dutyMode, start)
 	} else {
 		owner, ownerErr := store.SessionOwner(ctx, r.Managed.Project, r.Managed.Session)
 		if ownerErr != nil {
 			return nativeStream{}, false, ownerErr
 		}
-		err = store.WithAutomaticInput(ctx, r.Managed.Project, r.Run, r.Managed.Session, owner.Epoch, tree.start)
+		err = store.WithAutomaticInput(ctx, r.Managed.Project, r.Run, r.Managed.Session, owner.Epoch, start)
 	}
 	if err != nil {
 		if tree.pid() != 0 {
@@ -382,7 +394,13 @@ func runLocalTurn(ctx context.Context, root, dir, program, output, stderr string
 	if r.upstream() == "codex" {
 		source = "codex.exec.json"
 	}
+	turnNumber := 0
+	phase := "initial"
+	if !first {
+		phase = "work"
+	}
 	for scanner.Scan() {
+		turnEnded := stream.codexTurnEnded
 		kind, id, err := stream.read(scanner.Bytes())
 		if err != nil {
 			if r.LocalSubscription && stream.session == "" {
@@ -402,6 +420,19 @@ func runLocalTurn(ctx context.Context, root, dir, program, output, stderr string
 			if err = emit(r.upstream()+".binding", "session.bound", id, 0); err != nil {
 				return nativeStream{}, false, err
 			}
+		}
+		if kind == "turn.completed" && !turnEnded && r.upstream() == "codex" && r.Managed != nil && r.Managed.Intent {
+			completed := time.Now().UTC()
+			turnNumber++
+			if usage := stream.codexUsage; usage != nil {
+				usage.ReceiptID = fmt.Sprintf("%s-%d", phase, turnNumber)
+				usage.StartedAt, usage.CompletedAt = turnStart, completed
+				// Try the store immediately and keep a typed host receipt for
+				// Sync to retry. Metering does not decide execution delivery.
+				_ = persistCodexUsage(dir, stream.session, *usage)
+				_ = store.RecordCodexTurnUsage(ctx, r.DisplayTarget(stream.session), *usage)
+			}
+			turnStart = completed
 		}
 		if kind == "rate_limit_event" && r.upstream() == "claude" && r.Managed != nil && r.Managed.Intent &&
 			r.ProviderRef == "" && r.claudeKeySource == "none" && strings.HasPrefix(r.ProviderScope, "claude:") {

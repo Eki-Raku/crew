@@ -162,6 +162,8 @@ type TokenUsageHistory = {
 
 受信宿主通过 Go `Store.RecordRequestUsage` 提交已解析的单请求增量。提供项目、物理渠道、原生会话和稳定原生回执，员工由 Crew 会话绑定确定。相同键和归一化内容可重放，异值报冲突，无法归属的会话返回 `UsageSessionUnattributedError`。日志解析方负责识别原生回执、处理累计计数及分叉，以及识别编排器别名。`resource.observed` 用 `data.request_usage` 保存员工和原生会话归属。可靠时刻以 UTC 保存，已知的来源偏移一并保存。缺时记录的 `occurred_at` 和 `sampled_at` 均为 `null`。
 
+Codex 用量来源为运行自己的 `codex-stream-json`（`turn.completed.usage`）或原生会话的 `codex-rollout`。同一已归属会话中，主机使用启动至完成的时间区间关联运行回执与可归时的 rollout 计数，先入库的来源保留。若 rollout 先入库，保留原生的逐请求增量。输出已含回执报告的推理 token，缓存写入未报告时保留为空。自定义 Codex provider 沿用相同来源标记。模型目录 `/models` 用于核验模型许可。
+
 ## 安全审计任务书与项目经理沟通（18:17 正式验收增量）
 
 沿用 `CallMVP`。新增 `window.go.main.Desktop.PickMVPBrief(): Promise<string>`。系统文件选择框限本地 `.md`，取消返回空字符串，成功返回 JSON 字符串 `{"name":"安全审计任务书.md","markdown":"# 任务书\n..."}`，由 `case.create` 持久化原文。普通文本错误以 Promise rejection 返回。用 Unicode UTF-8，文件上限 128 KiB。
@@ -231,7 +233,7 @@ Codex 模型说明返回本机供应商模型缓存的原始描述及抓取时�
 
 `quota.status.read` 读取已保存的额度，无需网络请求，可省略 `request_id`。额度操作的 `channel_id` 均传物理渠道 ID，可从员工目录的 `channel_key` 取得。MVP 项目内置渠道的物理 ID 为 `<project_id>:codex` 或 `<project_id>:antigravity`。
 
-响应的 `settings` 包含 `web_read_enabled` 和 `disabled_reason`。厂商明确封禁后，`disabled_reason` 为 `tos_blocked`，用户可用 `quota.settings.update` 重新开启。网页读取关闭时仍可显示官方或被动来源。每条 `readings` 有剩余比例、采样时间、窗口、来源和可空的重置时间，已核验账号以 `account_ref` 哈希表示。采集失败时可继续展示上次的读数。
+响应的 `settings` 包含 `web_read_enabled` 和 `disabled_reason`。厂商明确封禁后，`disabled_reason` 为 `tos_blocked`，用户可用 `quota.settings.update` 重新开启。网页读取关闭时仍可显示官方或被动来源。每条 `readings` 有剩余比例、采样时间、窗口、来源和可空的重置时间，已核验账号以 `account_ref` 哈希表示。采集失败时可继续展示上次的读数。额度来源为 `web`、`app-server`、`rollout`、`agy-usage` 或 `stream-json`。Codex 的窗口按时长识别，300 分钟为 `five_hour`，10080 分钟为 `seven_day`，其余为 `other` 并标注分钟数。命名额度组独立保存。Rollout 只接受相同渠道、窗口和账号下时间更新的样本，账号 ID 仅保存哈希，缺失时留空。
 
 `channel_sample_state` 每个来源返回最近一次尝试及其上下文，包含最近成功时间、事件 ID 和最近错误。错误码为 `auth_expired`、`request_failed`、`parse_failed`、`not_signed_in`、`keychain_denied`、`credential_incomplete`、`cli_missing`、`rate_limited`、`tos_blocked` 或 `disabled`。Claude 的 Keychain 读取被拒绝时，可同时返回凭据文件采集到的读数。Antigravity 的凭据缺少 OAuth 客户端 ID 或密钥时，仍可从官方命令读取额度。无已知读数或状态时相应数组为空。额度状态用于展示。查看 [额度状态示例](testdata/mvp-monitor/quota-status.response.json)。
 

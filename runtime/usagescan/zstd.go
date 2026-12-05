@@ -67,12 +67,15 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 			if err := json.Unmarshal([]byte(prior.ParserState), &cursor); err != nil {
 				return 0, false, err
 			}
-			if !cursor.QuotaParsed {
+			if cursor.QuotaVersion != codexQuotaVersion {
 				cursor = compressedCursor{}
 			} else if next.Size == prior.Size && next.Mtime == prior.Mtime {
 				if relocated {
 					next.ParserState = prior.ParserState
 					change.Next, change.Verify = next, verifyDigest
+					if cursor.Codex != nil {
+						change.CodexProviderRef = cursor.Codex.ProviderRef
+					}
 				}
 				return 0, false, nil
 			}
@@ -120,7 +123,7 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 			return true
 		}
 		if change.Quota == nil {
-			change.Quota = make(map[string]q.TimedWindow)
+			change.Quota = make(map[[3]string]q.TimedWindow)
 		}
 		if record := state.Codex.parse(native, line, now, change.Quota); record != nil {
 			writeErr = spool.write(*record)
@@ -139,8 +142,9 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 	if state.Codex == nil || state.Codex.Invalid {
 		return 0, true, nil
 	}
+	change.CodexProviderRef = state.Codex.ProviderRef
 	cursor.DecodedOffset = offset
-	cursor.QuotaParsed = true
+	cursor.QuotaVersion = codexQuotaVersion
 	parser, err := json.Marshal(cursor)
 	if err != nil {
 		return 0, true, err

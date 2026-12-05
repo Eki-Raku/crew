@@ -337,9 +337,9 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 			if err := json.Unmarshal([]byte(prior.ParserState), &state); err != nil {
 				return 0, err
 			}
-			// Slice 4b checkpoints skipped quota fields. Revisit a bound
-			// rollout once so an unchanged file can still supply its windows.
-			if session.Provider != Codex || state.QuotaParsed {
+			// Revisit an older parser checkpoint once to recover newly supported
+			// quota buckets and provider metadata from the same stream.
+			if session.Provider != Codex || state.QuotaVersion == codexQuotaVersion {
 				if !relocated && next.Size == prior.Size {
 					return 0, nil
 				}
@@ -350,7 +350,7 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 
 	if session.Provider == Codex && next.Offset == 0 {
 		next.Offset, state = headerOffset, header
-		state.QuotaParsed = true
+		state.QuotaVersion = codexQuotaVersion
 	}
 	next.Head, err = windowDigest(f, min(next.Size, digestBytes))
 	if err != nil {
@@ -361,7 +361,7 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 		var record *Record
 		if session.Provider == Codex {
 			if change.Quota == nil {
-				change.Quota = make(map[string]q.TimedWindow)
+				change.Quota = make(map[[3]string]q.TimedWindow)
 			}
 			record = state.Codex.parse(session.NativeID, line, now, change.Quota)
 		} else {
@@ -377,6 +377,9 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 	}
 	if state.Codex != nil && state.Codex.Invalid {
 		return 0, nil
+	}
+	if state.Codex != nil {
+		change.CodexProviderRef = state.Codex.ProviderRef
 	}
 	next.Offset = offset
 	next.BeforeOffset, err = windowDigest(f, next.Offset)
