@@ -218,37 +218,6 @@ func decodeCodexWindow(raw json.RawMessage, name string) (Window, bool) {
 	return window, true
 }
 
-func ClaudeStream(raw []byte, native string) []Window {
-	type usage struct {
-		Used  *float64 `json:"utilization"`
-		Reset int64    `json:"resetsAt"`
-	}
-	var event struct {
-		Type    string
-		Session string           `json:"session_id"`
-		Parent  *string          `json:"parent_tool_use_id"`
-		Windows map[string]usage `json:"unifiedWindows"`
-		Info    struct {
-			Windows map[string]usage `json:"unifiedWindows"`
-		} `json:"rate_limit_info"`
-	}
-	if json.Unmarshal(raw, &event) != nil || event.Type != "rate_limit_event" ||
-		event.Parent != nil || native == "" || event.Session != "" && event.Session != native {
-		return nil
-	}
-	windows := event.Info.Windows
-	if windows == nil {
-		windows = event.Windows
-	}
-	var out []Window
-	for _, id := range []string{"five_hour", "seven_day"} {
-		if w, ok := windows[id]; ok && Fraction(w.Used, 1) {
-			out = append(out, Used(id, "", *w.Used, 1, ResetUnix(w.Reset)))
-		}
-	}
-	return out
-}
-
 func NamedDuration(name string, seconds int64) string {
 	if seconds > 0 {
 		return DurationID(seconds)

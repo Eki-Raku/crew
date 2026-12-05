@@ -159,8 +159,8 @@ func Finish(ctx context.Context, root, run string) (result error) {
 	}
 	defer store.Close()
 	// Display import is independent of terminal receipts and quota admission.
-	displayErr := syncDisplayBatches(ctx, store, root, run, s)
-	defer func() { result = errors.Join(result, displayErr) }()
+	meteringErr := errors.Join(syncDisplayBatches(ctx, store, root, run, s), syncRunUsage(ctx, store, root, run, s))
+	defer func() { result = errors.Join(result, meteringErr) }()
 	if err = syncObservedRun(ctx, store, root, run, s, false, true); err != nil {
 		return err
 	}

@@ -227,10 +227,26 @@ func TestQuotaClaudeVerifiedRouteKeepsPassiveReadingOnWebFailure(t *testing.T) {
 	}
 	at := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	executionTarget := ExecutionDisplayTarget{f.project, channel, run, *r.Runner, native, b.DisplayRoute()}
-	reading := QuotaDisplayBatch(channel, "stream-json", hash([]byte("verified-fixture")), "", at,
-		[]q.Window{q.Remaining("five_hour", "", .5, nil)})
-	if err := f.store.RecordExecutionDisplay(f.ctx, executionTarget, reading); err != nil {
+	account := hash([]byte("verified-fixture"))
+	web := QuotaDisplayBatch(channel, "web", account, "", at, []q.Window{q.Remaining("five_hour", "", .75, nil)})
+	if err := f.store.RecordManualDisplay(f.ctx, target.ManualDisplayTarget, web, resolver); err != nil {
 		t.Fatal(err)
+	}
+	for _, sampled := range []time.Time{at.Add(-time.Second), at} {
+		stale := QuotaDisplayBatch(channel, "stream-json", account, "", sampled,
+			[]q.Window{q.Remaining("five_hour", "", .1, nil)})
+		if err := f.store.RecordExecutionDisplay(f.ctx, executionTarget, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := QuotaDisplayBatch(channel, "stream-json", account, "", at.Add(time.Second),
+		[]q.Window{q.Remaining("five_hour", "", .5, nil)})
+	if err := f.store.RecordExecutionDisplay(f.ctx, executionTarget, later); err != nil {
+		t.Fatal(err)
+	}
+	history, err := f.store.QuotaDisplayHistory(f.ctx, f.project, channel, at.Add(-time.Minute), at.Add(time.Minute))
+	if err != nil || len(history) != 2 || history[0].Source != "web" || history[1].Source != "stream-json" {
+		t.Fatalf("expected web and only the newer passive sample: %+v (%v)", history, err)
 	}
 	failed := QuotaDisplayBatch(channel, "web", "", "auth_expired", at.Add(time.Minute), nil)
 	if err := f.store.RecordManualDisplay(f.ctx, target.ManualDisplayTarget, failed, resolver); err != nil {

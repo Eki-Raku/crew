@@ -1,0 +1,2 @@
+{"type":"assistant","sessionId":"fixture-native","requestId":"req-fixture-meter","message":{"id":"msg-fixture-meter","role":"assistant","model":"fixture-primary","usage":{"input_tokens":11,"output_tokens":7,"cache_read_input_tokens":0,"cache_creation_input_tokens":2}},"email":"fixture-email@example.invalid","access_token":"fake-meter-secret"}
+{"type":"assistant","sessionId":"fixture-native","message":{"id":"msg-fixture-meter","role":"assistant","model":"fixture-primary","usage":{"input_tokens":11,"output_tokens":7}}}

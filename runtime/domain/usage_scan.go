@@ -119,15 +119,27 @@ func applyUsageScan(ctx context.Context, tx *sql.Tx, change usagescan.Change) (i
 			InputTokens: r.Input, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite, Output: r.Output,
 			TotalTokens: r.Total, OutputIncludesReasoning: r.OutputIncludesReasoning,
 		}
-		covered, err := codexTurnCovered(ctx, tx, usage)
+		var keys []string
+		var covered bool
+		var err error
+		switch r.Source {
+		case claudeLogSource:
+			keys = ClaudeUsageKeys(usage.ChannelID, native, r.ReceiptID, r.ClaudeRequestID)
+			covered, err = claudeRunCoversLog(ctx, tx, usage, keys)
+		case "codex-rollout":
+			covered, err = codexTurnCovered(ctx, tx, usage)
+		}
 		if err != nil || covered {
 			return err
 		}
 		added, err := recordRequestUsage(ctx, tx, usage, true)
+		if err != nil {
+			return err
+		}
 		if added {
 			written++
 		}
-		return err
+		return recordClaudeLogKeys(ctx, tx, usage, keys)
 	}
 	for _, r := range change.Records {
 		if err := add(r); err != nil {

@@ -193,7 +193,8 @@ func initializedControl(tx *sql.Tx) (int, bool, error) {
 	var ready bool
 	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='usage_scan_checkpoints') AND
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='quota_display_hourly') AND
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='codex_run_usage_spans')`).Scan(&ready)
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='codex_run_usage_spans') AND
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='claude_usage_receipts')`).Scan(&ready)
 	return version, ready, err
 }
 

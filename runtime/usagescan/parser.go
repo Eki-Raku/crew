@@ -70,7 +70,8 @@ func (r *Record) hasCounts() bool {
 func claudeRecord(native string, line []byte, now time.Time) *Record {
 	var entry struct {
 		Type, Timestamp string
-		SessionID       string `json:"sessionId"`
+		SessionID       string          `json:"sessionId"`
+		RequestID       json.RawMessage `json:"requestId"`
 		Message         struct {
 			ID, Model, Role string
 			Usage           *struct {
@@ -88,8 +89,10 @@ func claudeRecord(native string, line []byte, now time.Time) *Record {
 	}
 	// Native message IDs identify the same response across content frames.
 	// requestId is optional and may be absent on some of those frames.
+	var requestID string
+	_ = json.Unmarshal(entry.RequestID, &requestID)
 	u := entry.Message.Usage
-	r := &Record{ReceiptID: entry.Message.ID, Model: entry.Message.Model, Source: "claude-project-log",
+	r := &Record{ReceiptID: entry.Message.ID, Model: entry.Message.Model, Source: "claude-project-log", ClaudeRequestID: strings.TrimSpace(requestID),
 		Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}
 	r.date(entry.Timestamp, now)
 	if !r.hasCounts() {

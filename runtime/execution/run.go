@@ -399,9 +399,44 @@ func runLocalTurn(ctx context.Context, root, dir, program, output, stderr string
 	if !first {
 		phase = "work"
 	}
+	var claudeUsage *claudeRunUsage
+	if r.upstream() == "claude" && store != nil && r.Managed != nil && r.Managed.Intent {
+		claudeUsage = &claudeRunUsage{}
+	}
 	for scanner.Scan() {
+		raw := scanner.Bytes()
+		if r.upstream() == "claude" {
+			// Undecodable telemetry frames cannot establish binding or
+			// completion. Keep reading for valid native evidence.
+			raw = bytes.TrimSpace(raw)
+			if len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
+				continue
+			}
+			if windows, rateEvent := q.ClaudeStream(raw, stream.session); rateEvent {
+				if len(windows) > 0 && claudeUsage != nil && r.ProviderRef == "" &&
+					r.claudeKeySource == "none" && stream.keySource == r.claudeKeySource && strings.HasPrefix(r.ProviderScope, "claude:") {
+					batch := domain.QuotaDisplayBatch(r.ChannelID, "stream-json", r.claudeAccountRef, "", time.Now(), windows)
+					_ = PersistDisplayBatch(root, r.Run, stream.session, batch)
+					_ = store.RecordExecutionDisplay(ctx, r.DisplayTarget(stream.session), batch)
+				}
+				if len(windows) > 0 {
+					if err = emit(source, "rate_limit_event", "", 0); err != nil {
+						return nativeStream{}, false, err
+					}
+				}
+				continue
+			}
+		}
 		turnEnded := stream.codexTurnEnded
-		kind, id, err := stream.read(scanner.Bytes())
+		kind, id, err := stream.read(raw)
+		if claudeUsage != nil {
+			var resultFailure *timedFailure
+			if errors.As(err, &resultFailure) {
+				// A bound error result may still carry real token counts.
+				kind = "result"
+			}
+			claudeUsage.observe(ctx, store, dir, phase, r, stream, raw, kind, turnStart)
+		}
 		if err != nil {
 			if r.LocalSubscription && stream.session == "" {
 				err = localStartupFailure(r, diagnostics.Name(), err)
@@ -433,14 +468,6 @@ func runLocalTurn(ctx context.Context, root, dir, program, output, stderr string
 				_ = store.RecordCodexTurnUsage(ctx, r.DisplayTarget(stream.session), *usage)
 			}
 			turnStart = completed
-		}
-		if kind == "rate_limit_event" && r.upstream() == "claude" && r.Managed != nil && r.Managed.Intent &&
-			r.ProviderRef == "" && r.claudeKeySource == "none" && strings.HasPrefix(r.ProviderScope, "claude:") {
-			if windows := q.ClaudeStream(scanner.Bytes(), stream.session); len(windows) > 0 {
-				batch := domain.QuotaDisplayBatch(r.ChannelID, "stream-json", r.claudeAccountRef, "", time.Now(), windows)
-				// Native receipt persistence is independent of execution delivery.
-				_ = PersistDisplayBatch(root, r.Run, stream.session, batch)
-			}
 		}
 		if err = emit(source, kind, id, 0); err != nil {
 			return nativeStream{}, false, err

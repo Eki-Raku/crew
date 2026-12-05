@@ -33,6 +33,7 @@ type NativeRequestUsage struct {
 	TotalTokens    *int64
 	Estimated      bool
 	EstimateMethod string
+	executionID    string
 }
 
 type UsageSessionUnattributedError struct{}
@@ -140,7 +141,7 @@ func recordRequestUsage(ctx context.Context, tx *sql.Tx, u NativeRequestUsage, l
 		}
 		sampledAt = &stamp
 		f.TimeBasis = "source"
-		if u.Source == "codex-stream-json" {
+		if u.Source == "codex-stream-json" || u.Source == claudeResultSource {
 			f.TimeBasis = "host_confirmed"
 		}
 		switch f.SourceOffset {
@@ -216,7 +217,7 @@ func requestUsageData(u NativeRequestUsage, stamp *string, provider, employee, o
 		return nil, err
 	}
 	sample := requestUsageSample{
-		resourceSample: resourceSample{Channel: u.ChannelID, Measure: "tokens", Unit: "tokens", Scope: "delta",
+		resourceSample: resourceSample{Channel: u.ChannelID, Execution: u.executionID, Measure: "tokens", Unit: "tokens", Scope: "delta",
 			Estimated: u.Estimated, Status: "unknown", Meter: meter},
 		SampledAt: stamp, Usage: usageAttribution{EmployeeID: employee, NativeSessionID: u.NativeSessionID},
 	}

@@ -1,0 +1,11 @@
+{"type":"rate_limit_event","session_id":"fixture-native","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.25,"resetsAt":1782968400},"seven_day":{"utilization":25,"resets_at":1783555200123},"ignored":{"utilization":"invalid"}},"access_token":"fake-meter-secret"}}
+{"type":"system","subtype":"rate_limit_event","event":{"windows":{"seven_day_opus":{"utilization":75,"reset_at":"2026-07-09T12:00:00+08:00"},"fixture_custom":{"utilization":0.5},"sk-fake-meter-secret":{"utilization":0.5}}},"session_id":"fixture-native"}
+{"type":"event","event":{"type":"rate_limit_event","rateLimitInfo":{"rateLimitType":"seven_day_sonnet","utilization":1,"resetsAt":"1783555200"}}}
+{"type":"rate_limit_event","rate_limit_info":{"duration_seconds":18000,"utilization":0,"reset_at":1782968400}}
+{"type":"rate_limit_event","rate_limit_info":{"duration_minutes":10080,"utilization":20}}
+{"type":"system","event":{"rate_limit_info":{"window":"seven_day","utilization":32}}}
+{"type":"rate_limit_event","session_id":"wrong-session","rate_limit_info":{"rateLimitType":"five_hour","utilization":0.999}}
+{"type":"rate_limit_event","parent_tool_use_id":"fixture-parent","rate_limit_info":{"rateLimitType":"five_hour","utilization":0.999}}
+{"type":"rate_limit_event","rate_limit_info":{"utilization":101,"window":"five_hour"}}
+{"type":"rate_limit_event","rate_limit_info":
+{"type":"assistant","message":{"rate_limit_info":{"rateLimitType":"five_hour","utilization":0.5}}}

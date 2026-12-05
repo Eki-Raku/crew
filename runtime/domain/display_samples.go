@@ -151,49 +151,57 @@ func validDisplaySource(app, source string) bool {
 // RecordExecutionDisplay records display measurements against the original
 // launch and native binding, including after the execution has ended.
 func (s *Store) RecordExecutionDisplay(ctx context.Context, target ExecutionDisplayTarget, batch DisplaySampleBatch) error {
-	if slices.Contains([]string{target.ProjectID, target.ChannelID, target.ExecutionID, target.RunnerID, target.NativeSessionID}, "") {
-		return invalid("Missing execution display identity.")
-	}
 	if err := batch.validate(target.Route.AppID); err != nil {
 		return err
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		e, err := runByID(ctx, tx, target.ProjectID, target.ExecutionID)
+		b, err := executionDisplayBinding(ctx, tx, target)
 		if err != nil {
 			return err
 		}
-		in, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=? AND launch_attempted=1", e.ID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return conflict("Display source has not entered the launch boundary.")
-			}
-			return err
-		}
-		b := in.Binding
-		if in.ProjectID != target.ProjectID || in.ExecutionID != e.ID || in.EmployeeID != e.Employee ||
-			in.ChannelID != target.ChannelID || e.Config.ChannelID != in.ChannelID || b.ChannelID != in.ChannelID ||
-			in.Harness != e.Config.Harness || b.AppID != in.Harness ||
-			in.ChannelRevision != e.ChannelRevision || b.Revision != e.ChannelRevision ||
-			b.LocalSubscription != e.LocalSubscription || (b.Revision == 0) != b.LocalSubscription ||
-			e.Runner == nil || *e.Runner != target.RunnerID || e.Session == nil || b.DisplayRoute() != target.Route ||
-			b.ExecutablePath == "" || b.ProviderScope == "" {
-			return conflict("Display reading does not match the frozen execution route.")
-		}
-		// The current owner row may have moved on to a later execution.
-		var bound bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE project_id=? AND event_id=?
-			AND json_extract(body,'$.event')='execution.started' AND json_extract(body,'$.source.ref')=?
-			AND json_extract(body,'$.data.session.id')=? AND json_extract(body,'$.data.session.native_id')=?)`,
-			e.Project, "bind:"+e.ID, target.RunnerID, *e.Session, target.NativeSessionID).Scan(&bound)
-		if err != nil {
-			return err
-		}
-		if !bound {
-			return conflict("Display reading does not match the original native session.")
-		}
-		key := displayStateKey(e.Project, b.ChannelID, e.ID, target.Route, batch.Source, batch.AccountRef)
-		return writeDisplayBatch(ctx, tx, key, batch, e.ID, target.NativeSessionID, b.QuotaGroupID, source{"runner", target.RunnerID})
+		key := displayStateKey(target.ProjectID, b.ChannelID, target.ExecutionID, target.Route, batch.Source, batch.AccountRef)
+		return writeDisplayBatch(ctx, tx, key, batch, target.ExecutionID, target.NativeSessionID, b.QuotaGroupID, source{"runner", target.RunnerID})
 	})
+}
+
+func executionDisplayBinding(ctx context.Context, tx *sql.Tx, target ExecutionDisplayTarget) (ChannelBinding, error) {
+	if slices.Contains([]string{target.ProjectID, target.ChannelID, target.ExecutionID, target.RunnerID, target.NativeSessionID}, "") {
+		return ChannelBinding{}, invalid("Missing execution display identity.")
+	}
+	e, err := runByID(ctx, tx, target.ProjectID, target.ExecutionID)
+	if err != nil {
+		return ChannelBinding{}, err
+	}
+	in, err := fetchJSON[DispatchIntent](ctx, tx, "SELECT intent FROM executions WHERE id=? AND launch_attempted=1", e.ID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ChannelBinding{}, conflict("Display source has not entered the launch boundary.")
+		}
+		return ChannelBinding{}, err
+	}
+	b := in.Binding
+	if in.ProjectID != target.ProjectID || in.ExecutionID != e.ID || in.EmployeeID != e.Employee ||
+		in.ChannelID != target.ChannelID || e.Config.ChannelID != in.ChannelID || b.ChannelID != in.ChannelID ||
+		in.Harness != e.Config.Harness || b.AppID != in.Harness ||
+		in.ChannelRevision != e.ChannelRevision || b.Revision != e.ChannelRevision ||
+		b.LocalSubscription != e.LocalSubscription || (b.Revision == 0) != b.LocalSubscription ||
+		e.Runner == nil || *e.Runner != target.RunnerID || e.Session == nil || b.DisplayRoute() != target.Route ||
+		b.ExecutablePath == "" || b.ProviderScope == "" {
+		return ChannelBinding{}, conflict("Display reading does not match the frozen execution route.")
+	}
+	// The current owner row may have moved on to a later execution.
+	var bound bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE project_id=? AND event_id=?
+		AND json_extract(body,'$.event')='execution.started' AND json_extract(body,'$.source.ref')=?
+		AND json_extract(body,'$.data.session.id')=? AND json_extract(body,'$.data.session.native_id')=?)`,
+		e.Project, "bind:"+e.ID, target.RunnerID, *e.Session, target.NativeSessionID).Scan(&bound)
+	if err != nil {
+		return ChannelBinding{}, err
+	}
+	if !bound {
+		return ChannelBinding{}, conflict("Display reading does not match the original native session.")
+	}
+	return b, nil
 }
 
 // RecordManualDisplay records a parsed quota refresh or its failure. resolve

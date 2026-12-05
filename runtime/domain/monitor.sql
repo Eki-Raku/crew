@@ -65,3 +65,18 @@ CREATE TABLE IF NOT EXISTS codex_run_usage_spans (
 );
 CREATE INDEX IF NOT EXISTS codex_run_usage_session
     ON codex_run_usage_spans(project_id,channel_id,native_id);
+
+CREATE TABLE IF NOT EXISTS claude_usage_receipts (
+    project_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    native_id TEXT NOT NULL,
+    native_keys TEXT NOT NULL CHECK(json_type(native_keys)='array'),
+    started_at TEXT,
+    completed_at TEXT,
+    PRIMARY KEY(project_id,event_id),
+    FOREIGN KEY(project_id,event_id) REFERENCES events(project_id,event_id),
+    CHECK((started_at IS NULL) = (completed_at IS NULL))
+);
+CREATE INDEX IF NOT EXISTS claude_usage_receipt_session
+    ON claude_usage_receipts(project_id,channel_id,native_id);

@@ -224,8 +224,9 @@ func TestCodexWeeklyOnlyAndClaudeStream(t *testing.T) {
 		t.Fatalf("weekly-only %+v", w)
 	}
 	raw := []byte(`{"type":"rate_limit_event","session_id":"fixture-native","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.2,"resetsAt":1782968400},"seven_day":{"resetsAt":1783555200}}}}`)
-	w = q.ClaudeStream(raw, "fixture-native")
-	if len(w) != 1 || w[0].ID != "five_hour" || w[0].Remaining != .8 || w[0].Reset == nil || len(q.ClaudeStream(raw, "another-session")) != 0 {
+	w, tagged := q.ClaudeStream(raw, "fixture-native")
+	wrongSession, _ := q.ClaudeStream(raw, "another-session")
+	if len(w) != 1 || w[0].ID != "five_hour" || w[0].Remaining != .8 || w[0].Reset == nil || !tagged || len(wrongSession) != 0 {
 		t.Fatalf("stream reading %+v", w)
 	}
 }

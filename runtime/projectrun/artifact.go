@@ -29,19 +29,31 @@ func syncRun(ctx context.Context, store *domain.Store, root, run string, history
 	if history {
 		return runErr
 	}
-	return errors.Join(runErr, syncDisplayBatches(ctx, store, root, run, s), syncCodexUsage(ctx, store, root, run, s))
+	return errors.Join(runErr, syncDisplayBatches(ctx, store, root, run, s), syncRunUsage(ctx, store, root, run, s))
 }
 
-func syncCodexUsage(ctx context.Context, store *domain.Store, root, run string, s execution.Snapshot) error {
-	if s.Request.Harness != "codex" || s.Request.Managed == nil || !s.Request.Managed.Intent {
+func syncRunUsage(ctx context.Context, store *domain.Store, root, run string, s execution.Snapshot) error {
+	if s.Request.Managed == nil || !s.Request.Managed.Intent {
 		return nil
 	}
-	return execution.VisitCodexUsage(root, run, func(native string, turn domain.CodexTurnUsage) error {
-		if native == "" || native != s.Session || s.Request.Run != run {
-			return errors.New("usage receipt does not match the host's native session")
-		}
-		return store.RecordCodexTurnUsage(ctx, s.Request.DisplayTarget(native), turn)
-	})
+	matches := func(native string) bool { return native != "" && native == s.Session && s.Request.Run == run }
+	switch s.Request.Harness {
+	case "codex":
+		return execution.VisitCodexUsage(root, run, func(native string, turn domain.CodexTurnUsage) error {
+			if !matches(native) {
+				return errors.New("usage receipt does not match the host's native session")
+			}
+			return store.RecordCodexTurnUsage(ctx, s.Request.DisplayTarget(native), turn)
+		})
+	case "claude":
+		return execution.VisitClaudeUsage(root, run, func(native string, turn domain.ClaudeTurnUsage) error {
+			if !matches(native) {
+				return errors.New("usage receipt does not match the host's native session")
+			}
+			return store.RecordClaudeTurnUsage(ctx, s.Request.DisplayTarget(native), turn)
+		})
+	}
+	return nil
 }
 
 func syncDisplayBatches(ctx context.Context, store *domain.Store, root, run string, s execution.Snapshot) error {

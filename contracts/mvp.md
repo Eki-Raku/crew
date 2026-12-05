@@ -164,6 +164,8 @@ type TokenUsageHistory = {
 
 Codex 用量来源为运行自己的 `codex-stream-json`（`turn.completed.usage`）或原生会话的 `codex-rollout`。同一已归属会话中，主机使用启动至完成的时间区间关联运行回执与可归时的 rollout 计数，先入库的来源保留。若 rollout 先入库，保留原生的逐请求增量。输出已含回执报告的推理 token，缓存写入未报告时保留为空。自定义 Codex provider 沿用相同来源标记。模型目录 `/models` 用于核验模型许可。
 
+Claude 的 `claude-result` 来源来自已绑定业务执行的 `result`。优先采用 `modelUsage`，每个实际模型记一条。缺少可用的按模型分项时采用 `result.usage`。输入口径为 `excludes_cache`，包括缓存写入在内的未报告分项为空。项目日志标为 `claude-project-log`，按原生消息 ID 和可用的请求 ID 与运行回执核对，缺少匹配键时可用同会话中启动至结果的时间区间。先入库的来源保留，日志获先时保留逐请求记录。无法用原生键或时间区分的记录沿用该会话中已入库的来源。验证探测不产生业务用量。Claude 网页额度和运行流额度分别保留 `web` 和 `stream-json` 标记。
+
 ## 安全审计任务书与项目经理沟通（18:17 正式验收增量）
 
 沿用 `CallMVP`。新增 `window.go.main.Desktop.PickMVPBrief(): Promise<string>`。系统文件选择框限本地 `.md`，取消返回空字符串，成功返回 JSON 字符串 `{"name":"安全审计任务书.md","markdown":"# 任务书\n..."}`，由 `case.create` 持久化原文。普通文本错误以 Promise rejection 返回。用 Unicode UTF-8，文件上限 128 KiB。

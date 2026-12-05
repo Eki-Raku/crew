@@ -188,18 +188,15 @@ type nativeStream struct {
 	codexUsage                           *domain.CodexTurnUsage
 }
 type nativeEvent struct {
-	ParentToolUseID *string `json:"parent_tool_use_id"`
-	APIKeySource    string  `json:"apiKeySource"`
-	NumTurns        int     `json:"num_turns"`
-	ModelUsage      map[string]struct {
-		Provider                  string
-		InputTokens, OutputTokens int64
-	} `json:"modelUsage"`
+	ParentToolUseID *string         `json:"parent_tool_use_id"`
+	APIKeySource    string          `json:"apiKeySource"`
+	NumTurns        int             `json:"num_turns"`
+	ModelUsage      json.RawMessage `json:"modelUsage"`
 
 	Usage        json.RawMessage `json:"usage"`
 	Type         string          `json:"type"`
 	Subtype      string          `json:"subtype"`
-	Event        string          `json:"event"`
+	Event        json.RawMessage `json:"event"`
 	Thread       string          `json:"thread_id"`
 	Session      string          `json:"session_id"`
 	Conversation string          `json:"conversation_id"`
@@ -265,7 +262,9 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 			return "", "", nativeTerminalFailure(b, "upstream_failed")
 		}
 	case "antigravity":
-		kind = e.Event
+		if json.Unmarshal(e.Event, &kind) != nil {
+			kind = ""
+		}
 		switch kind {
 		case "init":
 			if e.Conversation == "" {
@@ -377,8 +376,9 @@ func (s *nativeStream) read(b []byte) (kind, identity string, err error) {
 				return "", "", nativeTerminalFailure(b, s.problem)
 			} else if json.Unmarshal(e.Result, &s.answer) == nil && id != "" {
 				s.complete = true
-				for model, usage := range e.ModelUsage {
-					if e.NumTurns > 0 && usage.Provider == "firstParty" && usage.InputTokens > 0 && usage.OutputTokens > 0 {
+				for model, usage := range claudeModelCounters(e.ModelUsage) {
+					if e.NumTurns > 0 && usage.Provider == "firstParty" &&
+						usage.Input != nil && *usage.Input > 0 && usage.Output != nil && *usage.Output > 0 {
 						s.serviceTurn = true
 						if model == s.actualModel {
 							s.serviceOnActualModel = true

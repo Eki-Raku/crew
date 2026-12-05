@@ -38,6 +38,7 @@ type Target struct{ ProjectID, ChannelID string }
 
 type Record struct {
 	ReceiptID, Source, Model                    string
+	ClaudeRequestID                             string
 	OccurredAt                                  *time.Time
 	SourceOffset                                string
 	Input, CacheRead, CacheWrite, Output, Total *int64

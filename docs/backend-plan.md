@@ -73,7 +73,7 @@
 | 5 | 改为：后台额度采集器 + 网页接口读取（Codex、Antigravity）+ 回落链。调度、退避、TOS 封禁自动关闭、30 秒下限、单飞全部用假时钟/假 HTTP 测试。 |
 | 6 | 已实现：Codex 三来源按时长归类；rollout 随 4b 扫描写入被动额度；app-server 回落避让运行；运行用量和 rollout 同轮只保留先入库来源。 |
 | 7 | 已实现：指定 Codex provider 复用 4b 扫描器，匹配绑定的 provider 后记录原生用量和额度窗口；模型目录仅用于许可。 |
-| 8 | 加：Claude 网页额度读取（`api/oauth/usage`）+ stream-json `rate_limit_event` 被动样本 + `result.modelUsage`；三者来源分别标注、同一轮不叠加。 |
+| 8 | 已实现（脱敏 fixture 验收）：Claude 网页额度为 `web`，运行流额度为 `stream-json`，同窗口只接收更新的被动样本。业务用量为 `claude-result` 或 `claude-project-log`，按消息／请求身份和运行时间关联，同轮保留先入库来源。 |
 
 ## 1. 现状盘点
 
@@ -270,7 +270,7 @@ Sol xhigh 按下表顺序实施，每片约半天至一天。每片交付可从�
 | 5 · Antigravity 窗口持久化（0.5–1 天）（含后台额度采集器） | desktop/mvp_channel_details.go、runtime/execution/quota.go、runtime/domain/mvp_views.go | 零轮次、多组、TTL、并发刷新失败及重开测试；后台调度器用假时钟 + 假采集器测试：间隔、错峰、退避、手动刷新插队、桌面关闭/休眠后恢复 | 一次主动刷新、重开后历史仍可读；首页与脚栏选择同一有效最小窗口。无上游证据时保持未采样。后台采集器：对支持额度读取的渠道每 15 分钟读一次（可配置），手动刷新立即读；同渠道串行、失败指数退避（上限 2 小时），不在执行繁忙时抢 CLI；不支持的渠道不调度。 | 3、4 |
 | 6 · Codex 订阅运行的计量回执（1 天） | runtime/execution/{adapters,run,mvp_assignment,probe,quota}.go、runtime/projectrun/{artifact,bridge}.go、desktop/mvp_channel_details.go | 脱敏 stdout、双轮次、重复 Sync、账户窗口独立测试 | 已证实的字段进入真实执行的历史；无回执或不明分项留空。普通页面读取不会调用 CLI。Codex 额度窗口接入第 5 片的后台采集器。 | 3、4 |
 | 7 · 指定 Codex provider 的 rollout（0.5–1 天） | runtime/execution/{provider_quota,codex_provider}.go、runtime/projectrun/quota.go | 多来源同轮、无匹配模型、续接、有效期和原许可回归 | 同一轮只写一次，用量、原生窗口及许可各自可追源；/models 不参与计量。沿用已有等待额度监控的调度，不重复采集。 | 4、6 |
-| 8 · Claude 运行计量与无来源渠道（0.5 天） | runtime/execution/{adapters,run,claude_probe}.go、runtime/projectrun/bridge.go | Claude result/modelUsage、探测轮排除、Antigravity/Grok 无 token | 只有已绑定业务执行回执产生 Claude 数值，其他未支持项保持 unknown。 | 4、6 |
+| 8 · Claude 运行计量与无来源渠道（已实现） | runtime/execution、runtime/internal/quotareading、runtime/projectrun、runtime/domain | 脱敏额度与用量回执、探测轮排除、扫描双向去重、Antigravity 脑日志回归 | 仅已绑定业务执行采集 Claude 回执。Grok 与 Antigravity 运行回执维持 unknown，Antigravity 脑日志继续入库。 | 4、6 |
 | 9 · 跨项目员工目录（1 天） | runtime/domain/{mvp,mvp_views,views}.go、shell/{data,EmployeesPage,ShellApp}.ts(x) | 两项目同名员工、分页和 Inspector fixture | workspace.employees.read 可按字段筛选；姓名相同的两人可分别跳转到其项目，员工行展示本人的渠道和岗位。 | 1（PM 调整：quota 先回 `{"status":"unknown"}`，5 完成后再接窗口投影） |
 | 10 · 活动页刷新与有项目 Wails 验收（1 天） | runtime/domain/mvp_views.go、desktop/mvp.go、shell/{ShellApp,data}.ts(x)、宿主 golden 与既有 UI 测试 | 5 秒定时器/写后立即回读、并发切换、过期/恢复、§7 的 Wails 路径 | 首页、脚栏、员工 Inspector 同步时间一致；失败保留最近一次成功，后台不轮询。以有项目的同版宿主记录核对结果和仍缺来源的渠道。 | 1、4、5、9；已接入的 6–8 随版本复核 |
 
