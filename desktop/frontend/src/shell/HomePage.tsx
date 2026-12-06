@@ -39,6 +39,8 @@ interface HomePageProps {
   onSelectChannel?: (channelId: string) => void
   onNavigate?: (page: 'employees' | 'team' | 'projects' | 'usage' | 'settings') => void
   onGoChannels?: () => void
+  /** 当前项目的任务书（团队任务 / 单人任务）数量；与旧固定目标任务合计为任务总数。 */
+  caseCount?: number
   onCreateProject?: () => void
   onCreateEmployee?: () => void
   onboarding?: OnboardingStatus | null
@@ -64,6 +66,7 @@ export function HomePage({
   now = new Date(),
   onNavigate,
   onGoChannels,
+  caseCount = 0,
   onCreateProject,
   onCreateEmployee,
   onboarding,
@@ -213,7 +216,7 @@ export function HomePage({
     dispatch: agenda.groups.find((g) => g.kind === 'dispatch')?.items.length ?? 0,
     failed: agenda.groups.find((g) => g.kind === 'failed')?.items.length ?? 0,
     review: agenda.groups.find((g) => g.kind === 'review')?.items.length ?? 0,
-    totalTasks: project.tasks.length,
+    totalTasks: project.tasks.length + caseCount,
     running: project.tasks.filter((t) => t.state === 'starting' || t.state === 'running').length,
     completed: project.tasks.filter((t) => t.state === 'accepted').length,
     failedTasks: project.tasks.filter((t) => t.state === 'stopped' || t.state === 'failed').length,
@@ -278,7 +281,9 @@ export function HomePage({
             <StatCard label="智能体健康" value={healthValue} subtitle={healthSubtitle}
               onClick={() => onNavigate?.('employees')} />
             <StatCard label="任务总数" value={formatCompactCount(stats.totalTasks)}
-              subtitle={`完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`}
+              subtitle={caseCount > 0
+                ? `任务书 ${formatCompactCount(caseCount)} · 完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`
+                : `完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`}
               onClick={() => onNavigate?.('projects')} />
             <StatCard label="待签收" value={formatCompactCount(stats.review)}
               subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />

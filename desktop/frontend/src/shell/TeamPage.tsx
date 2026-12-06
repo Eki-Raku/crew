@@ -121,7 +121,7 @@ export function TeamPage({
   if (!hasBridge && activeTeams.length === 0) {
     return (
       <div className="cw-shell__team-page">
-        <div className="cw-shell__page-header">
+        <div className="cw-shell__page-header-row">
           <h1 className="cw-shell__page-title">团队</h1>
         </div>
         <EmptyState
@@ -136,7 +136,7 @@ export function TeamPage({
   if (activeTeams.length === 0) {
     return (
       <div className="cw-shell__team-page">
-        <div className="cw-shell__page-header">
+        <div className="cw-shell__page-header-row">
           <h1 className="cw-shell__page-title">团队</h1>
         </div>
         <OnboardingBanner
@@ -403,7 +403,7 @@ export function TeamPage({
 
   return (
     <div className="cw-shell__team-page">
-      <div className="cw-shell__page-header">
+      <div className="cw-shell__page-header-row">
         <h1 className="cw-shell__page-title">团队</h1>
         {onCreateTeam && (
           <Button

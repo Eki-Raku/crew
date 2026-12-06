@@ -555,6 +555,14 @@
 }
 .cw-shell__pending-stat { min-width: 0; }
 .cw-shell__pending-stat > .ui-stat-card { width: 100%; }
+.cw-shell__home-stats-grid .cw-shell__pending-stat .ui-stat-card__subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .cw-shell__home-stats-grid .ui-stat-card__subtitle,
 .cw-shell__activity-row > span:nth-child(2) {
   white-space: nowrap;

@@ -92,7 +92,7 @@ export function PositionsPage({
   if (!hasBridge && activePositions.length === 0) {
     return (
       <div className="cw-shell__positions-page">
-        <div className="cw-shell__page-header">
+        <div className="cw-shell__page-header-row">
           <h1 className="cw-shell__page-title">岗位池</h1>
         </div>
         <EmptyState
@@ -107,7 +107,7 @@ export function PositionsPage({
   if (activePositions.length === 0) {
     return (
       <div className="cw-shell__positions-page">
-        <div className="cw-shell__page-header">
+        <div className="cw-shell__page-header-row">
           <h1 className="cw-shell__page-title">岗位池</h1>
         </div>
         <EmptyState
@@ -233,7 +233,7 @@ export function PositionsPage({
 
   return (
     <div className="cw-shell__positions-page">
-      <div className="cw-shell__page-header">
+      <div className="cw-shell__page-header-row">
         <h1 className="cw-shell__page-title">岗位池</h1>
         {onCreatePosition && (
           <Button

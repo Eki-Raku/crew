@@ -49,7 +49,7 @@ export function MasterOverviewPage({
   if (!hasBridge && !overview) {
     return (
       <div className="cw-shell__master-page">
-        <div className="cw-shell__page-header">
+        <div className="cw-shell__page-header-row">
           <h1 className="cw-shell__page-title">主控对话</h1>
         </div>
         <EmptyState
@@ -202,7 +202,7 @@ export function MasterOverviewPage({
 
   return (
     <div className="cw-shell__master-page">
-      <div className="cw-shell__page-header">
+      <div className="cw-shell__page-header-row">
         <div>
           <h1 className="cw-shell__page-title">主控对话</h1>
           <div className="cw-shell__page-subtitle">
