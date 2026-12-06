@@ -40,8 +40,14 @@ func (s *memoryStore) RecordManualDisplay(_ context.Context, _ domain.ManualDisp
 	}
 	return nil
 }
+func (s *memoryStore) RecordQuotaMirror(ctx context.Context, target domain.ManualDisplayTarget, batch domain.DisplaySampleBatch, resolve domain.MVPExecutable) error {
+	return s.RecordManualDisplay(ctx, target, batch, resolve)
+}
 func (s *memoryStore) ReadQuotaStatus(context.Context, domain.QuotaTarget) (domain.QuotaStatus, error) {
 	return domain.QuotaStatus{Settings: s.target.Settings}, nil
+}
+func (s *memoryStore) MachineCollectorSettings(context.Context, string) (domain.ChannelCollectorSettings, error) {
+	return s.target.Settings, nil
 }
 func (s *memoryStore) CollectionIntervalMinutes(context.Context) (int, error) { return s.interval, nil }
 func (s *memoryStore) CompactQuotaDisplay(_ context.Context, at time.Time) error {
@@ -298,24 +304,8 @@ func TestClaudeKeychainDenialKeepsFileFallbackDuringCooldown(t *testing.T) {
 	})
 }
 
-func TestClaudeKeychainDenialPersistsWithoutSecrets(t *testing.T) {
-	t.Setenv("CREW_QUOTA_KEYCHAIN", "")
-	const fileToken = "fixture-fallback-file-secret"
-	machine := t.TempDir()
-	cli := filepath.Join(t.TempDir(), "fake-claude")
-	program := []byte("offline fixture")
-	if err := os.WriteFile(cli, program, 0700); err != nil {
-		t.Fatal(err)
-	}
-	store, err := domain.OpenWithVerifier(machine, func(context.Context, domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
-		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-sonnet"},
-			Route: &domain.VerifiedRoute{ProviderScope: "fixture-profile", ExecutablePath: cli, ExecutableVersion: "fixture",
-				Fingerprint: fmt.Sprintf("%x", sha256.Sum256(program))}}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { store.Close() })
+func registerClaudeQuotaProject(t *testing.T, store *domain.Store) {
+	t.Helper()
 	call := func(op, data string) {
 		t.Helper()
 		raw := fmt.Appendf(nil, `{"version":"crew.v1","kind":"request","request_id":%q,"op":%q,"data":%s}`, op, op, data)
@@ -335,6 +325,27 @@ func TestClaudeKeychainDenialPersistsWithoutSecrets(t *testing.T) {
 	call("employee.hire", `{"project_id":"fixture-project","employee_id":"fixture-employee","name":"Fixture employee","position_id":"fixture-lead",
 		"config":{"revision":1,"model":"fixture-sonnet","harness":"claude","channel_id":"claude-fixture","duty_prompt":"Observe quota"},
 		"confirmation":{"kind":"user","ref":"fixture"}}`)
+}
+
+func TestClaudeKeychainDenialPersistsWithoutSecrets(t *testing.T) {
+	t.Setenv("CREW_QUOTA_KEYCHAIN", "")
+	const fileToken = "fixture-fallback-file-secret"
+	machine := t.TempDir()
+	cli := filepath.Join(t.TempDir(), "fake-claude")
+	program := []byte("offline fixture")
+	if err := os.WriteFile(cli, program, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := domain.OpenWithVerifier(machine, func(context.Context, domain.ChannelProbeRequest) (domain.ChannelProbeResult, error) {
+		return domain.ChannelProbeResult{Connection: "verified", AuthMethod: "fixture", Models: []string{"fixture-sonnet"},
+			Route: &domain.VerifiedRoute{ProviderScope: "fixture-profile", ExecutablePath: cli, ExecutableVersion: "fixture",
+				Fingerprint: fmt.Sprintf("%x", sha256.Sum256(program))}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	registerClaudeQuotaProject(t, store)
 
 	var calls atomic.Int64
 	credentials := CLICredentials{
@@ -356,18 +367,21 @@ func TestClaudeKeychainDenialPersistsWithoutSecrets(t *testing.T) {
 			}
 			return reply(200, `{"five_hour":{"utilization":25},"account_id":"`+fileToken+`"}`), nil
 		})
-		targets, err := store.QuotaTargets(t.Context(), nil)
-		if err != nil || len(targets) != 1 {
-			t.Fatalf("unexpected quota targets: %+v (%v)", targets, err)
+		resolve := func(app string) (string, error) {
+			if app == "claude" {
+				return cli, nil
+			}
+			return "", os.ErrNotExist
 		}
 		c := &Collector{ctx: t.Context(), channels: make(map[string]*schedule), opt: Options{
-			Store: store, Web: web, Now: func() time.Time { return at }, Report: func(code string) { logs.WriteString(code) },
+			Store: store, Resolve: resolve, Web: web, Now: func() time.Time { return at },
+			Report: func(code string) { logs.WriteString(code) },
 		}}
-		work := c.trigger(targets, 0, false)
-		<-work.done
+		machine, err := c.Refresh(t.Context(), "", "claude")
 		c.wg.Wait()
-		if work.err != nil {
-			t.Fatal(work.err)
+		if err != nil || len(machine.State) != 1 || len(machine.Readings) != 1 ||
+			machine.State[0].LastSuccessAt == nil || machine.Readings[0].ChannelID != "claude" {
+			t.Fatalf("machine file fallback missing: %+v (%v)", machine, err)
 		}
 		got, err := c.Status(t.Context(), "fixture-project", "claude-fixture")
 		if err != nil || len(got.State) != 1 || len(got.Readings) != 1 {
@@ -379,6 +393,9 @@ func TestClaudeKeychainDenialPersistsWithoutSecrets(t *testing.T) {
 	if got.State[0].LastErrorCode == nil || *got.State[0].LastErrorCode != KeychainDenied ||
 		got.State[0].LastSuccessAt == nil || calls.Load() != 1 {
 		t.Fatal("missing persisted Keychain denial or file success")
+	}
+	if denied, err := store.LastQuotaKeychainDenial(t.Context(), "antigravity"); err != nil || !denied.IsZero() {
+		t.Fatalf("Claude denial changed Antigravity cooldown: %v (%v)", denied, err)
 	}
 	sample(testAt.Add(time.Hour))
 	sample(testAt.Add(6*time.Hour - time.Nanosecond))
@@ -538,10 +555,18 @@ func TestQuotaCredentialRedactionInStore(t *testing.T) {
 	})
 	var elapsed atomic.Int64
 	var logs bytes.Buffer
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, ".codex"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex", "auth.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	c := Start(t.Context(), Options{Store: store, Web: f, Ticks: make(chan time.Time),
-		Resolve: func(string) (string, error) { return "", os.ErrNotExist },
-		Now:     func() time.Time { return testAt.Add(time.Duration(elapsed.Load())) },
-		Report:  func(code string) { logs.WriteString(code) },
+		Fallback: Fallbacks{Local: CLICredentials{Home: home, NoKeychain: true}},
+		Resolve:  func(string) (string, error) { return "", os.ErrNotExist },
+		Now:      func() time.Time { return testAt.Add(time.Duration(elapsed.Load())) },
+		Report:   func(code string) { logs.WriteString(code) },
 	})
 	defer func() { <-c.Stop() }()
 	got, err := c.Refresh(t.Context(), project, project+":codex")

@@ -37,7 +37,7 @@ func (d *Desktop) CallMVP(raw string) (string, error) {
 		out, err := json.Marshal(reply)
 		return string(out), err
 	}
-	if req.Op == "quota.status.read" || req.Op == "quota.refresh" || req.Op == "quota.settings.update" {
+	if req.Op == domain.MVPMachineQuotaOp || req.Op == "quota.status.read" || req.Op == "quota.refresh" || req.Op == "quota.settings.update" {
 		reply, err := d.callQuota(req)
 		if err != nil {
 			return "", err

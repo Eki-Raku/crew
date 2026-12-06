@@ -17,6 +17,8 @@ import (
 //go:embed testdata/control-v9.sql
 var monitorV9Fixture string
 
+var machineQuotaTables = []string{"machine_quota_samples", "machine_quota_hourly", "machine_channel_sample_state", "machine_collector_settings"}
+
 func monitorDBPath(machine string) string {
 	return filepath.Join(machine, "crew-v1", "control.sqlite3")
 }
@@ -418,6 +420,12 @@ func TestMonitorMigrationCompletesPriorBranchV10(t *testing.T) {
 		t.Fatalf("local usage table missing or populated: %v", local)
 	}
 	delete(state, "local_request_usage")
+	for _, table := range machineQuotaTables {
+		if rows, found := state[table]; !found || len(rows) != 0 {
+			t.Fatalf("new table %s missing or populated: %v", table, rows)
+		}
+		delete(state, table)
+	}
 	if !reflect.DeepEqual(state, prior) {
 		t.Fatal("completing the branch v10 schema changed prior rows")
 	}
@@ -425,5 +433,52 @@ func TestMonitorMigrationCompletesPriorBranchV10(t *testing.T) {
 		if _, err := reopened.db.Exec("UPDATE channel_sample_state SET last_error_code=?", code); err != nil {
 			t.Fatalf("new code %s was rejected: %v", code, err)
 		}
+	}
+}
+
+func TestMachineQuotaMigrationFromV12Copy(t *testing.T) {
+	src := monitorFixture(t, monitorV9Fixture+monitorSQL+taskEventIndexSQL+";"+resourceHistoryIndexSQL+";"+quotaProjectionSQL)
+	db := monitorDB(t, monitorDBPath(src))
+	legacy := &Store{db: db}
+	if err := legacy.transaction(t.Context(), func(tx *sql.Tx) error {
+		if err := initializeLocalUsage(tx); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO channel_sample_state VALUES('historical','historical:codex','web','scope',
+			'2026-01-02T00:01:01Z','2026-01-02T00:00:01Z','tos_blocked','2026-01-02T00:01:01Z','legacy-permit',NULL,'binding',NULL,NULL);
+			INSERT INTO channel_collector_settings VALUES('historical:codex',0,'tos_blocked');
+			PRAGMA user_version=12;`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	monitorIntegrity(t, db, 12)
+	prior := monitorTableState(t, db)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sourceBytes := monitorBytes(t, monitorDBPath(src))
+	dir := t.TempDir()
+	path := monitorDBPath(dir)
+	if err := privateDir(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, sourceBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := monitorOpen(t, dir)
+	monitorIntegrity(t, upgraded.db, 13)
+	after := monitorTableState(t, upgraded.db)
+	for _, table := range machineQuotaTables {
+		if rows, found := after[table]; !found || len(rows) != 0 {
+			t.Fatalf("new table %s missing or populated: %v", table, rows)
+		}
+		delete(after, table)
+	}
+	if !reflect.DeepEqual(prior, after) {
+		t.Fatal("v13 migration changed existing v12 rows")
+	}
+	if !bytes.Equal(sourceBytes, monitorBytes(t, monitorDBPath(src))) {
+		t.Fatal("original v12 fixture changed")
 	}
 }

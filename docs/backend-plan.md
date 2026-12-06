@@ -14,6 +14,13 @@
 5. **每片验收**：`go test ./...`（runtime 与 desktop）、`python3 contracts/verify.py`、前端 `npm run typecheck && npm run test:ui && npm test && npm run build` 全绿；有界面变化的片由 PM 截图核对后再进入下一片。
 
 
+## 产品负责人决定（2026-12-06，机器额度）
+
+- 机器额度覆盖当前设备检测到的 Codex、Claude 和 Antigravity。通过可执行文件或本地配置存在性检测，后台按默认 15 分钟间隔读取，项目无需配置相应渠道。检测只检查文件系统，凭据检查发生在采集时。
+- 同一默认 OS 账户每轮采集一次，共用手动刷新 30 秒下限、退避、403 自动禁用和钥匙串拒绝冷却。结果保存在机器渠道，同时写入匹配项目的额度历史。机器设置控制共享采集，项目开关控制项目读数的更新。
+- SQLite v13 新增 `machine_quota_samples`、`machine_quota_hourly`、`machine_channel_sample_state` 和 `machine_collector_settings`。已有项目、事件和设置保留。机器和项目历史沿用近 90 天原始读数、旧数据按小时保留最低值和最后值的规则。
+- 机器额度面板调用 `quota.machine.read`。机器曲线、手动刷新和设置分别调用 `quota.history.read`、`quota.refresh`、`quota.settings.update`，使用 `codex`、`claude` 或 `antigravity` 作为 `channel_id`，省略 `project_id`。机器界面可省略 `detected=false` 的工具。项目和员工视图继续读取各自的项目渠道。参见 [桥接契约](../contracts/mvp.md)。
+
 ## 产品负责人决定（2026-12-05，覆盖正文 §3、§9 的默认值）
 
 1. **额度后台定时采集**，用于连续曲线。（读取方式见下方「第二批」，Claude 也纳入。）默认每 15 分钟一次，间隔可配置；手动刷新立即读并重置该渠道计时。约束：不得频繁调用 CLI（同渠道串行、全局错峰、失败指数退避上限 2 小时、执行占用 CLI 时顺延）；读失败不产生数值事实；测试一律用假时钟与假采集器，不调用真实 CLI。归属第 5 片（额度窗口持久化 + 后台采集器），依赖第 3、4 片；第 6 片把 Codex 额度接入同一调度器。
@@ -36,7 +43,7 @@
 
 1. 令牌只在读数期间留在内存。User-Agent 为 `Crew/<版本>`，诊断只保存安全错误码。
 2. Claude 仍会尝试直接查询标为过期的访问令牌。鉴权失败或确认为待刷新时，允许符合条件的默认账号通过 `claude -p /usage` 让 Claude Code 更新自己的登录和额度缓存。命令限时 45 秒，同账号至少间隔 10 分钟。只读与当前账号匹配且不超过 10 分 45 秒的缓存，保留原采样时间，来源为 `claude-usage`。
-3. Antigravity 按 PATH、常见安装路径、登录 shell 查找真实可执行文件，跳过遗留包装器。可通过 `CREW_AGY_CONFIG_DIR`（兼容 `ANTIGRAVITY_HOME`）设置覆盖根目录。检测到网关开启或未安装 CLI 时跳过额度命令。
+3. 后台额度采集按 PATH 和常见安装路径查找 Antigravity 可执行文件，跳过遗留包装器。独立额度探针仍支持登录 shell 查找。可通过 `CREW_AGY_CONFIG_DIR`（兼容 `ANTIGRAVITY_HOME`）设置覆盖根目录。检测到网关开启或未安装 CLI 时跳过额度命令。
 4. 每个渠道的主动订阅读取默认开启，接口沿用 `web_read_enabled`。该字段分别控制 Codex 网页、Claude 网页及原生缓存回落、Antigravity CLI 读取。
 5. Codex 的 app-server 和 rollout、Claude 的 stream-json 回执继续提供补充读数。被动读数只更新被点名的窗口，并且只接受更新的样本。
 6. 后台默认每 15 分钟，采集间隔可配置。手动刷新有 30 秒下限，同渠道合并并发。瞬时错误进入来源状态并保留此前读数，重试指数退避（上限 2 小时）。403 明确封禁时自动关闭网页读取，钥匙串拒绝后冷却 6 小时。`CREW_QUOTA_KEYCHAIN=off` 关闭 Crew 的钥匙串读取和预检。

@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Crew MVP quota bridge request and response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["request", "response"],
+  "properties": {
+    "request": {"$ref": "#/$defs/Request"},
+    "response": {"$ref": "#/$defs/Response"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "quota.machine.read"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/MachineQuota"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "quota.history.read"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/History"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"enum": ["quota.status.read", "quota.refresh", "quota.settings.update"]}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/Status", "unevaluatedProperties": false}}}}}
+    }
+  ],
+  "$defs": {
+    "ID": {"type": "string", "minLength": 1},
+    "Instant": {"type": "string", "format": "date-time"},
+    "MachineChannel": {"enum": ["codex", "claude", "antigravity"]},
+    "ErrorCode": {
+      "enum": ["auth_expired", "request_failed", "parse_failed", "not_signed_in", "keychain_denied",
+        "credential_incomplete", "cli_missing", "rate_limited", "tos_blocked", "disabled"]
+    },
+    "Request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {"enum": ["quota.machine.read", "quota.status.read", "quota.history.read", "quota.refresh", "quota.settings.update"]},
+        "request_id": {"$ref": "#/$defs/ID"},
+        "data": {"type": "object"}
+      },
+      "if": {"properties": {"op": {"const": "quota.machine.read"}}},
+      "then": {"properties": {"data": {"maxProperties": 0}}},
+      "else": {
+        "required": ["data"],
+        "properties": {"data": {"$ref": "#/$defs/Target"}},
+        "allOf": [
+          {
+            "if": {"properties": {"op": {"const": "quota.status.read"}}},
+            "then": {"properties": {"data": {"required": ["project_id"]}}}
+          },
+          {
+            "if": {"properties": {"op": {"const": "quota.history.read"}}},
+            "then": {"properties": {"data": {"required": ["from", "to"]}}},
+            "else": {"properties": {"data": {"properties": {"from": false, "to": false}}}}
+          },
+          {
+            "if": {"properties": {"op": {"const": "quota.settings.update"}}},
+            "then": {"properties": {"data": {"required": ["web_read_enabled"]}}},
+            "else": {"properties": {"data": {"properties": {"web_read_enabled": false}}}}
+          }
+        ]
+      }
+    },
+    "Target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel_id"],
+      "properties": {
+        "project_id": {"$ref": "#/$defs/ID"},
+        "channel_id": {"$ref": "#/$defs/ID"},
+        "from": {"$ref": "#/$defs/Instant"},
+        "to": {"$ref": "#/$defs/Instant"},
+        "web_read_enabled": {"type": "boolean"}
+      },
+      "if": {"not": {"required": ["project_id"]}},
+      "then": {"properties": {"channel_id": {"$ref": "#/$defs/MachineChannel"}}}
+    },
+    "Response": {
+      "type": "object",
+      "required": ["ok"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {"type": "boolean"},
+        "data": {"type": "object"},
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {"code": {"$ref": "#/$defs/ID"}, "message": {"type": "string"}}
+        }
+      },
+      "if": {"properties": {"ok": {"const": true}}},
+      "then": {"required": ["data"], "properties": {"error": false}},
+      "else": {"required": ["error"], "properties": {"data": false}}
+    },
+    "Settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["web_read_enabled", "disabled_reason"],
+      "properties": {
+        "web_read_enabled": {"type": "boolean"},
+        "disabled_reason": {"enum": [null, "user", "tos_blocked"]}
+      },
+      "if": {"properties": {"web_read_enabled": {"const": true}}},
+      "then": {"properties": {"disabled_reason": {"const": null}}}
+    },
+    "Reading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel_id", "source", "window", "label", "remaining_fraction", "sampled_at", "reset_time"],
+      "properties": {
+        "channel_id": {"$ref": "#/$defs/ID"},
+        "source": {"$ref": "#/$defs/ID"},
+        "account_ref": {"$ref": "#/$defs/ID"},
+        "window": {"$ref": "#/$defs/ID"},
+        "label": {"type": "string"},
+        "group": {"$ref": "#/$defs/ID"},
+        "model": {"$ref": "#/$defs/ID"},
+        "remaining_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+        "sampled_at": {"$ref": "#/$defs/Instant"},
+        "reset_time": {"anyOf": [{"$ref": "#/$defs/Instant"}, {"type": "null"}]},
+        "break_before": {"type": "boolean"}
+      }
+    },
+    "SourceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "latest_attempt_at", "last_success_at", "last_error_code", "last_error_at",
+        "last_success_event_id", "binding_revision", "binding_identity", "account_ref"],
+      "properties": {
+        "source": {"$ref": "#/$defs/ID"},
+        "latest_attempt_at": {"$ref": "#/$defs/Instant"},
+        "last_success_at": {"anyOf": [{"$ref": "#/$defs/Instant"}, {"type": "null"}]},
+        "last_error_code": {"anyOf": [{"$ref": "#/$defs/ErrorCode"}, {"type": "null"}]},
+        "last_error_at": {"anyOf": [{"$ref": "#/$defs/Instant"}, {"type": "null"}]},
+        "last_success_event_id": {"anyOf": [{"$ref": "#/$defs/ID"}, {"type": "null"}]},
+        "binding_revision": {"type": ["integer", "null"], "minimum": 1},
+        "binding_identity": {"$ref": "#/$defs/ID"},
+        "account_ref": {"anyOf": [{"$ref": "#/$defs/ID"}, {"type": "null"}]}
+      }
+    },
+    "History": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel_id", "readings"],
+      "properties": {
+        "channel_id": {"$ref": "#/$defs/ID"},
+        "readings": {"type": "array", "items": {"$ref": "#/$defs/Reading"}}
+      }
+    },
+    "Status": {
+      "type": "object",
+      "required": ["channel_id", "settings", "readings", "channel_sample_state"],
+      "properties": {
+        "channel_id": {"$ref": "#/$defs/ID"},
+        "settings": {"$ref": "#/$defs/Settings"},
+        "readings": {"type": "array", "items": {"$ref": "#/$defs/Reading"}},
+        "channel_sample_state": {"type": "array", "items": {"$ref": "#/$defs/SourceState"}}
+      }
+    },
+    "MachineTool": {
+      "allOf": [
+        {"$ref": "#/$defs/Status"},
+        {
+          "required": ["detected", "detection"],
+          "properties": {
+            "channel_id": {"$ref": "#/$defs/MachineChannel"},
+            "detected": {"type": "boolean"},
+            "detection": {"enum": ["cli", "credential_file", "none"]}
+          },
+          "if": {"properties": {"detected": {"const": false}}},
+          "then": {"properties": {"detection": {"const": "none"}, "readings": {"maxItems": 0}, "channel_sample_state": {"maxItems": 0}}},
+          "else": {"properties": {"detection": {"enum": ["cli", "credential_file"]}}}
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "MachineQuota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tools"],
+      "properties": {
+        "tools": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/MachineTool"},
+          "allOf": [
+            {"contains": {"properties": {"channel_id": {"const": "codex"}}}},
+            {"contains": {"properties": {"channel_id": {"const": "claude"}}}},
+            {"contains": {"properties": {"channel_id": {"const": "antigravity"}}}}
+          ]
+        }
+      }
+    }
+  }
+}

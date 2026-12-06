@@ -19,10 +19,11 @@
 | `task.review` | `{project_id, task_id, execution_id, artifact_id, version, outcome, note?}`；`outcome` 为 `accepted` 或 `returned`，退回须填原因 | `{task_id}` |
 | `task.events.read` | `{project_id, from, to, tz?, limit?, page_cursor?}` | `TaskEventPage`，按项目事件序号升序 |
 | `usage.history.read` | `{from, to, tz, channel_ids?, project_id?}` | `TokenUsageHistory`，默认查询本机全部已采样请求用量 |
+| `quota.machine.read` | 无参数 | `{tools: MachineQuotaTool[]}`，三个本机工具的检测、设置与最近额度 |
 | `quota.status.read` | `{project_id, channel_id}` | 本机订阅的额度窗口与来源状态 |
-| `quota.history.read` | `{project_id, channel_id, from, to}` | `{channel_id, readings: QuotaReading[]}`，本地额度历史 |
-| `quota.refresh` | `{project_id, channel_id}` | 额度状态，30 秒内复用已有读数，并发请求共用一次采集 |
-| `quota.settings.update` | `{project_id, channel_id, web_read_enabled}` | 额度状态及更新后的网页读取开关 |
+| `quota.history.read` | `{channel_id, from, to, project_id?}` | `{channel_id, readings: QuotaReading[]}`，本地额度历史 |
+| `quota.refresh` | `{channel_id, project_id?}` | 额度状态，30 秒内复用已有读数，并发请求共用一次采集 |
+| `quota.settings.update` | `{channel_id, web_read_enabled, project_id?}` | 额度状态及更新后的网页读取开关 |
 
 ```ts
 type Project = { id: string; name: string; directory: string };
@@ -237,12 +238,16 @@ Codex 模型说明返回本机供应商模型缓存的原始描述及抓取时�
 
 ## 渠道额度状态
 
-`quota.status.read` 读取已保存的额度，无需网络请求，可省略 `request_id`。额度操作的 `channel_id` 均传物理渠道 ID，可从员工目录的 `channel_key` 取得。MVP 项目内置渠道的物理 ID 为 `<project_id>:codex` 或 `<project_id>:antigravity`。
+首页、机器用量和设置调用 `quota.machine.read`，可省略 `data` 或传 `{}`。`tools` 固定包含 `codex`、`claude`、`antigravity`，每项返回 `channel_id`、`detected`、`detection`、`settings`、`readings` 和 `channel_sample_state`。`detection` 为 `cli`、`credential_file` 或 `none`。文件检测涵盖 Codex 的 `auth.json`、Claude 的配置目录以及 Antigravity CLI 的配置目录，只检查存在性。可执行文件优先。检测和状态读取无需启动 CLI、读取钥匙串或访问网络。未检测到的工具返回 `detected=false`，读数和状态均为空，可在界面省略。已检测但未成功采样的工具返回空读数，数值继续显示未知。查看 [额度桥接 Schema](mvp-quota.schema.json) 和 [机器额度示例](testdata/mvp-monitor/quota-machine.response.json)。
 
-响应的 `settings` 包含 `web_read_enabled` 和 `disabled_reason`。`web_read_enabled` 沿用原字段名，默认开启，表示此渠道是否允许主动订阅读取。Codex 控制网页接口，Claude 控制网页接口和过期时的原生缓存回落，Antigravity 控制 `agy --print /usage --output-format json`。关闭后仍可查看历史和被动读数，Codex 仍可使用 app-server。403 明确表示厂商封禁时，网页读取自动关闭，`disabled_reason` 为 `tos_blocked`，用户可用 `quota.settings.update` 重新开启。
+项目和员工视图调用 `quota.status.read`，传 `project_id` 和物理 `channel_id`。项目物理 ID 可从员工目录的 `channel_key` 取得。MVP 项目内置渠道使用 `<project_id>:codex` 或 `<project_id>:antigravity`。该操作只读已保存的项目额度，可省略 `request_id`。
+
+`quota.refresh`、`quota.settings.update` 和 `quota.history.read` 均接受同样的项目参数，或只传机器工具的公共 `channel_id` 并省略 `project_id`。刷新和设置操作返回与 `quota.status.read` 相同的额度状态形状，渠道 ID 与调用范围一致。设置只写本机并回读状态。后台对已检测工具按默认 15 分钟间隔采集。相同默认 OS 账户的项目渠道与机器工具共用一次采集、30 秒手动刷新下限、退避和 403 自动禁用状态。项目偏好独立保存，关闭项目开关会停止向该项目写入主动订阅读数。机器开关控制共享采集，明确开启项目订阅读取也可解除该账户的 `tos_blocked`。未检测的工具跳过主动采集，既有项目读数和两种范围的历史继续可读。
+
+响应的 `settings` 包含 `web_read_enabled` 和 `disabled_reason`。`web_read_enabled` 沿用原字段名，默认开启，表示该范围是否允许主动订阅读取。Codex 控制网页接口，Claude 控制网页接口和过期时的原生缓存回落，Antigravity 控制 `agy --print /usage --output-format json`。关闭后仍可查看历史和被动读数，Codex 仍可使用 app-server。403 明确表示厂商封禁时，网页读取自动关闭，`disabled_reason` 为 `tos_blocked`，用户可用 `quota.settings.update` 重新开启。
 
 每条 `readings` 有剩余比例、采样时间、窗口、来源和可空的重置时间，已核验账号以 `account_ref` 哈希表示。来源包括 `web`、`app-server`、`rollout`、`agy-usage`、`stream-json` 和 `claude-usage`。`claude-usage` 的采样时间来自当前登录账号的 Claude Code 缓存。Claude 的超额用量已启用且供应商报告使用比例时，可另外产生 `extra_usage` 窗口。Antigravity 的独立窗口为 `agy_gemini_five_hour`、`agy_gemini_weekly`、`agy_gemini_argon_weekly`、`agy_third_party_five_hour`、`agy_third_party_weekly`。旧版 Antigravity 窗口仍可在历史中查询。Codex 的窗口按时长识别，300 分钟为 `five_hour`，10080 分钟为 `seven_day`，其余为 `other` 并标注分钟数。命名额度组独立保存。Rollout 只接受相同渠道、窗口和账号下时间更新的样本，身份缺失时留空。
 
 `channel_sample_state` 每个来源返回最近一次尝试、最近成功时间与事件 ID，以及最近错误。失败仅记录状态，已有采样可继续显示。错误码为 `auth_expired`、`request_failed`、`parse_failed`、`not_signed_in`、`keychain_denied`、`credential_incomplete`、`cli_missing`、`rate_limited`、`tos_blocked` 或 `disabled`。Claude 的 Keychain 读取被拒绝时，可同时返回凭据文件采集到的读数。Claude 过期但可由 CLI 刷新时可返回 `credential_incomplete`，失效登录返回 `auth_expired`。Antigravity 网关启用时记 `not_signed_in`，CLI 未安装时记 `cli_missing`，Keychain 条目不可用时记 `auth_expired`。额度状态用于展示。查看 [Codex 额度状态示例](testdata/mvp-monitor/quota-status.response.json) 和 [Antigravity 上次成功读数与最近失败示例](testdata/mvp-monitor/quota-status.antigravity.response.json)。
 
-`quota.history.read` 只读本地额度历史，可省略 `request_id`。`from` 和 `to` 为带时区偏移的 RFC 3339 时间，包含起点、排除终点，起点须早于终点，区间最长为 31 天。近 90 天返回原始读数，更早的数据读取按小时保留的最低和最后读数。每条读数包含 `channel_id`、`source`、`window`、`label`、`remaining_fraction`、`sampled_at` 和可空的 `reset_time`，按 `sampled_at` 再按 `window` 升序排列。无读数时返回 `[]`，参数无效返回 `invalid_request`，项目或对应渠道不存在时返回 `not_found`。查看 [额度历史示例](testdata/mvp-monitor/quota-history.response.json)。
+`quota.history.read` 只读本地额度历史，可省略 `request_id`。`from` 和 `to` 为带时区偏移的 RFC 3339 时间，包含起点、排除终点，起点须早于终点，区间最长为 31 天。近 90 天返回原始读数，更早的数据读取按小时保留的最低和最后读数。每条读数包含 `channel_id`、`source`、`window`、`label`、`remaining_fraction`、`sampled_at` 和可空的 `reset_time`，按 `sampled_at` 再按 `window` 升序排列。无读数时返回 `[]`，参数无效返回 `invalid_request`，项目或对应渠道不存在时返回 `not_found`。查看 [项目额度历史](testdata/mvp-monitor/quota-history.response.json) 和 [机器额度历史](testdata/mvp-monitor/quota-history.machine.response.json) 示例。

@@ -217,7 +217,15 @@ func TestDesktopQuotaLifecycle(t *testing.T) {
 	d := &Desktop{ctx: t.Context(), org: organization{store: store}}
 	fakeHTTP := desktopQuotaTransport{start: make(chan struct{}), stopped: make(chan struct{})}
 	web := quota.NewFetcher(desktopQuotaCredentials{}, quota.Endpoints{Codex: "https://fixture.invalid"}, &http.Client{Transport: fakeHTTP}, "fixture")
-	d.startQuota(t.Context(), quota.Options{Store: store, Resolve: noQuotaCLI, Web: web, Ticks: make(chan time.Time)})
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, ".codex"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex", "auth.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.startQuota(t.Context(), quota.Options{Store: store, Resolve: noQuotaCLI, Web: web, Ticks: make(chan time.Time),
+		Fallback: quota.Fallbacks{Local: quota.CLICredentials{Home: home, NoKeychain: true}}})
 	defer d.shutdown(t.Context())
 	select {
 	case <-fakeHTTP.start:
@@ -309,4 +317,64 @@ func TestDesktopAntigravityQuotaStatusGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertQuotaGolden(t, "quota-status.antigravity.response.json", raw, string(normalized))
+}
+
+func TestDesktopMachineQuotaGoldens(t *testing.T) {
+	t.Setenv("CREW_QUOTA_KEYCHAIN", "off")
+	store, err := domain.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Desktop{ctx: t.Context(), org: organization{store: store}}
+	defer d.shutdown(t.Context())
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(home, "fixture-codex")
+	if err := os.WriteFile(program, []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(app string) (string, error) {
+		if app == "codex" {
+			return program, nil
+		}
+		return noQuotaCLI(app)
+	}
+	target := domain.NewMachineQuotaTarget("claude", "")
+	at := time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)
+	batch := domain.QuotaDisplayBatch("claude", "web", "", "", at, nil)
+	batch.Readings = []json.RawMessage{json.RawMessage(`{"channel_id":"claude","quota_group_id":null,"measure":"quota","value":0.75,
+		"unit":"fraction","scope":"remaining","estimated":false,"status":"available","sampled_at":"2026-07-02T00:00:00Z",
+		"meter":{"source":"web","window":{"id":"five_hour","label":"Five hours"}}}`)}
+	if err := store.RecordManualDisplay(t.Context(), target.ManualDisplayTarget, batch, nil); err != nil {
+		t.Fatal(err)
+	}
+	d.startQuota(t.Context(), quota.Options{Store: store, Resolve: resolve, Ticks: make(chan time.Time),
+		Fallback: quota.Fallbacks{Local: quota.CLICredentials{Home: home, NoKeychain: true}}})
+	call := func(raw string) string {
+		t.Helper()
+		out, err := d.CallMVP(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name, request string
+	}{
+		{"quota-machine.response.json", `{"op":"quota.machine.read"}`},
+		{"quota-history.machine.response.json", `{"op":"quota.history.read","data":{"channel_id":"claude","from":"2026-07-02T00:00:00Z","to":"2026-07-02T00:05:00Z"}}`},
+	} {
+		assertQuotaGolden(t, tc.name, json.RawMessage(tc.request), call(tc.request))
+	}
+	if out := call(`{"op":"quota.machine.read","data":{"project_id":"fixture"}}`); !bytes.Contains([]byte(out), []byte(`"code":"invalid_request"`)) {
+		t.Fatalf("machine read accepted project arguments: %s", out)
+	}
+	if out := call(`{"op":"quota.settings.update","data":{"channel_id":"claude","web_read_enabled":false}}`); !bytes.Contains([]byte(out), []byte(`"disabled_reason":"user"`)) {
+		t.Fatalf("machine settings were not updated: %s", out)
+	}
+	if out := call(`{"op":"quota.refresh","data":{"channel_id":"claude"}}`); !bytes.Contains([]byte(out), []byte(`"remaining_fraction":0.75`)) {
+		t.Fatalf("disabled machine refresh lost the last sample: %s", out)
+	}
 }

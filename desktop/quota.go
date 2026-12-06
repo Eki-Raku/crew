@@ -41,10 +41,7 @@ func (d *Desktop) startLocalQuota(ctx context.Context) {
 	d.startQuota(ctx, quota.Options{
 		Store: store,
 		Resolve: func(provider string) (string, error) {
-			return d.quotaExecutable(ctx, cli, home, provider)
-		},
-		PassiveResolve: func(provider string) (string, error) {
-			return d.quotaExecutable(ctx, nil, home, provider)
+			return d.quotaExecutable(ctx, home, provider)
 		},
 		Web:      quota.NewFetcher(local, quota.Endpoints{}, nil, version),
 		Fallback: quota.Fallbacks{Codex: quotaCLI{}, Commands: cli, Local: local},
@@ -57,29 +54,54 @@ func (d *Desktop) startQuota(ctx context.Context, opt quota.Options) {
 	d.org.quota.Store(quota.Start(ctx, opt))
 }
 
-func (d *Desktop) quotaExecutable(ctx context.Context, cli quota.CommandRunner, home, provider string) (string, error) {
+func (d *Desktop) quotaExecutable(ctx context.Context, home, provider string) (string, error) {
 	d.pathsMu.Lock()
 	selected := d.paths[provider]
 	d.pathsMu.Unlock()
-	if provider == "antigravity" {
-		return quota.FindAntigravity(ctx, cli, home, selected)
+	resolve := func(path string) (string, error) {
+		if provider == "antigravity" {
+			return quota.FindAntigravity(ctx, nil, home, path)
+		}
+		return discovery.LocalExecutable(provider, path)
 	}
-	return discovery.LocalExecutable(provider, selected)
+	if selected != "" {
+		if program, err := resolve(selected); err == nil {
+			return program, nil
+		}
+	}
+	return resolve("")
 }
 
 func (d *Desktop) callQuota(req domain.MVPRequest) (domain.MVPReply, error) {
+	d.org.mu.Lock()
+	c, store := d.org.quota.Load(), d.org.store
+	d.org.mu.Unlock()
+	if req.Op == domain.MVPMachineQuotaOp {
+		if len(req.Data) != 0 {
+			var args map[string]json.RawMessage
+			if json.Unmarshal(req.Data, &args) != nil || args == nil || len(args) != 0 {
+				return domain.MVPFailure("invalid_request", "读取本机额度无需参数。"), nil
+			}
+		}
+		if c == nil {
+			return domain.MVPFailure("unavailable", "额度采集器当前不可用。"), nil
+		}
+		status, err := c.MachineStatus(d.ctx)
+		if err != nil {
+			return domain.MVPFailure("unavailable", "暂时无法读取本机额度。"), nil
+		}
+		return domain.MVPReply{OK: true, Data: status}, nil
+	}
 	var args struct {
 		Project string `json:"project_id"`
 		Channel string `json:"channel_id"`
 		Enabled *bool  `json:"web_read_enabled"`
 	}
-	if json.Unmarshal(req.Data, &args) != nil || args.Project == "" || args.Channel == "" ||
+	if json.Unmarshal(req.Data, &args) != nil || args.Channel == "" ||
+		args.Project == "" && (req.Op == "quota.status.read" || !domain.IsMachineQuotaChannel(args.Channel)) ||
 		req.Op == "quota.settings.update" && args.Enabled == nil {
-		return domain.MVPFailure("invalid_request", "请选择项目和额度渠道，并提供所需设置。"), nil
+		return domain.MVPFailure("invalid_request", "请选择额度渠道并提供所需设置。项目渠道需要项目 ID。"), nil
 	}
-	d.org.mu.Lock()
-	c, store := d.org.quota.Load(), d.org.store
-	d.org.mu.Unlock()
 	if c == nil {
 		return domain.MVPFailure("unavailable", "额度采集器当前不可用。"), nil
 	}
@@ -99,7 +121,12 @@ func (d *Desktop) callQuota(req domain.MVPRequest) (domain.MVPReply, error) {
 			reason := "user"
 			settings.DisabledReason = &reason
 		}
-		if err = store.SetChannelCollectorSettings(d.ctx, status.ChannelID, settings); err == nil {
+		if args.Project == "" {
+			err = store.SetMachineCollectorSettings(d.ctx, status.ChannelID, settings)
+		} else {
+			err = store.SetProjectQuotaSettings(d.ctx, status.ChannelID, settings)
+		}
+		if err == nil {
 			status, err = c.Status(d.ctx, args.Project, args.Channel)
 		}
 	}

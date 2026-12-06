@@ -1,0 +1,27 @@
+{
+  "request": {
+    "op": "quota.history.read",
+    "data": {
+      "channel_id": "claude",
+      "from": "2026-07-02T00:00:00Z",
+      "to": "2026-07-02T00:05:00Z"
+    }
+  },
+  "response": {
+    "ok": true,
+    "data": {
+      "channel_id": "claude",
+      "readings": [
+        {
+          "channel_id": "claude",
+          "source": "web",
+          "window": "five_hour",
+          "label": "Five hours",
+          "remaining_fraction": 0.75,
+          "sampled_at": "2026-07-02T00:00:00Z",
+          "reset_time": null
+        }
+      ]
+    }
+  }
+}

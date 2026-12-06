@@ -23,8 +23,9 @@ type quotaQueryer interface {
 
 type QuotaTarget struct {
 	ManualDisplayTarget
-	Enabled  bool
-	Settings ChannelCollectorSettings
+	Enabled        bool
+	Settings       ChannelCollectorSettings
+	DefaultProfile bool
 }
 
 func (s *Store) QuotaTargets(ctx context.Context, resolve MVPExecutable) ([]QuotaTarget, error) {
@@ -58,6 +59,7 @@ func quotaTargets(ctx context.Context, db quotaQueryer, resolve MVPExecutable, p
 			return nil, err
 		}
 		t.Scope = CollectorScope
+		t.DefaultProfile = true
 		if local {
 			t.Route = DisplaySampleRoute{AppID: app, ProviderScope: ref}
 			if b, err := mvpLocalBinding(config{Harness: app, ChannelID: t.ChannelID}, resolve); err == nil {
@@ -91,11 +93,14 @@ func (s *Store) QuotaProgramBusy(ctx context.Context, program string) (bool, err
 	return busy, err
 }
 
-// LastQuotaKeychainDenial survives collector restarts across local quota channels.
-func (s *Store) LastQuotaKeychainDenial(ctx context.Context) (time.Time, error) {
+// LastQuotaKeychainDenial covers the tool's machine state and older project receipts.
+func (s *Store) LastQuotaKeychainDenial(ctx context.Context, app string) (time.Time, error) {
 	var stamp string
-	err := s.db.QueryRowContext(ctx, `SELECT keychain_denied_at FROM channel_sample_state
-		WHERE keychain_denied_at IS NOT NULL ORDER BY `+instantKeySQL("keychain_denied_at")+` DESC LIMIT 1`).Scan(&stamp)
+	err := s.db.QueryRowContext(ctx, `SELECT keychain_denied_at FROM (
+		SELECT st.keychain_denied_at FROM channel_sample_state st JOIN channels c ON c.id=st.channel_id
+		WHERE c.app_id=?1 AND c.credential_ref='os-profile:'||c.app_id||'-default'
+		UNION ALL SELECT keychain_denied_at FROM machine_channel_sample_state WHERE channel_id=?1
+	) WHERE keychain_denied_at IS NOT NULL ORDER BY `+instantKeySQL("keychain_denied_at")+` DESC LIMIT 1`, app).Scan(&stamp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, nil
 	}

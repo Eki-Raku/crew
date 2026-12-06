@@ -400,6 +400,38 @@ def verify_journal_examples(validator, rows):
     print(f"MVP journal variants: {accepted} accepted, {rejected} rejected by schema, 2 rejected by trace checks")
 
 
+def verify_mvp_quota(formats):
+    schema = json.loads((ROOT / "mvp-quota.schema.json").read_text())
+    Draft202012Validator.check_schema(schema)
+    verify_ref(schema, schema)
+    validator = Draft202012Validator(schema, format_checker=formats)
+    fixtures = ROOT / "testdata" / "mvp-monitor"
+    for filename in ("quota-status.response.json", "quota-status.antigravity.response.json",
+                     "quota-history.response.json", "quota-history.machine.response.json",
+                     "quota-machine.response.json"):
+        fixture = json.loads((fixtures / filename).read_text())
+        validator.validate(fixture)
+        request, data = fixture["request"], fixture["response"]["data"]
+        if request["op"] == "quota.machine.read":
+            tools = data["tools"]
+            duplicate = deepcopy(fixture)
+            duplicate["response"]["data"]["tools"][0] = tools[1]
+            require(not validator.is_valid(duplicate), "Accepted a duplicate machine tool")
+            false_detection = deepcopy(fixture)
+            false_detection["response"]["data"]["tools"][1].update(detected=False, detection="none")
+            require(not validator.is_valid(false_detection), "Accepted readings for an undetected tool")
+        else:
+            require(data["channel_id"] == request["data"]["channel_id"], "Quota channel differs from its request")
+            tools = [data]
+            if "project_id" not in request["data"]:
+                unknown = deepcopy(fixture)
+                unknown["request"]["data"]["channel_id"] = "unknown"
+                require(not validator.is_valid(unknown), "Accepted an unknown machine quota channel")
+        for tool in tools:
+            require(all(reading["channel_id"] == tool["channel_id"] for reading in tool["readings"]),
+                    "Quota sample is from a different channel")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discovery-stdin", action="store_true", help="also validate a native Scan result from stdin")
@@ -416,6 +448,7 @@ def main():
         return True
 
     validator = Draft202012Validator(schema, format_checker=formats)
+    verify_mvp_quota(formats)
     scan_validator = validator.evolve(schema={"$ref": "#/$defs/ApplicationList"})
     discovery = json.loads((ROOT / "examples/discovery.json").read_text())
     scan_validator.validate(discovery)
@@ -536,7 +569,7 @@ def main():
     if args.discovery_stdin:
         scan_validator.validate(json.load(sys.stdin))
         print("Native discovery array: valid")
-    print("crew.v1: schema, local references, examples and rejection checks passed")
+    print("crew.v1 and MVP quota: schema, local references, examples and rejection checks passed")
 
 
 if __name__ == "__main__":

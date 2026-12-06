@@ -31,8 +31,11 @@ var workSQL string
 //go:embed monitor.sql
 var monitorSQL string
 
+//go:embed machine_quota.sql
+var machineQuotaDDL string
+
 const applicationID = 0x43525731 // CRW1
-const schemaVersion = 12
+const schemaVersion = 13
 const contractVersion = "crew.v1"
 
 type ChannelProbeRequest struct {
@@ -168,7 +171,7 @@ func initializeControl(tx *sql.Tx) error {
 			}
 		}
 	}
-	for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL, quotaProjectionSQL} {
+	for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL, quotaProjectionSQL, machineQuotaDDL, machineQuotaIndexSQL} {
 		if _, err := tx.Exec(statement); err != nil {
 			return err
 		}
@@ -198,7 +201,9 @@ func initializedControl(tx *sql.Tx) (int, bool, error) {
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='quota_display_hourly') AND
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='codex_run_usage_spans') AND
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='claude_usage_receipts') AND
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_request_usage')`).Scan(&ready)
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_request_usage') AND
+		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN (
+			'machine_quota_samples','machine_quota_hourly','machine_channel_sample_state','machine_collector_settings'))=4`).Scan(&ready)
 	return version, ready, err
 }
 

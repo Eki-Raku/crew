@@ -58,20 +58,28 @@ func (s *Store) CompactQuotaDisplay(ctx context.Context, now time.Time) error {
 			ON CONFLICT(singleton) DO UPDATE SET cutoff=max(cutoff,excluded.cutoff)`, cutoff); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM quota_display_hourly`); err != nil {
+		if err := compactQuotaScope(ctx, tx, "events", "quota_display_hourly", "project_id,"); err != nil {
 			return err
 		}
-		series := "project_id," + quotaSeries + ",substr(json_extract(body,'$.data.sampled_at'),1,13)"
-		_, err := tx.ExecContext(ctx, `INSERT INTO quota_display_hourly(project_id,event_id)
-			SELECT project_id,event_id FROM (
-				SELECT project_id,event_id,
-				row_number() OVER(PARTITION BY `+series+` ORDER BY json_extract(body,'$.data.value'),`+resourceHistoryInstant+` DESC,seq DESC) AS minimum,
-				row_number() OVER(PARTITION BY `+series+` ORDER BY `+resourceHistoryInstant+` DESC,seq DESC) AS latest
-				FROM events WHERE `+quotaDisplayPredicate+` AND `+resourceHistoryInstant+` <
-				(SELECT `+instantKeySQL("cutoff")+` FROM quota_display_retention WHERE singleton=1)
-			) WHERE minimum=1 OR latest=1`)
-		return err
+		return compactQuotaScope(ctx, tx, "machine_quota_samples", "machine_quota_hourly", "")
 	})
+}
+
+func compactQuotaScope(ctx context.Context, tx *sql.Tx, samples, hourly, project string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM `+hourly); err != nil {
+		return err
+	}
+	series := project + quotaSeries + ",substr(json_extract(body,'$.data.sampled_at'),1,13)"
+	ids := project + "event_id"
+	_, err := tx.ExecContext(ctx, `INSERT INTO `+hourly+`(`+ids+`)
+		SELECT `+ids+` FROM (
+			SELECT `+ids+`,
+			row_number() OVER(PARTITION BY `+series+` ORDER BY json_extract(body,'$.data.value'),`+resourceHistoryInstant+` DESC,seq DESC) AS minimum,
+			row_number() OVER(PARTITION BY `+series+` ORDER BY `+resourceHistoryInstant+` DESC,seq DESC) AS latest
+			FROM `+samples+` WHERE `+quotaDisplayPredicate+` AND `+resourceHistoryInstant+` <
+			(SELECT `+instantKeySQL("cutoff")+` FROM quota_display_retention WHERE singleton=1)
+		) WHERE minimum=1 OR latest=1`)
+	return err
 }
 
 type QuotaReading struct {
@@ -128,10 +136,16 @@ func (s *Store) QuotaDisplayHistory(ctx context.Context, project, channel string
 }
 
 func quotaDisplayHistory(ctx context.Context, db quotaQueryer, project, channel, from, to string) ([]QuotaReading, error) {
-	rows, err := db.QueryContext(ctx, `SELECT body FROM events e WHERE project_id=?1 AND `+quotaChannel+`=?2 AND `+quotaDisplayPredicate+
+	table, filter := "events", "project_id=?1 AND "+quotaChannel+"=?2"
+	hourly := "quota_display_hourly h WHERE h.project_id=e.project_id AND h.event_id=e.event_id"
+	if project == "" {
+		table, filter = "machine_quota_samples", "?1='' AND channel_id=?2"
+		hourly = "machine_quota_hourly h WHERE h.event_id=e.event_id"
+	}
+	rows, err := db.QueryContext(ctx, `SELECT body FROM `+table+` e WHERE `+filter+` AND `+quotaDisplayPredicate+
 		` AND `+resourceHistoryInstant+`>=?3 AND `+resourceHistoryInstant+`<?4
 		AND (`+resourceHistoryInstant+`>=coalesce((SELECT `+instantKeySQL("cutoff")+` FROM quota_display_retention WHERE singleton=1),'')
-			OR EXISTS(SELECT 1 FROM quota_display_hourly h WHERE h.project_id=e.project_id AND h.event_id=e.event_id))
+			OR EXISTS(SELECT 1 FROM `+hourly+`))
 		ORDER BY `+resourceHistoryInstant+`,seq`, project, channel, instantKey(from), instantKey(to))
 	if err != nil {
 		return nil, err
@@ -172,16 +186,28 @@ func (s *Store) ReadQuotaStatus(ctx context.Context, t QuotaTarget) (QuotaStatus
 		return out, err
 	}
 	defer tx.Rollback()
-	out.Settings, err = channelCollectorSettings(ctx, tx, t.ChannelID)
+	table, sampleFilter := "events", "project_id=?1 AND "+quotaChannel+"=?2"
+	stateFilter := "channel_sample_state WHERE project_id=?1 AND channel_id=?2"
+	if t.ProjectID == "" {
+		out.Settings, err = machineCollectorSettings(ctx, tx, t.ChannelID)
+		table, sampleFilter = "machine_quota_samples", "?1='' AND channel_id=?2"
+		stateFilter = "machine_channel_sample_state WHERE ?1='' AND channel_id=?2"
+		t.Route = NewMachineQuotaTarget(t.ChannelID, "").Route
+	} else {
+		out.Settings, err = channelCollectorSettings(ctx, tx, t.ChannelID)
+		if err == nil && t.DefaultProfile && out.Settings.WebReadEnabled {
+			out.Settings, err = machineCollectorSettings(ctx, tx, t.Route.AppID)
+		}
+	}
 	if err != nil {
 		return out, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT body FROM (
 		SELECT body,seq,row_number() OVER(PARTITION BY `+quotaWindow+","+quotaGroup+","+quotaModel+
 		` ORDER BY `+resourceHistoryInstant+` DESC,seq DESC) AS latest
-		FROM events WHERE project_id=?1 AND `+quotaChannel+`=?2 AND `+quotaDisplayPredicate+` AND `+quotaRevision+`=?3
+		FROM `+table+` WHERE `+sampleFilter+` AND `+quotaDisplayPredicate+` AND `+quotaRevision+`=?3
 		AND (`+quotaAccount+`='' OR `+quotaAccount+`=(SELECT `+quotaAccount+`
-			FROM events WHERE project_id=?1 AND `+quotaChannel+`=?2 AND `+quotaDisplayPredicate+
+			FROM `+table+` WHERE `+sampleFilter+` AND `+quotaDisplayPredicate+
 		` AND `+quotaRevision+`=?3 AND `+quotaAccount+`<>'' ORDER BY `+resourceHistoryInstant+` DESC,seq DESC LIMIT 1))
 	) WHERE latest=1 ORDER BY `+quotaGroup+","+quotaWindow+","+quotaModel, t.ProjectID, t.ChannelID, t.Route.BindingRevision)
 	if err != nil {
@@ -202,8 +228,8 @@ func (s *Store) ReadQuotaStatus(ctx context.Context, t QuotaTarget) (QuotaStatus
 	}
 	key := displayStateKey(t.ProjectID, t.ChannelID, t.Scope, t.Route, "", "")
 	stateRows, err := tx.QueryContext(ctx, `SELECT source,latest_attempt_at,last_success_at,last_error_code,last_error_at,last_success_event_id,
-		binding_revision,binding_identity,account_ref FROM channel_sample_state
-		WHERE project_id=? AND channel_id=? AND binding_identity=? ORDER BY source,`+instantKeySQL("latest_attempt_at")+` DESC,observation_scope_key`,
+		binding_revision,binding_identity,account_ref FROM `+stateFilter+`
+		AND binding_identity=?3 ORDER BY source,`+instantKeySQL("latest_attempt_at")+` DESC,observation_scope_key`,
 		t.ProjectID, t.ChannelID, key.bindingIdentity)
 	if err != nil {
 		return out, err

@@ -18,13 +18,16 @@ type Store interface {
 	QuotaTargets(context.Context, domain.MVPExecutable) ([]domain.QuotaTarget, error)
 	QuotaProgramBusy(context.Context, string) (bool, error)
 	RecordManualDisplay(context.Context, domain.ManualDisplayTarget, domain.DisplaySampleBatch, domain.MVPExecutable) error
+	RecordQuotaMirror(context.Context, domain.ManualDisplayTarget, domain.DisplaySampleBatch, domain.MVPExecutable) error
 	ReadQuotaStatus(context.Context, domain.QuotaTarget) (domain.QuotaStatus, error)
+	MachineCollectorSettings(context.Context, string) (domain.ChannelCollectorSettings, error)
 	CollectionIntervalMinutes(context.Context) (int, error)
 	CompactQuotaDisplay(context.Context, time.Time) error
 }
 
 type Options struct {
-	Store   Store
+	Store Store
+	// Resolve locates a CLI without running it.
 	Resolve domain.MVPExecutable
 	// PassiveResolve may reuse discovered paths without spawning a login shell.
 	PassiveResolve domain.MVPExecutable
@@ -37,20 +40,20 @@ type Options struct {
 }
 
 type Collector struct {
-	ctx           context.Context
-	cancel        context.CancelFunc
-	done          chan struct{}
-	opt           Options
-	mu            sync.Mutex
-	nativeMu      sync.Mutex
-	claudeRuns    map[string]time.Time
-	keychainRetry time.Time
-	wg            sync.WaitGroup
-	channels      map[string]*schedule
+	ctx        context.Context
+	cancel     context.CancelFunc
+	done       chan struct{}
+	opt        Options
+	mu         sync.Mutex
+	nativeMu   sync.Mutex
+	claudeRuns map[string]time.Time
+	wg         sync.WaitGroup
+	channels   map[string]*schedule
 }
 
 type schedule struct {
 	last, retry   time.Time
+	keychainRetry time.Time
 	failures      int
 	flight        *flight
 	webWasEnabled bool
@@ -113,17 +116,15 @@ func (c *Collector) background() {
 		c.report("settings_failed")
 		return
 	}
-	targets, err := c.opt.Store.QuotaTargets(c.ctx, c.opt.Resolve)
+	groups, err := c.collectionGroups(c.ctx)
 	if err != nil {
 		c.report("targets_failed")
-		return
 	}
-	for len(targets) > 0 && c.ctx.Err() == nil {
-		n := 1
-		for n < len(targets) && targets[n].ChannelID == targets[0].ChannelID {
-			n++
+	for _, targets := range groups {
+		if c.ctx.Err() != nil {
+			return
 		}
-		if work := c.trigger(targets[:n], time.Duration(minutes)*time.Minute, false); work != nil {
+		if work := c.trigger(targets, time.Duration(minutes)*time.Minute, false); work != nil {
 			select {
 			case <-work.done:
 				if work.err != nil {
@@ -133,7 +134,6 @@ func (c *Collector) background() {
 				return
 			}
 		}
-		targets = targets[n:]
 	}
 }
 
@@ -145,12 +145,37 @@ func (c *Collector) report(code string) {
 
 var ErrUnknownChannel = errors.New("unknown local quota channel")
 
-func (c *Collector) Status(ctx context.Context, project, channel string) (domain.QuotaStatus, error) {
-	resolve := c.opt.PassiveResolve
-	if resolve == nil {
-		resolve = c.opt.Resolve
+func (c *Collector) passiveResolve() domain.MVPExecutable {
+	if c.opt.PassiveResolve != nil {
+		return c.opt.PassiveResolve
 	}
-	target, _, err := c.target(ctx, project, channel, resolve)
+	return c.opt.Resolve
+}
+
+func (c *Collector) MachineStatus(ctx context.Context) (domain.MachineQuotaStatus, error) {
+	out := domain.MachineQuotaStatus{Tools: make([]domain.MachineQuotaTool, 0, len(machineTools))}
+	for _, channel := range machineTools {
+		_, detection := c.opt.Fallback.Local.detectTool(channel, c.passiveResolve())
+		tool := domain.MachineQuotaTool{ChannelID: channel, Detection: detection, Detected: detection != undetected,
+			Readings: []domain.QuotaReading{}, State: []domain.QuotaSourceState{}}
+		var err error
+		if tool.Detected {
+			var status domain.QuotaStatus
+			status, err = c.opt.Store.ReadQuotaStatus(ctx, domain.NewMachineQuotaTarget(channel, ""))
+			tool.Settings, tool.Readings, tool.State = status.Settings, status.Readings, status.State
+		} else {
+			tool.Settings, err = c.opt.Store.MachineCollectorSettings(ctx, channel)
+		}
+		if err != nil {
+			return out, err
+		}
+		out.Tools = append(out.Tools, tool)
+	}
+	return out, nil
+}
+
+func (c *Collector) Status(ctx context.Context, project, channel string) (domain.QuotaStatus, error) {
+	target, err := c.target(ctx, project, channel)
 	if err != nil {
 		return domain.QuotaStatus{}, err
 	}
@@ -158,18 +183,30 @@ func (c *Collector) Status(ctx context.Context, project, channel string) (domain
 }
 
 func (c *Collector) Refresh(ctx context.Context, project, channel string) (domain.QuotaStatus, error) {
-	target, targets, err := c.target(ctx, project, channel, c.opt.Resolve)
+	target, err := c.target(ctx, project, channel)
 	if err != nil {
 		return domain.QuotaStatus{}, err
 	}
-	if work := c.trigger(targets, 0, true); work != nil {
-		select {
-		case <-ctx.Done():
-			return domain.QuotaStatus{}, ctx.Err()
-		case <-work.done:
-			if work.err != nil {
-				return domain.QuotaStatus{}, errCollect
+	if target.Enabled && (project == "" || target.Settings.WebReadEnabled || target.Route.AppID == "codex") {
+		groups, err := c.collectionGroups(ctx)
+		if err != nil && project != "" {
+			return domain.QuotaStatus{}, errCollect
+		}
+		for _, targets := range groups {
+			if collectionKey(target) != collectionKey(targets[0]) {
+				continue
 			}
+			if work := c.trigger(targets, 0, true); work != nil {
+				select {
+				case <-ctx.Done():
+					return domain.QuotaStatus{}, ctx.Err()
+				case <-work.done:
+					if work.err != nil {
+						return domain.QuotaStatus{}, errCollect
+					}
+				}
+			}
+			break
 		}
 	}
 	return c.opt.Store.ReadQuotaStatus(ctx, target)
@@ -177,25 +214,58 @@ func (c *Collector) Refresh(ctx context.Context, project, channel string) (domai
 
 var errCollect = errors.New("quota collection failed")
 
-func (c *Collector) target(ctx context.Context, project, channel string, resolve domain.MVPExecutable) (domain.QuotaTarget, []domain.QuotaTarget, error) {
-	targets, err := c.opt.Store.QuotaTargets(ctx, resolve)
-	if err != nil {
-		return domain.QuotaTarget{}, nil, errCollect
+func (c *Collector) target(ctx context.Context, project, channel string) (domain.QuotaTarget, error) {
+	if project == "" && domain.IsMachineQuotaChannel(channel) {
+		return domain.NewMachineQuotaTarget(channel, ""), nil
 	}
-	var target domain.QuotaTarget
-	var matched []domain.QuotaTarget
+	targets, err := c.opt.Store.QuotaTargets(ctx, c.passiveResolve())
+	if err != nil {
+		return domain.QuotaTarget{}, errCollect
+	}
 	for _, t := range targets {
-		if t.ChannelID == channel {
-			matched = append(matched, t)
-			if t.ProjectID == project {
-				target = t
-			}
+		if t.ChannelID == channel && t.ProjectID == project {
+			return t, nil
 		}
 	}
-	if target.ChannelID == "" {
-		return target, nil, ErrUnknownChannel
+	return domain.QuotaTarget{}, ErrUnknownChannel
+}
+
+func collectionKey(t domain.QuotaTarget) string {
+	if t.DefaultProfile {
+		return "machine:" + t.Route.AppID
 	}
-	return target, matched, nil
+	return "project-channel:" + t.ChannelID
+}
+
+func (c *Collector) collectionGroups(ctx context.Context) ([][]domain.QuotaTarget, error) {
+	var groups [][]domain.QuotaTarget
+	index := map[string]int{}
+	resolve := c.passiveResolve()
+	for _, channel := range machineTools {
+		program, detection := c.opt.Fallback.Local.detectTool(channel, resolve)
+		if detection == undetected {
+			continue
+		}
+		t := domain.NewMachineQuotaTarget(channel, program)
+		settings, err := c.opt.Store.MachineCollectorSettings(ctx, channel)
+		if err != nil {
+			return groups, err
+		}
+		t.Settings = settings
+		index[collectionKey(t)] = len(groups)
+		groups = append(groups, []domain.QuotaTarget{t})
+	}
+	projects, err := c.opt.Store.QuotaTargets(ctx, resolve)
+	for _, t := range projects {
+		key := collectionKey(t)
+		if i, ok := index[key]; ok {
+			groups[i] = append(groups[i], t)
+		} else if !t.DefaultProfile {
+			index[key] = len(groups)
+			groups = append(groups, []domain.QuotaTarget{t})
+		}
+	}
+	return groups, err
 }
 
 func (c *Collector) trigger(targets []domain.QuotaTarget, interval time.Duration, manual bool) *flight {
@@ -206,10 +276,11 @@ func (c *Collector) trigger(targets []domain.QuotaTarget, interval time.Duration
 	if c.ctx.Err() != nil {
 		return nil
 	}
-	s := c.channels[t.ChannelID]
+	key := collectionKey(t)
+	s := c.channels[key]
 	if s == nil {
 		s = &schedule{}
-		c.channels[t.ChannelID] = s
+		c.channels[key] = s
 	}
 	if s.flight != nil {
 		if manual {
@@ -261,7 +332,7 @@ func (c *Collector) collect(targets []domain.QuotaTarget, s *schedule, work *fli
 			if err == nil && !busy {
 				local := c.opt.Fallback.Local
 				skip := local.keychainEnabled() && agyUsesKeychain() &&
-					(now.Before(c.keychainRetryAt()) || c.keychainCoolingDown(now))
+					(now.Before(s.keychainRetry) || c.keychainCoolingDown(t.Route.AppID, now))
 				result = c.opt.Fallback.antigravity(c.ctx, t.Route.ExecutablePath, now, skip)
 				attempted = true
 			}
@@ -269,14 +340,12 @@ func (c *Collector) collect(targets []domain.QuotaTarget, s *schedule, work *fli
 		}
 	case canWeb && c.opt.Web != nil:
 		skip := t.Route.AppID == "claude" && c.opt.Web.usesClaudeKeychain() &&
-			(now.Before(c.keychainRetryAt()) || c.keychainCoolingDown(now))
+			(now.Before(s.keychainRetry) || c.keychainCoolingDown(t.Route.AppID, now))
 		result = c.opt.Web.readWithKeychainCooldown(c.ctx, t.Route.AppID, now, skip)
 		attempted = true
 	}
 	if result.KeychainDenied {
-		c.mu.Lock()
-		c.keychainRetry = now.Add(keychainRetryDelay)
-		c.mu.Unlock()
+		s.keychainRetry = now.Add(keychainRetryDelay)
 	}
 	if attempted {
 		work.err = c.record(targets, src, result, now)
@@ -308,24 +377,18 @@ func (c *Collector) collect(targets []domain.QuotaTarget, s *schedule, work *fli
 	close(work.done)
 }
 
-func (c *Collector) keychainCoolingDown(now time.Time) bool {
+func (c *Collector) keychainCoolingDown(app string, now time.Time) bool {
 	store, ok := c.opt.Store.(interface {
-		LastQuotaKeychainDenial(context.Context) (time.Time, error)
+		LastQuotaKeychainDenial(context.Context, string) (time.Time, error)
 	})
 	if !ok {
 		return false
 	}
-	deniedAt, err := store.LastQuotaKeychainDenial(c.ctx)
+	deniedAt, err := store.LastQuotaKeychainDenial(c.ctx, app)
 	if err != nil {
 		c.report("keychain_state_read_failed")
 	}
 	return err != nil || now.Before(deniedAt.Add(keychainRetryDelay))
-}
-
-func (c *Collector) keychainRetryAt() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.keychainRetry
 }
 
 func (c *Collector) collectFallback(targets []domain.QuotaTarget, primary readResult, now time.Time) error {
@@ -335,7 +398,7 @@ func (c *Collector) collectFallback(targets []domain.QuotaTarget, primary readRe
 	defer c.nativeMu.Unlock()
 	t := targets[0]
 	program := t.Route.ExecutablePath
-	if t.Route.AppID == "claude" && program == "" && c.opt.Resolve != nil {
+	if t.ProjectID != "" && t.Route.AppID == "claude" && program == "" && c.opt.Resolve != nil {
 		program, _ = c.opt.Resolve("claude")
 	}
 	var src string
@@ -369,6 +432,10 @@ func (c *Collector) collectFallback(targets []domain.QuotaTarget, primary readRe
 func (c *Collector) record(targets []domain.QuotaTarget, src string, r readResult, at time.Time) error {
 	var errs []error
 	for _, t := range targets {
+		mirror := t.DefaultProfile && t.ProjectID != ""
+		if mirror && (!t.Enabled || !t.Settings.WebReadEnabled && src != "app-server") {
+			continue
+		}
 		windows := r.Windows
 		if t.Route.AppID == "claude" && r.Code == "" {
 			windows = claudeDisplayWindows(r)
@@ -378,7 +445,14 @@ func (c *Collector) record(targets []domain.QuotaTarget, src string, r readResul
 			batch = domain.CachedClaudeQuotaDisplayBatch(t.ChannelID, r.AccountRef, c.opt.Now(), r.SampledAt, windows)
 		}
 		batch.KeychainDenied = r.KeychainDenied
-		if err := c.opt.Store.RecordManualDisplay(c.ctx, t.ManualDisplayTarget, batch, c.opt.Resolve); err != nil {
+		record := c.opt.Store.RecordManualDisplay
+		if mirror {
+			record = c.opt.Store.RecordQuotaMirror
+		}
+		if err := record(c.ctx, t.ManualDisplayTarget, batch, c.passiveResolve()); err != nil {
+			if t.ProjectID == "" {
+				return err
+			}
 			errs = append(errs, err)
 		}
 	}

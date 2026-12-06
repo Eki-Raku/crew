@@ -212,11 +212,24 @@ func executionDisplayBinding(ctx context.Context, tx *sql.Tx, target ExecutionDi
 // RecordManualDisplay records a parsed quota refresh or its failure. resolve
 // is the host's program selector for an MVP local subscription.
 func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTarget, batch DisplaySampleBatch, resolve MVPExecutable) error {
+	return s.recordManualDisplay(ctx, target, batch, resolve, false)
+}
+
+// RecordQuotaMirror retains a default-profile project receipt while the machine
+// scope owns automatic provider disablement and the Keychain denial timestamp.
+func (s *Store) RecordQuotaMirror(ctx context.Context, target ManualDisplayTarget, batch DisplaySampleBatch, resolve MVPExecutable) error {
+	return s.recordManualDisplay(ctx, target, batch, resolve, true)
+}
+
+func (s *Store) recordManualDisplay(ctx context.Context, target ManualDisplayTarget, batch DisplaySampleBatch, resolve MVPExecutable, mirror bool) error {
 	if strings.TrimSpace(target.Scope) == "" {
 		return invalid("Manual display sampling requires an observation scope.")
 	}
 	if err := batch.validate(target.Route.AppID); err != nil {
 		return err
+	}
+	if target.ProjectID == "" {
+		return s.recordMachineQuota(ctx, target, batch)
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		var app, kind, ref string
@@ -279,12 +292,15 @@ func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTar
 				return conflict("Active quota reads are disabled for this channel.")
 			}
 		}
-		if batch.Source == "web" && batch.ErrorCode == "tos_blocked" {
+		if !mirror && batch.Source == "web" && batch.ErrorCode == "tos_blocked" {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO channel_collector_settings(channel_id,web_read_enabled,disabled_reason)
 				VALUES(?,0,'tos_blocked') ON CONFLICT(channel_id) DO UPDATE
 				SET web_read_enabled=0,disabled_reason='tos_blocked'`, target.ChannelID); err != nil {
 				return err
 			}
+		}
+		if mirror {
+			batch.KeychainDenied = false
 		}
 		return writeDisplayBatch(ctx, tx, key, batch, "", "", b.QuotaGroupID, source{"aggregator", "local-quota-collector"})
 	})
@@ -292,6 +308,10 @@ func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTar
 
 func writeDisplayBatch(ctx context.Context, tx *sql.Tx, key sampleStateKey, batch DisplaySampleBatch, run, native, group string, src source) error {
 	var successID string
+	write := writeDisplayFact
+	if key.project == "" {
+		write = writeMachineQuotaFact
+	}
 	members := make(map[string]bool, len(batch.Readings))
 	for _, raw := range batch.Readings {
 		f, err := displaySampleFact(key, batch, run, native, group, src, raw)
@@ -311,7 +331,7 @@ func writeDisplayBatch(ctx context.Context, tx *sql.Tx, key sampleStateKey, batc
 				continue
 			}
 		}
-		written, err := writeDisplayFact(ctx, tx, f)
+		written, err := write(ctx, tx, f)
 		if err != nil {
 			return err
 		}
@@ -397,18 +417,24 @@ func updateSampleState(ctx context.Context, tx *sql.Tx, key sampleStateKey, batc
 	if batch.sampledAt != "" {
 		success = batch.sampledAt
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO channel_sample_state(project_id,channel_id,source,observation_scope_key,
+	table, project, projectValue := "channel_sample_state", "project_id,", "?,"
+	args := []any{key.project}
+	if key.project == "" {
+		table, project, projectValue = "machine_channel_sample_state", "", ""
+		args = nil
+	}
+	args = append(args, key.channel, key.source, key.scope, attempt, event, success, code, code, attempt, event, key.revision,
+		key.bindingIdentity, key.accountRef, batch.KeychainDenied, attempt)
+	_, err := tx.ExecContext(ctx, `INSERT INTO `+table+`(`+project+`channel_id,source,observation_scope_key,
 		latest_attempt_at,last_success_at,last_error_code,last_error_at,last_success_event_id,binding_revision,binding_identity,account_ref,keychain_denied_at)
-		VALUES(?,?,?,?,?,CASE WHEN ?<>'' THEN ? END,nullif(?,''),CASE WHEN ?<>'' THEN ? END,nullif(?,''),nullif(?,0),?,nullif(?,''),CASE WHEN ? THEN ? END)
-		ON CONFLICT(project_id,channel_id,source,observation_scope_key) DO UPDATE SET
+		VALUES(`+projectValue+`?,?,?,?,CASE WHEN ?<>'' THEN ? END,nullif(?,''),CASE WHEN ?<>'' THEN ? END,nullif(?,''),nullif(?,0),?,nullif(?,''),CASE WHEN ? THEN ? END)
+		ON CONFLICT(`+project+`channel_id,source,observation_scope_key) DO UPDATE SET
 		latest_attempt_at=CASE WHEN `+newer+` THEN excluded.latest_attempt_at ELSE latest_attempt_at END,
 		last_error_code=CASE WHEN `+newer+` OR `+tiedSuccess+` THEN excluded.last_error_code ELSE last_error_code END,
 		last_error_at=CASE WHEN `+newer+` OR `+tiedSuccess+` THEN excluded.last_error_at ELSE last_error_at END,
 		last_success_at=CASE WHEN `+newerSuccess+` THEN excluded.last_success_at ELSE last_success_at END,
 		last_success_event_id=CASE WHEN `+newerSuccess+` THEN excluded.last_success_event_id ELSE last_success_event_id END,
 		keychain_denied_at=CASE WHEN `+newerDenial+` THEN excluded.keychain_denied_at ELSE keychain_denied_at END
-		WHERE `+newer+` OR (`+tiedSuccess+` AND last_error_code IS NOT NULL) OR (`+newerSuccess+`) OR (`+newerDenial+`)`,
-		key.project, key.channel, key.source, key.scope, attempt, event, success, code, code, attempt, event, key.revision, key.bindingIdentity, key.accountRef,
-		batch.KeychainDenied, attempt)
+		WHERE `+newer+` OR (`+tiedSuccess+` AND last_error_code IS NOT NULL) OR (`+newerSuccess+`) OR (`+newerDenial+`)`, args...)
 	return err
 }

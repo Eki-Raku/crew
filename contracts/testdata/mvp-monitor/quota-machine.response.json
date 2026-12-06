@@ -1,0 +1,67 @@
+{
+  "request": {
+    "op": "quota.machine.read"
+  },
+  "response": {
+    "ok": true,
+    "data": {
+      "tools": [
+        {
+          "channel_id": "codex",
+          "detected": true,
+          "detection": "cli",
+          "settings": {
+            "web_read_enabled": true,
+            "disabled_reason": null
+          },
+          "readings": [],
+          "channel_sample_state": []
+        },
+        {
+          "channel_id": "claude",
+          "detected": true,
+          "detection": "credential_file",
+          "settings": {
+            "web_read_enabled": true,
+            "disabled_reason": null
+          },
+          "readings": [
+            {
+              "channel_id": "claude",
+              "source": "web",
+              "window": "five_hour",
+              "label": "Five hours",
+              "remaining_fraction": 0.75,
+              "sampled_at": "2026-07-02T00:00:00Z",
+              "reset_time": null
+            }
+          ],
+          "channel_sample_state": [
+            {
+              "source": "web",
+              "latest_attempt_at": "2026-07-02T00:00:00Z",
+              "last_success_at": "2026-07-02T00:00:00Z",
+              "last_error_code": null,
+              "last_error_at": null,
+              "last_success_event_id": "work:14cdf6c99bbcc8906290853bc9daa049174a5547e28ea84c1e2e1f0f03b90bdf",
+              "binding_revision": null,
+              "binding_identity": "91876f98736cfe3bbbbffe2e17e9a9600fe811ae8bc383dec1a3744bbb1fe2c3",
+              "account_ref": null
+            }
+          ]
+        },
+        {
+          "channel_id": "antigravity",
+          "detected": false,
+          "detection": "none",
+          "settings": {
+            "web_read_enabled": true,
+            "disabled_reason": null
+          },
+          "readings": [],
+          "channel_sample_state": []
+        }
+      ]
+    }
+  }
+}

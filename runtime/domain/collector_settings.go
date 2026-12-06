@@ -1,6 +1,9 @@
 package domain
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 const defaultCollectionInterval = 15
 
@@ -22,10 +25,34 @@ func channelCollectorSettings(ctx context.Context, q queryer, channelID string) 
 }
 
 func (s *Store) SetChannelCollectorSettings(ctx context.Context, channelID string, a ChannelCollectorSettings) error {
-	if a.DisabledReason != nil && (a.WebReadEnabled || (*a.DisabledReason != "tos_blocked" && *a.DisabledReason != "user")) {
+	return setChannelCollectorSettings(ctx, s.db, channelID, a)
+}
+
+// SetProjectQuotaSettings keeps project preferences local. Explicitly enabling
+// the default profile can also clear its shared provider block.
+func (s *Store) SetProjectQuotaSettings(ctx context.Context, channelID string, a ChannelCollectorSettings) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := setChannelCollectorSettings(ctx, tx, channelID, a); err != nil || !a.WebReadEnabled {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE machine_collector_settings
+			SET web_read_enabled=1,disabled_reason=NULL WHERE disabled_reason='tos_blocked' AND channel_id=(
+				SELECT app_id FROM channels WHERE id=? AND kind='subscription'
+					AND credential_ref='os-profile:'||app_id||'-default'
+			)`, channelID)
+		return err
+	})
+}
+
+type collectorSettingsWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func setChannelCollectorSettings(ctx context.Context, db collectorSettingsWriter, channelID string, a ChannelCollectorSettings) error {
+	if !validCollectorSettings(a) {
 		return invalid("Invalid reason for disabling web collection.")
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO channel_collector_settings(channel_id,web_read_enabled,disabled_reason)
+	res, err := db.ExecContext(ctx, `INSERT INTO channel_collector_settings(channel_id,web_read_enabled,disabled_reason)
 		SELECT id,?,? FROM channels WHERE id=?
 		ON CONFLICT(channel_id) DO UPDATE SET web_read_enabled=excluded.web_read_enabled,disabled_reason=excluded.disabled_reason`,
 		a.WebReadEnabled, a.DisabledReason, channelID)
@@ -39,6 +66,10 @@ func (s *Store) SetChannelCollectorSettings(ctx context.Context, channelID strin
 		return reject("not_found", "Unknown channel.")
 	}
 	return nil
+}
+
+func validCollectorSettings(a ChannelCollectorSettings) bool {
+	return a.DisabledReason == nil || !a.WebReadEnabled && (*a.DisabledReason == "tos_blocked" || *a.DisabledReason == "user")
 }
 
 func (s *Store) CollectionIntervalMinutes(ctx context.Context) (int, error) {
