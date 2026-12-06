@@ -138,6 +138,7 @@
       },
       "required": ["id","name","kind","material_root","roots","work_mode"]
     },
+    "EmployeeGroup": {"enum":["management","execution"]},
     "Position": {
       "type": "object",
       "additionalProperties": false,
@@ -146,7 +147,9 @@
         "project_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "parent_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "level": {"enum":["controller","coordinator","executor"]},
-        "name": {"$ref":"#/$defs/Id"}
+        "name": {"$ref":"#/$defs/Id"},
+        "prompt": {"type":"string"},
+        "default_group": {"$ref":"#/$defs/EmployeeGroup"}
       },
       "required": ["id","project_id","parent_id","level","name"]
     },
@@ -170,6 +173,7 @@
         "name": {"$ref":"#/$defs/Id"},
         "project_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "position_id": {"$ref":"#/$defs/Id"},
+        "group": {"$ref":"#/$defs/EmployeeGroup"},
         "archived": {"type":"boolean"},
         "config": {"$ref":"#/$defs/Configuration"},
         "held_tasks": {"$ref":"#/$defs/Sequence"},
@@ -184,6 +188,7 @@
         "name",
         "project_id",
         "position_id",
+        "group",
         "archived",
         "config",
         "held_tasks",
@@ -1044,10 +1049,11 @@
                 "employee_id": {"$ref":"#/$defs/Id"},
                 "name": {"$ref":"#/$defs/Id"},
                 "position_id": {"$ref":"#/$defs/Id"},
+                "group": {"$ref":"#/$defs/EmployeeGroup"},
                 "config": {"allOf":[{"$ref":"#/$defs/Configuration"},{"properties":{"revision":{"const":1}}}]},
                 "confirmation": {"$ref":"#/$defs/UserDecision"}
               },
-              "required": ["project_id","employee_id","name","position_id","config","confirmation"]
+              "required": ["project_id","employee_id","name","position_id","group","config","confirmation"]
             }
           }
         }

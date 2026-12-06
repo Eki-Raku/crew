@@ -132,6 +132,8 @@ func monitorTableState(t *testing.T, db *sql.DB) map[string][][]any {
 			columns = "project_id,seq,event_id,body"
 		case "positions":
 			columns = "rowid,id,project_id,parent_id,level,name"
+		case "employees":
+			columns = "id,name,position_id,channel_id,config,hiring_source,archived"
 		}
 		out[name] = monitorRows(t, db, "SELECT "+columns+" FROM "+sqliteIdentifier(name)+" ORDER BY rowid")
 	}

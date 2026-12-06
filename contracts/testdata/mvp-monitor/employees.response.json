@@ -2,28 +2,9 @@
   "ok": true,
   "data": {
     "generated_at": "2026-12-05T02:01:00Z",
-    "revision": "62e541f40888fb53142daa4711b540de97fd0181cd962ff6ad95904cf3158ac6",
-    "total": 2,
+    "revision": "85aa39149f8ce53c3c6f75509f6ffb09b75e3d2f952ed59cb1b32aebfe70ccaa",
+    "total": 1,
     "employees": [
-      {
-        "id": "mvp-employee-395a64c0ff23515a404a17db2be658b56c70b29e7c8d4fd2d38eb4b6699bac3b",
-        "name": "Alice 林",
-        "enabled": true,
-        "project_id": "mvp-project-bb9ca98c368bd4ad109e63ac86422023c6909a403c7fa13da2f9dbe6513b1f09",
-        "project_name": "审计项目",
-        "channel_id": "codex",
-        "channel_key": "mvp-project-bb9ca98c368bd4ad109e63ac86422023c6909a403c7fa13da2f9dbe6513b1f09:codex",
-        "channel_name": "Codex 订阅",
-        "position_id": "mvp-position-01468c70082dc2f0b5e91844cfc649e2325fb9075cfae449b12e5057a0494210",
-        "position_name": "审查",
-        "position_dimension": "execution",
-        "model": "atlas",
-        "quota": {
-          "status": "unknown"
-        },
-        "activity_state": null,
-        "last_activity_at": null
-      },
       {
         "id": "mvp-employee-be7aac53720b136d398a5f2c7a793f9602518b5ca98ce73ec96db6c20354860d",
         "name": "Alice 林",
@@ -35,7 +16,7 @@
         "channel_name": "Antigravity 订阅",
         "position_id": "mvp-position-9d296251f2a620206f05efb1cb89dc2e1c79d5d85ee541b9419d3613bb0727c8",
         "position_name": "复查",
-        "position_dimension": "execution",
+        "group": "execution",
         "model": null,
         "quota": {
           "status": "unknown"

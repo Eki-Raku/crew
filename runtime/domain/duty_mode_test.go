@@ -16,11 +16,17 @@ func TestDutyUpdateUsesOriginalLaunchMode(t *testing.T) {
 			dir := t.TempDir()
 			host := openStore(t, dir, fixtureVerifier)
 			initializeTeam(t, host)
+			if _, err := host.db.Exec("UPDATE positions SET prompt='Original position prompt' WHERE id=(SELECT position_id FROM employees WHERE id=?)", worker); err != nil {
+				t.Fatal(err)
+			}
 			g := makeGoal("goal", "fixed", "deliver")
 			putGoal(t, host, "goal", g, 0, "")
 			task := makeTask("task", g, dir)
 			req(t, host, "plan", "task.plan", object{"project_id": proj, "task": task}, "")
 			req(t, host, "reserve", "execution.dispatch", dispatchRequest(task, 0, "run"), "")
+			if _, err := host.db.Exec("UPDATE positions SET prompt='New position prompt' WHERE id=(SELECT position_id FROM employees WHERE id=?)", worker); err != nil {
+				t.Fatal(err)
+			}
 			_, err := host.ClaimExecutionWithDutyMode(ctx, proj, "run", "host", "invalid")
 			assertCode(t, err, "invalid_request")
 			claim, err := host.ClaimExecutionWithDutyMode(ctx, proj, "run", "host", tc.mode)
@@ -50,7 +56,10 @@ func TestDutyUpdateUsesOriginalLaunchMode(t *testing.T) {
 			}
 			ui = openStore(t, dir, nil)
 			rows := view(t, ui)["execution_updates"].([]any)
-			want := update{"run", 2, "duty_prompt", "duties-2", tc.status, []evidence{}, nil}
+			want := update{"run", 2, "duty_prompt", "Original position prompt\n\nduties-2", tc.status, []evidence{}, nil}
+			if tc.mode == DutyPromptAtLaunch {
+				want.Value = "New position prompt\n\nduties-2"
+			}
 			if len(rows) != 1 {
 				t.Fatal(rows)
 			}
@@ -94,7 +103,7 @@ func TestDutyUpdateUsesOriginalLaunchMode(t *testing.T) {
 				}
 			}
 			initial, err := host.ExecutionIntent(ctx, proj, "run")
-			if err != nil || initial.ConfigRevision != 1 || initial.DutyPrompt == want.Value {
+			if err != nil || initial.ConfigRevision != 1 || initial.DutyPrompt != "Original position prompt\n\nVerify the documented task." {
 				t.Fatal(initial, err)
 			}
 		})

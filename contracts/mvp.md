@@ -7,15 +7,15 @@
 | `op` | `data` | 成功 `data` |
 |---|---|---|
 | `workspace.read` | `{include_archived?}` | `{projects: Project[]}`，默认只列出未归档项目，空工作区返回 `{"projects":[]}` |
-| `workspace.employees.read` | `{enabled?, query?, project_id?, channel_id?, position_id?, models?, limit?, page_cursor?}` | `EmployeePage`，按项目 ID、员工 ID 升序 |
+| `workspace.employees.read` | `{enabled?, query?, project_id?, channel_id?, position_id?, group?, models?, limit?, page_cursor?}` | `EmployeePage`，按项目 ID、员工 ID 升序 |
 | `project.create` | `{name, directory}`，必须为可访问的绝对目录，支持中文及空格 | `{project_id}` |
 | `project.update` | `{project_id, name?, directory?}`，至少提供一项更改 | `{project_id}` |
 | `project.archive` | `{project_id, archived}`，`true` 归档，`false` 恢复 | `{project_id, archived}` |
 | `project.read` | `{project_id, include_archived?}` | `{project, channels: Channel[], positions: Position[], employees: Employee[], tasks: Task[], cases: Case[]}`，默认不列出归档岗位，空数组返回 `[]` |
-| `position.create` | `{project_id, name, dimension?}` | `{position_id}` |
-| `position.update` | `{project_id, position_id, name?, dimension?}`，至少提供 `name` 或 `dimension` | `{position_id}` |
+| `position.create` | `{project_id, name, prompt?, default_group?}` | `{position_id}` |
+| `position.update` | `{project_id, position_id, name?, prompt?, default_group?}`，至少提供一项更改 | `{position_id}` |
 | `position.archive` | `{project_id, position_id, archived}`，`true` 归档，`false` 恢复 | `{position_id, archived}` |
-| `employee.save` | `{project_id, employee_id?, position_id, name, channel_id, model?, effort?, instructions?, enabled?}`。新建省略 `employee_id`，更新传完整配置，变更 `position_id` 可移岗，`enabled` 默认 `true` | `{employee_id}` |
+| `employee.save` | `{project_id, employee_id?, position_id, group, name, channel_id, model?, effort?, instructions?, enabled?}`。新建省略 `employee_id`，更新传完整配置，可变更岗位和分组，`enabled` 默认 `true` | `{employee_id}` |
 | `channel.enable` | `{project_id, channel_id, enabled}` | `{channel_id}` |
 | `channel.models` | `{channel_id, refresh?}`，使用公开渠道 ID | `ChannelModelCatalog`，供员工编辑器显示模型候选 |
 | `task.create` | `{project_id, title, objective, acceptance: string[]}`，至少一条非空验收条件 | `{task_id}` |
@@ -34,9 +34,9 @@
 type Project = { id: string; name: string; directory: string; archived?: true };
 type Channel = { id: string; name: string; provider: 'codex' | 'antigravity'; enabled: boolean;
   quota?: {status: string; remaining?: string; sampled_at?: string; source?: string} };
-type PositionDimension = 'coordination' | 'execution';
-type Position = { id: string; name: string; dimension: PositionDimension; archived?: true };
-type Employee = { id: string; position_id: string; name: string; channel_id: string; model: string; effort: string; instructions: string; enabled: boolean };
+type EmployeeGroup = 'management' | 'execution';
+type Position = { id: string; name: string; prompt: string; default_group: EmployeeGroup; archived?: true };
+type Employee = { id: string; position_id: string; group: EmployeeGroup; name: string; channel_id: string; model: string; effort: string; instructions: string; enabled: boolean };
 type Artifact = { id: string; version: string };
 type Claim = { state: 'pending' | 'claimed' | 'failed'; case_id: string; task_id: string; employee_id: string;
   plan_version: number; context_digest: string;
@@ -52,9 +52,11 @@ type Task = { id: string; title: string; objective: string; acceptance: string[]
 ### 项目、岗位和员工
 
 - 保存名称时去掉首尾空白，结果须非空。项目名称在 MVP 项目间唯一，岗位名称在项目内唯一，归档记录仍保留其名称。启用员工的新建、改名和恢复检查项目内的启用员工名称。名称按大小写精确匹配，无单独的长度上限。已有重名记录可保留原名称。
-- 团队岗位维度为 `coordination`（管理协调）或 `execution`（控制执行）。新建时省略 `dimension`，则以去掉首尾空白、忽略大小写后的岗位名称判断。含有「项目经理」「项目管理」「PMO」「协调」「调度」「总控」「主控」「项目主管」之一时取 `coordination`，其余取 `execution`。传入其他值（包括 `null`）会返回 `invalid_request`，消息为「岗位维度只能是 管理协调 或 控制执行。」
-- SQLite 从 v13 升到 v14 时为现有项目岗位回填维度，含已归档岗位。旧组织层级为 `coordinator` 或已有任务书经理当前所在的同项目岗位优先归入 `coordination`，其余沿用上述名称规则。工作区控制岗在团队范围之外。
-- `position.update` 仅更新提供的字段。改名沿用岗位原有维度，维度可单独修改，也可与改名同时提交。已有员工或正在运行的任务均可修改维度，因为维度用于组织分组。`project.read.positions` 返回 `dimension`，归档与恢复保留该值。
+- 团队只有管理组 `management` 和执行组 `execution`。每次 `employee.save` 都须显式提交 `group` 并选择同项目岗位。缺少 `group` 返回 `invalid_request`「请选择所属分组。」其他值返回「所属分组只能是 管理组 或 执行组。」
+- 岗位是项目内的标签。新建岗位时，`default_group` 缺省为 `execution`。客户端可用它预填员工分组。更新建议分组只影响后续预填。传入其他值（包括 `null`）返回 `invalid_request`「默认分组只能是 管理组 或 执行组。」
+- `prompt` 是岗位提示词，默认空字符串，保存时去首尾空白，结果最多 8000 个 Unicode 码点。员工 `instructions` 保存自己的专属工作说明。派工时先取岗位提示词，两个字段都有内容时以空行连接，只有一项时直接使用该项。
+- `position.update` 仅更新请求提供的字段，设置 `prompt:""` 可清空岗位提示词。员工启用或执行进行中均可更新。提示词从下一次派工起使用，已派工的执行沿用派工时的快照。归档和恢复保留岗位配置。
+- SQLite v15 原地迁移 v14，旧岗位 `coordination` 映射为 `management`，`execution` 保持原值。迁移时用该映射回填岗位的建议分组和员工分组，岗位提示词初始化为空。工作区总控岗位在团队范围之外。
 - 项目目录可为普通目录或 Git 工作树。后端保存解析符号链接后的可访问绝对目录，并拒绝重复目录。实际更换目录时，项目须无进行中或等待对账的执行。新执行与旧任务重试使用当前目录，既有执行保留各自登记的目录。
 - 项目归档同样要求没有进行中或等待对账的执行。通过 `workspace.read {include_archived:true}` 查找待恢复项目，通过项目 ID 可继续读取详情和历史。归档项目恢复后可再启动任务和经理执行。岗位剩余启用员工时，归档失败并返回人数。移岗或停用后可归档，通过 `project.read {project_id,include_archived:true}` 找回岗位。读响应只在归档对象上附 `archived:true`。员工及执行历史仍保留其原有归属。
 - 新项目默认启用本机订阅渠道 `codex` 和 `antigravity`，岗位和员工由用户创建。员工只能使用所属项目中的岗位和订阅渠道。传 `enabled:false` 停用员工，若该员工仍有进行中或等待对账的执行则报冲突。停用时可以保留员工已绑定的停用渠道，已停用员工也可以保留其已归档的岗位。恢复员工前须确保渠道与岗位可用。`project.read.employees` 仍返回停用员工和他们的 `position_id`，可结合归档岗位视图显示。全局员工目录沿用原筛选语义。
@@ -147,7 +149,7 @@ type TaskEventPage = {
 
 `workspace.employees.read` 在同一个 SQLite 只读事务中查询所有 MVP 项目的员工，可省略 `request_id`。员工以 `id` 标识，同名员工分别返回。工作区控制岗位没有 MVP 项目归属，其员工不进入目录。员工行的 `enabled` 只反映该员工的启用状态，停用渠道不会改变员工的启用状态。`channel_id` 是项目快照中的渠道标识，`channel_key` 是员工绑定的实际渠道记录 ID。
 
-所有筛选条件均可省略。`enabled` 默认 `true`，传 `false` 只查停用员工，传 `null` 查询全部员工。`query` 是姓名子串，去首尾空白后做不区分大小写的匹配。`project_id`、`channel_id`、`position_id` 按 ID 精确匹配，多个筛选维度取交集。`models` 是 `(string | null)[]`，数组内取并集，`null` 匹配未知模型，省略数组表示不限模型，空数组匹配零行。
+所有筛选条件均可省略。`enabled` 默认 `true`，传 `false` 只查停用员工，传 `null` 查询全部员工。`query` 是姓名子串，去首尾空白后做不区分大小写的匹配。`project_id`、`channel_id`、`position_id` 按 ID 精确匹配，`group` 对员工所属分组精确匹配，只接受 `management` 或 `execution`。所有已提供的筛选条件取交集。`models` 是 `(string | null)[]`，数组内取并集，`null` 匹配未知模型，省略数组表示不限模型，空数组匹配零行。
 
 ```ts
 type EmployeePage = {
@@ -158,7 +160,7 @@ type EmployeePage = {
     id: string; name: string; enabled: boolean;
     project_id: string; project_name: string;
     channel_id: string; channel_key: string; channel_name: string;
-    position_id: string; position_name: string; position_dimension: PositionDimension;
+    position_id: string; position_name: string; group: EmployeeGroup;
     model: string | null;
     quota: {status: 'unknown'};
     activity_state: null; last_activity_at: null;
@@ -167,7 +169,7 @@ type EmployeePage = {
 };
 ```
 
-`generated_at` 为 UTC 的 RFC 3339 时间。`position_dimension` 取员工当前绑定岗位的维度，含已归档岗位。空配置模型返回 `null`。当前员工额度统一返回 `{"status":"unknown"}`，活动状态和最后活动时间均返回 `null`。
+`generated_at` 为 UTC 的 RFC 3339 时间。`group` 取员工自己的所属分组。岗位 ID 和名称取自员工当前绑定的岗位，含已归档岗位。空配置模型返回 `null`。当前员工额度统一返回 `{"status":"unknown"}`，活动状态和最后活动时间均返回 `null`。
 
 `limit` 为 1 至 200 的整数，默认 100。先筛选，再按 `project_id` 和员工 `id` 升序分页。`total` 为筛选后的总数，无匹配时 `employees` 为 `[]`。`revision` 是完整目录内容的稳定摘要，不含生成时间。续页保留相同筛选并原样回传 `next_page_cursor`，其值为 `null` 时已读完。目录变化、游标无效或与当前筛选不符时返回 `cursor_invalid`，客户端从首页重新读取。宿主重启后也从首页读取。
 

@@ -27,11 +27,11 @@ func newEmployeeDirectoryFixture(t *testing.T) *employeeDirectoryFixture {
 	f.firstPosition = f.save("position.create", "directory-first", "position_id", object{"project_id": f.firstProject, "name": "审查"})
 	f.secondPosition = f.save("position.create", "directory-second", "position_id", object{"project_id": f.secondProject, "name": "复查"})
 	f.firstEmployee = f.save("employee.save", "directory-first", "employee_id", object{"project_id": f.firstProject,
-		"position_id": f.firstPosition, "name": "Alice 林", "channel_id": "codex", "model": "atlas"})
+		"position_id": f.firstPosition, "group": "management", "name": "Alice 林", "channel_id": "codex", "model": "atlas"})
 	f.secondEmployee = f.save("employee.save", "directory-second", "employee_id", object{"project_id": f.secondProject,
-		"position_id": f.secondPosition, "name": "Alice 林", "channel_id": "antigravity"})
+		"position_id": f.secondPosition, "group": "execution", "name": "Alice 林", "channel_id": "antigravity"})
 	f.disabledEmployee = f.save("employee.save", "directory-disabled", "employee_id", object{"project_id": f.firstProject,
-		"position_id": f.firstPosition, "name": "Disabled 员工", "channel_id": "antigravity", "model": "nova", "enabled": false})
+		"position_id": f.firstPosition, "group": "execution", "name": "Disabled 员工", "channel_id": "antigravity", "model": "nova", "enabled": false})
 	f.save("channel.enable", "directory-disable-channel", "channel_id", object{"project_id": f.firstProject, "channel_id": "codex", "enabled": false})
 
 	// Workspace control positions have no project. Their employees may still
@@ -100,10 +100,10 @@ func TestMVPEmployeesProjectAndChannelIdentity(t *testing.T) {
 	want := map[string]mvpEmployeeRow{
 		f.firstEmployee: {ID: f.firstEmployee, Name: "Alice 林", Enabled: true, Project: f.firstProject, ProjectName: "审计项目",
 			Channel: "codex", ChannelKey: mvpChannel(f.firstProject, "codex"), ChannelName: "Codex 订阅", Position: f.firstPosition,
-			PositionName: "审查", PositionDimension: "execution", Model: &model, Quota: quota},
+			PositionName: "审查", Group: "management", Model: &model, Quota: quota},
 		f.secondEmployee: {ID: f.secondEmployee, Name: "Alice 林", Enabled: true, Project: f.secondProject, ProjectName: "复核项目",
 			Channel: "antigravity", ChannelKey: mvpChannel(f.secondProject, "antigravity"), ChannelName: "Antigravity 订阅",
-			Position: f.secondPosition, PositionName: "复查", PositionDimension: "execution", Quota: quota},
+			Position: f.secondPosition, PositionName: "复查", Group: "execution", Quota: quota},
 	}
 	for _, row := range page.Employees {
 		if string(asJSON(t, row)) != string(asJSON(t, want[row.ID])) {
@@ -135,6 +135,9 @@ func TestMVPEmployeesFilters(t *testing.T) {
 		{"channel and enabled", object{"channel_id": "antigravity"}, []string{f.secondEmployee}},
 		{"intersect project channel and position", object{"enabled": nil, "project_id": f.firstProject,
 			"channel_id": "antigravity", "position_id": f.firstPosition}, []string{f.disabledEmployee}},
+		{"group only", object{"group": "management"}, []string{f.firstEmployee}},
+		{"group and position", object{"enabled": nil, "group": "execution", "position_id": f.firstPosition}, []string{f.disabledEmployee}},
+		{"group and different position", object{"group": "management", "position_id": f.secondPosition}, []string{}},
 		{"conflicting position", object{"enabled": nil, "project_id": f.firstProject,
 			"channel_id": "antigravity", "position_id": f.secondPosition}, []string{}},
 		{"unknown channel", object{"channel_id": "unmatched"}, []string{}},
@@ -193,7 +196,7 @@ func TestMVPEmployeesPaging(t *testing.T) {
 
 	// The renamed employee is outside the query, and employee.save writes no event.
 	f.save("employee.save", "directory-rename", "employee_id", object{"employee_id": f.disabledEmployee, "project_id": f.firstProject,
-		"position_id": f.firstPosition, "name": "Renamed 员工", "channel_id": "antigravity", "model": "nova", "enabled": false})
+		"position_id": f.firstPosition, "group": "execution", "name": "Renamed 员工", "channel_id": "antigravity", "model": "nova", "enabled": false})
 	f.reject(object{"query": "alice", "models": []any{"atlas", nil}, "page_cursor": first.NextPageCursor}, "cursor_invalid")
 	refreshed := f.page(object{"query": "alice", "models": []any{"atlas", nil}})
 	if refreshed.Revision == first.Revision || refreshed.Total != first.Total {
@@ -217,6 +220,10 @@ func TestMVPEmployeesInvalidRequests(t *testing.T) {
 		{"null channel", object{"channel_id": nil}, "invalid_request"},
 		{"invalid position type", object{"position_id": 42}, "invalid_request"},
 		{"invalid enabled type", object{"enabled": "true"}, "invalid_request"},
+		{"removed filter", object{"dimension": "coordination"}, "invalid_request"},
+		{"invalid group", object{"group": "coordination"}, "invalid_request"},
+		{"untrimmed group", object{"group": " management"}, "invalid_request"},
+		{"null group", object{"group": nil}, "invalid_request"},
 		{"null query", object{"query": nil}, "invalid_request"},
 		{"null models array", object{"models": nil}, "invalid_request"},
 		{"invalid model type", object{"models": []int{1}}, "invalid_request"},
@@ -253,7 +260,7 @@ func TestMVPEmployeesPageSizes(t *testing.T) {
 
 func TestMVPEmployeesGolden(t *testing.T) {
 	f := newEmployeeDirectoryFixture(t)
-	data := object{"enabled": true, "query": "Alice", "models": []any{"atlas", nil}, "limit": 200}
+	data := object{"enabled": true, "group": "execution", "query": "Alice", "models": []any{"atlas", nil}, "limit": 200}
 	request := MVPRequest{Op: mvpEmployeesOp, Data: asJSON(t, data)}
 	reply := f.call(mvpEmployeesOp, "", data)
 	if !reply.OK {

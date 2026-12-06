@@ -54,7 +54,8 @@
   ],
   "$defs": {
     "ID": {"type": "string", "minLength": 1},
-    "PositionDimension": {"enum": ["coordination", "execution"]},
+    "EmployeeGroup": {"enum": ["management", "execution"]},
+    "PositionPrompt": {"type": "string", "description": "At most 8000 Unicode code points after trimming.", "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*[\\s\\S]{0,8000}[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"},
     "Request": {
       "type": "object",
       "additionalProperties": false,
@@ -108,13 +109,13 @@
     "PositionCreate": {
       "additionalProperties": false,
       "required": ["project_id", "name"],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "dimension": {"$ref": "#/$defs/PositionDimension"}}
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "prompt": {"$ref": "#/$defs/PositionPrompt"}, "default_group": {"$ref": "#/$defs/EmployeeGroup"}}
     },
     "PositionUpdate": {
       "additionalProperties": false,
       "required": ["project_id", "position_id"],
-      "anyOf": [{"required": ["name"]}, {"required": ["dimension"]}],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "dimension": {"$ref": "#/$defs/PositionDimension"}}
+      "anyOf": [{"required": ["name"]}, {"required": ["prompt"]}, {"required": ["default_group"]}],
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "prompt": {"$ref": "#/$defs/PositionPrompt"}, "default_group": {"$ref": "#/$defs/EmployeeGroup"}}
     },
     "PositionArchive": {
       "additionalProperties": false,
@@ -123,11 +124,12 @@
     },
     "EmployeeSave": {
       "additionalProperties": false,
-      "required": ["project_id", "position_id", "name", "channel_id"],
+      "required": ["project_id", "position_id", "group", "name", "channel_id"],
       "properties": {
         "project_id": {"$ref": "#/$defs/ID"},
         "employee_id": {"$ref": "#/$defs/ID"},
         "position_id": {"$ref": "#/$defs/ID"},
+        "group": {"$ref": "#/$defs/EmployeeGroup"},
         "name": {"type": "string"},
         "channel_id": {"enum": ["codex", "antigravity"]},
         "model": {"type": "string"},
@@ -237,8 +239,8 @@
     "Position": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "dimension"],
-      "properties": {"id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "dimension": {"$ref": "#/$defs/PositionDimension"}, "archived": {"const": true}}
+      "required": ["id", "name", "prompt", "default_group"],
+      "properties": {"id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "prompt": {"type": "string", "maxLength": 8000}, "default_group": {"$ref": "#/$defs/EmployeeGroup"}, "archived": {"const": true}}
     },
     "EmployeePageQuery": {
       "additionalProperties": false,
@@ -246,6 +248,7 @@
         "enabled": {"type": ["boolean", "null"]},
         "query": {"type": "string"},
         "project_id": {"$ref": "#/$defs/ID"}, "channel_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"},
+        "group": {"$ref": "#/$defs/EmployeeGroup"},
         "models": {"type": "array", "items": {"type": ["string", "null"]}},
         "limit": {"type": "integer", "minimum": 1, "maximum": 200},
         "page_cursor": {"$ref": "#/$defs/ID"}
@@ -265,12 +268,12 @@
     "EmployeeRow": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "enabled", "project_id", "project_name", "channel_id", "channel_key", "channel_name", "position_id", "position_name", "position_dimension", "model", "quota", "activity_state", "last_activity_at"],
+      "required": ["id", "name", "enabled", "project_id", "project_name", "channel_id", "channel_key", "channel_name", "position_id", "position_name", "group", "model", "quota", "activity_state", "last_activity_at"],
       "properties": {
         "id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "enabled": {"type": "boolean"},
         "project_id": {"$ref": "#/$defs/ID"}, "project_name": {"type": "string"},
         "channel_id": {"$ref": "#/$defs/ID"}, "channel_key": {"$ref": "#/$defs/ID"}, "channel_name": {"type": "string"},
-        "position_id": {"$ref": "#/$defs/ID"}, "position_name": {"type": "string"}, "position_dimension": {"$ref": "#/$defs/PositionDimension"},
+        "position_id": {"$ref": "#/$defs/ID"}, "position_name": {"type": "string"}, "group": {"$ref": "#/$defs/EmployeeGroup"},
         "model": {"type": ["string", "null"]},
         "quota": {"type": "object", "required": ["status"], "properties": {"status": {"const": "unknown"}}, "additionalProperties": false},
         "activity_state": {"type": "null"}, "last_activity_at": {"type": "null"}
@@ -279,9 +282,9 @@
     "Employee": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "position_id", "name", "channel_id", "model", "effort", "instructions", "enabled"],
+      "required": ["id", "position_id", "group", "name", "channel_id", "model", "effort", "instructions", "enabled"],
       "properties": {
-        "id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"},
+        "id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "group": {"$ref": "#/$defs/EmployeeGroup"}, "name": {"type": "string"},
         "channel_id": {"enum": ["codex", "antigravity"]},
         "model": {"type": "string"}, "effort": {"type": "string"}, "instructions": {"type": "string"}, "enabled": {"type": "boolean"}
       }

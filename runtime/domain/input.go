@@ -149,14 +149,17 @@ type employeeArgs struct {
 	Name         string `json:"name"`
 	Config       config `json:"config"`
 	Confirmation source `json:"confirmation"`
+	Group        string `json:"group,omitempty"`
 }
 
 type positionArgs struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"project_id"`
-	ParentID  string `json:"parent_id"`
-	Level     string `json:"level"`
-	Name      string `json:"name"`
+	ID           string          `json:"id"`
+	ProjectID    string          `json:"project_id"`
+	ParentID     string          `json:"parent_id"`
+	Level        string          `json:"level"`
+	Name         string          `json:"name"`
+	Prompt       string          `json:"prompt,omitempty"`
+	DefaultGroup json.RawMessage `json:"default_group,omitempty"`
 }
 type projectArgs struct {
 	ID           string         `json:"project_id"`

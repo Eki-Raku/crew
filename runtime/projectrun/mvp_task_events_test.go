@@ -52,7 +52,7 @@ func TestMVPTaskEventsReconcilesLocalJournal(t *testing.T) {
 	at := time.Date(2026, 12, 5, 5, 6, 7, 0, time.UTC)
 	writeJournal := func(name string, events []execution.Event) string {
 		t.Helper()
-		employee := setup("employee.save", "employee-"+name, map[string]any{"project_id": project, "name": name, "position_id": position,
+		employee := setup("employee.save", "employee-"+name, map[string]any{"project_id": project, "name": name, "position_id": position, "group": "execution",
 			"channel_id": "codex"})["employee_id"]
 		task := setup("task.create", "task-"+name, map[string]any{"project_id": project, "title": name, "objective": name,
 			"acceptance": []string{"交付回执"}})["task_id"]

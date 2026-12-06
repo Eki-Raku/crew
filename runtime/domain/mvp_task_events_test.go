@@ -30,7 +30,7 @@ func newTaskEventFixture(t *testing.T) *taskEventFixture {
 	})}
 	f.project = f.call("project.create", "history-project", object{"name": "历史项目", "directory": t.TempDir()}).Data.(object)["project_id"].(string)
 	position := f.call("position.create", "history-position", object{"project_id": f.project, "name": "执行岗"}).Data.(object)["position_id"]
-	f.employee = f.call("employee.save", "history-employee", object{"project_id": f.project, "position_id": position, "name": "员工", "channel_id": "codex"}).Data.(object)["employee_id"].(string)
+	f.employee = f.call("employee.save", "history-employee", object{"project_id": f.project, "position_id": position, "group": "execution", "name": "员工", "channel_id": "codex"}).Data.(object)["employee_id"].(string)
 	return f
 }
 
@@ -229,7 +229,7 @@ func TestMVPTaskEventsFiltersAndBoundaries(t *testing.T) {
 		{"manager", "failed", taskEventAt},
 	} {
 		if item.state == "waiting_quota" || item.state == "unknown" {
-			f.exec("INSERT INTO employees SELECT id||?,name,position_id,channel_id,config,hiring_source,archived FROM employees WHERE id=?", item.id, f.employee)
+			f.exec("INSERT INTO employees(id,name,position_id,channel_id,config,hiring_source,archived,grp) SELECT id||?,name,position_id,channel_id,config,hiring_source,archived,grp FROM employees WHERE id=?", item.id, f.employee)
 			original := f.employee
 			f.employee += item.id
 			f.execution(item.id, item.id, item.state, 1)

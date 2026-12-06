@@ -35,7 +35,7 @@ var monitorSQL string
 var machineQuotaDDL string
 
 const applicationID = 0x43525731 // CRW1
-const schemaVersion = 14
+const schemaVersion = 15
 const contractVersion = "crew.v1"
 
 type ChannelProbeRequest struct {
@@ -190,8 +190,8 @@ func initializeControl(tx *sql.Tx) error {
 	if err := initializeLocalUsage(tx); err != nil {
 		return err
 	}
-	if version < 14 {
-		if err := migratePositionDimensions(tx); err != nil {
+	if version < 15 {
+		if err := migrateEmployeeGroups(tx); err != nil {
 			return err
 		}
 	}

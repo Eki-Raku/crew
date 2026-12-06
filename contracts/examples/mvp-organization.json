@@ -48,7 +48,7 @@
       "response": {"ok": true, "data": {"position_id": "position-1"}}
     },
     {
-      "request": {"op": "position.create", "request_id": "org-09-explicit", "data": {"project_id": "project-1", "name": "审查", "dimension": "execution"}},
+      "request": {"op": "position.create", "request_id": "org-09-explicit", "data": {"project_id": "project-1", "name": "审查", "prompt": "检查边界条件", "default_group": "execution"}},
       "response": {"ok": true, "data": {"position_id": "position-2"}}
     },
     {
@@ -60,11 +60,11 @@
       "response": {"ok": true, "data": {"position_id": "position-1"}}
     },
     {
-      "request": {"op": "position.update", "request_id": "org-11-dimension", "data": {"project_id": "project-1", "position_id": "position-1", "dimension": "coordination"}},
+      "request": {"op": "position.update", "request_id": "org-11-default-group", "data": {"project_id": "project-1", "position_id": "position-1", "default_group": "management"}},
       "response": {"ok": true, "data": {"position_id": "position-1"}}
     },
     {
-      "request": {"op": "position.update", "request_id": "org-11-both", "data": {"project_id": "project-1", "position_id": "position-2", "name": " 审查 ", "dimension": "execution"}},
+      "request": {"op": "position.update", "request_id": "org-11-both", "data": {"project_id": "project-1", "position_id": "position-2", "name": " 审查 ", "prompt": "", "default_group": "execution"}},
       "response": {"ok": true, "data": {"position_id": "position-2"}}
     },
     {
@@ -76,23 +76,23 @@
       "response": {"ok": false, "error": {"code": "conflict", "message": "此岗位仍有 2 名启用员工，请先移岗或停用。"}}
     },
     {
-      "request": {"op": "employee.save", "request_id": "org-14", "data": {"project_id": "project-1", "employee_id": "employee-1", "position_id": "position-2", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort"}},
+      "request": {"op": "employee.save", "request_id": "org-14", "data": {"project_id": "project-1", "employee_id": "employee-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort"}},
       "response": {"ok": true, "data": {"employee_id": "employee-1"}}
     },
     {
-      "request": {"op": "employee.save", "request_id": "org-15", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "codex"}},
+      "request": {"op": "employee.save", "request_id": "org-15", "data": {"project_id": "project-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "codex"}},
       "response": {"ok": false, "error": {"code": "conflict", "message": "此项目已有同名的启用员工。"}}
     },
     {
-      "request": {"op": "employee.save", "request_id": "org-16", "data": {"project_id": "project-1", "employee_id": "employee-1", "position_id": "position-2", "name": "小林", "channel_id": "antigravity"}},
+      "request": {"op": "employee.save", "request_id": "org-16", "data": {"project_id": "project-1", "employee_id": "employee-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "antigravity"}},
       "response": {"ok": false, "error": {"code": "channel_disabled", "message": "所选订阅渠道已停用，请先启用或选择其他渠道。"}}
     },
     {
-      "request": {"op": "employee.save", "request_id": "org-17", "data": {"project_id": "project-1", "employee_id": "employee-2", "position_id": "position-1", "name": "小陈", "channel_id": "codex", "enabled": false}},
+      "request": {"op": "employee.save", "request_id": "org-17", "data": {"project_id": "project-1", "employee_id": "employee-2", "position_id": "position-1", "group": "execution", "name": "小陈", "channel_id": "codex", "enabled": false}},
       "response": {"ok": false, "error": {"code": "conflict", "message": "员工仍有执行进行中或等待对账，暂不能停用。"}}
     },
     {
-      "request": {"op": "employee.save", "request_id": "org-18", "data": {"project_id": "project-1", "employee_id": "employee-2", "position_id": "position-1", "name": "小陈", "channel_id": "codex", "enabled": false}},
+      "request": {"op": "employee.save", "request_id": "org-18", "data": {"project_id": "project-1", "employee_id": "employee-2", "position_id": "position-1", "group": "execution", "name": "小陈", "channel_id": "codex", "enabled": false}},
       "response": {"ok": true, "data": {"employee_id": "employee-2"}}
     },
     {
@@ -106,8 +106,8 @@
         "data": {
           "project": {"id": "project-1", "name": "新工作台", "directory": "/work/新工作台"},
           "channels": [{"id": "codex", "provider": "codex", "name": "Codex 订阅", "enabled": true}, {"id": "antigravity", "provider": "antigravity", "name": "Antigravity 订阅", "enabled": false}],
-          "positions": [{"id": "position-1", "name": "工程", "dimension": "coordination", "archived": true}, {"id": "position-2", "name": "审查", "dimension": "execution"}],
-          "employees": [{"id": "employee-1", "position_id": "position-2", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort", "instructions": "", "enabled": true}, {"id": "employee-2", "position_id": "position-1", "name": "小陈", "channel_id": "codex", "model": "", "effort": "", "instructions": "", "enabled": false}],
+          "positions": [{"id": "position-1", "name": "工程", "prompt": "", "default_group": "management", "archived": true}, {"id": "position-2", "name": "审查", "prompt": "", "default_group": "execution"}],
+          "employees": [{"id": "employee-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort", "instructions": "", "enabled": true}, {"id": "employee-2", "position_id": "position-1", "group": "execution", "name": "小陈", "channel_id": "codex", "model": "", "effort": "", "instructions": "", "enabled": false}],
           "tasks": [], "cases": []
         }
       }
@@ -155,12 +155,13 @@
     {"op": "project.read", "data": {"project_id": "project-1", "include_archived": null}},
     {"op": "project.update", "request_id": "bad-01", "data": {"project_id": "project-1"}},
     {"op": "project.archive", "request_id": "bad-02", "data": {"project_id": "project-1", "archived": null}},
-    {"op": "position.create", "request_id": "bad-dimension", "data": {"project_id": "project-1", "name": "开发", "dimension": "management"}},
+    {"op": "position.create", "request_id": "bad-default-group", "data": {"project_id": "project-1", "name": "开发", "default_group": "coordination"}},
     {"op": "position.update", "data": {"project_id": "project-1", "position_id": "position-1", "name": "工程"}},
     {"op": "position.update", "request_id": "bad-empty-update", "data": {"project_id": "project-1", "position_id": "position-1"}},
-    {"op": "position.update", "request_id": "bad-null-dimension", "data": {"project_id": "project-1", "position_id": "position-1", "dimension": null}},
+    {"op": "position.update", "request_id": "bad-null-default-group", "data": {"project_id": "project-1", "position_id": "position-1", "default_group": null}},
     {"op": "position.archive", "request_id": "bad-03", "data": {"project_id": "project-1", "position_id": "position-1"}},
-    {"op": "employee.save", "request_id": "bad-04", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "project-2:codex"}},
+    {"op": "employee.save", "request_id": "bad-missing-group", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "codex"}},
+    {"op": "employee.save", "request_id": "bad-04", "data": {"project_id": "project-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "project-2:codex"}},
     {"op": "channel.models", "data": {}},
     {"op": "channel.models", "data": {"channel_id": 123}},
     {"op": "channel.models", "data": {"channel_id": "codex", "refresh": "true"}},

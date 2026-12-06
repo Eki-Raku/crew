@@ -48,23 +48,27 @@ func inventory(ctx context.Context, tx *sql.Tx) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	positions, err := records(ctx, tx, "SELECT id,project_id,parent_id,level,name FROM positions ORDER BY rowid", func(row *sql.Rows) (object, error) {
-		var id, level, name string
-		var project, parent *string
-		err := row.Scan(&id, &project, &parent, &level, &name)
-		return object{"id": id, "project_id": project, "parent_id": parent, "level": level, "name": name}, err
+	positions, err := records(ctx, tx, "SELECT id,project_id,parent_id,level,name,prompt,default_group FROM positions ORDER BY rowid", func(row *sql.Rows) (object, error) {
+		var id, level, name, prompt string
+		var project, parent, group *string
+		err := row.Scan(&id, &project, &parent, &level, &name, &prompt, &group)
+		position := object{"id": id, "project_id": project, "parent_id": parent, "level": level, "name": name, "prompt": prompt}
+		if group != nil {
+			position["default_group"] = *group
+		}
+		return position, err
 	})
 	if err != nil {
 		return nil, err
 	}
-	employees, err := records(ctx, tx, `SELECT e.id,e.name,p.project_id,p.id,e.config,e.hiring_source,e.archived
+	employees, err := records(ctx, tx, `SELECT e.id,e.name,p.project_id,p.id,e.grp,e.config,e.hiring_source,e.archived
         FROM employees e JOIN positions p ON e.position_id=p.id ORDER BY e.rowid`, func(row *sql.Rows) (object, error) {
-		var id, name, pos string
+		var id, name, pos, group string
 		var project *string
 		var cfg, source []byte
 		var archived bool
-		err := row.Scan(&id, &name, &project, &pos, &cfg, &source, &archived)
-		return object{"id": id, "name": name, "project_id": project, "position_id": pos, "config": json.RawMessage(cfg), "hiring_source": json.RawMessage(source), "archived": archived,
+		err := row.Scan(&id, &name, &project, &pos, &group, &cfg, &source, &archived)
+		return object{"id": id, "name": name, "project_id": project, "position_id": pos, "group": group, "config": json.RawMessage(cfg), "hiring_source": json.RawMessage(source), "archived": archived,
 			"held_tasks": 0, "queued_tasks": 0, "active_execution_id": nil, "work_summary": nil, "last_confirmed_at": nil}, err
 	})
 	if err != nil {

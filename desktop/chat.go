@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"crew.local/runtime/domain"
 	"crew.local/runtime/execution"
 )
 
@@ -31,8 +32,9 @@ type orgEmployee struct {
 type orgWorkspace struct {
 	Employees []orgEmployee `json:"employees"`
 	Positions []struct {
-		ID    string `json:"id"`
-		Level string `json:"level"`
+		ID     string `json:"id"`
+		Level  string `json:"level"`
+		Prompt string `json:"prompt"`
 	} `json:"positions"`
 	Channels []struct {
 		ID         string   `json:"id"`
@@ -185,6 +187,7 @@ func (w orgWorkspace) manager(employee string) (orgEmployee, error) {
 		}
 		for _, p := range w.Positions {
 			if p.ID == e.Position && (p.Level == "controller" || p.Level == "coordinator") {
+				e.Config.Duty = domain.EffectiveDuty(p.Prompt, e.Config.Duty)
 				return e, nil
 			}
 		}

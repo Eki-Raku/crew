@@ -121,13 +121,13 @@ func mvpReadProject(ctx context.Context, tx *sql.Tx, id string, includeArchived 
 	if err != nil {
 		return nil, err
 	}
-	positions, err := records(ctx, tx, `SELECT p.id,p.name,p.dimension,a.position_id IS NOT NULL FROM positions p
+	positions, err := records(ctx, tx, `SELECT p.id,p.name,p.prompt,p.default_group,a.position_id IS NOT NULL FROM positions p
 		LEFT JOIN mvp_archived_positions a ON a.position_id=p.id
 		WHERE p.project_id=? AND (? OR a.position_id IS NULL) ORDER BY p.rowid`, func(row *sql.Rows) (object, error) {
-		var id, name, dimension string
+		var id, name, prompt, group string
 		var archived bool
-		err := row.Scan(&id, &name, &dimension, &archived)
-		view := object{"id": id, "name": name, "dimension": dimension}
+		err := row.Scan(&id, &name, &prompt, &group, &archived)
+		view := object{"id": id, "name": name, "prompt": prompt, "default_group": group}
 		if archived {
 			view["archived"] = true
 		}
@@ -136,17 +136,17 @@ func mvpReadProject(ctx context.Context, tx *sql.Tx, id string, includeArchived 
 	if err != nil {
 		return nil, err
 	}
-	employees, err := records(ctx, tx, `SELECT e.id,e.position_id,e.name,e.config,e.archived FROM employees e
+	employees, err := records(ctx, tx, `SELECT e.id,e.position_id,e.grp,e.name,e.config,e.archived FROM employees e
 		JOIN positions p ON p.id=e.position_id WHERE p.project_id=? ORDER BY e.rowid`, func(row *sql.Rows) (object, error) {
-		var id, position, name string
+		var id, position, group, name string
 		var raw []byte
 		var archived bool
-		if err := row.Scan(&id, &position, &name, &raw, &archived); err != nil {
+		if err := row.Scan(&id, &position, &group, &name, &raw, &archived); err != nil {
 			return nil, err
 		}
 		var c config
 		err := json.Unmarshal(raw, &c)
-		return object{"id": id, "position_id": position, "name": name, "channel_id": c.Harness,
+		return object{"id": id, "position_id": position, "group": group, "name": name, "channel_id": c.Harness,
 			"model": c.Model, "effort": c.Effort, "instructions": c.Duty, "enabled": !archived}, err
 	}, id)
 	if err != nil {

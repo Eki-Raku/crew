@@ -171,7 +171,7 @@
 | 新增 channel.models | `{"channel_id":"antigravity","refresh":true}`，refresh 可省略 | `ChannelModelCatalog`，员工编辑器模型候选 | 桌面桥直接读取，空工作区可用。Codex 读本地缓存，Antigravity 采样进程内缓存 10 分钟，主动刷新间隔至少 30 秒 | 来源不可用时返回 `status:"unavailable"`、`reason` 和空候选数组，参数无效时返回 `invalid_request`。见 [MVP 桥契约](../contracts/mvp.md#渠道模型候选) |
 | 新增 task.events.read | `{"project_id":"p","from":"2026-12-01T16:00:00Z","to":"2026-12-08T16:00:00Z","tz":"Asia/Taipei","limit":100}` | TaskEventPage；weeklyEvents 的四系列与领取动态，区间结果供成功率复核 | 按 seq 升序；默认 100，1–500，后续加 page_cursor；区间最多 31 个当地自然日 | invalid_request、not_found、cursor_invalid；缺时数在 coverage |
 | 新增 resource.history.read | `{"project_id":"p","from":"2026-12-01T16:00:00Z","to":"2026-12-08T16:00:00Z","tz":"Asia/Taipei","measure":"tokens","channel_id":"codex","limit":100}` | ResourcePage；UsageSample、weeklyTokens、额度窗口趋势。可选 measure/channel_id/model/window_id，省略时取全部 | 同上，按 sampled_at instant、seq 升序；求差先找基线再分页 | 同上；从未采样为 samples:[]，未知值 null |
-| 新增 workspace.employees.read | `{"enabled":true,"query":"林","models":["m"],"limit":100}` | EmployeePage；EmployeesPage、员工 Inspector。可选 project_id/channel_id/position_id，enabled 缺省 true，null 表示全部；models 可含 null 表示未知模型 | 默认 100，1–200；先筛选再按 project_id、employee.id 排序，以 page_cursor 续读 | invalid_request、cursor_invalid、指定的项目未登记为 not_found；筛选无匹配为 [] |
+| 新增 workspace.employees.read | `{"enabled":true,"query":"林","models":["m"],"limit":100}` | EmployeePage；EmployeesPage、员工 Inspector。可选 project_id/channel_id/position_id/group，enabled 缺省 true，null 表示全部；models 可含 null 表示未知模型 | 默认 100，1–200；先筛选再按 project_id、employee.id 排序，以 page_cursor 续读 | invalid_request、cursor_invalid、指定的项目未登记为 not_found；筛选无匹配为 [] |
 
 所有时间字段使用 RFC 3339；请求须带偏移，服务端规范化 UTC 并校验 from < to、有效 IANA 名称和 limit。结束边界可以是未来的本地午夜，图仅展示截至当前生成时刻已有的事实。客户端翻完有界区间才发布完整图表，失败可保留上一完整结果。超范围返回 invalid_request，禁止静默截断。以下例子为解包后的 **data**。
 
@@ -292,10 +292,10 @@ Sol xhigh 按下表顺序实施，每片约半天至一天。每片交付可从�
 
 ## 10. MVP 项目与组织维护
 
-React 工作台通过 `Desktop.CallMVP` 更新项目名称与目录、改名岗位，以及归档或恢复项目和岗位。员工移岗与停用沿用 `employee.save`。请求字段、中文错误和恢复时的读取参数见 [MVP 桥契约](../contracts/mvp.md#项目岗位和员工)。
+React 工作台通过 `Desktop.CallMVP` 更新项目名称与目录、维护岗位名称、提示词和建议分组，以及归档或恢复项目和岗位。员工移岗与停用沿用 `employee.save`。请求字段、中文错误和恢复时的读取参数见 [MVP 桥契约](../contracts/mvp.md#项目岗位和员工)。
 
 项目改目录或归档、员工停用均检查相关执行是否结清。新执行使用当前目录，执行历史保留原目录。归档岗位前应先移岗或停用启用员工。SQLite 首次打开时创建缺失的项目、岗位归档标记表。
 
-团队岗位维度通过 `position.create` 和 `position.update` 保存。`coordination` 对应管理协调，`execution` 对应控制执行。SQLite v14 在原有岗位表增加 `dimension`。已有任务书经理当前所在的同项目岗位、旧层级为 `coordinator` 的岗位优先归入管理协调。其余岗位沿用新建时的默认规则，名称去掉首尾空白并忽略大小写后，包含「项目经理」「项目管理」「PMO」「协调」「调度」「总控」「主控」「项目主管」之一归入管理协调，其余归入控制执行。归档岗位同样回填，工作区控制岗在团队范围之外。
+团队分组存于员工，取值为 `management`（管理组）或 `execution`（执行组），`employee.save` 必须显式提供。岗位为项目内的标签，携带提示词 `prompt` 和用于客户端预填的建议分组 `default_group`，默认建议执行组。SQLite v15 原地迁移 v14，旧 `coordination` 映射为 `management` 并回填岗位建议分组和员工分组，移除旧列。工作区总控岗位仍在项目范围之外。
 
-工作台可通过 `project.read.positions[].dimension` 读取岗位维度，员工目录通过 `workspace.employees.read` 的 `employees[].position_dimension` 读取员工当前岗位维度。改名、归档及恢复保留维度。修改维度只影响分组，有员工或进行中的执行时也可保存。
+`project.read` 返回岗位提示词和建议分组，并在员工行返回所属分组。`workspace.employees.read` 可按员工 `group` 与 `position_id` 取交集。派工时把岗位提示词放在员工专属工作说明之前，两项都存在时用空行分隔。岗位提示词修改从下一次派工起生效，已派工记录继续使用原快照。

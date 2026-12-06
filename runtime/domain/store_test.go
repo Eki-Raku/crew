@@ -228,7 +228,7 @@ func git(t *testing.T, dir string, args ...string) string {
 
 func projectInput(id, kind string, roots []string) object {
 	return object{"project_id": id, "name": id, "kind": kind, "work_mode": "development", "roots": roots, "confirmation": source{"user", "example:project"},
-		"positions": []positionArgs{{id + "-lead", id, "pos-system", "coordinator", "Coordinator"}}}
+		"positions": []positionArgs{{id + "-lead", id, "pos-system", "coordinator", "Coordinator", "", nil}}}
 }
 
 func TestSharedGitRootAndForeignFiles(t *testing.T) {

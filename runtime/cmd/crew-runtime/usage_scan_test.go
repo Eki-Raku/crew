@@ -37,7 +37,7 @@ func TestUsageScanCommandSummary(t *testing.T) {
 	project := setup("project.create", map[string]string{"name": "fixture", "directory": t.TempDir()}, "project_id")
 	position := setup("position.create", map[string]string{"project_id": project, "name": "fixture"}, "position_id")
 	employee := setup("employee.save", map[string]string{
-		"project_id": project, "position_id": position, "name": "fixture", "channel_id": "codex",
+		"project_id": project, "position_id": position, "group": "execution", "name": "fixture", "channel_id": "codex",
 	}, "employee_id")
 	const nativeID = "private-native-fixture"
 	if err := store.BindSession(ctx, domain.SessionBinding{

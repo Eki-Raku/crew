@@ -118,12 +118,16 @@ func mvpCheckPositionName(ctx context.Context, tx *sql.Tx, project, position, na
 
 func mvpUpdatePosition(ctx context.Context, tx *sql.Tx, a mvpArgs, fields map[string]json.RawMessage) error {
 	_, rename := fields["name"]
-	dimension, err := requestedPositionDimension(fields["dimension"])
+	group, err := requestedGroup(fields["default_group"], defaultGroupError)
 	if err != nil {
 		return err
 	}
-	if !rename && dimension == "" {
-		return invalid("请提供岗位名称或岗位维度。")
+	prompt, err := requestedPositionPrompt(fields["prompt"])
+	if err != nil {
+		return err
+	}
+	if !rename && prompt == nil && group == "" {
+		return invalid("请提供岗位名称、岗位提示词或默认分组。")
 	}
 	old, _, err := mvpPositionByID(ctx, tx, a.Project, a.Position)
 	if err != nil {
@@ -138,10 +142,11 @@ func mvpUpdatePosition(ctx context.Context, tx *sql.Tx, a mvpArgs, fields map[st
 			}
 		}
 	}
-	if name == old && dimension == "" {
+	if name == old && prompt == nil && group == "" {
 		return nil
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE positions SET name=?,dimension=coalesce(nullif(?,''),dimension) WHERE id=?", name, dimension, a.Position)
+	_, err = tx.ExecContext(ctx, `UPDATE positions SET name=?,prompt=coalesce(?,prompt),
+		default_group=coalesce(nullif(?,''),default_group) WHERE id=?`, name, prompt, group, a.Position)
 	return err
 }
 

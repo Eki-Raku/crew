@@ -36,9 +36,9 @@ func TestDesktopMVPOrganizationRouting(t *testing.T) {
 	project := call("project.create", "create-project", fields{"name": "桥接项目", "directory": t.TempDir()})["project_id"]
 	position := call("position.create", "create-position", fields{"project_id": project, "name": "开发"})["position_id"]
 	call("employee.save", "create-disabled-employee", fields{"project_id": project, "position_id": position,
-		"name": "小林", "channel_id": "codex", "enabled": false})
-	if got := call("position.update", "update-dimension", fields{"project_id": project, "position_id": position,
-		"dimension": "coordination"}); !reflect.DeepEqual(got, fields{"position_id": position}) {
+		"name": "小林", "group": "execution", "channel_id": "codex", "enabled": false})
+	if got := call("position.update", "update-position-default", fields{"project_id": project, "position_id": position,
+		"default_group": "management", "prompt": "代码审查"}); !reflect.DeepEqual(got, fields{"position_id": position}) {
 		t.Fatal(got)
 	}
 	for _, item := range []struct {
@@ -62,11 +62,11 @@ func TestDesktopMVPOrganizationRouting(t *testing.T) {
 		t.Fatal(got)
 	}
 	if got := call("project.read", "", fields{"project_id": project, "include_archived": true})["positions"].([]any); len(got) != 1 ||
-		got[0].(fields)["name"] != "工程" || got[0].(fields)["dimension"] != "coordination" || got[0].(fields)["archived"] != true {
+		got[0].(fields)["name"] != "工程" || got[0].(fields)["default_group"] != "management" || got[0].(fields)["prompt"] != "代码审查" || got[0].(fields)["archived"] != true {
 		t.Fatal(got)
 	}
-	if got := call("workspace.employees.read", "", fields{"project_id": project, "enabled": false})["employees"].([]any); len(got) != 1 ||
-		got[0].(fields)["position_id"] != position || got[0].(fields)["position_dimension"] != "coordination" {
+	if got := call("workspace.employees.read", "", fields{"project_id": project, "group": "execution", "position_id": position, "enabled": false})["employees"].([]any); len(got) != 1 ||
+		got[0].(fields)["position_id"] != position || got[0].(fields)["group"] != "execution" {
 		t.Fatal(got)
 	}
 }

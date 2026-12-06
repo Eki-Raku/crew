@@ -451,21 +451,29 @@ def verify_mvp_organization(formats):
                 require(receipt[key] == request["data"][key], f"Incorrect {key} in {request['op']} receipt")
     for request in fixtures["invalid_requests"]:
         require(not request_validator.is_valid(request), f"Accepted invalid {request['op']} request")
+    position = {"op": "position.create", "request_id": "prompt-limit",
+                "data": {"project_id": "project-1", "name": "审查", "prompt": "　" + "界" * 8000 + "\n"}}
+    request_validator.validate(position)
+    position["data"]["prompt"] = "界" * 8001
+    require(not request_validator.is_valid(position), "Accepted a position prompt above the trimmed length limit")
     for exchange in fixtures["invalid_exchanges"]:
         require(not validator.is_valid(exchange), f"Accepted invalid {exchange['request']['op']} exchange")
     monitor = ROOT / "testdata" / "mvp-monitor"
     directory = {key: json.loads((monitor / f"employees.{key}.json").read_text())
                  for key in ("request", "response")}
     validator.validate(directory)
+    require(all(row["group"] == directory["request"]["data"]["group"]
+                for row in directory["response"]["data"]["employees"]),
+            "Employee directory example contains employees outside the group filter")
     validator.validate(json.loads((monitor / "employees.error.json").read_text()))
-    for invalid_dimension in (None, "management"):
+    for invalid_group in (None, "coordination", ""):
         bad = deepcopy(directory)
         row = bad["response"]["data"]["employees"][0]
-        if invalid_dimension is None:
-            del row["position_dimension"]
+        if invalid_group is None:
+            del row["group"]
         else:
-            row["position_dimension"] = invalid_dimension
-        require(not validator.is_valid(bad), "Accepted employee row without a valid position dimension")
+            row["group"] = invalid_group
+        require(not validator.is_valid(bad), "Accepted employee row without a valid employee group")
 
 
 def main():

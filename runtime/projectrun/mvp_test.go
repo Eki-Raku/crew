@@ -176,14 +176,14 @@ func (f *mvpFixture) declare() {
 	f.project = mvpID(f.call("project.create", "project", mvpObject{"name": "白鹭", "directory": f.space}, ""), "project_id")
 	position := mvpID(f.op("position.create", "position", mvpObject{"name": "自建审查岗"}, ""), "position_id")
 	for i, employee := range []struct {
-		id, name, provider, model, effort string
-		dest                              *string
+		id, name, provider, model, effort, group string
+		dest                                     *string
 	}{
-		{"lead", "项目经理", "codex", "fixture-manager", "low", &f.lead},
-		{"alpha", "权限甲", "codex", "fixture-alpha", "medium", &f.alpha},
-		{"beta", "隐私乙", "antigravity", "fixture-beta", "low", &f.beta},
+		{"lead", "项目经理", "codex", "fixture-manager", "low", "management", &f.lead},
+		{"alpha", "权限甲", "codex", "fixture-alpha", "medium", "execution", &f.alpha},
+		{"beta", "隐私乙", "antigravity", "fixture-beta", "low", "execution", &f.beta},
 	} {
-		*employee.dest = mvpID(f.op("employee.save", employee.id, mvpObject{"position_id": position, "name": employee.name,
+		*employee.dest = mvpID(f.op("employee.save", employee.id, mvpObject{"position_id": position, "group": employee.group, "name": employee.name,
 			"channel_id": employee.provider, "model": employee.model, "effort": employee.effort, "instructions": fmt.Sprintf("duties-%d", i)}, ""), "employee_id")
 	}
 }

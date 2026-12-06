@@ -1,9 +1,28 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestManagementDutyUsesPositionPrompt(t *testing.T) {
+	var w orgWorkspace
+	if err := json.Unmarshal([]byte(`{
+		"positions":[{"id":"position","level":"coordinator","prompt":"岗位职责"}],
+		"employees":[{"id":"manager","position_id":"position","config":{"duty_prompt":"专属说明"}}]
+	}`), &w); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := w.manager("manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := managementRequest("manager", "turn", "/test", "hello", "", manager.Config)
+	if request.DutyPrompt != "岗位职责\n\n专属说明" || w.Employees[0].Config.Duty != "专属说明" {
+		t.Fatalf("management request duty %q, saved employee duty %q", request.DutyPrompt, w.Employees[0].Config.Duty)
+	}
+}
 
 func TestConsecutiveManagementTurnsBindTheSameConversation(t *testing.T) {
 	config := employeeConfig{Model: "selected", Channel: "bound", Harness: "codex", Duty: "manage"}

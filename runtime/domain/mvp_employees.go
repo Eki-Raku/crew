@@ -18,6 +18,7 @@ type mvpEmployeeFilters struct {
 	Project      string
 	Channel      string
 	Position     string
+	Group        string
 	Models       map[string]struct{}
 	UnknownModel bool
 }
@@ -35,21 +36,21 @@ type mvpEmployeeQuota struct {
 }
 
 type mvpEmployeeRow struct {
-	ID                string           `json:"id"`
-	Name              string           `json:"name"`
-	Enabled           bool             `json:"enabled"`
-	Project           string           `json:"project_id"`
-	ProjectName       string           `json:"project_name"`
-	Channel           string           `json:"channel_id"`
-	ChannelKey        string           `json:"channel_key"`
-	ChannelName       string           `json:"channel_name"`
-	Position          string           `json:"position_id"`
-	PositionName      string           `json:"position_name"`
-	PositionDimension string           `json:"position_dimension"`
-	Model             *string          `json:"model"`
-	Quota             mvpEmployeeQuota `json:"quota"`
-	ActivityState     *string          `json:"activity_state"`
-	LastActivityAt    *string          `json:"last_activity_at"`
+	ID             string           `json:"id"`
+	Name           string           `json:"name"`
+	Enabled        bool             `json:"enabled"`
+	Project        string           `json:"project_id"`
+	ProjectName    string           `json:"project_name"`
+	Channel        string           `json:"channel_id"`
+	ChannelKey     string           `json:"channel_key"`
+	ChannelName    string           `json:"channel_name"`
+	Position       string           `json:"position_id"`
+	PositionName   string           `json:"position_name"`
+	Group          string           `json:"group"`
+	Model          *string          `json:"model"`
+	Quota          mvpEmployeeQuota `json:"quota"`
+	ActivityState  *string          `json:"activity_state"`
+	LastActivityAt *string          `json:"last_activity_at"`
 }
 
 type mvpEmployeePage struct {
@@ -61,6 +62,13 @@ type mvpEmployeePage struct {
 }
 
 func mvpEmployeeParams(raw json.RawMessage, fields map[string]json.RawMessage) (mvpEmployeeFilters, int, error) {
+	if err := mvpCheckFields(fields, "enabled", "query", "project_id", "channel_id", "position_id", "group", "models", "limit", "page_cursor"); err != nil {
+		return mvpEmployeeFilters{}, 0, err
+	}
+	group, err := requestedGroup(fields["group"], employeeGroupError)
+	if err != nil {
+		return mvpEmployeeFilters{}, 0, err
+	}
 	enabled := true
 	in := struct {
 		Enabled  *bool     `json:"enabled"`
@@ -89,7 +97,7 @@ func mvpEmployeeParams(raw json.RawMessage, fields map[string]json.RawMessage) (
 		return mvpEmployeeFilters{}, 0, invalid("每页条数须为 1 至 200 的整数。")
 	}
 	q := mvpEmployeeFilters{Enabled: in.Enabled, Query: strings.ToLower(strings.TrimSpace(in.Query)),
-		Project: in.Project, Channel: in.Channel, Position: in.Position}
+		Project: in.Project, Channel: in.Channel, Position: in.Position, Group: group}
 	if in.Models != nil {
 		q.Models = make(map[string]struct{}, len(in.Models))
 		for _, model := range in.Models {
@@ -108,6 +116,7 @@ func (q mvpEmployeeFilters) matches(row mvpEmployeeRow) bool {
 		q.Project != "" && q.Project != row.Project ||
 		q.Channel != "" && q.Channel != row.Channel ||
 		q.Position != "" && q.Position != row.Position ||
+		q.Group != "" && q.Group != row.Group ||
 		q.Query != "" && !strings.Contains(strings.ToLower(row.Name), q.Query) {
 		return false
 	}
@@ -148,7 +157,7 @@ func (s *Store) mvpReadEmployees(ctx context.Context, tx *sql.Tx, raw json.RawMe
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.name,NOT e.archived,p.id,p.name,c.app_id,c.id,
-		pos.id,pos.name,pos.dimension,NULLIF(json_extract(e.config,'$.model'),'')
+		pos.id,pos.name,e.grp,NULLIF(json_extract(e.config,'$.model'),'')
 		FROM mvp_projects m JOIN projects p ON p.id=m.project_id
 		JOIN positions pos ON pos.project_id=p.id
 		JOIN employees e ON e.position_id=pos.id
@@ -165,7 +174,7 @@ func (s *Store) mvpReadEmployees(ctx context.Context, tx *sql.Tx, raw json.RawMe
 	for rows.Next() {
 		row := mvpEmployeeRow{Quota: mvpEmployeeQuota{Status: "unknown"}}
 		if err := rows.Scan(&row.ID, &row.Name, &row.Enabled, &row.Project, &row.ProjectName,
-			&row.Channel, &row.ChannelKey, &row.Position, &row.PositionName, &row.PositionDimension, &row.Model); err != nil {
+			&row.Channel, &row.ChannelKey, &row.Position, &row.PositionName, &row.Group, &row.Model); err != nil {
 			return mvpEmployeePage{}, err
 		}
 		row.ChannelName = mvpChannelName(row.Channel)

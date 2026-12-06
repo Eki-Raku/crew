@@ -2,6 +2,7 @@
   "op": "workspace.employees.read",
   "data": {
     "enabled": true,
+    "group": "execution",
     "limit": 200,
     "models": [
       "atlas",

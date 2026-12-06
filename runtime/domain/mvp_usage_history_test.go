@@ -336,7 +336,7 @@ func TestMVPUsageHistoryCoverageAndFilters(t *testing.T) {
 	other := f.call("project.create", "usage-other", object{"name": "用量二", "directory": t.TempDir()}).Data.(object)["project_id"].(string)
 	position := f.call("position.create", "usage-position", object{"project_id": other, "name": "用量岗位"}).Data.(object)["position_id"]
 	employee := f.call("employee.save", "usage-employee", object{"project_id": other, "position_id": position,
-		"name": "用量员工", "channel_id": "antigravity"}).Data.(object)["employee_id"].(string)
+		"name": "用量员工", "group": "execution", "channel_id": "antigravity"}).Data.(object)["employee_id"].(string)
 	v := f.usageSession(other, employee, "antigravity", "second-thread")
 	f.writeUsage(v, "first-dated", from)
 	check(read(object{"project_id": other}), "complete", 1, 0)

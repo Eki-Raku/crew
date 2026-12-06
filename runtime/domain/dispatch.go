@@ -15,6 +15,7 @@ type DispatchIntent struct {
 	ProjectID, ExecutionID, EmployeeID, TaskID, StepID, StepKind, WorkspaceID, WorkspaceRoot, Instructions, Model, Harness, ChannelID, CredentialRef, DutyPrompt string
 	ConfigRevision, ChannelRevision                                                                                                                              int
 	Effort                                                                                                                                                       string            `json:",omitempty"`
+	PositionPrompt                                                                                                                                               string            `json:",omitempty"`
 	MVPAssignment                                                                                                                                                *MVPClaimIdentity `json:",omitempty"`
 	Binding                                                                                                                                                      ChannelBinding
 	Objective, Task                                                                                                                                              json.RawMessage
@@ -137,6 +138,11 @@ func (s *Store) reserveWithBinding(ctx context.Context, tx *sql.Tx, r request, q
 	if c.Revision != a.ConfigRevision {
 		return "", conflict("Employee configuration changed.")
 	}
+	var positionPrompt string
+	if err = tx.QueryRowContext(ctx, `SELECT p.prompt FROM employees e JOIN positions p ON p.id=e.position_id
+		WHERE e.id=?`, a.Employee).Scan(&positionPrompt); err != nil {
+		return "", err
+	}
 	var busy int
 	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped')", a.Employee).Scan(&busy); err != nil {
 		return "", err
@@ -174,8 +180,16 @@ func (s *Store) reserveWithBinding(ctx context.Context, tx *sql.Tx, r request, q
 	}
 	ob, _ := json.Marshal(g)
 	tb, _ := json.Marshal(t)
-	d := DispatchIntent{AutomaticQuotaHandoff: auto, Handoff: packet, ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind, WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.stepInstructions(*st), Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding, DutyPrompt: c.Duty, ConfigRevision: c.Revision, Objective: ob, Task: tb}
-	d.Effort = c.Effort
+	// Keep the raw employee config for revision checks while freezing the effective duty for launch.
+	d := DispatchIntent{
+		AutomaticQuotaHandoff: auto, Handoff: packet,
+		ProjectID: p, ExecutionID: a.Run, EmployeeID: a.Employee, TaskID: t.ID, StepID: st.ID, StepKind: st.Kind,
+		WorkspaceID: t.Workspace.ID, WorkspaceRoot: t.Workspace.Root, Instructions: t.stepInstructions(*st),
+		Model: c.Model, Harness: c.Harness, ChannelID: c.ChannelID, Effort: c.Effort,
+		CredentialRef: binding.CredentialRef, ChannelRevision: binding.Revision, Binding: binding,
+		PositionPrompt: positionPrompt, DutyPrompt: EffectiveDuty(positionPrompt, c.Duty), ConfigRevision: c.Revision,
+		Objective: ob, Task: tb,
+	}
 	if local != nil {
 		d.MVPAssignment, err = mvpClaimIdentity(ctx, tx, t.Project, t.ID, a.Employee)
 		if err != nil {

@@ -322,7 +322,7 @@ func registerClaudeQuotaProject(t *testing.T, store *domain.Store) {
 	call("project.create", `{"project_id":"fixture-project","kind":"daily","name":"Fixture project","work_mode":"development","roots":[],
 		"positions":[{"id":"fixture-lead","project_id":"fixture-project","parent_id":"pos-system","level":"coordinator","name":"Lead"}],
 		"confirmation":{"kind":"user","ref":"fixture"}}`)
-	call("employee.hire", `{"project_id":"fixture-project","employee_id":"fixture-employee","name":"Fixture employee","position_id":"fixture-lead",
+	call("employee.hire", `{"project_id":"fixture-project","employee_id":"fixture-employee","name":"Fixture employee","position_id":"fixture-lead","group":"execution",
 		"config":{"revision":1,"model":"fixture-sonnet","harness":"claude","channel_id":"claude-fixture","duty_prompt":"Observe quota"},
 		"confirmation":{"kind":"user","ref":"fixture"}}`)
 }

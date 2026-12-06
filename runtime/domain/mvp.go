@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -65,6 +66,7 @@ type mvpArgs struct {
 	Model           string   `json:"model"`
 	Effort          string   `json:"effort"`
 	Duty            string   `json:"instructions"`
+	Group           string   `json:"-"`
 	Enabled         *bool    `json:"enabled"`
 	Archived        *bool    `json:"archived"`
 	IncludeArchived bool     `json:"include_archived"`
@@ -99,6 +101,15 @@ func mvpReply(err error) (MVPReply, error) {
 		return MVPFailure("conflict", "此目录或记录已经存在。"), nil
 	}
 	return MVPReply{}, err
+}
+
+func mvpCheckFields(fields map[string]json.RawMessage, allowed ...string) error {
+	for name := range fields {
+		if !slices.Contains(allowed, name) {
+			return invalid("请求包含不支持的字段。")
+		}
+	}
+	return nil
 }
 
 func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutable) (MVPReply, error) {
@@ -142,6 +153,22 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 	defer tx.Rollback()
 	if !read {
 		raw, err := lookupReceipt(ctx, tx, key, digest[:])
+		if err != nil {
+			return mvpReply(err)
+		}
+		switch req.Op {
+		case "position.create":
+			err = mvpCheckFields(fields, "project_id", "name", "prompt", "default_group")
+		case "position.update":
+			err = mvpCheckFields(fields, "project_id", "position_id", "name", "prompt", "default_group")
+		case "employee.save":
+			if err = mvpCheckFields(fields, "project_id", "employee_id", "position_id", "group", "name", "channel_id", "model", "effort", "instructions", "enabled"); err == nil {
+				a.Group, err = requestedGroup(fields["group"], employeeGroupError)
+				if err == nil && a.Group == "" {
+					err = invalid("请选择所属分组。")
+				}
+			}
+		}
 		if err != nil {
 			return mvpReply(err)
 		}
@@ -200,7 +227,7 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 			err = mvpArchiveProject(ctx, tx, p.ID, a.Archived)
 		case "position.create":
 			data = object{"position_id": id}
-			err = mvpCreatePosition(ctx, tx, a.Project, id, a.Name, fields["dimension"])
+			err = mvpCreatePosition(ctx, tx, a.Project, id, a.Name, fields)
 		case "position.update":
 			data = object{"position_id": a.Position}
 			err = mvpUpdatePosition(ctx, tx, a, fields)
@@ -380,8 +407,12 @@ func (s *Store) mvpCreateProject(ctx context.Context, tx *sql.Tx, id string, a m
 	return nil
 }
 
-func mvpCreatePosition(ctx context.Context, tx *sql.Tx, project, id, name string, rawDimension json.RawMessage) error {
-	dimension, err := requestedPositionDimension(rawDimension)
+func mvpCreatePosition(ctx context.Context, tx *sql.Tx, project, id, name string, fields map[string]json.RawMessage) error {
+	group, err := requestedGroup(fields["default_group"], defaultGroupError)
+	if err != nil {
+		return err
+	}
+	prompt, err := requestedPositionPrompt(fields["prompt"])
 	if err != nil {
 		return err
 	}
@@ -389,11 +420,11 @@ func mvpCreatePosition(ctx context.Context, tx *sql.Tx, project, id, name string
 	if err := mvpCheckPositionName(ctx, tx, project, id, name); err != nil {
 		return err
 	}
-	if dimension == "" {
-		dimension = defaultPositionDimension(name, false)
+	if group == "" {
+		group = executionGroup
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name,dimension)
-		VALUES(?,?,NULL,'executor',?,?)`, id, project, name, dimension)
+	_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name,prompt,default_group)
+		VALUES(?,?,NULL,'executor',?,coalesce(?,''),?)`, id, project, name, prompt, group)
 	return err
 }
 
@@ -456,11 +487,11 @@ func mvpSaveEmployee(ctx context.Context, tx *sql.Tx, id string, a mvpArgs, key 
 	body, _ := json.Marshal(c)
 	if a.Employee == "" {
 		origin, _ := json.Marshal(source{"user", key})
-		_, err = tx.ExecContext(ctx, `INSERT INTO employees(id,name,position_id,channel_id,config,hiring_source,archived)
-			VALUES(?,?,?,?,?,?,?)`, id, name, a.Position, channel, string(body), string(origin), archived)
+		_, err = tx.ExecContext(ctx, `INSERT INTO employees(id,name,position_id,grp,channel_id,config,hiring_source,archived)
+			VALUES(?,?,?,?,?,?,?,?)`, id, name, a.Position, a.Group, channel, string(body), string(origin), archived)
 	} else {
-		_, err = tx.ExecContext(ctx, "UPDATE employees SET name=?,position_id=?,channel_id=?,config=?,archived=? WHERE id=?",
-			name, a.Position, channel, string(body), archived, id)
+		_, err = tx.ExecContext(ctx, "UPDATE employees SET name=?,position_id=?,grp=?,channel_id=?,config=?,archived=? WHERE id=?",
+			name, a.Position, a.Group, channel, string(body), archived, id)
 	}
 	if err != nil {
 		return err

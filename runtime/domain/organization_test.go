@@ -11,14 +11,14 @@ func TestOrganizationTreeAndExclusiveEmployeeOwnership(t *testing.T) {
 	initializeTeam(t, s)
 	p := projectInput("topic", "topic", []string{})
 	positions := []positionArgs{
-		{"engineer", "topic", "lead", "executor", "Developer"},
-		{"lead", "topic", "coordinator", "coordinator", "Engineering lead"},
-		{"coordinator", "topic", "pos-system", "coordinator", "Project coordinator"},
+		{"engineer", "topic", "lead", "executor", "Developer", "", nil},
+		{"lead", "topic", "coordinator", "coordinator", "Engineering lead", "", nil},
+		{"coordinator", "topic", "pos-system", "coordinator", "Project coordinator", "", nil},
 	}
 	p["positions"] = positions
 	req(t, s, "create", "project.create", p, "")
 	hire := func(request, project, id, pos, code string) {
-		req(t, s, request, "employee.hire", employeeArgs{project, id, pos, id, config{1, "fixture-model", "codex", "channel-local", "perform assigned duty", ""}, source{"user", "confirmed-" + request}}, code)
+		req(t, s, request, "employee.hire", employeeArgs{project, id, pos, id, config{1, "fixture-model", "codex", "channel-local", "perform assigned duty", ""}, source{"user", "confirmed-" + request}, executionGroup}, code)
 	}
 	hire("pm", "topic", "pm", "coordinator", "")
 	hire("dev", "topic", "dev", "engineer", "")
@@ -52,9 +52,9 @@ func TestOrganizationTreeAndExclusiveEmployeeOwnership(t *testing.T) {
 		key       string
 		positions []positionArgs
 	}{
-		{"skip-coordinator", []positionArgs{{"direct", "bad", "pos-system", "executor", "Developer"}}},
-		{"foreign-parent", []positionArgs{{"foreign", "bad", "coordinator", "executor", "Developer"}}},
-		{"cycle", []positionArgs{{"one", "bad", "two", "coordinator", "One"}, {"two", "bad", "one", "coordinator", "Two"}}},
+		{"skip-coordinator", []positionArgs{{"direct", "bad", "pos-system", "executor", "Developer", "", nil}}},
+		{"foreign-parent", []positionArgs{{"foreign", "bad", "coordinator", "executor", "Developer", "", nil}}},
+		{"cycle", []positionArgs{{"one", "bad", "two", "coordinator", "One", "", nil}, {"two", "bad", "one", "coordinator", "Two", "", nil}}},
 	} {
 		bad := projectInput("bad", "topic", []string{})
 		bad["positions"] = tc.positions

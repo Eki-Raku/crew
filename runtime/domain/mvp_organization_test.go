@@ -136,13 +136,13 @@ func TestMVPPositionAndEmployeeChanges(t *testing.T) {
 		}
 	}
 
-	employee := object{"project_id": project, "position_id": oldPos, "name": " 小林 ", "channel_id": "codex"}
+	employee := object{"project_id": project, "position_id": oldPos, "group": "execution", "name": " 小林 ", "channel_id": "codex"}
 	employeeID := f.id("employee.save", "hire", "employee_id", employee)
-	blocker := object{"project_id": project, "position_id": oldPos, "name": "小陈", "channel_id": "codex"}
+	blocker := object{"project_id": project, "position_id": oldPos, "group": "execution", "name": "小陈", "channel_id": "codex"}
 	blockerID := f.id("employee.save", "hire-blocker", "employee_id", blocker)
 	archive := object{"project_id": project, "position_id": oldPos, "archived": true}
 	f.reject("position.archive", archive, "conflict", "此岗位仍有 2 名启用员工，请先移岗或停用。")
-	duplicate := object{"project_id": project, "position_id": newPos, "name": "小林", "channel_id": "codex"}
+	duplicate := object{"project_id": project, "position_id": newPos, "group": "execution", "name": "小林", "channel_id": "codex"}
 	f.reject("employee.save", duplicate, "conflict", "此项目已有同名的启用员工。")
 	duplicate["enabled"] = false
 	duplicateID := f.id("employee.save", "disabled-name", "employee_id", duplicate)
@@ -206,7 +206,7 @@ func TestMVPOrganizationExecutionConflictsAndRelocatedRetry(t *testing.T) {
 	oldDir, newDir := t.TempDir(), t.TempDir()
 	project := f.id("project.create", "project", "project_id", object{"name": "项目", "directory": oldDir})
 	position := f.id("position.create", "position", "position_id", object{"project_id": project, "name": "开发"})
-	employee := object{"project_id": project, "position_id": position, "name": "小林", "channel_id": "codex"}
+	employee := object{"project_id": project, "position_id": position, "group": "execution", "name": "小林", "channel_id": "codex"}
 	employeeID := f.id("employee.save", "hire", "employee_id", employee)
 	task := f.id("task.create", "task", "task_id", object{"project_id": project, "title": "草稿", "objective": "完成草稿", "acceptance": []string{"有结果"}})
 	request := object{"project_id": project, "task_id": task, "employee_id": employeeID}
@@ -235,9 +235,10 @@ func TestMVPOrganizationExecutionConflictsAndRelocatedRetry(t *testing.T) {
 		f.reject("employee.save", employee, "conflict", "员工仍有执行进行中或等待对账，暂不能停用。")
 	}
 	f.call("project.update", "rename-while-active", object{"project_id": project, "name": "新名称"}, nil)
-	f.call("position.update", "dimension-while-active", object{"project_id": project, "position_id": position, "dimension": "coordination"}, nil)
+	f.call("position.update", "position-while-active", object{"project_id": project, "position_id": position, "default_group": "management", "prompt": "审查任务"}, nil)
 	if got := f.project(project, false); got["project"].(mvpProject).Directory != original.WorkspaceRoot ||
-		got["employees"].([]object)[0]["enabled"] != true || got["positions"].([]object)[0]["dimension"] != "coordination" {
+		got["employees"].([]object)[0]["enabled"] != true || got["positions"].([]object)[0]["default_group"] != "management" ||
+		got["employees"].([]object)[0]["group"] != "execution" {
 		t.Fatalf("active project, employee or position changed unexpectedly: %v", got)
 	}
 	if _, err := f.store.db.Exec("UPDATE executions SET state='reserved' WHERE id=?", run); err != nil {
@@ -251,7 +252,8 @@ func TestMVPOrganizationExecutionConflictsAndRelocatedRetry(t *testing.T) {
 	retry := f.id("task.dispatch", "retry", "execution_id", request)
 	newIntent, err := f.store.ExecutionIntent(t.Context(), project, retry)
 	want, dirErr := filepath.EvalSymlinks(newDir)
-	if err != nil || dirErr != nil || newIntent.WorkspaceRoot != want || newIntent.WorkspaceID != original.WorkspaceID {
+	if err != nil || dirErr != nil || newIntent.WorkspaceRoot != want || newIntent.WorkspaceID != original.WorkspaceID ||
+		newIntent.DutyPrompt != "审查任务" || newIntent.ConfigRevision != original.ConfigRevision {
 		t.Fatalf("new execution root %q, want %q, errors %v %v", newIntent.WorkspaceRoot, want, err, dirErr)
 	}
 	if oldIntent, err := f.store.ExecutionIntent(t.Context(), project, run); err != nil || !reflect.DeepEqual(oldIntent, original) {
@@ -273,7 +275,7 @@ func TestMVPArchiveTablesInitializeExistingCurrentVersion(t *testing.T) {
 	f := newMVPOrgTest(t, root)
 	project := f.id("project.create", "project", "project_id", object{"name": "已登记项目", "directory": t.TempDir()})
 	pos := f.id("position.create", "position", "position_id", object{"project_id": project, "name": "开发"})
-	f.id("employee.save", "employee", "employee_id", object{"project_id": project, "position_id": pos, "name": "小林", "channel_id": "codex"})
+	f.id("employee.save", "employee", "employee_id", object{"project_id": project, "position_id": pos, "group": "execution", "name": "小林", "channel_id": "codex"})
 	before := asJSON(t, f.project(project, false))
 	if _, err := f.store.db.Exec("DROP TABLE mvp_archived_positions; DROP TABLE mvp_archived_projects"); err != nil {
 		t.Fatal(err)

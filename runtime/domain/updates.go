@@ -92,9 +92,12 @@ func (s *Store) configure(ctx context.Context, tx *sql.Tx, r request) (string, e
 	if _, err = tx.ExecContext(ctx, "UPDATE employees SET config=?,channel_id=? WHERE id=?", string(next), c.ChannelID, a.ID); err != nil {
 		return "", err
 	}
-	var run, p string
+	var run, p, positionPrompt string
 	var mode DutyPromptMode
-	err = tx.QueryRowContext(ctx, "SELECT id,project_id,duty_prompt_mode FROM executions WHERE employee_id=? AND state NOT IN ('exited','failed','stopped')", a.ID).Scan(&run, &p, &mode)
+	err = tx.QueryRowContext(ctx, `SELECT e.id,e.project_id,e.duty_prompt_mode,
+		CASE WHEN e.duty_prompt_mode='at_launch' THEN pos.prompt ELSE coalesce(json_extract(e.intent,'$.PositionPrompt'),'') END
+		FROM executions e JOIN employees emp ON e.employee_id=emp.id JOIN positions pos ON pos.id=emp.position_id
+		WHERE e.employee_id=? AND e.state NOT IN ('exited','failed','stopped')`, a.ID).Scan(&run, &p, &mode, &positionPrompt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a.ID, nil
 	}
@@ -105,7 +108,12 @@ func (s *Store) configure(ctx context.Context, tx *sql.Tx, r request) (string, e
 	if mode == DutyPromptAtLaunch {
 		dutyStatus = "next_execution"
 	}
-	for _, f := range []struct{ key, old, new, status string }{{"duty_prompt", old.Duty, c.Duty, dutyStatus}, {"model", old.Model, c.Model, "next_execution"}, {"harness", old.Harness, c.Harness, "next_execution"}, {"channel_id", old.ChannelID, c.ChannelID, "next_execution"}} {
+	for _, f := range []struct{ key, old, new, status string }{
+		{"duty_prompt", EffectiveDuty(positionPrompt, old.Duty), EffectiveDuty(positionPrompt, c.Duty), dutyStatus},
+		{"model", old.Model, c.Model, "next_execution"},
+		{"harness", old.Harness, c.Harness, "next_execution"},
+		{"channel_id", old.ChannelID, c.ChannelID, "next_execution"},
+	} {
 		if f.old == f.new {
 			continue
 		}
