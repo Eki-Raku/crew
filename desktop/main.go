@@ -14,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 )
 
 //go:embed all:frontend/dist
@@ -61,9 +62,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	size := loadWindowSize(root)
 	lockID := fmt.Sprintf("org.crew.workbench.desktop.%x", sha256.Sum256([]byte(root)))
 	err = wails.Run(&options.App{
-		Title: "Crew 工作台", Width: 1240, Height: 810, MinWidth: 820, MinHeight: 540,
+		Title: "Crew 工作台", Width: size.Width, Height: size.Height, MinWidth: minWindowWidth, MinHeight: minWindowHeight,
+		// A non-nil Mac block enables the native zoom (green) button; without it Wails disables it.
+		Mac:                &mac.Options{},
+		OnBeforeClose:      func(ctx context.Context) bool { desktop.rememberWindowSize(ctx, root); return false },
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID},
 		AssetServer:        &assetserver.Options{Assets: assets},
 		OnStartup:          desktop.startup, OnShutdown: desktop.shutdown, Bind: []interface{}{desktop},
