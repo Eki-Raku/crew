@@ -1130,8 +1130,8 @@
 
 
 .cw-shell__position { position: relative; }
-.cw-shell__position .ui-settings-group__title { min-height: 32px; padding-right: 88px; }
-.cw-shell__desk-entry { position: absolute; right: 8px; top: 0; }
+.cw-shell__position .ui-settings-group__title { min-height: 32px; }
+.cw-shell__desk-entry { display: inline-flex; align-items: center; margin-right: 4px; }
 .cw-shell__member .ui-settings-row__label { display: none; }
 .cw-shell__member .ui-settings-row__control { width: 100%; }
 .cw-shell__member .cw-shell__member-row > button:first-child { display: flex; width: 100%; align-items: center; gap: 8px; font: inherit; color: inherit; border: 0; background: transparent; cursor: pointer; }
