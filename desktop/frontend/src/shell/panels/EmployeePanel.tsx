@@ -1,7 +1,7 @@
 /** 新建 / 编辑员工右侧抽屉（§18.5.2 / §18.6） */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBridgeErrorMessage, MVPBridgeError, newRequestId, type MVPOperationClient } from '@/features/bridge'
-import type { Channel, ChannelInspectResult, Employee, Position } from '@/features/types'
+import type { Channel, ChannelModelCandidate, ChannelModelsResult, Employee, Position } from '@/features/types'
 import {
   Button,
   ChannelIcon,
@@ -20,13 +20,55 @@ import {
 } from '@/ui'
 import { IconAlertCircle } from '@/ui/icons'
 
+const EFFORT_LABELS: Record<string, string> = {
+  low: '低 · 轻量快速',
+  medium: '中 · 常规均衡',
+  high: '高 · 深入推理',
+  xhigh: '极高 · 深度推理',
+  max: '最高 · 极限推理',
+  ultra: '极速 · 超强推理',
+}
+
 const EFFORT_OPTIONS = [
   { value: '', label: '沿用渠道默认' },
-  { value: 'low', label: '低 · 轻量快速' },
-  { value: 'medium', label: '中 · 常规均衡' },
-  { value: 'high', label: '高 · 深入推理' },
-  { value: 'xhigh', label: '极高 · 深度推理' },
+  { value: 'low', label: EFFORT_LABELS.low },
+  { value: 'medium', label: EFFORT_LABELS.medium },
+  { value: 'high', label: EFFORT_LABELS.high },
+  { value: 'xhigh', label: EFFORT_LABELS.xhigh },
 ]
+
+const REFRESH_COOLDOWN_MS = 30_000
+
+function formatEffortOptionLabel(value: string): string {
+  return EFFORT_LABELS[value] ?? value
+}
+
+function formatUnavailableModelHint(result: ChannelModelsResult, channel?: Channel): string {
+  const channelLabel = channel ? channelShortName(channel) : result.channel_id
+  switch (result.reason) {
+    case 'no_cache':
+      return `尚未读取到 ${channelLabel} 的模型缓存（运行一次 ${channelLabel} 后会生成），可直接输入模型标识`
+    case 'invalid_cache':
+      return `${channelLabel} 模型缓存格式异常，可直接输入模型标识`
+    case 'cli_missing':
+      return `找不到 ${channelLabel} CLI，请确认已安装，或直接输入模型标识`
+    case 'timeout':
+    case 'command_failed':
+    case 'parse_failed':
+      return '读取失败，可直接输入模型标识'
+    case 'unsupported':
+      return '该渠道暂无候选列表，可直接输入模型标识'
+    default:
+      return '未能读取模型候选，可直接输入模型标识'
+  }
+}
+
+function hasEmbeddedEffortSlug(channelId: string, channel: Channel | undefined, slug: string): boolean {
+  const trimmed = slug.trim()
+  if (!trimmed) return false
+  const isAntigravity = channelId === 'antigravity' || channel?.provider === 'antigravity'
+  return isAntigravity && /-(?:low|medium|high|xhigh|max|ultra|minimal)$/i.test(trimmed)
+}
 
 export interface EmployeePanelProps {
   open: boolean
@@ -94,6 +136,7 @@ export function EmployeePanel({
   }>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [channelSwitchHint, setChannelSwitchHint] = useState<string | null>(null)
+  const [effortSwitchHint, setEffortSwitchHint] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [enablingChannel, setEnablingChannel] = useState(false)
 
@@ -103,9 +146,11 @@ export function EmployeePanel({
   const [quickPositionError, setQuickPositionError] = useState<string | undefined>()
   const [creatingPosition, setCreatingPosition] = useState(false)
 
-  // 模型候选与 inspect
-  const [inspectLoading, setInspectLoading] = useState(false)
-  const [inspectResult, setInspectResult] = useState<ChannelInspectResult | null>(null)
+  // 模型候选缓存与手动刷新冷却（按渠道缓存在面板会话内）
+  const [modelsByChannel, setModelsByChannel] = useState<Record<string, ChannelModelsResult>>({})
+  const [modelsLoading, setModelsLoading] = useState(false)
+  const [refreshCooldownByChannel, setRefreshCooldownByChannel] = useState<Record<string, number>>({})
+  const [cooldownHint, setCooldownHint] = useState<string | null>(null)
 
   const sessionInitializedRef = useRef(false)
   const requestStateRef = useRef<{ signature: string; requestId: string } | null>(null)
@@ -114,6 +159,11 @@ export function EmployeePanel({
   useEffect(() => {
     if (!open) {
       sessionInitializedRef.current = false
+      setModelsByChannel({})
+      setModelsLoading(false)
+      setRefreshCooldownByChannel({})
+      setCooldownHint(null)
+      setEffortSwitchHint(null)
       return
     }
     if (loadingProjectConfig) return
@@ -150,6 +200,8 @@ export function EmployeePanel({
     setErrors({})
     setFormError(null)
     setChannelSwitchHint(null)
+    setEffortSwitchHint(null)
+    setCooldownHint(null)
     setSubmitting(false)
     setShowQuickPosition(positions.length === 0)
     setQuickPositionName('')
@@ -157,74 +209,105 @@ export function EmployeePanel({
     requestStateRef.current = null
   }, [open, loadingProjectConfig, mode, employee, defaultPositionId, positions, channels])
 
-  // 当选择渠道变化时，调用 channel.inspect（不传 refresh: true）
+  // 当选择渠道变化时，按面板会话缓存读取 channel.models（非阻塞）
   useEffect(() => {
-    if (!open || loadingProjectConfig || !client || !projectId || !channelId) {
-      setInspectResult(null)
-      setInspectLoading(false)
+    if (!open || loadingProjectConfig || !client || !channelId) {
+      setModelsLoading(false)
+      return
+    }
+    if (modelsByChannel[channelId]) {
+      setModelsLoading(false)
       return
     }
     let active = true
-    setInspectLoading(true)
+    setModelsLoading(true)
     client
-      .inspectChannel(projectId, channelId, model.trim(), false)
+      .listChannelModels(channelId, false)
       .then((res) => {
-        if (active) setInspectResult(res)
+        if (!active) return
+        setModelsByChannel((prev) => ({ ...prev, [channelId]: res }))
       })
       .catch(() => {
-        if (active) setInspectResult(null)
+        if (!active) return
+        setModelsByChannel((prev) => ({
+          ...prev,
+          [channelId]: {
+            channel_id: channelId,
+            status: 'unavailable',
+            reason: 'command_failed',
+            source_label: channelId,
+            models: [],
+          },
+        }))
       })
       .finally(() => {
-        if (active) setInspectLoading(false)
+        if (active) setModelsLoading(false)
       })
     return () => {
       active = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, loadingProjectConfig, client, projectId, channelId])
+  }, [open, loadingProjectConfig, client, channelId, modelsByChannel])
 
   const selectedChannel = channels.find((c) => c.id === channelId)
+  const channelModelsResult = channelId ? modelsByChannel[channelId] : undefined
 
-  const buildModelOptionsForChannel = (ch?: Channel, inspected?: ChannelInspectResult | null): ComboboxOption[] => {
-    const map = new Map<string, ComboboxOption>()
-    if (ch?.model_catalog) {
-      for (const item of ch.model_catalog) {
-        if (!item.slug) continue
-        map.set(item.slug, {
-          value: item.slug,
-          label: item.slug,
-          description: item.description,
-        })
-      }
-    }
-    if (ch?.models) {
-      for (const slug of ch.models) {
-        if (!slug || map.has(slug)) continue
-        map.set(slug, { value: slug, label: slug })
-      }
-    }
-    if (inspected?.model?.slug && inspected.model.status === 'known') {
-      const existing = map.get(inspected.model.slug)
-      map.set(inspected.model.slug, {
-        value: inspected.model.slug,
-        label: inspected.model.slug,
-        description: inspected.model.description ?? existing?.description,
-      })
-    }
-    return Array.from(map.values())
-  }
+  const candidates: ChannelModelCandidate[] = useMemo(() => {
+    if (channelModelsResult?.status !== 'known') return []
+    return channelModelsResult.models.filter((item) => Boolean(item.slug))
+  }, [channelModelsResult])
 
-  const modelOptions = useMemo(
-    () => buildModelOptionsForChannel(selectedChannel, inspectResult),
-    [selectedChannel, inspectResult],
+  const modelOptions: ComboboxOption[] = useMemo(
+    () =>
+      candidates.map((item) => ({
+        value: item.slug,
+        label: item.label || item.slug,
+        description: item.description,
+      })),
+    [candidates],
+  )
+
+  const trimmedModel = model.trim()
+  const selectedCandidate = useMemo(
+    () => candidates.find((item) => item.slug === trimmedModel),
+    [candidates, trimmedModel],
+  )
+
+  const isCustomModelOutsideCandidates = Boolean(
+    trimmedModel &&
+      channelModelsResult?.status === 'known' &&
+      !selectedCandidate,
   )
 
   const effortOptions = useMemo(() => {
+    if (selectedCandidate?.efforts && selectedCandidate.efforts.length > 0) {
+      const defaultLabel = selectedCandidate.default_effort
+        ? `沿用渠道默认（${selectedCandidate.default_effort}）`
+        : '沿用渠道默认'
+      const opts = [
+        { value: '', label: defaultLabel },
+        ...selectedCandidate.efforts.map((item) => ({
+          value: item,
+          label: formatEffortOptionLabel(item),
+        })),
+      ]
+      if (effort && !selectedCandidate.efforts.includes(effort)) {
+        opts.push({ value: effort, label: `${effort}（历史配置）` })
+      }
+      return opts
+    }
     if (!effort || EFFORT_OPTIONS.some((opt) => opt.value === effort)) {
       return EFFORT_OPTIONS
     }
     return [...EFFORT_OPTIONS, { value: effort, label: `${effort}（历史配置）` }]
-  }, [effort])
+  }, [selectedCandidate, effort])
+
+  const embeddedEffortHint = useMemo(() => {
+    if (selectedCandidate?.efforts && selectedCandidate.efforts.length > 0) return null
+    if (hasEmbeddedEffortSlug(channelId, selectedChannel, model)) {
+      return '该型号已包含思考强度'
+    }
+    return null
+  }, [selectedCandidate, channelId, selectedChannel, model])
 
   const isDirty = useMemo(() => {
     if (!initialSnapshot) return false
@@ -269,17 +352,69 @@ export function EmployeePanel({
   }
 
   const handleChannelChange = (nextChannelId: string) => {
-    const prevChannel = channels.find((c) => c.id === channelId)
-    const prevCandidates = buildModelOptionsForChannel(prevChannel, inspectResult).map((o) => o.value)
+    const prevCandidateSlugs = candidates.map((c) => c.slug)
     setChannelId(nextChannelId)
     setErrors((prev) => ({ ...prev, channelId: undefined }))
     setChannelSwitchHint(null)
+    setCooldownHint(null)
+    setEffortSwitchHint(null)
 
-    const trimmedModel = model.trim()
-    if (!trimmedModel || prevCandidates.includes(trimmedModel)) {
+    if (!trimmedModel || prevCandidateSlugs.includes(trimmedModel)) {
       setModel('')
+      setEffort('')
     } else {
       setChannelSwitchHint('已切换渠道，请确认模型标识与新渠道匹配')
+    }
+  }
+
+  const handleModelChange = (nextModel: string) => {
+    setModel(nextModel)
+    setChannelSwitchHint(null)
+    setEffortSwitchHint(null)
+    if (errors.model) setErrors((prev) => ({ ...prev, model: undefined }))
+
+    const nextCandidate = candidates.find((c) => c.slug === nextModel.trim())
+    if (
+      effort &&
+      nextCandidate?.efforts &&
+      nextCandidate.efforts.length > 0 &&
+      !nextCandidate.efforts.includes(effort)
+    ) {
+      const prevEffort = effort
+      setEffort('')
+      setEffortSwitchHint(`当前模型不支持思考强度「${prevEffort}」，已清空为沿用渠道默认`)
+    }
+  }
+
+  const handleRefreshModels = async () => {
+    if (!client || !channelId || submitting || modelsLoading) return
+    const lastAt = refreshCooldownByChannel[channelId] ?? 0
+    const elapsed = Date.now() - lastAt
+    if (lastAt > 0 && elapsed < REFRESH_COOLDOWN_MS) {
+      const remainingSec = Math.max(1, Math.ceil((REFRESH_COOLDOWN_MS - elapsed) / 1000))
+      setCooldownHint(`请 ${remainingSec} 秒后再重新读取`)
+      return
+    }
+
+    setCooldownHint(null)
+    setRefreshCooldownByChannel((prev) => ({ ...prev, [channelId]: Date.now() }))
+    setModelsLoading(true)
+    try {
+      const res = await client.listChannelModels(channelId, true)
+      setModelsByChannel((prev) => ({ ...prev, [channelId]: res }))
+    } catch {
+      setModelsByChannel((prev) => ({
+        ...prev,
+        [channelId]: {
+          channel_id: channelId,
+          status: 'unavailable',
+          reason: 'command_failed',
+          source_label: channelId,
+          models: [],
+        },
+      }))
+    } finally {
+      setModelsLoading(false)
     }
   }
 
@@ -421,10 +556,31 @@ export function EmployeePanel({
     label: p.name,
   }))
 
-  const knownModelInfo =
-    inspectResult?.model?.status === 'known' && inspectResult.model.description
-      ? inspectResult.model
-      : null
+  const modelFieldHint = (() => {
+    if (cooldownHint) return cooldownHint
+    if (channelSwitchHint) return channelSwitchHint
+    if (modelsLoading) return '正在读取模型候选…'
+    if (channelModelsResult?.status === 'unavailable') {
+      return formatUnavailableModelHint(channelModelsResult, selectedChannel)
+    }
+    if (isCustomModelOutsideCandidates) {
+      return '不在候选列表中，将按原样保存'
+    }
+    if (selectedCandidate?.description) {
+      return (
+        <span>
+          {selectedCandidate.description}
+          {channelModelsResult?.source_label ? ` · ${channelModelsResult.source_label}` : ''}
+        </span>
+      )
+    }
+    if (modelOptions.length > 0) {
+      return '留空将沿用所选渠道默认模型'
+    }
+    return undefined
+  })()
+
+  const effortFieldHint = effortSwitchHint ?? embeddedEffortHint ?? undefined
 
   return (
     <SidePanel
@@ -572,33 +728,27 @@ export function EmployeePanel({
             <FormField
               label="模型型号"
               error={errors.model}
-              hint={
-                channelSwitchHint ? (
-                  channelSwitchHint
-                ) : knownModelInfo ? (
-                  <span>
-                    {knownModelInfo.description}
-                    {knownModelInfo.source ? ` · ${knownModelInfo.source}` : ''}
-                  </span>
-                ) : modelOptions.length > 0 ? (
-                  '留空将沿用所选渠道默认模型'
-                ) : undefined
+              labelAction={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={submitting || modelsLoading || !channelId}
+                  onClick={() => void handleRefreshModels()}
+                >
+                  重新读取
+                </Button>
               }
+              hint={modelFieldHint}
             >
               <Combobox
                 aria-label="模型型号"
                 value={model}
                 options={modelOptions}
-                loading={inspectLoading}
+                loading={modelsLoading}
                 loadingText="正在读取模型候选…"
-                emptyHint="未能读取模型候选，可直接输入模型标识；留空将使用渠道默认"
                 placeholder="留空沿用渠道默认"
                 disabled={submitting}
-                onChange={(val) => {
-                  setModel(val)
-                  setChannelSwitchHint(null)
-                  if (errors.model) setErrors((prev) => ({ ...prev, model: undefined }))
-                }}
+                onChange={handleModelChange}
                 onBlur={() => {
                   const err = validateModel(model)
                   if (err) setErrors((prev) => ({ ...prev, model: err }))
@@ -606,13 +756,16 @@ export function EmployeePanel({
               />
             </FormField>
 
-            <FormField label="思考强度">
+            <FormField label="思考强度" hint={effortFieldHint}>
               <Select
                 aria-label="思考强度"
                 value={effort}
                 options={effortOptions}
                 disabled={submitting}
-                onChange={setEffort}
+                onChange={(val) => {
+                  setEffort(val)
+                  if (effortSwitchHint) setEffortSwitchHint(null)
+                }}
               />
             </FormField>
           </FormSection>

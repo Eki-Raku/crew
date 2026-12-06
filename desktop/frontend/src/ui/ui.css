@@ -1405,6 +1405,19 @@ button.ui-readout:focus-visible {
   white-space: nowrap;
 }
 
+.ui-data-table__empty-row {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--cw-space-2);
+  min-height: 36px;
+}
+
+.ui-data-table__empty-cell {
+  width: 100%;
+  font-size: var(--cw-size-body);
+  color: var(--cw-text-3);
+}
+
 /* ========== SettingsGroup（0.6.0）========== */
 .ui-settings-group {
   margin-bottom: var(--cw-space-4);
@@ -2524,9 +2537,29 @@ button.ui-readout:focus-visible {
   flex: 1;
 }
 
+.ui-combobox__option-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
 .ui-combobox__option-label {
   font-size: var(--cw-size-body);
   color: var(--cw-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-combobox__option-slug {
+  font-family: var(--cw-font-mono);
+  font-size: 11px;
+  color: var(--cw-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ui-combobox__option--selected .ui-combobox__option-label {
@@ -2599,14 +2632,23 @@ button.ui-readout:focus-visible {
 /* Toast */
 .ui-toast-viewport {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  right: calc(var(--cw-sheet-offset, 0px) + 16px);
+  bottom: calc(var(--cw-layout-footer, 24px) + 16px);
   z-index: 60;
-  width: 320px;
+  width: min(320px, calc(100vw - var(--cw-sheet-offset, 0px) - 32px));
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+}
+
+@media (max-width: 759px) {
+  :root[data-cw-sheet-open='true'] .ui-toast-viewport {
+    top: 16px;
+    right: 16px;
+    bottom: auto;
+    width: min(320px, calc(100vw - 32px));
+  }
 }
 
 .ui-toast {

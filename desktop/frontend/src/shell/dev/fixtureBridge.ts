@@ -3,6 +3,8 @@ import type {
   BriefPickResult,
   CaseDispatchAssignmentResult,
   Channel,
+  ChannelModelCandidate,
+  ChannelModelsResult,
   Employee,
   MVPDesktopBridge,
   MachineQuotaTool,
@@ -29,6 +31,8 @@ interface FixtureState {
   quotaStatusByChannel?: Record<string, QuotaStatusResult>
   quotaHistoryByChannel?: Record<string, QuotaReading[]>
   machineQuotaTools?: MachineQuotaTool[]
+  /** 仅用于预览/测试的渠道模型候选夹具；真实环境由宿主 channel.models 提供 */
+  channelModelsByChannel?: Record<string, ChannelModelsResult>
 }
 
 export function createFixtureBridge(seed?: Partial<FixtureState>): {
@@ -222,6 +226,58 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           return ok({
             model: catalogItem ?? { status: 'unknown', slug },
             quota: ch?.quota,
+          })
+        }
+
+        // 仅用于预览/测试的渠道模型候选夹具；真实数据由宿主 channel.models 提供
+        case 'channel.models': {
+          const cid = String(d.channel_id ?? '')
+          const seeded = state.channelModelsByChannel?.[cid]
+          if (seeded) {
+            return ok(seeded)
+          }
+          const matchingChannel = Object.values(state.channelsByProject)
+            .flat()
+            .find((c) => c.id === cid)
+          const catalog = matchingChannel?.model_catalog ?? []
+          const plainModels = matchingChannel?.models ?? []
+          if (catalog.length > 0 || plainModels.length > 0) {
+            const seen = new Set<string>()
+            const models: ChannelModelCandidate[] = []
+            for (const item of catalog) {
+              if (!item.slug || seen.has(item.slug)) continue
+              seen.add(item.slug)
+              models.push({
+                slug: item.slug,
+                label: item.slug,
+                description: item.description,
+              })
+            }
+            for (const slug of plainModels) {
+              if (!slug || seen.has(slug)) continue
+              seen.add(slug)
+              models.push({ slug, label: slug })
+            }
+            return ok({
+              channel_id: cid,
+              status: 'known',
+              source_label: matchingChannel?.source_label ?? cid,
+              fetched_at: matchingChannel?.fetched_at,
+              models,
+            })
+          }
+          const reason =
+            cid === 'codex'
+              ? 'no_cache'
+              : cid === 'antigravity'
+                ? 'cli_missing'
+                : 'unsupported'
+          return ok({
+            channel_id: cid,
+            status: 'unavailable',
+            reason,
+            source_label: cid,
+            models: [],
           })
         }
 

@@ -51,6 +51,20 @@ export function SidePanel({
   const contentRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
 
+  const sizeClass = size === 'md' ? 'ui-side-panel__content--md' : 'ui-side-panel__content--sm'
+  const panelWidth = size === 'md' ? '520px' : '440px'
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return
+    const root = document.documentElement
+    root.style.setProperty('--cw-sheet-offset', panelWidth)
+    root.dataset.cwSheetOpen = 'true'
+    return () => {
+      root.style.removeProperty('--cw-sheet-offset')
+      delete root.dataset.cwSheetOpen
+    }
+  }, [open, panelWidth])
+
   useEffect(() => {
     if (open) {
       if (!previousFocusRef.current && typeof document !== 'undefined') {
@@ -85,9 +99,6 @@ export function SidePanel({
     }
     requestClose()
   }
-
-  const sizeClass = size === 'md' ? 'ui-side-panel__content--md' : 'ui-side-panel__content--sm'
-  const panelWidth = size === 'md' ? '520px' : '440px'
 
   return (
     <SidePanelContext.Provider value={{ requestClose }}>

@@ -5,6 +5,7 @@ import type {
   CaseDispatchResult,
   Channel,
   ChannelInspectResult,
+  ChannelModelsResult,
   EmployeePage,
   EmployeeSaveInput,
   MVPDesktopBridge,
@@ -118,6 +119,10 @@ export interface MVPOperationClient {
     model?: string,
     refresh?: boolean,
   ): Promise<ChannelInspectResult>
+  listChannelModels(
+    channelId: string,
+    refresh?: boolean,
+  ): Promise<ChannelModelsResult>
   createTask(input: TaskCreateInput, requestId?: string): Promise<{ task_id: string }>
   dispatchTask(
     projectId: string,
@@ -156,6 +161,14 @@ export interface MVPOperationClient {
 }
 
 const MISSING_BRIDGE_MSG = '桌面服务尚未连接，请在 Crew 桌面窗口中运行以使用真实本机能力。'
+
+function isUnknownOpError(error: unknown): boolean {
+  return (
+    error instanceof MVPBridgeError &&
+    (error.code === 'invalid_request' ||
+      /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(`${error.message} ${error.code}`))
+  )
+}
 
 export function createMVPClient(
   getBridge: () => MVPDesktopBridge | undefined = getWindowDesktopBridge,
@@ -452,6 +465,30 @@ export function createMVPClient(
         model,
         refresh,
       })
+    },
+
+    async listChannelModels(channelId, refresh = false) {
+      try {
+        const res = await call<ChannelModelsResult>('channel.models', {
+          channel_id: channelId,
+          ...(refresh ? { refresh: true } : {}),
+        })
+        return {
+          ...res,
+          models: Array.isArray(res.models) ? res.models : [],
+        }
+      } catch (error) {
+        if (isUnknownOpError(error)) {
+          return {
+            channel_id: channelId,
+            status: 'unavailable',
+            reason: 'unsupported',
+            source_label: channelId,
+            models: [],
+          }
+        }
+        throw error
+      }
     },
 
     createTask(input, requestId = newRequestId()) {

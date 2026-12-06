@@ -210,7 +210,10 @@ export function Combobox({
                         {isSelected ? <IconCheck size={14} /> : null}
                       </span>
                       <div className="ui-combobox__option-text">
-                        <div className="ui-combobox__option-label">{opt.label ?? opt.value}</div>
+                        <div className="ui-combobox__option-head">
+                          <span className="ui-combobox__option-label">{opt.label ?? opt.value}</span>
+                          <code className="ui-combobox__option-slug">{opt.value}</code>
+                        </div>
                         {opt.description && (
                           <div className="ui-combobox__option-desc" title={opt.description}>
                             {opt.description}

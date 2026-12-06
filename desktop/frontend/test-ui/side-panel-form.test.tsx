@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { useRef, useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -401,4 +403,79 @@ describe('SidePanel 与表单基础组件（§18.8 / §18.9）', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     vi.useRealTimers()
   })
+
+  it.each([
+    ['sm', '440px'],
+    ['md', '520px'],
+  ] as const)(
+    'SidePanel size="%s" 打开时设置 --cw-sheet-offset=%s，Toast 不遮挡 footer 按钮且关闭后清理变量',
+    async (size, expectedOffset) => {
+      const user = userEvent.setup()
+      const onSave = vi.fn()
+
+      function SheetToastHarness() {
+        const [open, setOpen] = useState(true)
+        const { toast } = useToast()
+        return (
+          <>
+            <SidePanel
+              open={open}
+              onOpenChange={setOpen}
+              size={size}
+              title={`面板-${size}`}
+              footer={
+                <>
+                  <Button variant="secondary" onClick={() => setOpen(false)}>
+                    取消
+                  </Button>
+                  <Button variant="primary" onClick={onSave}>
+                    保存
+                  </Button>
+                </>
+              }
+            >
+              <Button
+                variant="ghost"
+                onClick={() => toast({ message: '已创建岗位', tone: 'done' })}
+              >
+                触发提示
+              </Button>
+            </SidePanel>
+          </>
+        )
+      }
+
+      const { unmount } = render(
+        <UiProvider>
+          <SheetToastHarness />
+        </UiProvider>,
+      )
+
+      expect(document.documentElement.style.getPropertyValue('--cw-sheet-offset')).toBe(expectedOffset)
+      expect(document.documentElement.dataset.cwSheetOpen).toBe('true')
+
+      await user.click(screen.getByRole('button', { name: '触发提示' }))
+      expect(screen.getByRole('status', { hidden: true })).toHaveTextContent('已创建岗位')
+
+      const viewport = document.querySelector('.ui-toast-viewport')
+      expect(viewport).toBeInTheDocument()
+      const uiCss = readFileSync(resolve(process.cwd(), 'src/ui/ui.css'), 'utf8')
+      expect(uiCss).toMatch(/\.ui-toast-viewport\s*\{[^}]*right:\s*calc\(var\(--cw-sheet-offset,\s*0px\)\s*\+\s*16px\)/)
+      expect(uiCss).toMatch(/\.ui-toast-viewport\s*\{[^}]*bottom:\s*calc\(var\(--cw-layout-footer,\s*24px\)\s*\+\s*16px\)/)
+
+      const saveBtn = screen.getByRole('button', { name: '保存' })
+      saveBtn.focus()
+      expect(saveBtn).toHaveFocus()
+      await user.click(saveBtn)
+      expect(onSave).toHaveBeenCalledTimes(1)
+
+      await user.click(screen.getByRole('button', { name: '取消' }))
+      await waitFor(() => {
+        expect(document.documentElement.style.getPropertyValue('--cw-sheet-offset')).toBe('')
+        expect(document.documentElement.dataset.cwSheetOpen).toBeUndefined()
+      })
+
+      unmount()
+    },
+  )
 })

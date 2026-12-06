@@ -2176,7 +2176,9 @@ export interface PathFieldProps {
 
 ##### 8. `Toast`（`src/ui/Toast.tsx`，挂载于 `UiProvider`）
 
-落实 §6.14 规范的轻提示组件（右下角、宽 `320px`、持续 4 秒、悬停暂停、`role="status"`、`aria-live="polite"`、最多同时堆叠 3 条，只确认结果，无左侧色条、不放复杂表单）。
+落实 §6.14 规范的轻提示组件（默认位于主内容区右下角、宽 `320px`、持续 4 秒、悬停暂停、`role="status"`、`aria-live="polite"`、最多同时堆叠 3 条，只确认结果，无左侧色条、不放复杂表单）。
+
+- **防遮挡避让规则**：`Toast` 绝不得遮挡底部状态栏或打开中的 `SidePanel` 页脚操作区（`.ui-side-panel__footer`）。`SidePanel` 打开时将自身宽度写入根元素 `--cw-sheet-offset`（`sm` 为 `440px`、`md` 为 `520px`，关闭时移除）并标记 `data-cw-sheet-open="true"`；`.ui-toast-viewport` 定位为 `right: calc(var(--cw-sheet-offset, 0px) + 16px)`、`bottom: calc(var(--cw-layout-footer, 24px) + 16px)`、`width: min(320px, calc(100vw - var(--cw-sheet-offset, 0px) - 32px))`。当视口过窄（`max-width: 759px`）且侧滑面板打开时，视口切至顶部右侧（`top: 16px; right: 16px; bottom: auto`），确保任何情况下不与底栏及 `.ui-side-panel__footer` 相交。
 
 ```ts
 export interface ToastItem {

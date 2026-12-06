@@ -24,6 +24,8 @@ export interface DataTableProps<T> {
   selectedId?: string
   /** 行点击回调 */
   onRowClick?: (item: T, id: string) => void
+  /** 空状态文案（传入 null 可关闭空行）*/
+  emptyText?: ReactNode
   /** 表格标签（无障碍）*/
   'aria-label'?: string
   /** 自定义类名 */
@@ -36,6 +38,7 @@ export function DataTable<T>({
   getRowId,
   selectedId,
   onRowClick,
+  emptyText = '暂无',
   'aria-label': ariaLabel,
   className,
 }: DataTableProps<T>) {
@@ -91,7 +94,17 @@ export function DataTable<T>({
         </div>
       )}
       <div className="ui-data-table__body" role="rowgroup">
-        {items.map((item) => {
+        {items.length === 0 ? (
+          emptyText !== null &&
+          emptyText !== false && (
+            <div className="ui-data-table__empty-row" role="row">
+              <div className="ui-data-table__empty-cell" role="cell">
+                {emptyText}
+              </div>
+            </div>
+          )
+        ) : (
+          items.map((item) => {
           const id = getRowId(item)
           const isSelected = id === selectedId
           const rowClasses = [
@@ -125,7 +138,8 @@ export function DataTable<T>({
               ))}
             </div>
           )
-        })}
+        })
+        )}
       </div>
     </div>
   )

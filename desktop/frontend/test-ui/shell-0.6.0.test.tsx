@@ -1,5 +1,7 @@
 /** 新外壳测试 — 首页与新组件（0.6.0）*/
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { EmployeesPage } from '../src/shell/EmployeesPage'
@@ -205,6 +207,33 @@ describe('DataTable (0.6.0)', () => {
 
     const selectedRow = document.querySelector('[data-row-id="2"]')
     expect(selectedRow).toHaveClass('ui-data-table__row--selected')
+  })
+
+  it('空状态行与表头首列保持同一水平内边距对齐', () => {
+    const { container } = render(
+      <DataTable
+        items={[]}
+        columns={[
+          { header: '路径', render: () => null, width: '2fr' },
+          { header: '大小', render: () => null },
+          { header: '版本', render: () => null },
+        ]}
+        getRowId={() => 'none'}
+        aria-label="项目材料（只读）"
+      />,
+    )
+
+    const body = container.querySelector('.ui-data-table__body')
+    const emptyRow = body?.querySelector('.ui-data-table__empty-row')
+    const emptyCell = emptyRow?.querySelector('.ui-data-table__empty-cell')
+    expect(emptyRow).toBeInTheDocument()
+    expect(emptyCell).toHaveTextContent('暂无')
+
+    const uiCss = readFileSync(resolve(process.cwd(), 'src/ui/ui.css'), 'utf8')
+    const headerPadding = uiCss.match(/\.ui-data-table__header\s*\{[^}]*padding:\s*([^;]+);/)?.[1]?.trim()
+    const emptyPadding = uiCss.match(/\.ui-data-table__empty-row\s*\{[^}]*padding:\s*([^;]+);/)?.[1]?.trim()
+    expect(headerPadding).toBe('0 var(--cw-space-2)')
+    expect(emptyPadding).toBe(headerPadding)
   })
 })
 

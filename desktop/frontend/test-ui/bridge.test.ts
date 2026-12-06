@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bridgeMode, buildEnvelope, call, callMVP, createBridge, invoke } from '../src/app/bridge'
+import { createMVPClient } from '../src/features/bridge'
 import type { DesktopBindings } from '../src/app/bridge'
 
 function setWindowDesktop(bindings: DesktopBindings | undefined): void {
@@ -104,6 +105,24 @@ describe('bridge', () => {
       op: 'task.dispatch',
       request_id: 'req-fixed-1',
       data: { project_id: 'p1', task_id: 't1', employee_id: 'e1' },
+    })
+  })
+
+  it('listChannelModels 在宿主返回未知操作时降级为 unavailable(reason=unsupported) 而不抛错', async () => {
+    const client = createMVPClient(() => ({
+      CallMVP: async () =>
+        JSON.stringify({
+          ok: false,
+          error: { code: 'invalid_request', message: 'unknown op: channel.models' },
+        }),
+    }))
+    const res = await client.listChannelModels('codex')
+    expect(res).toEqual({
+      channel_id: 'codex',
+      status: 'unavailable',
+      reason: 'unsupported',
+      source_label: 'codex',
+      models: [],
     })
   })
 })

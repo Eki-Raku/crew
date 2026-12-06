@@ -15,6 +15,34 @@ export interface ChannelModelInfo {
   source_url?: string
 }
 
+export type ChannelModelsStatus = 'known' | 'unavailable'
+
+export type ChannelModelsUnavailableReason =
+  | 'no_cache'
+  | 'invalid_cache'
+  | 'cli_missing'
+  | 'timeout'
+  | 'command_failed'
+  | 'parse_failed'
+  | 'unsupported'
+
+export interface ChannelModelCandidate {
+  slug: string
+  label: string
+  description?: string
+  efforts?: string[]
+  default_effort?: string
+}
+
+export interface ChannelModelsResult {
+  channel_id: string
+  status: ChannelModelsStatus
+  reason?: ChannelModelsUnavailableReason
+  source_label: string
+  fetched_at?: string
+  models: ChannelModelCandidate[]
+}
+
 export interface ChannelQuotaWindow {
   group?: string
   label: string

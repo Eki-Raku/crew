@@ -240,7 +240,6 @@ export function TeamPage({
       {entry(unassigned)}</section>}
     <Panel title="项目材料（只读）"><DataTable items={project.materials ?? []} aria-label="项目材料（只读）"
       getRowId={m => m.path} columns={[{ header: '路径', render: m => m.path, width: '2fr' },
-        { header: '大小', render: m => m.bytes + ' 字节' }, { header: '版本', render: m => m.version.slice(0, 8) }]} />
-      {!project.materials?.length && <p>暂无</p>}</Panel>
+        { header: '大小', render: m => m.bytes + ' 字节' }, { header: '版本', render: m => m.version.slice(0, 8) }]} /></Panel>
   </div></div>
 }
