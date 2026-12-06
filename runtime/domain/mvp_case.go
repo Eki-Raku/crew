@@ -68,6 +68,8 @@ type mvpCase struct {
 	State     string        `json:"state"`
 	Turns     []mvpCaseTurn `json:"turns"`
 	Plan      *mvpCasePlan  `json:"plan,omitempty"`
+	CreatedAt *string       `json:"created_at"`
+	UpdatedAt *string       `json:"updated_at"`
 }
 
 type mvpCaseTurn struct {
@@ -164,8 +166,9 @@ func mvpCreateCase(ctx context.Context, tx *sql.Tx, project, id string, a mvpCas
 		}
 	}
 	brief, _ := json.Marshal(a.Brief)
-	_, err := tx.ExecContext(ctx, `INSERT INTO mvp_cases(project_id,id,title,manager_id,roster,brief,team_id)
-		VALUES(?,?,?,?,?,?,?)`, project, id, strings.TrimSpace(a.Title), a.Manager, string(roster), string(brief), teamID)
+	now := utcNow()
+	_, err := tx.ExecContext(ctx, `INSERT INTO mvp_cases(project_id,id,title,manager_id,roster,brief,team_id,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?)`, project, id, strings.TrimSpace(a.Title), a.Manager, string(roster), string(brief), teamID, now, now)
 	return err
 }
 
@@ -243,13 +246,15 @@ const mvpGlobalCase = `EXISTS(SELECT 1 FROM employees e JOIN positions p ON p.id
 func mvpCaseByID(ctx context.Context, tx *sql.Tx, project, id string) (mvpCase, error) {
 	c := mvpCase{State: "discussing", Turns: []mvpCaseTurn{}}
 	var roster, brief, plan []byte
+	var created, updated string
 	err := tx.QueryRowContext(ctx, `SELECT c.id,c.title,c.manager_id,c.roster,c.brief,c.plan,
-		coalesce(c.team_id,''),coalesce(t.name,'') FROM mvp_cases c
+		coalesce(c.team_id,''),coalesce(t.name,''),c.created_at,c.updated_at FROM mvp_cases c
 		LEFT JOIN teams t ON t.id=c.team_id WHERE c.project_id=? AND c.id=? AND `+mvpGlobalCase, project, id).
-		Scan(&c.ID, &c.Title, &c.Manager, &roster, &brief, &plan, &c.Team, &c.TeamName)
+		Scan(&c.ID, &c.Title, &c.Manager, &roster, &brief, &plan, &c.Team, &c.TeamName, &created, &updated)
 	if err != nil {
 		return c, noRows(err, "case")
 	}
+	c.CreatedAt, c.UpdatedAt = mvpCaseTime(created), mvpCaseTime(updated)
 	c.Binding = mvpEmployeeBinding(c.Manager)
 	if c.Team != "" {
 		c.Binding = mvpBinding{Kind: "team", Team: c.Team}
@@ -370,6 +375,7 @@ func mvpListCases(ctx context.Context, tx *sql.Tx, project string) ([]object, er
 		}
 		item["state"], item["binding"] = c.State, c.Binding
 		item["manager_id"], item["employee_ids"] = c.Manager, c.Employees
+		item["created_at"], item["updated_at"] = c.CreatedAt, c.UpdatedAt
 		if c.Team != "" {
 			item["team_id"], item["team_name"] = c.Team, c.TeamName
 		}
@@ -549,6 +555,9 @@ func (s *Store) RecordMVPManagerResult(ctx context.Context, project, run, versio
 		}
 		raw, _ := json.Marshal(result)
 		if _, err = tx.ExecContext(ctx, "UPDATE mvp_case_turns SET result=? WHERE execution_id=?", string(raw), run); err != nil {
+			return err
+		}
+		if err = mvpTouchCase(ctx, tx, project, c.ID); err != nil {
 			return err
 		}
 		if !result.Ready {

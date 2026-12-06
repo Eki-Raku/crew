@@ -240,7 +240,7 @@ func TestMVPTaskEventsFiltersAndBoundaries(t *testing.T) {
 		}
 		f.terminal(item.id+"-event", item.id, item.state, item.at, "+08:00")
 	}
-	f.exec("INSERT INTO mvp_cases VALUES(?,?,?,?,?,?,?,?)", f.project, "case", "任务书", f.employee, "[]", "{}", nil, nil)
+	f.exec("INSERT INTO mvp_cases VALUES(?,?,?,?,?,?,?,?,?,?)", f.project, "case", "任务书", f.employee, "[]", "{}", nil, nil, taskEventAt, taskEventAt)
 	f.exec("INSERT INTO mvp_case_turns VALUES(?,?,?,?,?,?,?)", f.project, "case", "manager", "manager", "", "discuss", nil)
 	f.event("failed-proof", "step.recorded", taskEventAt, taskEventRecorded, source{"user", "desktop"},
 		object{"execution_id": "stopped", "state": "failed"})

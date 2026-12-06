@@ -747,6 +747,10 @@
       "required": ["employee_id", "task_id"],
       "oneOf": [{"required": ["execution_id"]}, {"required": ["error"]}]
     },
+    "CaseTime": {
+      "description": "UTC RFC 3339 time the task book was created or last changed; null for task books written before schema v17.",
+      "oneOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]
+    },
     "CaseSummary": {
       "type": "object",
       "additionalProperties": false,
@@ -758,9 +762,11 @@
         "employee_ids": {"type": "array", "items": {"$ref": "#/$defs/ID"}},
         "binding": {"$ref": "#/$defs/CaseBinding"},
         "team_id": {"$ref": "#/$defs/ID"},
-        "team_name": {"type": "string"}
+        "team_name": {"type": "string"},
+        "created_at": {"$ref": "#/$defs/CaseTime"},
+        "updated_at": {"$ref": "#/$defs/CaseTime"}
       },
-      "required": ["id", "title", "state", "manager_id", "employee_ids", "binding"],
+      "required": ["id", "title", "state", "manager_id", "employee_ids", "binding", "created_at", "updated_at"],
       "dependentRequired": {"team_id": ["team_name"], "team_name": ["team_id"]}
     },
     "CaseView": {
@@ -777,9 +783,11 @@
         "team_name": {"type": "string"},
         "brief": {"$ref": "#/$defs/Brief"},
         "turns": {"type": "array", "items": {"$ref": "#/$defs/CaseTurn"}},
-        "plan": {"$ref": "#/$defs/CasePlan"}
+        "plan": {"$ref": "#/$defs/CasePlan"},
+        "created_at": {"$ref": "#/$defs/CaseTime"},
+        "updated_at": {"$ref": "#/$defs/CaseTime"}
       },
-      "required": ["id", "title", "state", "manager_id", "employee_ids", "binding", "brief", "turns"],
+      "required": ["id", "title", "state", "manager_id", "employee_ids", "binding", "brief", "turns", "created_at", "updated_at"],
       "dependentRequired": {"team_id": ["team_name"], "team_name": ["team_id"]}
     },
     "CaseTurn": {

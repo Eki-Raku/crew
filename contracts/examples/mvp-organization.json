@@ -180,7 +180,9 @@
             "name": "check.md",
             "markdown": "# 核对应收款"
           },
-          "turns": []
+          "turns": [],
+          "created_at": "2026-12-05T02:00:00Z",
+          "updated_at": "2026-12-05T03:30:00Z"
         }
       }
     },
@@ -235,7 +237,9 @@
                 "kind": "employee",
                 "employee_id": "employee-b"
               },
-              "state": "discussing"
+              "state": "discussing",
+              "created_at": "2026-12-05T02:00:00Z",
+              "updated_at": "2026-12-05T03:30:00Z"
             }
           ]
         }
@@ -705,7 +709,9 @@
                 "kind": "team",
                 "employee_id": "employee-b"
               },
-              "state": "discussing"
+              "state": "discussing",
+              "created_at": "2026-12-05T02:00:00Z",
+              "updated_at": "2026-12-05T03:30:00Z"
             }
           ]
         }

@@ -286,6 +286,12 @@ func (s *Store) callMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 		default:
 			err = invalid("未知的工作台操作。")
 		}
+		switch req.Op {
+		case "case.roster", "case.message", "case.dispatch":
+			if err == nil {
+				err = mvpTouchCase(ctx, tx, p.ID, caseArgs.Case)
+			}
+		}
 	}
 	if err != nil {
 		return mvpReply(err)

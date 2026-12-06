@@ -66,7 +66,7 @@ func TestMVPV16MigratesOrganizationAndKeepsMachineRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := monitorOpen(t, dir)
-	monitorIntegrity(t, s.db, 16)
+	monitorIntegrity(t, s.db, schemaVersion)
 	for _, table := range preserve {
 		got := monitorRows(t, s.db, "SELECT * FROM "+sqliteIdentifier(table)+" ORDER BY rowid")
 		if !reflect.DeepEqual(before[table], got) {
