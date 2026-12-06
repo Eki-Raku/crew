@@ -76,6 +76,9 @@ export interface SnapCase {
   planVersion: number | null
   /** 方案中各分工对应的任务 */
   assignmentTaskIds: string[]
+  binding?: { kind: 'team'; team_id: string } | { kind: 'employee'; employee_id: string }
+  teamId?: string
+  teamName?: string
   managerId?: string
   employeeIds?: string[]
   brief?: { name: string; bytes: number; markdown: string }
@@ -103,6 +106,7 @@ export interface SnapTask {
   id: string
   title: string
   state: string
+  binding?: { kind: 'team'; team_id: string; case_id: string } | { kind: 'employee'; employee_id: string }
   caseTitle?: string | null
   latest: {
     id: string
@@ -170,7 +174,7 @@ export interface SnapProject {
   channels: SnapChannel[]
   /** 项目目录名（不含本机路径） */
   directory?: string
-  positions?: { id: string; name: string; prompt?: string; defaultGroup?: SnapEmployeeGroup; archived?: true }[]
+  positions?: { id: string; name: string; prompt?: string; group?: SnapEmployeeGroup; archived?: boolean; preset?: boolean }[]
   employees?: SnapEmployee[]
   materials?: SnapMaterial[]
 }

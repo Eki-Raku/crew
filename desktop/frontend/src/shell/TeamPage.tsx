@@ -1,424 +1,597 @@
-import { Button, ChannelIcon, channelShortName, DataTable, EmptyState, formatCompactCount, IconCompass, IconTerminal, Menu, Panel, SettingsGroup, SettingsRow, StatusBadge, StatusSquare } from '@/ui'
-import type { EmployeeGroup } from '@/features/types'
+/** 全局团队页（§19.3-四，多团队切换 + 管理组/执行组自动分栏 + 空缺槽位一键建人） */
+import { useMemo, useState } from 'react'
+import {
+  Button,
+  ChannelIcon,
+  channelShortName,
+  DataTable,
+  EmptyState,
+  Menu,
+  Panel,
+  Popover,
+  SearchInput,
+  StatusBadge,
+  StatusSquare,
+  formatCompactCount,
+} from '@/ui'
+import type { DataTableColumn } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
+import type {
+  Channel,
+  Employee,
+  MasterOverview,
+  OnboardingStatus,
+  Position,
+  Team,
+} from '@/features/types'
+import { IconCircle, IconMoreHorizontal, Users } from '@/ui/icons'
 import { deriveEmployeeStatus } from './employeeStatus'
-import { groupLabel } from './labels'
-import { type WorkRow, unassigned } from './deskData'
+import { employeeGroup } from './labels'
+import { OnboardingBanner } from './OnboardingBanner'
 
-const GROUP_SECTIONS: Array<{
-  group: EmployeeGroup
-  title: string
-  description: string
-  emptyMessage: string
-  addAriaLabel: string
-}> = [
-  {
-    group: 'management',
-    title: '管理组',
-    description: '负责沟通、派发与验收',
-    emptyMessage: '管理组暂无成员',
-    addAriaLabel: '向管理组添加员工',
-  },
-  {
-    group: 'execution',
-    title: '执行组',
-    description: '负责领取、执行与交付',
-    emptyMessage: '执行组暂无成员',
-    addAriaLabel: '向执行组添加员工',
-  },
-]
+export interface TeamPageProps {
+  hasBridge?: boolean
+  canWrite?: boolean
+  project?: SnapProject
+  teams: Team[]
+  positions: Position[]
+  employees: Employee[]
+  channels: Channel[]
+  onboarding?: OnboardingStatus | null
+  overview?: MasterOverview | null
+  selectedTeamId?: string
+  selectedEmployeeId?: string
+  pendingCountByEmployee?: Record<string, number>
+  onSelectTeam: (teamId: string) => void
+  onSelectEmployee?: (employeeId: string) => void
+  onOpenDesk?: (employeeId: string) => void
+  onCreateTeam?: () => void
+  onEditTeam?: (teamId: string) => void
+  onArchiveTeam?: (teamId: string) => void
+  onAddExistingMember?: (teamId: string, employeeId: string) => void
+  onRemoveMember?: (teamId: string, employeeId: string) => void
+  onCreateEmployeeForRole?: (positionId: string, teamId: string) => void
+  onEditEmployee?: (employeeId: string) => void
+  onGoChannels?: () => void
+  onCreateEmployee?: () => void
+}
 
 export function TeamPage({
-  project,
-  emptyProject,
-  rows = [],
-  onDesk,
-  onSelectEmployee,
-  onCreateProject,
-  onCreatePosition,
-  onEditPosition,
-  onArchivePosition,
-  onCreateEmployee,
-  onCreateEmployeeInGroup,
-  onEditEmployee,
-  onChangeEmployeeGroup,
-  onToggleEmployeeEnabled,
+  hasBridge = true,
   canWrite = true,
-}: {
-  project?: SnapProject
-  emptyProject?: boolean
-  rows?: WorkRow[]
-  onDesk?: (id: string) => void
-  onSelectEmployee?: (id: string) => void
-  onCreateProject?: () => void
-  onCreatePosition?: (defaultGroup?: EmployeeGroup) => void
-  onEditPosition?: (positionId: string) => void
-  onArchivePosition?: (positionId: string) => void
-  onCreateEmployee?: () => void
-  onCreateEmployeeInGroup?: (group: EmployeeGroup) => void
-  onEditEmployee?: (employeeId: string) => void
-  onChangeEmployeeGroup?: (employeeId: string, targetGroup: EmployeeGroup) => void
-  onToggleEmployeeEnabled?: (employeeId: string, enabled: boolean) => void
-  canWrite?: boolean
-}) {
-  if (!project) {
-    return emptyProject ? (
-      <div className="cw-shell__page-content">
-        <div className="cw-shell__list-container">
-          <h1 className="cw-shell__page-title">团队</h1>
-          <EmptyState
-            title="本机还没有项目"
-            message="创建或导入项目后，可在这里管理团队成员与岗位库。"
-            action={
-              onCreateProject ? (
-                <Button
-                  variant="primary"
-                  disabled={!canWrite}
-                  title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                  onClick={onCreateProject}
-                >
-                  新建项目
-                </Button>
-              ) : undefined
-            }
-          />
-        </div>
-      </div>
-    ) : <EmptyState message="未连接桌面宿主" />
-  }
+  project,
+  teams,
+  positions,
+  employees,
+  channels,
+  onboarding,
+  overview,
+  selectedTeamId,
+  selectedEmployeeId,
+  pendingCountByEmployee = {},
+  onSelectTeam,
+  onSelectEmployee,
+  onOpenDesk,
+  onCreateTeam,
+  onEditTeam,
+  onArchiveTeam,
+  onAddExistingMember,
+  onRemoveMember,
+  onCreateEmployeeForRole,
+  onEditEmployee,
+  onGoChannels,
+  onCreateEmployee,
+}: TeamPageProps) {
+  const [addMemberOpen, setAddMemberOpen] = useState(false)
+  const [memberSearch, setMemberSearch] = useState('')
+  const [vacantPopoverPosId, setVacantPopoverPosId] = useState<string | null>(null)
 
-  const employees = project.employees ?? []
-  const positions = (project.positions ?? []).filter((p) => !p.archived)
-  const pending = rows.filter((row) => row.pending)
+  const activeTeams = useMemo(() => teams.filter((t) => !t.archived), [teams])
+  const posMap = useMemo(() => new Map(positions.map((p) => [p.id, p])), [positions])
+  const empMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees])
+  const channelMap = useMemo(() => new Map(channels.map((c) => [c.id, c])), [channels])
 
-  const scrollToPositionLibrary = () => {
-    const el = document.getElementById('position-library')
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const selectedTeam =
+    activeTeams.find((t) => t.id === selectedTeamId) ?? activeTeams[0]
+
+  const getTeamStats = (team: Team) => {
+    let mgmtCount = 0
+    let execCount = 0
+    const filledPosIds = new Set<string>()
+    for (const m of team.members) {
+      const emp = empMap.get(m.employee_id)
+      if (!emp) continue
+      const grp = employeeGroup(emp, posMap) ?? m.group ?? 'execution'
+      if (grp === 'management') mgmtCount += 1
+      else execCount += 1
+      if (emp.enabled) filledPosIds.add(emp.position_id)
+    }
+    const vacantCount = team.roles.filter((r) => !filledPosIds.has(r.position_id)).length
+    const ovTeam = overview?.teams.find((ot) => ot.id === team.id)
+    return {
+      mgmtCount,
+      execCount,
+      vacantCount,
+      tasksCount: ovTeam?.tasks.total ?? 0,
     }
   }
 
-  return (
-    <div className="cw-shell__page-content">
-      <div className="cw-shell__list-container">
-        <div className="cw-shell__page-header-row">
+  const firstTeamVacant = activeTeams[0] ? getTeamStats(activeTeams[0]).vacantCount : 7
+
+  if (!hasBridge && activeTeams.length === 0) {
+    return (
+      <div className="cw-shell__team-page">
+        <div className="cw-shell__page-header">
           <h1 className="cw-shell__page-title">团队</h1>
-          <div className="cw-shell__page-header-actions">
-            <Button variant="ghost" size="sm" onClick={scrollToPositionLibrary}>
-              岗位库
-            </Button>
-            {onCreateEmployee && (
+        </div>
+        <EmptyState
+          icon={<Users size={16} />}
+          title="未连接桌面宿主"
+          message="请在 Crew 桌面窗口中打开以管理团队模板。"
+        />
+      </div>
+    )
+  }
+
+  if (activeTeams.length === 0) {
+    return (
+      <div className="cw-shell__team-page">
+        <div className="cw-shell__page-header">
+          <h1 className="cw-shell__page-title">团队</h1>
+        </div>
+        <OnboardingBanner
+          onboarding={onboarding}
+          vacantCount={7}
+          onGoChannels={() => onGoChannels?.()}
+          onCreateEmployee={() => onCreateEmployee?.()}
+          onGoTeam={() => undefined}
+        />
+        <EmptyState
+          icon={<Users size={16} />}
+          title="还没有团队"
+          message="创建团队模板并配置岗位槽位，即可在项目任务中整体调用。"
+          action={
+            onCreateTeam ? (
               <Button
                 variant="primary"
-                size="sm"
                 disabled={!canWrite}
                 title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                onClick={onCreateEmployee}
+                onClick={onCreateTeam}
               >
-                新建员工
+                新建团队
               </Button>
+            ) : undefined
+          }
+        />
+      </div>
+    )
+  }
+
+  const teamColumns: DataTableColumn<Team>[] = [
+    {
+      header: '团队名称',
+      render: (t) => (
+        <span className="cw-shell__team-name-cell">
+          <span className="cw-shell__team-name-text">{t.name}</span>
+          {t.preset && <span className="cw-shell__tag">预置</span>}
+        </span>
+      ),
+    },
+    {
+      header: '管理组',
+      align: 'right',
+      width: '84px',
+      render: (t) => (
+        <span className="cw-shell__tabular">{formatCompactCount(getTeamStats(t).mgmtCount)} 人</span>
+      ),
+    },
+    {
+      header: '执行组',
+      align: 'right',
+      width: '84px',
+      render: (t) => (
+        <span className="cw-shell__tabular">{formatCompactCount(getTeamStats(t).execCount)} 人</span>
+      ),
+    },
+    {
+      header: '空缺岗位',
+      align: 'right',
+      width: '92px',
+      render: (t) => {
+        const vacant = getTeamStats(t).vacantCount
+        return (
+          <span className={vacant > 0 ? 'cw-shell__status-waiting cw-shell__tabular' : 'cw-shell__tabular'}>
+            {vacant > 0 ? `${formatCompactCount(vacant)} 空缺` : '0'}
+          </span>
+        )
+      },
+    },
+    {
+      header: '关联任务',
+      align: 'right',
+      width: '84px',
+      render: (t) => (
+        <span className="cw-shell__tabular">{formatCompactCount(getTeamStats(t).tasksCount)}</span>
+      ),
+    },
+  ]
+
+  const memberIdsInSelected = new Set(selectedTeam.members.map((m) => m.employee_id))
+  const teamMembers = selectedTeam.members
+    .map((m) => empMap.get(m.employee_id))
+    .filter((e): e is Employee => Boolean(e))
+    .sort((a, b) => Number(!a.enabled) - Number(!b.enabled))
+
+  const mgmtMembers = teamMembers.filter(
+    (e) => (employeeGroup(e, posMap) ?? 'execution') === 'management',
+  )
+  const execMembers = teamMembers.filter(
+    (e) => (employeeGroup(e, posMap) ?? 'execution') === 'execution',
+  )
+
+  const filledEnabledPositions = new Set(
+    teamMembers.filter((e) => e.enabled).map((e) => e.position_id),
+  )
+
+  const mgmtVacants = selectedTeam.roles
+    .map((r) => posMap.get(r.position_id))
+    .filter((p): p is Position => p !== undefined && !p.archived && p.group === 'management' && !filledEnabledPositions.has(p.id))
+
+  const execVacants = selectedTeam.roles
+    .map((r) => posMap.get(r.position_id))
+    .filter((p): p is Position => p !== undefined && !p.archived && p.group === 'execution' && !filledEnabledPositions.has(p.id))
+
+  const unjoinedEnabledEmployees = employees.filter(
+    (e) => e.enabled && !memberIdsInSelected.has(e.id),
+  )
+
+  const filteredUnjoined = unjoinedEnabledEmployees.filter((e) => {
+    const q = memberSearch.trim().toLowerCase()
+    if (!q) return true
+    const pos = posMap.get(e.position_id)
+    return (
+      e.name.toLowerCase().includes(q) ||
+      (pos?.name.toLowerCase().includes(q) ?? false)
+    )
+  })
+
+  const renderMemberRow = (emp: Employee, isManagement: boolean) => {
+    const pos = posMap.get(emp.position_id)
+    const ch = channelMap.get(emp.channel_id)
+    const chShort = ch ? channelShortName(ch) : emp.channel_id || '未知'
+    const snapEmp = project?.employees?.find((se) => se.id === emp.id)
+    const activity = snapEmp && project ? deriveEmployeeStatus(snapEmp, project) : undefined
+    const pendingCount = pendingCountByEmployee[emp.id] ?? 0
+
+    return (
+      <div
+        key={emp.id}
+        className="cw-shell__team-member-row"
+        data-selected={selectedEmployeeId === emp.id || undefined}
+        data-disabled={!emp.enabled || undefined}
+        onClick={() => onSelectEmployee?.(emp.id)}
+      >
+        <div className="cw-shell__team-member-main">
+          <StatusSquare
+            employeeId={emp.id}
+            employeeName={emp.name}
+            status={activity ? activity.status : emp.enabled ? 'idle' : 'unknown'}
+            size={16}
+          />
+          <span className="cw-shell__team-member-name">{emp.name}</span>
+          <span className="cw-shell__tag">{pos?.name ?? emp.position_name ?? '未知岗位'}</span>
+          {!emp.enabled && <span className="cw-shell__disabled-badge">已停用</span>}
+          {activity && <StatusBadge status={activity.status} />}
+          <span className="cw-shell__team-member-channel" title={ch?.name ?? chShort}>
+            {ch && <ChannelIcon id={ch.id} provider={ch.provider} size={14} />}
+            <span>
+              {chShort}
+              {emp.model ? ` · ${emp.model}` : ''}
+            </span>
+          </span>
+        </div>
+
+        <div className="cw-shell__team-member-actions" onClick={(e) => e.stopPropagation()}>
+          {isManagement && onOpenDesk && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onOpenDesk(emp.id)}
+            >
+              待办 {formatCompactCount(pendingCount)}
+            </Button>
+          )}
+          <Menu
+            align="end"
+            trigger={
+              <button
+                type="button"
+                className="ui-icon-button ui-icon-button--sm"
+                aria-label={`${emp.name} 团队操作`}
+                disabled={!canWrite}
+              >
+                <IconMoreHorizontal size={14} />
+              </button>
+            }
+            groups={[
+              {
+                items: [
+                  ...(onEditEmployee
+                    ? [
+                        {
+                          id: 'edit',
+                          label: '编辑员工',
+                          onSelect: () => onEditEmployee(emp.id),
+                        },
+                      ]
+                    : []),
+                  ...(onRemoveMember
+                    ? [
+                        {
+                          id: 'remove',
+                          label: '移出团队',
+                          onSelect: () => onRemoveMember(selectedTeam.id, emp.id),
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            ]}
+          />
+        </div>
+      </div>
+    )
+  }
+
+  const renderVacantRow = (pos: Position) => {
+    const candidatesForRole = unjoinedEnabledEmployees.filter((e) => e.position_id === pos.id)
+    return (
+      <div key={`vacant-${pos.id}`} className="cw-shell__team-vacant-row">
+        <div className="cw-shell__team-vacant-main">
+          <IconCircle size={14} className="cw-shell__status-muted-icon" />
+          <span className="cw-shell__team-vacant-name">{pos.name}</span>
+          <span className="cw-shell__tag">空缺</span>
+        </div>
+        <div className="cw-shell__team-vacant-actions">
+          {candidatesForRole.length > 0 && onAddExistingMember && (
+            <Popover
+              open={vacantPopoverPosId === pos.id}
+              onOpenChange={(nextOpen) => setVacantPopoverPosId(nextOpen ? pos.id : null)}
+              align="end"
+              trigger={
+                <Button variant="ghost" size="sm" disabled={!canWrite}>
+                  选已有员工
+                </Button>
+              }
+            >
+              <div className="cw-shell__popover-picker">
+                <div className="cw-shell__popover-picker-title">选择「{pos.name}」加入团队</div>
+                {candidatesForRole.map((cand) => (
+                  <button
+                    key={cand.id}
+                    type="button"
+                    className="cw-shell__popover-picker-item"
+                    onClick={() => {
+                      onAddExistingMember(selectedTeam.id, cand.id)
+                      setVacantPopoverPosId(null)
+                    }}
+                  >
+                    <span>{cand.name}</span>
+                    <span className="cw-shell__popover-picker-meta">
+                      {channelMap.get(cand.channel_id)?.name ?? cand.channel_id}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Popover>
+          )}
+          {onCreateEmployeeForRole && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!canWrite}
+              aria-label={`用「${pos.name}」岗位创建员工并加入「${selectedTeam.name}」`}
+              onClick={() => onCreateEmployeeForRole(pos.id, selectedTeam.id)}
+            >
+              创建员工并加入
+            </Button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="cw-shell__team-page">
+      <div className="cw-shell__page-header">
+        <h1 className="cw-shell__page-title">团队</h1>
+        {onCreateTeam && (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!canWrite}
+            title={!canWrite ? '只读预览模式，无法修改' : undefined}
+            onClick={onCreateTeam}
+          >
+            新建团队
+          </Button>
+        )}
+      </div>
+
+      <OnboardingBanner
+        onboarding={onboarding}
+        vacantCount={firstTeamVacant}
+        onGoChannels={() => onGoChannels?.()}
+        onCreateEmployee={() => onCreateEmployee?.()}
+        onGoTeam={() => onSelectTeam(activeTeams[0].id)}
+      />
+
+      <Panel
+        title="全部团队"
+        headerAction={
+          <span className="cw-shell__panel-count">{formatCompactCount(activeTeams.length)} 个</span>
+        }
+      >
+        <DataTable
+          columns={teamColumns}
+          items={activeTeams}
+          getRowId={(t) => t.id}
+          selectedId={selectedTeam.id}
+          onRowClick={(t) => onSelectTeam(t.id)}
+        />
+      </Panel>
+
+      <div className="cw-shell__team-detail">
+        <div className="cw-shell__team-detail-header">
+          <div>
+            <div className="cw-shell__team-detail-title-row">
+              <h2 className="cw-shell__team-detail-title">{selectedTeam.name}</h2>
+              {selectedTeam.preset && <span className="cw-shell__tag">预置</span>}
+            </div>
+            {selectedTeam.description && (
+              <div className="cw-shell__team-detail-desc">{selectedTeam.description}</div>
+            )}
+          </div>
+          <div className="cw-shell__team-detail-actions">
+            {onAddExistingMember && (
+              <Popover
+                open={addMemberOpen}
+                onOpenChange={(nextOpen) => {
+                  setAddMemberOpen(nextOpen)
+                  if (!nextOpen) setMemberSearch('')
+                }}
+                align="end"
+                trigger={
+                  <Button variant="secondary" size="sm" disabled={!canWrite}>
+                    添加已有员工
+                  </Button>
+                }
+              >
+                <div className="cw-shell__popover-picker">
+                  <SearchInput
+                    value={memberSearch}
+                    onChange={setMemberSearch}
+                    placeholder="搜索全局员工"
+                  />
+                  {filteredUnjoined.length === 0 ? (
+                    <div className="cw-shell__panel-muted-line">暂无可添加的启用员工</div>
+                  ) : (
+                    filteredUnjoined.map((cand) => {
+                      const pos = posMap.get(cand.position_id)
+                      return (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          className="cw-shell__popover-picker-item"
+                          onClick={() => {
+                            onAddExistingMember(selectedTeam.id, cand.id)
+                            setAddMemberOpen(false)
+                            setMemberSearch('')
+                          }}
+                        >
+                          <span>{cand.name}</span>
+                          <span className="cw-shell__popover-picker-meta">
+                            {pos?.name ?? '未知岗位'} ·{' '}
+                            {pos?.group === 'management' ? '管理组' : '执行组'}
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              </Popover>
+            )}
+            {onEditTeam && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!canWrite}
+                onClick={() => onEditTeam(selectedTeam.id)}
+              >
+                编辑团队
+              </Button>
+            )}
+            {onArchiveTeam && (
+              <Menu
+                align="end"
+                trigger={
+                  <button
+                    type="button"
+                    className="ui-icon-button ui-icon-button--sm"
+                    aria-label="团队更多操作"
+                    disabled={!canWrite}
+                  >
+                    <IconMoreHorizontal size={14} />
+                  </button>
+                }
+                groups={[
+                  {
+                    items: [
+                      ...(onEditTeam
+                        ? [{ id: 'edit', label: '编辑团队', onSelect: () => onEditTeam(selectedTeam.id) }]
+                        : []),
+                      { id: 'archive', label: '归档团队', onSelect: () => onArchiveTeam(selectedTeam.id) },
+                    ],
+                  },
+                ]}
+              />
             )}
           </div>
         </div>
 
-        {GROUP_SECTIONS.map((section, sectionIdx) => {
-          const isManagement = section.group === 'management'
-          const GroupIcon = isManagement ? IconCompass : IconTerminal
-          const groupMembers = employees.filter((e) =>
-            isManagement ? e.group === 'management' : e.group !== 'management',
-          )
-          const sortedMembers = [...groupMembers].sort((a, b) => Number(!a.enabled) - Number(!b.enabled))
-          const enabledCount = groupMembers.filter((e) => e.enabled).length
-          const disabledCount = groupMembers.length - enabledCount
-
-          return (
-            <section
-              key={section.group}
-              className={`cw-shell__group-section${sectionIdx > 0 ? ' cw-shell__group-section--divided' : ''}`}
-              data-group={section.group}
-            >
-              <div className="cw-shell__group-header">
-                <div className="cw-shell__group-title-group">
-                  <GroupIcon size={14} className="cw-shell__group-icon" aria-hidden="true" />
-                  <span className="cw-shell__group-title">{section.title}</span>
-                  <span className="cw-shell__group-count">
-                    {formatCompactCount(enabledCount)} 人
-                    {disabledCount > 0 ? ` · ${formatCompactCount(disabledCount)} 已停用` : ''}
-                  </span>
-                  <span className="cw-shell__group-desc">{section.description}</span>
-                </div>
-                {onCreateEmployeeInGroup && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={!canWrite}
-                    title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                    aria-label={section.addAriaLabel}
-                    onClick={() => onCreateEmployeeInGroup(section.group)}
-                  >
-                    添加员工
+        {/* 管理组分区 */}
+        <section className="cw-shell__team-group-section" aria-label="管理组">
+          <div className="cw-shell__team-group-header">
+            <span className="cw-shell__team-group-title">
+              管理组 · {formatCompactCount(mgmtMembers.length)} 人 ·{' '}
+              {formatCompactCount(mgmtVacants.length)} 空缺
+            </span>
+            <span className="cw-shell__team-group-hint">
+              用户仅与管理组成员对话并由其统筹分派
+            </span>
+          </div>
+          <div className="cw-shell__team-group-rows">
+            {mgmtMembers.map((emp) => renderMemberRow(emp, true))}
+            {mgmtVacants.map((pos) => renderVacantRow(pos))}
+            {mgmtMembers.length === 0 && mgmtVacants.length === 0 && (
+              <div className="cw-shell__empty-inline">
+                <span>管理组暂无成员或岗位槽位</span>
+                {onEditTeam && (
+                  <Button variant="ghost" size="sm" onClick={() => onEditTeam(selectedTeam.id)}>
+                    编辑团队配置槽位
                   </Button>
                 )}
               </div>
-
-              {sortedMembers.length === 0 ? (
-                <div className="cw-shell__group-empty">
-                  <span className="cw-shell__group-empty-text">{section.emptyMessage}</span>
-                  {onCreateEmployeeInGroup && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!canWrite}
-                      title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                      onClick={() => onCreateEmployeeInGroup(section.group)}
-                    >
-                      添加员工
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <SettingsGroup>
-                  {sortedMembers.map((person) => {
-                    const { status } = deriveEmployeeStatus(person, project)
-                    const pos = positions.find((p) => p.id === person.positionId) ??
-                      project.positions?.find((p) => p.id === person.positionId)
-                    const channel = project.channels.find((c) => c.id === person.channelId)
-                    const channelFullName = channel?.name ?? '未知渠道'
-                    const memberPendingCount = pending.filter((row) => row.owner === person.id).length
-                    const targetGroup: EmployeeGroup = person.group === 'management' ? 'execution' : 'management'
-
-                    return (
-                      <SettingsRow key={person.id} label="" className="cw-shell__member">
-                        <div className="cw-shell__member-row" data-disabled={!person.enabled || undefined}>
-                          <button type="button" onClick={() => onSelectEmployee?.(person.id)}>
-                            <StatusSquare employeeId={person.id} employeeName={person.name} status={status} size={16} />
-                            <strong>{person.name}</strong>
-                            {pos && (
-                              <span
-                                className="cw-shell__tag"
-                                title={pos.prompt?.trim() ? pos.prompt.trim().split('\n')[0] : pos.name}
-                              >
-                                {pos.name}
-                              </span>
-                            )}
-                            {!person.enabled && <span className="cw-shell__disabled-badge">已停用</span>}
-                            <span className="cw-shell__member-status">
-                              <StatusBadge status={status} />
-                            </span>
-                            <span className="cw-shell__member-meta" title={`${channelFullName} · ${person.model || '未知模型'}`}>
-                              <span className="cw-shell__channel-inline" title={channelFullName}>
-                                {channel && <ChannelIcon id={channel.id} provider={channel.provider} size={14} />}
-                                {channel ? channelShortName(channel) : '未知渠道'}
-                              </span>
-                              {' · '}
-                              {person.model || '未知模型'}
-                            </span>
-                          </button>
-
-                          <div
-                            className="cw-shell__member-actions"
-                            onClick={(e) => e.stopPropagation()}
-                            onKeyDown={(e) => e.stopPropagation()}
-                          >
-                            {isManagement && (
-                              <span className="cw-shell__desk-entry">
-                                <Button size="sm" variant="secondary" onClick={() => onDesk?.(person.id)}>
-                                  待办 {formatCompactCount(memberPendingCount)}
-                                </Button>
-                              </span>
-                            )}
-                            {(onEditEmployee || onChangeEmployeeGroup || onToggleEmployeeEnabled) && (
-                              <Menu
-                                align="end"
-                                trigger={
-                                  <button
-                                    type="button"
-                                    aria-label={`${person.name} 成员操作`}
-                                    className="cw-shell__menu-trigger"
-                                    disabled={!canWrite}
-                                    title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                                  >
-                                    ⋯
-                                  </button>
-                                }
-                                items={[
-                                  ...(onEditEmployee
-                                    ? [{
-                                        id: 'edit',
-                                        label: '编辑员工',
-                                        onSelect: () => {
-                                          onSelectEmployee?.(person.id)
-                                          onEditEmployee(person.id)
-                                        },
-                                      }]
-                                    : []),
-                                  ...(onChangeEmployeeGroup
-                                    ? [{
-                                        id: 'switch-group',
-                                        label: `移至${groupLabel(targetGroup)}`,
-                                        onSelect: () => onChangeEmployeeGroup(person.id, targetGroup),
-                                      }]
-                                    : []),
-                                  ...(onToggleEmployeeEnabled
-                                    ? [{
-                                        id: 'toggle',
-                                        label: person.enabled ? '停用' : '启用',
-                                        onSelect: () => onToggleEmployeeEnabled(person.id, !person.enabled),
-                                      }]
-                                    : []),
-                                ]}
-                              />
-                            )}
-                          </div>
-                        </div>
-                      </SettingsRow>
-                    )
-                  })}
-                </SettingsGroup>
-              )}
-            </section>
-          )
-        })}
-
-        {pending.some((row) => row.owner === unassigned) && (() => {
-          const unassignedRows = pending.filter((row) => row.owner === unassigned)
-          const hasExec = unassignedRows.some((row) => row.unassignedReason === 'execution_group')
-          const hasNoMgr = unassignedRows.some((row) => row.unassignedReason !== 'execution_group')
-          const reasonText = hasExec && !hasNoMgr
-            ? '负责成员当前属于执行组'
-            : hasExec && hasNoMgr
-              ? '部分待办缺少负责的管理组成员，或负责成员当前属于执行组'
-              : '数据里没有负责的管理组成员'
-          return (
-            <section className="cw-shell__position">
-              <SettingsGroup
-                title="未归属管理组"
-                headerAction={
-                  <Button size="sm" variant="secondary" onClick={() => onDesk?.(unassigned)}>
-                    待办 {formatCompactCount(unassignedRows.length)}
-                  </Button>
-                }
-              >
-                <SettingsRow label="归属原因">{reasonText}</SettingsRow>
-              </SettingsGroup>
-            </section>
-          )
-        })()}
-
-        <section id="position-library" className="cw-shell__position-library">
-          <SettingsGroup
-            title={`岗位库 · ${formatCompactCount(positions.length)} 个岗位`}
-            headerAction={
-              onCreatePosition ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!canWrite}
-                  title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                  onClick={() => onCreatePosition()}
-                >
-                  新建岗位
-                </Button>
-              ) : undefined
-            }
-          >
-            {positions.length === 0 ? (
-              <div className="cw-shell__group-empty cw-shell__group-empty--inline">
-                <span className="cw-shell__group-empty-text">
-                  还没有岗位，点击新建岗位或在新建员工时就地创建
-                </span>
-                {onCreatePosition && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={!canWrite}
-                    title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                    onClick={() => onCreatePosition()}
-                  >
-                    新建岗位
-                  </Button>
-                )}
-              </div>
-            ) : (
-              positions.map((position) => {
-                const posMembers = employees.filter((e) => e.positionId === position.id)
-                const enabledCount = posMembers.filter((e) => e.enabled).length
-                const disabledCount = posMembers.length - enabledCount
-                const promptText = position.prompt?.trim() ?? ''
-                return (
-                  <SettingsRow key={position.id} label="" className="cw-shell__position-lib-row">
-                    <div className="cw-shell__position-lib-inner">
-                      <div className="cw-shell__position-lib-left">
-                        <strong className="cw-shell__position-lib-name">{position.name}</strong>
-                        <span className="cw-shell__tag">建议：{groupLabel(position.defaultGroup)}</span>
-                      </div>
-                      <span
-                        className="cw-shell__position-lib-prompt"
-                        title={promptText || '未填写岗位提示词'}
-                      >
-                        {promptText || '未填写岗位提示词'}
-                      </span>
-                      <div className="cw-shell__position-lib-right">
-                        <span className="cw-shell__position-lib-count">
-                          {formatCompactCount(enabledCount)} 人
-                          {disabledCount > 0 ? ` · ${formatCompactCount(disabledCount)} 停用` : ''}
-                        </span>
-                        {onEditPosition && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={!canWrite}
-                            title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                            onClick={() => onEditPosition(position.id)}
-                          >
-                            编辑
-                          </Button>
-                        )}
-                        {(onEditPosition || onArchivePosition) && (
-                          <Menu
-                            align="end"
-                            trigger={
-                              <button
-                                type="button"
-                                aria-label={`${position.name} 岗位操作`}
-                                className="cw-shell__menu-trigger"
-                                disabled={!canWrite}
-                                title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                              >
-                                ⋯
-                              </button>
-                            }
-                            items={[
-                              ...(onEditPosition
-                                ? [{ id: 'edit-position', label: '编辑岗位', onSelect: () => onEditPosition(position.id) }]
-                                : []),
-                              ...(onArchivePosition
-                                ? [{ id: 'archive-position', label: '归档岗位', danger: true, onSelect: () => onArchivePosition(position.id) }]
-                                : []),
-                            ]}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  </SettingsRow>
-                )
-              })
             )}
-          </SettingsGroup>
+          </div>
         </section>
 
-        <Panel title="项目材料（只读）">
-          <DataTable
-            items={project.materials ?? []}
-            aria-label="项目材料（只读）"
-            getRowId={(m) => m.path}
-            columns={[
-              { header: '路径', render: (m) => m.path, width: '2fr' },
-              { header: '大小', render: (m) => m.bytes + ' 字节' },
-              { header: '版本', render: (m) => m.version.slice(0, 8) },
-            ]}
-          />
-        </Panel>
+        {/* 执行组分区 */}
+        <section className="cw-shell__team-group-section" aria-label="执行组">
+          <div className="cw-shell__team-group-header">
+            <span className="cw-shell__team-group-title">
+              执行组 · {formatCompactCount(execMembers.length)} 人 ·{' '}
+              {formatCompactCount(execVacants.length)} 空缺
+            </span>
+            <span className="cw-shell__team-group-hint">
+              接收管理组负责人派活，独立领取执行并交付
+            </span>
+          </div>
+          <div className="cw-shell__team-group-rows">
+            {execMembers.map((emp) => renderMemberRow(emp, false))}
+            {execVacants.map((pos) => renderVacantRow(pos))}
+            {execMembers.length === 0 && execVacants.length === 0 && (
+              <div className="cw-shell__empty-inline">
+                <span>执行组暂无成员或岗位槽位</span>
+                {onEditTeam && (
+                  <Button variant="ghost" size="sm" onClick={() => onEditTeam(selectedTeam.id)}>
+                    编辑团队配置槽位
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   )

@@ -26,10 +26,7 @@ export function splitWorkersByGroup(project: SnapProject, workers: readonly Snap
   const execution = workers
     .filter(w => w.group !== 'management')
     .map(w => ({ id: w.id, label: formatLabel(w) }))
-  const management = workers
-    .filter(w => w.group === 'management')
-    .map(w => ({ id: w.id, label: formatLabel(w) }))
-  return { execution, management }
+  return { execution }
 }
 
 export function useHandling({
@@ -49,10 +46,20 @@ export function useHandling({
   const rawWorkers = (project.employees ?? []).filter(
     e => e.enabled && project.channels.some(c => c.id === e.channelId && c.enabled),
   )
-  const workers = [
-    ...rawWorkers.filter(e => e.group !== 'management'),
-    ...rawWorkers.filter(e => e.group === 'management'),
-  ]
+  const taskBinding = source?.binding ?? task?.binding
+  const workers = (() => {
+    if (taskBinding?.kind === 'employee') {
+      return rawWorkers.filter(e => e.id === taskBinding.employee_id)
+    }
+    if (taskBinding?.kind === 'team') {
+      const team = raw?.teams?.find(t => t.id === taskBinding.team_id)
+      const teamMemberIds = team ? new Set(team.members.map(m => m.employee_id)) : null
+      return rawWorkers.filter(
+        e => e.group !== 'management' && (!teamMemberIds || teamMemberIds.has(e.id)),
+      )
+    }
+    return rawWorkers.filter(e => e.group !== 'management')
+  })()
 
   const [action, setAction] = useState<HandlingAction>()
   const [draft, setDraft] = useState('')
@@ -99,7 +106,11 @@ export function useHandling({
     unstarted.length > 0
   )
     primary = '派发'
-  else if (item?.state === 'discussing' && item.employeeIds?.length && (item.turns || item.lastTurn)) {
+  else if (
+    item?.state === 'discussing' &&
+    (item.employeeIds?.length || item.binding?.kind === 'employee') &&
+    (item.turns || item.lastTurn)
+  ) {
     primary = item.lastTurn?.replied ? '回复' : '开始沟通'
     secondary.push('结束沟通')
   }

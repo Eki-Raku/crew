@@ -141,8 +141,8 @@ export function ActionBar({ project, selection, raw, client, snapshot, refresh }
             </blockquote>
           ) : null
         })()}
-        {assigning && (() => {
-          const { execution, management } = splitWorkersByGroup(project, workers)
+        {assigning && task?.binding?.kind !== 'employee' && (() => {
+          const { execution } = splitWorkersByGroup(project, workers)
           return (
             <label className="cw-shell__action-field">
               执行员工
@@ -152,15 +152,6 @@ export function ActionBar({ project, selection, raw, client, snapshot, refresh }
                     {w.label}
                   </option>
                 ))}
-                {management.length > 0 && (
-                  <optgroup label="管理组">
-                    {management.map(w => (
-                      <option key={w.id} value={w.id}>
-                        {w.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
               </select>
             </label>
           )

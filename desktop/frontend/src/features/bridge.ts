@@ -6,17 +6,17 @@ import type {
   Channel,
   ChannelInspectResult,
   ChannelModelsResult,
-  EmployeeGroup,
   EmployeePage,
   EmployeeSaveInput,
   MVPDesktopBridge,
   MVPErrorCode,
   MVPResponse,
   MachineQuotaResult,
+  MasterOverview,
   PositionArchiveInput,
   PositionCreateInput,
+  PositionGroup,
   PositionUpdateInput,
-  Project,
   ProjectArchiveInput,
   ProjectSnapshot,
   ProjectUpdateInput,
@@ -26,7 +26,12 @@ import type {
   TaskCreateInput,
   TaskEventPage,
   TaskReviewInput,
+  TeamArchiveInput,
+  TeamCreateInput,
+  TeamMemberInput,
+  TeamUpdateInput,
   TokenUsageHistory,
+  WorkspaceSnapshot,
   Artifact,
 } from './types'
 
@@ -79,14 +84,15 @@ export interface MVPOperationClient {
   openDirectory(projectId: string): Promise<void>
   pickProjectDirectory(): Promise<string | null>
   pickMVPBrief(): Promise<BriefPickResult | null>
-  readWorkspace(): Promise<{ projects: Project[] }>
+  readWorkspace(includeArchived?: boolean): Promise<WorkspaceSnapshot>
+  readMasterOverview(): Promise<MasterOverview>
   createProject(name: string, directory: string, requestId?: string): Promise<{ project_id: string }>
   updateProject(input: ProjectUpdateInput, requestId?: string): Promise<{ project_id: string }>
   archiveProject(input: ProjectArchiveInput, requestId?: string): Promise<{ project_id: string; archived: boolean }>
   readEmployees(options?: {
-    group?: EmployeeGroup
+    group?: PositionGroup
     position_id?: string
-    project_id?: string
+    team_id?: string
     channel_id?: string
     enabled?: boolean | null
     query?: string
@@ -114,8 +120,12 @@ export interface MVPOperationClient {
   updatePosition(input: PositionUpdateInput, requestId?: string): Promise<{ position_id: string }>
   archivePosition(input: PositionArchiveInput, requestId?: string): Promise<{ position_id: string; archived: boolean }>
   saveEmployee(input: EmployeeSaveInput, requestId?: string): Promise<{ employee_id: string }>
+  createTeam(input: TeamCreateInput, requestId?: string): Promise<{ team_id: string }>
+  updateTeam(input: TeamUpdateInput, requestId?: string): Promise<{ team_id: string }>
+  archiveTeam(input: TeamArchiveInput, requestId?: string): Promise<{ team_id: string; archived: boolean }>
+  setTeamMember(input: TeamMemberInput, requestId?: string): Promise<{ team_id: string; employee_id: string }>
+  removeTeamMember(input: TeamMemberInput, requestId?: string): Promise<{ team_id: string; employee_id: string }>
   enableChannel(
-    projectId: string,
     channelId: string,
     enabled: boolean,
     requestId?: string,
@@ -275,8 +285,12 @@ export function createMVPClient(
       return parsed
     },
 
-    readWorkspace() {
-      return call<{ projects: Project[] }>('workspace.read', {})
+    readWorkspace(includeArchived = false) {
+      return call<WorkspaceSnapshot>('workspace.read', includeArchived ? { include_archived: true } : {})
+    },
+
+    readMasterOverview() {
+      return call<MasterOverview>('master.overview.read', {})
     },
 
     createProject(name, directory, requestId = newRequestId()) {
@@ -302,9 +316,9 @@ export function createMVPClient(
               enabled: options?.enabled !== undefined ? options.enabled : true,
               limit: 200,
               page_cursor: cursor,
-              ...(options?.group ? { group: options.group } : {}),
+              ...(options?.team_id ? { team_id: options.team_id } : {}),
+              ...(options?.group && options?.team_id ? { group: options.group } : {}),
               ...(options?.position_id ? { position_id: options.position_id } : {}),
-              ...(options?.project_id ? { project_id: options.project_id } : {}),
               ...(options?.channel_id ? { channel_id: options.channel_id } : {}),
               ...(options?.query ? { query: options.query } : {}),
             })
@@ -465,10 +479,30 @@ export function createMVPClient(
       return call<{ employee_id: string }>('employee.save', { ...input }, requestId)
     },
 
-    enableChannel(projectId, channelId, enabled, requestId = newRequestId()) {
+    createTeam(input, requestId = newRequestId()) {
+      return call<{ team_id: string }>('team.create', { ...input }, requestId)
+    },
+
+    updateTeam(input, requestId = newRequestId()) {
+      return call<{ team_id: string }>('team.update', { ...input }, requestId)
+    },
+
+    archiveTeam(input, requestId = newRequestId()) {
+      return call<{ team_id: string; archived: boolean }>('team.archive', { ...input }, requestId)
+    },
+
+    setTeamMember(input, requestId = newRequestId()) {
+      return call<{ team_id: string; employee_id: string }>('team.member.set', { ...input }, requestId)
+    },
+
+    removeTeamMember(input, requestId = newRequestId()) {
+      return call<{ team_id: string; employee_id: string }>('team.member.remove', { ...input }, requestId)
+    },
+
+    enableChannel(channelId, enabled, requestId = newRequestId()) {
       return call<{ channel_id: string }>(
         'channel.enable',
-        { project_id: projectId, channel_id: channelId, enabled },
+        { channel_id: channelId, enabled },
         requestId,
       )
     },

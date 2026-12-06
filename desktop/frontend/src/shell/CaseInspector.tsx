@@ -3,7 +3,7 @@ import { Fragment } from 'react'
 import { FactTable, InspectorSection, ActivityTime } from '@/ui'
 import type { FactTableRow } from '@/ui'
 import type { SnapProject, SnapCase } from '@/frame/chrome'
-import { caseStateLabel, groupLabel, taskStateLabel } from './labels'
+import { caseStateLabel, taskStateLabel } from './labels'
 
 interface CaseInspectorProps {
   project: SnapProject
@@ -15,7 +15,9 @@ export function CaseInspector({ project, caseItem, onSelectTask }: CaseInspector
   // 状态映射
   const statusLabel = caseStateLabel(caseItem.state)
 
-  // 项目经理名称、岗位与所属分组
+  const isSolo = caseItem.binding?.kind === 'employee'
+
+  // 负责人/单人执行员工名称与岗位
   const managerEmp = caseItem.managerId
     ? project.employees?.find((e) => e.id === caseItem.managerId)
     : undefined
@@ -24,45 +26,55 @@ export function CaseInspector({ project, caseItem, onSelectTask }: CaseInspector
     : undefined
   const managerText = managerEmp
     ? managerPos
-      ? `${managerEmp.name} · ${managerPos.name}（${groupLabel(managerEmp.group)}）`
-      : `${managerEmp.name}（${groupLabel(managerEmp.group)}）`
+      ? `${managerEmp.name} · ${managerPos.name}`
+      : managerEmp.name
     : '未知'
   const manager = <span title={managerText}>{managerText}</span>
 
   // 参与员工名称
   const participantNames =
-    caseItem.employeeIds
-      ?.map((id) => project.employees?.find((e) => e.id === id)?.name ?? '未知')
-      .join('、') ?? '无'
+    caseItem.employeeIds && caseItem.employeeIds.length > 0
+      ? caseItem.employeeIds
+          .map((id) => project.employees?.find((e) => e.id === id)?.name ?? '未知')
+          .join('、')
+      : '无'
 
   // 最近沟通（即使缺少时间戳也显示发言人与「时间未知」）
   const latestTurn = caseItem.turns?.at(-1)
   const lastTurnAt = latestTurn?.at ?? caseItem.lastTurn?.at
   const lastTurnSpeaker = latestTurn
-    ? (latestTurn.reply ? '经理' : '你')
+    ? (latestTurn.reply ? (isSolo ? managerEmp?.name ?? '员工' : '经理') : '你')
     : caseItem.lastTurn
-      ? (caseItem.lastTurn.replied ? '经理' : '你')
+      ? (caseItem.lastTurn.replied ? (isSolo ? managerEmp?.name ?? '员工' : '经理') : '你')
       : null
 
-  // 分工任务数
-  const assignmentCount = caseItem.assignmentTaskIds?.length ?? 0
+  const recentTurnValue = lastTurnSpeaker
+    ? <>{lastTurnSpeaker} · {lastTurnAt ? <ActivityTime value={lastTurnAt} /> : '时间未知'}</>
+    : '暂无沟通'
 
-  const facts: FactTableRow[] = [
-    { label: '状态', value: statusLabel },
-    {
-      label: '方案版本',
-      value: caseItem.planVersion !== null ? `v${caseItem.planVersion}` : '未知',
-    },
-    { label: '项目经理', value: manager },
-    { label: '参与员工', value: participantNames },
-    {
-      label: '最近沟通',
-      value: lastTurnSpeaker
-        ? <>{lastTurnSpeaker} · {lastTurnAt ? <ActivityTime value={lastTurnAt} /> : '时间未知'}</>
-        : '暂无沟通',
-    },
-    { label: '分工任务数', value: assignmentCount },
-  ]
+  const facts: FactTableRow[] = isSolo
+    ? [
+        { label: '模式', value: '单人任务 · 直接对话' },
+        { label: '执行员工', value: manager },
+        { label: '状态', value: statusLabel },
+        {
+          label: '当前版本',
+          value: caseItem.planVersion !== null ? `v${caseItem.planVersion}` : '未知',
+        },
+        { label: '最近沟通', value: recentTurnValue },
+        { label: '结论', value: statusLabel },
+      ]
+    : [
+        { label: '指派团队', value: caseItem.teamName || '未知' },
+        { label: '负责人', value: manager },
+        { label: '状态', value: statusLabel },
+        {
+          label: '方案版本',
+          value: caseItem.planVersion !== null ? `v${caseItem.planVersion}` : '未知',
+        },
+        { label: '执行成员', value: participantNames },
+        { label: '最近沟通', value: recentTurnValue },
+      ]
 
   // 任务书原文
   const briefText = caseItem.brief?.markdown ?? ''
@@ -120,8 +132,9 @@ export function CaseInspector({ project, caseItem, onSelectTask }: CaseInspector
         </div>
       </InspectorSection>
 
-      {/* 分工任务 */}
-      <InspectorSection title="分工任务" defaultOpen={true}>
+      {/* 分工任务（仅团队任务显示） */}
+      {!isSolo && (
+        <InspectorSection title="分工任务" defaultOpen={true}>
         {assignmentTasks.length > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {assignmentTasks.map((task) => (
@@ -155,7 +168,8 @@ export function CaseInspector({ project, caseItem, onSelectTask }: CaseInspector
         ) : (
           <div style={{ fontSize: '12px', color: 'var(--cw-text-2)' }}>暂无分工任务</div>
         )}
-      </InspectorSection>
+        </InspectorSection>
+      )}
 
       {/* 沟通记录 */}
       <InspectorSection title="沟通记录" defaultOpen={false}>

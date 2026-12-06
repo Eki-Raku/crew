@@ -2,7 +2,7 @@
  * 新外壳数据适配层：将 MVP bridge 的 ProjectSnapshot 转换为 frame/chrome.ts 的 SnapProject。
  * 对不上的字段留空，不编造。
  */
-import type { ProjectSnapshot } from '@/features/types'
+import type { Position, ProjectSnapshot } from '@/features/types'
 import type {
   SnapProject,
   SnapCase,
@@ -15,8 +15,12 @@ import type {
 } from '@/frame/chrome'
 
 /** 将 MVP ProjectSnapshot 转换为外壳所需的 SnapProject */
-export function adaptProjectSnapshot(snapshot: ProjectSnapshot): SnapProject {
-  const { project, channels, positions, employees, tasks, cases } = snapshot
+export function adaptProjectSnapshot(
+  snapshot: ProjectSnapshot,
+  globalPositions: Position[] = [],
+): SnapProject {
+  const { project, channels, employees, tasks, cases } = snapshot
+  const posGroupMap = new Map(globalPositions.map((p) => [p.id, p.group]))
 
   const adaptedCases: SnapCase[] = cases.map((c) => ({
     id: c.id,
@@ -25,8 +29,11 @@ export function adaptProjectSnapshot(snapshot: ProjectSnapshot): SnapProject {
     lastTurn: null, // cases 只是摘要，完整数据需 readCase
     planVersion: null,
     assignmentTaskIds: [],
-    managerId: undefined,
-    employeeIds: [],
+    binding: c.binding,
+    teamId: c.team_id,
+    teamName: c.team_name,
+    managerId: c.manager_id,
+    employeeIds: c.employee_ids ?? [],
     brief: undefined,
     turns: undefined,
     plan: undefined,
@@ -77,7 +84,8 @@ export function adaptProjectSnapshot(snapshot: ProjectSnapshot): SnapProject {
       id: t.id,
       title: t.title,
       state: t.state,
-      caseTitle: null, // MVP ProjectSnapshot 未提供 case 关联
+      binding: t.binding,
+      caseTitle: t.case_title ?? null,
       latest: latest
         ? {
             id: latest.id,
@@ -89,8 +97,8 @@ export function adaptProjectSnapshot(snapshot: ProjectSnapshot): SnapProject {
             deliveredAt: latest.delivery?.at ?? null,
           }
         : null,
-      caseId: null,
-      caseVersion: null,
+      caseId: t.case_id ?? (t.binding?.kind === 'team' ? t.binding.case_id : null),
+      caseVersion: t.case_version ?? null,
       objective: t.objective,
       acceptance: t.acceptance,
       executions,
@@ -101,7 +109,7 @@ export function adaptProjectSnapshot(snapshot: ProjectSnapshot): SnapProject {
     id: e.id,
     name: e.name,
     positionId: e.position_id,
-    group: e.group,
+    group: posGroupMap.get(e.position_id),
     channelId: e.channel_id,
     model: e.model ?? null,
     duty: e.instructions || undefined,
@@ -137,12 +145,13 @@ export function adaptProjectSnapshot(snapshot: ProjectSnapshot): SnapProject {
     id: project.id,
     name: project.name,
     directory: project.directory,
-    positions: positions.map((p) => ({
+    positions: globalPositions.map((p) => ({
       id: p.id,
       name: p.name,
       prompt: p.prompt,
-      defaultGroup: p.default_group,
-      ...(p.archived ? { archived: true as const } : {}),
+      group: p.group,
+      ...(p.archived ? { archived: true } : {}),
+      ...(p.preset ? { preset: true } : {}),
     })),
     employees: adaptedEmployees,
     cases: adaptedCases,
@@ -169,6 +178,9 @@ export function adaptCase(detail: import('@/features/types').AuditCase): SnapCas
   return {
     id: detail.id, title: detail.title, state: detail.state, turns,
     lastTurn: last ? { replied: Boolean(last.reply || last.questions?.length), failed: last.failed, at: last.at } : null,
+    binding: detail.binding,
+    teamId: detail.team_id,
+    teamName: detail.team_name,
     managerId: detail.manager_id, employeeIds: detail.employee_ids,
     brief: { ...detail.brief, bytes: new TextEncoder().encode(detail.brief.markdown).length },
     planVersion: plan?.version ?? null,

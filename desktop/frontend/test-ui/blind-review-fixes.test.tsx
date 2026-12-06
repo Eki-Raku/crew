@@ -214,16 +214,20 @@ describe('盲审控件与布局修复回归测试', () => {
     expect(projBtn.tagName).toBe('BUTTON')
   })
 
-  it('8. 团队页项目经理使用徽章样式且状态徽章与渠道模型分列对齐', async () => {
+  it('8. 团队页按管理组与执行组展示成员且渠道模型标签保留', async () => {
+    const { bridge } = createDemoBridge()
+    window.history.replaceState({}, '', '/')
+    window.go = { main: { Desktop: { CallMVP: (raw: string) => bridge.CallMVP!(raw) } } }
     render(
       <UiProvider>
         <ShellApp />
       </UiProvider>
     )
     fireEvent.click(await screen.findByRole('button', { name: '团队' }))
-    const roleBadge = (await screen.findAllByText('项目经理', { selector: '.cw-shell__tag' }))[0]
-    expect(roleBadge).toBeVisible()
-    expect(document.querySelectorAll('.cw-shell__member-meta').length).toBe(3)
+    const mgmtSection = await screen.findByRole('region', { name: '管理组' })
+    expect(within(mgmtSection).getByText('周宁')).toBeVisible()
+    expect(document.querySelectorAll('.cw-shell__team-member-channel').length).toBeGreaterThanOrEqual(3)
+    delete window.go
   })
 
   it('9 & 13. 项目空间移除空阶段列，⋯ 菜单独立置于尾列，标题保留省略号与 title 属性', async () => {
@@ -238,7 +242,7 @@ describe('盲审控件与布局修复回归测试', () => {
 
     const rows = caseTable.getAllByRole('row')
     const firstDataRow = rows[1]
-    expect(firstDataRow.style.gridTemplateColumns).toBe('minmax(120px, 1fr) 96px 88px 96px 84px 36px')
+    expect(firstDataRow.style.gridTemplateColumns).toBe('minmax(120px, 1fr) 168px 96px 96px 84px 36px')
 
     const cells = within(firstDataRow).getAllByRole('cell')
     expect(cells[0].querySelector('.cw-shell__project-title')).toHaveAttribute('title')

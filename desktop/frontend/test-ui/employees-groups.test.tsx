@@ -19,9 +19,9 @@ const sampleProject: SnapProject = {
     { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity', enabled: true },
   ],
   positions: [
-    { id: 'pos-pm', name: '项目经理', prompt: '负责需求澄清与任务拆解', defaultGroup: 'management' },
-    { id: 'pos-arch', name: '架构师', prompt: '负责系统边界与接口契约', defaultGroup: 'execution' },
-    { id: 'pos-be', name: '后端开发', prompt: '', defaultGroup: 'execution' },
+    { id: 'pos-pm', name: '项目经理', prompt: '负责需求澄清与任务拆解', group: 'management' },
+    { id: 'pos-arch', name: '架构师', prompt: '负责系统边界与接口契约', group: 'execution' },
+    { id: 'pos-be', name: '后端开发', prompt: '', group: 'execution' },
   ],
   employees: [
     { id: 'e-pm', name: '林岚', positionId: 'pos-pm', group: 'management', channelId: 'codex', model: 'gpt-5.4', duty: '统筹验收', enabled: true },
@@ -117,10 +117,10 @@ describe('员工页与右栏 Inspector（§19.5）', () => {
     expect(screen.getByText('1 / 3')).toBeVisible()
   })
 
-  it('EmployeeInspector 事实表展示分组与岗位（单项目 4 行 / 跨项目 5 行，≤ 6 行）与只读岗位提示词区块', async () => {
+  it('EmployeeInspector 事实表展示所属分组与岗位（5 行，≤ 6 行）与只读岗位提示词区块', async () => {
     const user = userEvent.setup()
     let editedPositionId = ''
-    const { rerender } = render(
+    render(
       <UiProvider>
         <Inspector
           project={sampleProject}
@@ -132,9 +132,9 @@ describe('员工页与右栏 Inspector（§19.5）', () => {
     )
 
     const factRowsSingle = document.querySelectorAll('.ui-fact-table__label')
-    expect(factRowsSingle).toHaveLength(4)
-    expect(screen.getByText('分组')).toBeVisible()
-    expect(screen.getByText('管理组')).toBeVisible()
+    expect(factRowsSingle).toHaveLength(5)
+    expect(screen.getByText('所属分组')).toBeVisible()
+    expect(screen.getByText('管理组（来自岗位）')).toBeVisible()
     expect(screen.getByText('岗位')).toBeVisible()
     expect(screen.getByText('岗位提示词')).toBeVisible()
     expect(screen.getByText('负责需求澄清与任务拆解')).toBeVisible()
@@ -142,19 +142,6 @@ describe('员工页与右栏 Inspector（§19.5）', () => {
 
     await user.click(screen.getByRole('button', { name: '编辑岗位' }))
     expect(editedPositionId).toBe('pos-pm')
-
-    // 跨项目模式 5 行
-    rerender(
-      <UiProvider>
-        <Inspector
-          project={sampleProject}
-          selection={{ kind: 'employee', id: 'e-pm' }}
-          activePage="employees"
-          showEmployeeProject
-        />
-      </UiProvider>,
-    )
-    expect(document.querySelectorAll('.ui-fact-table__label')).toHaveLength(5)
   })
 
   it('TaskInspector 与 CaseInspector 展示员工所属分组且事实表 ≤ 6 行', () => {
@@ -172,6 +159,6 @@ describe('员工页与右栏 Inspector（§19.5）', () => {
       </UiProvider>,
     )
     expect(document.querySelectorAll('.ui-fact-table__label').length).toBeLessThanOrEqual(6)
-    expect(screen.getByText('林岚 · 项目经理（管理组）')).toBeVisible()
+    expect(screen.getByText('林岚 · 项目经理')).toBeVisible()
   })
 })

@@ -399,6 +399,7 @@ export function AuditCasePanel({
         {
           project_id: projectId,
           title: caseTitle.trim(),
+          team_id: 'team-agile',
           manager_id: effectiveManagerId,
           employee_ids: selectedEmpIds,
           brief,

@@ -305,8 +305,11 @@ export function HandlingPopover({
         {kind === 'dispatch' && (
           <div className="cw-handling-popover__body">
             {task && (() => {
-              const { execution, management } = splitWorkersByGroup(project, workers)
-              return (
+              const { execution } = splitWorkersByGroup(project, workers)
+              if (task.binding?.kind === 'employee') {
+                return null
+              }
+              return execution.length > 0 ? (
                 <label className="cw-handling-popover__field">
                   <span>执行员工</span>
                   <select value={employee} onChange={e => setEmployee(e.target.value)} disabled={snapshot || busy}>
@@ -315,17 +318,12 @@ export function HandlingPopover({
                         {w.label}
                       </option>
                     ))}
-                    {management.length > 0 && (
-                      <optgroup label="管理组">
-                        {management.map(w => (
-                          <option key={w.id} value={w.id}>
-                            {w.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
                   </select>
                 </label>
+              ) : (
+                <div className="cw-handling-popover__muted">
+                  该团队执行组暂无可用成员，请先在团队页补齐
+                </div>
               )
             })()}
             {item && unstarted.length > 0 && (
@@ -371,8 +369,11 @@ export function HandlingPopover({
             {canAssign && (
               <>
                 {(() => {
-                  const { execution, management } = splitWorkersByGroup(project, workers)
-                  return (
+                  const { execution } = splitWorkersByGroup(project, workers)
+                  if (task?.binding?.kind === 'employee') {
+                    return null
+                  }
+                  return execution.length > 0 ? (
                     <label className="cw-handling-popover__field">
                       <span>执行员工</span>
                       <select value={employee} onChange={e => setEmployee(e.target.value)} disabled={snapshot || busy}>
@@ -381,17 +382,12 @@ export function HandlingPopover({
                             {w.label}
                           </option>
                         ))}
-                        {management.length > 0 && (
-                          <optgroup label="管理组">
-                            {management.map(w => (
-                              <option key={w.id} value={w.id}>
-                                {w.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
                       </select>
                     </label>
+                  ) : (
+                    <div className="cw-handling-popover__muted">
+                      该团队执行组暂无可用成员，请先在团队页补齐
+                    </div>
                   )
                 })()}
                 <div className="cw-handling-popover__actions">

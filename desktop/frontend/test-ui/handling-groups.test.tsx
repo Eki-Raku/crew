@@ -30,15 +30,15 @@ function walkTsFiles(dir: string): string[] {
 }
 
 describe('办理、演示夹具与旧词静态守卫（§19.5）', () => {
-  it('ActionBar 派发下拉将执行组员工置顶并默认选中，管理组放在 optgroup 中', async () => {
+  it('ActionBar 派发下拉严格仅列出执行组员工，不含管理组 optgroup', async () => {
     const user = userEvent.setup()
     const project: SnapProject = {
       id: 'p1',
       name: '核心项目',
       channels: [{ id: 'codex', name: 'Codex 订阅', provider: 'codex', enabled: true }],
       positions: [
-        { id: 'pos-pm', name: '项目经理', prompt: '', defaultGroup: 'management' },
-        { id: 'pos-arch', name: '架构师', prompt: '', defaultGroup: 'execution' },
+        { id: 'pos-pm', name: '项目经理', prompt: '', group: 'management' },
+        { id: 'pos-arch', name: '架构师', prompt: '', group: 'execution' },
       ],
       employees: [
         { id: 'e-pm', name: '林岚', positionId: 'pos-pm', group: 'management', channelId: 'codex', enabled: true },
@@ -64,9 +64,8 @@ describe('办理、演示夹具与旧词静态守卫（§19.5）', () => {
     await user.click(screen.getByRole('button', { name: '派发' }))
     const select = await screen.findByRole('combobox', { name: '执行员工' })
     expect(select).toHaveValue('e-arch')
-    const optgroup = select.querySelector('optgroup[label="管理组"]')
-    expect(optgroup).not.toBeNull()
-    expect(optgroup?.textContent).toContain('林岚（项目经理）')
+    expect(select.querySelector('optgroup[label="管理组"]')).toBeNull()
+    expect(select.textContent).not.toContain('林岚')
   })
 
   it('ManagerDesk 页头展示「管理组」与岗位 tag', () => {
@@ -90,18 +89,19 @@ describe('办理、演示夹具与旧词静态守卫（§19.5）', () => {
 
   it('演示数据中管理组与执行组均至少有 1 位启用员工，且执行类岗位员工严格属于 execution', () => {
     const { state } = createDemoBridge()
-    const execOnlyKeywords = ['架构师', '后端开发', '前端工程师', '运维']
-    for (const proj of state.projects) {
-      const employees = state.employeesByProject[proj.id] ?? []
-      const positions = state.positionsByProject[proj.id] ?? []
-      expect(employees.some((e) => e.enabled && e.group === 'management')).toBe(true)
-      expect(employees.some((e) => e.enabled && e.group === 'execution')).toBe(true)
+    const execOnlyKeywords = ['架构师', '后端开发', '前端开发', '测试工程师', '运维']
+    const posMap = new Map(state.positions.map((p) => [p.id, p]))
+    expect(
+      state.employees.some((e) => e.enabled && posMap.get(e.position_id)?.group === 'management'),
+    ).toBe(true)
+    expect(
+      state.employees.some((e) => e.enabled && posMap.get(e.position_id)?.group === 'execution'),
+    ).toBe(true)
 
-      for (const emp of employees) {
-        const pos = positions.find((p) => p.id === emp.position_id)
-        if (pos && execOnlyKeywords.some((kw) => pos.name.includes(kw))) {
-          expect(emp.group).toBe('execution')
-        }
+    for (const emp of state.employees) {
+      const pos = posMap.get(emp.position_id)
+      if (pos && execOnlyKeywords.some((kw) => pos.name.includes(kw))) {
+        expect(pos.group).toBe('execution')
       }
     }
   })

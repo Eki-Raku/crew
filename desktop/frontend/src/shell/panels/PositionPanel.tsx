@@ -1,7 +1,7 @@
-/** 新建 / 编辑岗位右侧抽屉（§18.5.3 / §18.7 / §19.3） */
+/** 新建 / 编辑岗位右侧抽屉（§18.5.3 / §19.3-二） */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBridgeErrorMessage, MVPBridgeError, newRequestId, type MVPOperationClient } from '@/features/bridge'
-import type { Channel, Employee, EmployeeGroup, Position } from '@/features/types'
+import type { Channel, Employee, Position, PositionGroup, Team } from '@/features/types'
 import { groupLabel } from '../labels'
 import {
   Button,
@@ -20,15 +20,21 @@ import {
 } from '@/ui'
 import { IconAlertCircle } from '@/ui/icons'
 
-export function getArchivePositionSummary(members: readonly { enabled: boolean }[]) {
+const NO_TEAMS: Team[] = []
+
+export function getArchivePositionSummary(members: readonly { enabled: boolean }[], affectedTeams: readonly Team[] = NO_TEAMS) {
   const enabledCount = members.filter((e) => e.enabled).length
   const disabledCount = members.length - enabledCount
   const blocked = enabledCount > 0
+  const teamNote =
+    affectedTeams.length > 0
+      ? `归档后将从「${affectedTeams.map((t) => t.name).join('、')}」的模板岗位槽位中移除。`
+      : ''
   const message = blocked
-    ? `该岗位仍关联 ${formatCompactCount(enabledCount)} 位启用中的员工，请先为这些员工更换岗位或停用后再归档。`
+    ? `该岗位仍有 ${formatCompactCount(enabledCount)} 位启用中的员工，请先为这些员工更换岗位或停用后再归档。`
     : disabledCount > 0
-      ? `归档后该岗位将从岗位库隐藏，历史执行记录保留。仍关联该岗位的 ${formatCompactCount(disabledCount)} 位已停用员工保持原状。`
-      : '归档后该岗位将从岗位库隐藏，历史执行记录保留。'
+      ? `归档后该岗位将从岗位池隐藏，历史执行记录保留。仍关联该岗位的 ${formatCompactCount(disabledCount)} 位已停用员工保持原状。${teamNote}`
+      : `归档后该岗位将从岗位池隐藏，历史执行记录保留。${teamNote}`
   return { enabledCount, disabledCount, blocked, message }
 }
 
@@ -36,12 +42,11 @@ export interface PositionPanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   mode: 'create' | 'edit'
-  projectId: string
-  projectName: string
   positions: Position[]
   position?: Position
-  defaultGroup?: EmployeeGroup
+  initialGroup?: PositionGroup
   members: Employee[]
+  teams?: Team[]
   channels: Channel[]
   client?: MVPOperationClient
   returnFocusRef?: React.RefObject<HTMLElement | null>
@@ -53,12 +58,11 @@ export function PositionPanel({
   open,
   onOpenChange,
   mode,
-  projectId,
-  projectName,
   positions,
   position,
-  defaultGroup = 'execution',
+  initialGroup = 'execution',
   members,
+  teams = NO_TEAMS,
   channels,
   client,
   returnFocusRef,
@@ -72,8 +76,8 @@ export function PositionPanel({
   const [name, setName] = useState('')
   const [initialName, setInitialName] = useState('')
   const [nameError, setNameError] = useState<string | undefined>()
-  const [group, setGroup] = useState<EmployeeGroup>('execution')
-  const [initialGroup, setInitialGroup] = useState<EmployeeGroup>('execution')
+  const [group, setGroup] = useState<PositionGroup>('execution')
+  const [savedGroup, setSavedGroup] = useState<PositionGroup>('execution')
   const [groupError, setGroupError] = useState<string | undefined>()
   const [prompt, setPrompt] = useState('')
   const [initialPrompt, setInitialPrompt] = useState('')
@@ -90,13 +94,13 @@ export function PositionPanel({
   useEffect(() => {
     if (!open) return
     const nextName = mode === 'edit' ? (position?.name ?? '') : ''
-    const nextGroup: EmployeeGroup = mode === 'edit' ? (position?.default_group ?? 'execution') : defaultGroup
+    const nextGroup: PositionGroup = mode === 'edit' ? (position?.group ?? 'execution') : initialGroup
     const nextPrompt = mode === 'edit' ? (position?.prompt ?? '') : ''
     setName(nextName)
     setInitialName(nextName)
     setNameError(undefined)
     setGroup(nextGroup)
-    setInitialGroup(nextGroup)
+    setSavedGroup(nextGroup)
     setGroupError(undefined)
     setPrompt(nextPrompt)
     setInitialPrompt(nextPrompt)
@@ -108,9 +112,9 @@ export function PositionPanel({
     setArchiveError(null)
     requestStateRef.current = null
     archiveRequestIdRef.current = null
-  }, [open, mode, position?.id, position?.name, position?.default_group, position?.prompt, defaultGroup])
+  }, [open, mode, position?.id, position?.name, position?.group, position?.prompt, initialGroup])
 
-  const isDirty = name !== initialName || group !== initialGroup || prompt !== initialPrompt
+  const isDirty = name !== initialName || group !== savedGroup || prompt !== initialPrompt
   const editTargetMissing = mode === 'edit' && position != null && !positions.some((p) => p.id === position.id)
 
   const validateName = (rawName: string): string | undefined => {
@@ -120,7 +124,7 @@ export function PositionPanel({
     const conflict = positions.some(
       (p) => !p.archived && p.name.trim() === trimmed && (mode === 'create' || p.id !== position?.id),
     )
-    if (conflict) return '当前项目已存在同名岗位'
+    if (conflict) return '岗位池已存在同名岗位'
     return undefined
   }
 
@@ -158,7 +162,7 @@ export function PositionPanel({
       return
     }
     if (group !== 'management' && group !== 'execution') {
-      setGroupError('请选择建议分组')
+      setGroupError('请选择岗位所属分组')
       return
     }
     if (pErr) {
@@ -174,11 +178,10 @@ export function PositionPanel({
     const trimmedPrompt = prompt.trim()
     const signature = JSON.stringify({
       mode,
-      projectId,
       posId: position?.id ?? '',
       name: trimmed,
       prompt: trimmedPrompt,
-      default_group: group,
+      group,
     })
     const requestId = getRequestId(signature)
 
@@ -190,7 +193,7 @@ export function PositionPanel({
     try {
       if (mode === 'create') {
         await client.createPosition(
-          { project_id: projectId, name: trimmed, prompt: trimmedPrompt, default_group: group },
+          { name: trimmed, prompt: trimmedPrompt, group },
           requestId,
         )
         await onAfterWrite()
@@ -199,11 +202,10 @@ export function PositionPanel({
       } else if (position) {
         await client.updatePosition(
           {
-            project_id: projectId,
             position_id: position.id,
             name: trimmed,
             prompt: trimmedPrompt,
-            default_group: group,
+            group,
           },
           requestId,
         )
@@ -213,7 +215,11 @@ export function PositionPanel({
       }
     } catch (error) {
       if (error instanceof MVPBridgeError && error.code === 'conflict') {
-        setNameError(error.message || '当前项目已存在同名岗位')
+        if (error.message.includes('同名')) {
+          setNameError(error.message || '岗位池已存在同名岗位')
+        } else {
+          setFormError(error.message)
+        }
         return
       }
       if (error instanceof MVPBridgeError && error.code === 'not_found') {
@@ -227,7 +233,17 @@ export function PositionPanel({
     }
   }
 
-  const archiveSummary = useMemo(() => getArchivePositionSummary(members), [members])
+  const referencingTeams = useMemo(
+    () =>
+      position
+        ? teams.filter((t) => !t.archived && t.roles.some((r) => r.position_id === position.id))
+        : [],
+    [position, teams],
+  )
+  const archiveSummary = useMemo(
+    () => getArchivePositionSummary(members, referencingTeams),
+    [members, referencingTeams],
+  )
   const sortedMembers = useMemo(
     () => [...members].sort((a, b) => Number(!a.enabled) - Number(!b.enabled)),
     [members],
@@ -242,7 +258,7 @@ export function PositionPanel({
     setArchiveError(null)
     try {
       await client.archivePosition(
-        { project_id: projectId, position_id: position.id, archived: true },
+        { position_id: position.id, archived: true },
         archiveRequestIdRef.current,
       )
       setArchiveOpen(false)
@@ -262,7 +278,7 @@ export function PositionPanel({
         open={open}
         onOpenChange={onOpenChange}
         title={mode === 'create' ? '新建岗位' : '编辑岗位'}
-        subtitle={`所属项目：${projectName}`}
+        subtitle="全局岗位池 · 供所有员工与团队模板复用"
         size="sm"
         dirty={isDirty}
         busy={submitting || archiving}
@@ -314,7 +330,7 @@ export function PositionPanel({
               <TextInput
                 ref={nameRef}
                 value={name}
-                placeholder="例如：项目经理 / 架构师 / 后端开发"
+                placeholder="例如：产品负责人 / 架构师 / 财务审计"
                 disabled={submitting}
                 onChange={(e) => {
                   setName(e.target.value)
@@ -329,14 +345,14 @@ export function PositionPanel({
             </FormField>
 
             <FormField
-              label="建议分组"
+              label="所属分组"
               required
               error={groupError}
-              hint="仅用于在新建员工选定该岗位时预填分组，以员工自己的分组为准"
+              hint="建岗时明确分组；担任该岗位的员工与引用该岗位的团队自动继承，不再单独选择分组"
             >
               <SegmentedControl
                 className="cw-shell__group-segment"
-                aria-label="建议分组"
+                aria-label="所属分组"
                 aria-required={true}
                 disabled={submitting}
                 value={group}
@@ -359,8 +375,8 @@ export function PositionPanel({
               error={promptError}
               hint={
                 [...prompt.trim()].length > 7000
-                  ? `已输入 ${formatCompactCount([...prompt.trim()].length)} / 8K 字符；修改后对所有关联该岗位的员工同步生效`
-                  : '修改后对所有关联该岗位的员工同步生效（位于员工专属说明之前）'
+                  ? `已输入 ${formatCompactCount([...prompt.trim()].length)} / 8K 字符；修改后对所有担任该岗位的员工自下次派工起生效`
+                  : '修改后对所有担任该岗位的员工自下次派工起生效（位于员工专属说明之前）'
               }
             >
               <Textarea
@@ -383,9 +399,9 @@ export function PositionPanel({
           </FormSection>
 
           {mode === 'edit' && (
-            <FormSection title={`关联该岗位的员工 · ${formatCompactCount(members.length)} 人`}>
+            <FormSection title={`担任该岗位的员工 · ${formatCompactCount(members.length)} 人`}>
               {members.length === 0 ? (
-                <div className="cw-shell__panel-muted-line">暂无员工关联该岗位</div>
+                <div className="cw-shell__panel-muted-line">暂无员工担任该岗位</div>
               ) : (
                 <div className="cw-shell__panel-member-list">
                   {sortedMembers.map((emp) => {
@@ -401,7 +417,7 @@ export function PositionPanel({
                             size={16}
                           />
                           <span className="cw-shell__panel-member-name">{emp.name}</span>
-                          <span className="cw-shell__tag">{groupLabel(emp.group)}</span>
+                          <span className="cw-shell__tag">{groupLabel(group)}</span>
                           {!emp.enabled && <span className="cw-shell__disabled-badge">已停用</span>}
                         </div>
                         <span className="cw-shell__panel-member-meta" title={ch?.name ?? chShort}>
@@ -430,6 +446,16 @@ export function PositionPanel({
                       </div>
                     )
                   })}
+                </div>
+              )}
+              {referencingTeams.length > 0 && (
+                <div className="cw-shell__panel-tags-row">
+                  <span className="cw-shell__panel-tags-label">引用团队：</span>
+                  {referencingTeams.map((t) => (
+                    <span key={t.id} className="cw-shell__tag">
+                      {t.name}
+                    </span>
+                  ))}
                 </div>
               )}
             </FormSection>

@@ -1,18 +1,35 @@
-import type { EmployeeGroup } from '@/features/types'
+import type { PositionGroup } from '@/features/types'
 
-/** 员工所属分组展示文案 */
-export function groupLabel(group?: EmployeeGroup | null): string {
+/** 岗位/成员所属分组展示文案 */
+export function groupLabel(group?: PositionGroup | null): string {
   if (group === 'management') return '管理组'
   if (group === 'execution') return '执行组'
   return '未知'
 }
 
-/** 按建议分组排序岗位：管理组在前、执行组在后 */
-export function sortPositionsByDefaultGroup<T extends { default_group: EmployeeGroup }>(positions: readonly T[]): T[] {
+/** 按固定分组排序岗位：管理组在前、执行组在后 */
+export function sortPositionsByGroup<T extends { group: PositionGroup }>(positions: readonly T[]): T[] {
   return [...positions].sort((a, b) => {
-    if (a.default_group === b.default_group) return 0
-    return a.default_group === 'management' ? -1 : 1
+    if (a.group === b.group) return 0
+    return a.group === 'management' ? -1 : 1
   })
+}
+
+/** 员工所属分组唯一事实源：严格从关联岗位读取 */
+export function employeeGroup(
+  employee: { position_id: string },
+  positionsById: ReadonlyMap<string, { group: PositionGroup }>,
+): PositionGroup | undefined {
+  return positionsById.get(employee.position_id)?.group
+}
+
+/** 生效提示词：岗位提示词在前，专属工作说明补充在后 */
+export function effectivePrompt(
+  position: { prompt?: string } | undefined,
+  employee: { instructions?: string },
+): string {
+  const parts = [position?.prompt?.trim() ?? '', employee.instructions?.trim() ?? ''].filter(Boolean)
+  return parts.join('\n\n')
 }
 
 /** 任务书状态标签映射 */

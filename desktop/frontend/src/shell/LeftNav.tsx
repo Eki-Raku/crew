@@ -1,5 +1,5 @@
-/** 新外壳 — 左栏导航组件（0.4.0：核心 4 项 + 置顶 + 更多）*/
-import { FileText, Users, Package, IconMoreHorizontal } from '@/ui/icons'
+/** 新外壳 — 左栏导航组件（0.8.0：核心 6 项 + 置顶 + 更多）*/
+import { FileText, MessageSquare, Package, Users, IconCompass, IconMoreHorizontal } from '@/ui/icons'
 import { formatCompactCount, Menu } from '@/ui'
 import type { MenuItem } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
@@ -9,9 +9,11 @@ import { deskAgenda } from './deskData'
 
 export type Page =
   | 'home'
-  | 'employees'
-  | 'team'
+  | 'master'
   | 'projects'
+  | 'team'
+  | 'employees'
+  | 'positions'
   | 'usage'
   | 'conversations'
   | 'delivery'
@@ -38,7 +40,7 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
 
   return (
     <div className="cw-shell__nav" data-collapsed={false}>
-      {/* 核心导航 4 项 */}
+      {/* 核心导航 6 项（§19.2 固定顺序） */}
       <div className="cw-shell__nav-pages">
         <NavRow
           icon={FileText}
@@ -47,10 +49,17 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
           onClick={() => onPageChange('home')}
         />
         <NavRow
-          icon={Users}
-          label="员工"
-          active={activePage === 'employees'}
-          onClick={() => onPageChange('employees')}
+          icon={MessageSquare}
+          label="主控对话"
+          active={activePage === 'master'}
+          onClick={() => onPageChange('master')}
+        />
+        <NavRow
+          icon={Package}
+          label="项目空间"
+          count={pendingCount > 0 ? pendingCount : undefined}
+          active={activePage === 'projects'}
+          onClick={() => onPageChange('projects')}
         />
         <NavRow
           icon={Users}
@@ -59,11 +68,16 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
           onClick={() => onPageChange('team')}
         />
         <NavRow
-          icon={Package}
-          label="项目空间"
-          count={pendingCount > 0 ? pendingCount : undefined}
-          active={activePage === 'projects'}
-          onClick={() => onPageChange('projects')}
+          icon={Users}
+          label="员工"
+          active={activePage === 'employees'}
+          onClick={() => onPageChange('employees')}
+        />
+        <NavRow
+          icon={IconCompass}
+          label="岗位池"
+          active={activePage === 'positions'}
+          onClick={() => onPageChange('positions')}
         />
       </div>
 

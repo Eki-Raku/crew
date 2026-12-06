@@ -4,7 +4,10 @@ export interface Project {
   id: string
   name: string
   directory: string
+  archived?: true
 }
+
+export type TaskBindingKind = 'team' | 'employee'
 
 export interface ChannelModelInfo {
   status?: string
@@ -147,26 +150,54 @@ export interface Channel {
   quota?: ChannelQuota
 }
 
-export type EmployeeGroup = 'management' | 'execution'
+export type PositionGroup = 'management' | 'execution'
+export type EmployeeGroup = PositionGroup
 
 export interface Position {
   id: string
   name: string
   prompt: string
-  default_group: EmployeeGroup
-  archived?: true
+  group: PositionGroup
+  archived?: boolean
+  preset?: boolean
 }
 
 export interface Employee {
   id: string
   position_id: string
-  group: EmployeeGroup
+  position_name?: string
   name: string
   channel_id: string
   model: string
   effort: string
   instructions: string
   enabled: boolean
+}
+
+export interface TeamRole {
+  position_id: string
+  group?: PositionGroup
+}
+
+export interface TeamMember {
+  employee_id: string
+  group?: PositionGroup
+}
+
+export interface Team {
+  id: string
+  name: string
+  description: string
+  archived?: boolean
+  preset?: boolean
+  roles: TeamRole[]
+  members: TeamMember[]
+}
+
+export interface OnboardingStatus {
+  channels_enabled: number
+  employees: number
+  teams_with_members: number
 }
 
 export interface Artifact {
@@ -216,13 +247,25 @@ export interface TaskReview {
   execution_id: string
 }
 
+export type CaseBinding =
+  | { kind: 'team'; team_id: string }
+  | { kind: 'employee'; employee_id: string }
+
+export type TaskBinding =
+  | { kind: 'team'; team_id: string; case_id: string }
+  | { kind: 'employee'; employee_id: string }
+
 export interface Task {
   id: string
+  binding?: TaskBinding
   title: string
   objective: string
   acceptance: string[]
   state: string
   executions: Execution[]
+  case_id?: string
+  case_title?: string
+  case_version?: number
   review?: TaskReview
 }
 
@@ -263,6 +306,11 @@ export interface CaseSummary {
   id: string
   title: string
   state: CaseState
+  manager_id?: string
+  employee_ids?: string[]
+  binding?: CaseBinding
+  team_id?: string
+  team_name?: string
 }
 
 export interface AuditCase {
@@ -270,6 +318,9 @@ export interface AuditCase {
   title: string
   manager_id: string
   employee_ids: string[]
+  binding?: CaseBinding
+  team_id?: string
+  team_name?: string
   brief: {
     name: string
     markdown: string
@@ -282,10 +333,54 @@ export interface AuditCase {
 export interface ProjectSnapshot {
   project: Project
   channels: Channel[]
-  positions: Position[]
   employees: Employee[]
+  teams: Team[]
   tasks: Task[]
   cases: CaseSummary[]
+}
+
+export interface WorkspaceSnapshot {
+  projects: Project[]
+  positions: Position[]
+  employees: Employee[]
+  teams: Team[]
+  channels: Channel[]
+  onboarding: OnboardingStatus
+}
+
+export interface MasterOverviewCounts {
+  total: number
+  active: number
+  waiting_review: number
+  done: number
+}
+
+export interface MasterOverviewProjectRef {
+  id: string
+  name: string
+}
+
+export interface MasterOverviewGroupCounts {
+  members: number
+  enabled: number
+}
+
+export interface MasterOverviewTeam {
+  id: string
+  name: string
+  archived?: true
+  management: MasterOverviewGroupCounts
+  execution: MasterOverviewGroupCounts
+  roles_unfilled: string[]
+  tasks: MasterOverviewCounts
+  projects: MasterOverviewProjectRef[]
+}
+
+export interface MasterOverview {
+  generated_at: string
+  teams: MasterOverviewTeam[]
+  solo: { tasks: MasterOverviewCounts }
+  projects: Array<MasterOverviewProjectRef & { tasks: MasterOverviewCounts }>
 }
 
 export interface BriefPickResult {
@@ -388,37 +483,55 @@ export interface ProjectArchiveInput {
 }
 
 export interface PositionCreateInput {
-  project_id: string
   name: string
+  group: PositionGroup
   prompt?: string
-  default_group?: EmployeeGroup
 }
 
 export interface PositionUpdateInput {
-  project_id: string
   position_id: string
   name?: string
+  group?: PositionGroup
   prompt?: string
-  default_group?: EmployeeGroup
 }
 
 export interface PositionArchiveInput {
-  project_id: string
   position_id: string
   archived: boolean
 }
 
 export interface EmployeeSaveInput {
-  project_id: string
   employee_id?: string
   position_id: string
-  group: EmployeeGroup
   name: string
   channel_id: string
   model?: string
   effort?: string
   instructions?: string
   enabled?: boolean
+}
+
+export interface TeamCreateInput {
+  name: string
+  description?: string
+  roles?: Array<{ position_id: string }>
+}
+
+export interface TeamUpdateInput {
+  team_id: string
+  name?: string
+  description?: string
+  roles?: Array<{ position_id: string }>
+}
+
+export interface TeamArchiveInput {
+  team_id: string
+  archived: boolean
+}
+
+export interface TeamMemberInput {
+  team_id: string
+  employee_id: string
 }
 
 export interface TaskCreateInput {
@@ -438,13 +551,21 @@ export interface TaskReviewInput {
   note?: string
 }
 
-export interface CaseCreateInput {
-  project_id: string
-  title: string
-  manager_id: string
-  employee_ids: string[]
-  brief: BriefPickResult
-}
+export type CaseCreateInput =
+  | {
+      project_id: string
+      title: string
+      brief: BriefPickResult
+      team_id: string
+      manager_id: string
+      employee_ids?: string[]
+    }
+  | {
+      project_id: string
+      title: string
+      brief: BriefPickResult
+      employee_id: string
+    }
 
 export interface CaseDispatchAssignmentResult {
   employee_id: string
@@ -495,14 +616,16 @@ export interface EmployeeDirectoryRow {
   id: string
   name: string
   enabled: boolean
-  project_id: string
-  project_name: string
   channel_id: string
   channel_key: string
   channel_name: string
   position_id: string
   position_name: string
-  group: EmployeeGroup
+  teams: Array<{
+    team_id: string
+    team_name: string
+    group: PositionGroup
+  }>
   model: string | null
   quota: { status: 'unknown' | string }
   activity_state: string | null

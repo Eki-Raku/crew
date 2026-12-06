@@ -202,13 +202,13 @@ describe('盲审修复回归测试', () => {
       </UiProvider>,
     )
     const topBar = container.querySelector('.cw-shell__top') as HTMLElement
-    expect(await within(topBar).findByRole('button', { name: '待办 4' })).toBeInTheDocument()
+    expect(await within(topBar).findByRole('button', { name: '待办 5' })).toBeInTheDocument()
 
     const footBar = container.querySelector('.cw-shell__foot') as HTMLElement
-    expect(within(footBar).getByText('待办 4')).toBeInTheDocument()
+    expect(within(footBar).getByText('待办 5')).toBeInTheDocument()
 
     const navProjects = screen.getByRole('button', { name: /项目空间/ })
-    expect(navProjects.textContent).toBe('项目空间4')
+    expect(navProjects.textContent).toBe('项目空间5')
 
     expect(screen.getByRole('table', { name: '待办' })).toBeInTheDocument()
     expect(screen.queryByText('等你处理')).toBeNull()

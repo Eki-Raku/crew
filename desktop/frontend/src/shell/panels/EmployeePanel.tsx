@@ -1,8 +1,8 @@
 /** 新建 / 编辑员工右侧抽屉（§18.5.2 / §18.6 / §19.3） */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBridgeErrorMessage, MVPBridgeError, newRequestId, type MVPOperationClient } from '@/features/bridge'
-import type { Channel, ChannelModelCandidate, ChannelModelsResult, Employee, EmployeeGroup, Position } from '@/features/types'
-import { groupLabel, sortPositionsByDefaultGroup } from '../labels'
+import type { Channel, ChannelModelCandidate, ChannelModelsResult, Employee, Position, PositionGroup, Team } from '@/features/types'
+import { groupLabel, sortPositionsByGroup } from '../labels'
 import {
   Button,
   ChannelIcon,
@@ -76,74 +76,72 @@ export interface EmployeePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   mode: 'create' | 'edit'
-  projectId: string
-  projectName: string
   positions: Position[]
+  teams?: Team[]
   channels: Channel[]
   employee?: Employee
-  defaultGroup?: EmployeeGroup
-  pendingCount?: number
-  loadingProjectConfig?: boolean
+  initialPositionId?: string
+  initialTeamIds?: string[]
+  loadingWorkspace?: boolean
   client?: MVPOperationClient
   returnFocusRef?: React.RefObject<HTMLElement | null>
   onEditPosition?: (positionId: string) => void
-  onRefreshProject: () => Promise<void>
+  onRefreshWorkspace: () => Promise<void>
   onAfterWrite: (savedEmployeeId?: string) => Promise<void>
 }
 
 interface EmployeeFormSnapshot {
   positionId: string
-  group: EmployeeGroup | ''
   name: string
   channelId: string
   model: string
   effort: string
   instructions: string
+  teamIds: string[]
   enabled: boolean
 }
+
+const NO_TEAM_IDS: string[] = []
+const NO_TEAMS: Team[] = []
+const EMPTY_RECORD = {}
 
 export function EmployeePanel({
   open,
   onOpenChange,
   mode,
-  projectId,
-  projectName,
   positions,
+  teams = NO_TEAMS,
   channels,
   employee,
-  defaultGroup,
-  pendingCount = 0,
-  loadingProjectConfig = false,
+  initialPositionId = '',
+  initialTeamIds = NO_TEAM_IDS,
+  loadingWorkspace = false,
   client,
   returnFocusRef,
   onEditPosition,
-  onRefreshProject,
+  onRefreshWorkspace,
   onAfterWrite,
 }: EmployeePanelProps) {
   const { toast } = useToast()
   const nameRef = useRef<HTMLInputElement>(null)
   const positionInputRef = useRef<HTMLInputElement>(null)
-  const groupWrapRef = useRef<HTMLDivElement>(null)
   const quickPosRef = useRef<HTMLInputElement>(null)
 
   const [name, setName] = useState('')
   const [positionId, setPositionId] = useState('')
   const [positionQuery, setPositionQuery] = useState('')
   const [promptExpanded, setPromptExpanded] = useState(false)
-  const [group, setGroup] = useState<EmployeeGroup | ''>('')
-  const [groupTouchedByUser, setGroupTouchedByUser] = useState(false)
-  const [groupPrefillHint, setGroupPrefillHint] = useState<string | null>(null)
   const [channelId, setChannelId] = useState('')
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
   const [instructions, setInstructions] = useState('')
+  const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([])
   const [enabled, setEnabled] = useState(true)
   const [initialSnapshot, setInitialSnapshot] = useState<EmployeeFormSnapshot | null>(null)
 
   const [errors, setErrors] = useState<{
     name?: string
     positionId?: string
-    group?: string
     channelId?: string
     model?: string
     instructions?: string
@@ -157,7 +155,7 @@ export function EmployeePanel({
   // 行内就地新建岗位
   const [showQuickPosition, setShowQuickPosition] = useState(false)
   const [quickPositionName, setQuickPositionName] = useState('')
-  const [quickPositionGroup, setQuickPositionGroup] = useState<EmployeeGroup>('execution')
+  const [quickPositionGroup, setQuickPositionGroup] = useState<PositionGroup>('execution')
   const [quickPositionPrompt, setQuickPositionPrompt] = useState('')
   const [quickPositionError, setQuickPositionError] = useState<string | undefined>()
   const [creatingPosition, setCreatingPosition] = useState(false)
@@ -175,37 +173,36 @@ export function EmployeePanel({
   useEffect(() => {
     if (!open) {
       sessionInitializedRef.current = false
-      setModelsByChannel({})
+      setModelsByChannel((prev) => (Object.keys(prev).length === 0 ? prev : EMPTY_RECORD))
       setModelsLoading(false)
-      setRefreshCooldownByChannel({})
+      setRefreshCooldownByChannel((prev) => (Object.keys(prev).length === 0 ? prev : EMPTY_RECORD))
       setCooldownHint(null)
       setEffortSwitchHint(null)
       return
     }
-    if (loadingProjectConfig) return
+    if (loadingWorkspace) return
     if (sessionInitializedRef.current) return
 
     sessionInitializedRef.current = true
-    const initPosId = mode === 'edit' ? (employee?.position_id ?? '') : ''
+    const initPosId = mode === 'edit' ? (employee?.position_id ?? '') : initialPositionId
     const initPosObj = positions.find((p) => p.id === initPosId)
-    const initGroup: EmployeeGroup | '' =
-      mode === 'edit'
-        ? (employee?.group ?? '')
-        : (defaultGroup ?? '')
-    const initTouched = mode === 'edit' || Boolean(defaultGroup)
     const initCh =
       mode === 'edit'
         ? (employee?.channel_id ?? '')
         : (channels.find((c) => c.enabled)?.id ?? channels[0]?.id ?? '')
+    const initTeams =
+      mode === 'edit' && employee
+        ? teams.filter((t) => !t.archived && t.members.some((m) => m.employee_id === employee.id)).map((t) => t.id)
+        : initialTeamIds.filter((tid) => teams.some((t) => t.id === tid && !t.archived))
 
     const snap: EmployeeFormSnapshot = {
       positionId: initPosId,
-      group: initGroup,
       name: mode === 'edit' ? (employee?.name ?? '') : '',
       channelId: initCh,
       model: mode === 'edit' ? (employee?.model ?? '') : '',
       effort: mode === 'edit' ? (employee?.effort ?? '') : '',
       instructions: mode === 'edit' ? (employee?.instructions ?? '') : '',
+      teamIds: [...initTeams].sort(),
       enabled: mode === 'edit' ? (employee?.enabled ?? true) : true,
     }
 
@@ -213,13 +210,11 @@ export function EmployeePanel({
     setPositionId(snap.positionId)
     setPositionQuery(initPosObj?.name ?? '')
     setPromptExpanded(false)
-    setGroup(snap.group)
-    setGroupTouchedByUser(initTouched)
-    setGroupPrefillHint(null)
     setChannelId(snap.channelId)
     setModel(snap.model)
     setEffort(snap.effort)
     setInstructions(snap.instructions)
+    setSelectedTeamIds(initTeams)
     setEnabled(snap.enabled)
     setInitialSnapshot(snap)
     setErrors({})
@@ -230,15 +225,15 @@ export function EmployeePanel({
     setSubmitting(false)
     setShowQuickPosition(false)
     setQuickPositionName('')
-    setQuickPositionGroup(defaultGroup ?? 'execution')
+    setQuickPositionGroup('execution')
     setQuickPositionPrompt('')
     setQuickPositionError(undefined)
     requestStateRef.current = null
-  }, [open, loadingProjectConfig, mode, employee, defaultGroup, positions, channels])
+  }, [open, loadingWorkspace, mode, employee, initialPositionId, initialTeamIds, positions, teams, channels])
 
   // 当选择渠道变化时，按面板会话缓存读取 channel.models（非阻塞）
   useEffect(() => {
-    if (!open || loadingProjectConfig || !client || !channelId) {
+    if (!open || loadingWorkspace || !client || !channelId) {
       setModelsLoading(false)
       return
     }
@@ -273,7 +268,7 @@ export function EmployeePanel({
     return () => {
       active = false
     }
-  }, [open, loadingProjectConfig, client, channelId, modelsByChannel])
+  }, [open, loadingWorkspace, client, channelId, modelsByChannel])
 
   const selectedPosition = useMemo(
     () => positions.find((p) => p.id === positionId),
@@ -349,17 +344,21 @@ export function EmployeePanel({
 
   const isDirty = useMemo(() => {
     if (!initialSnapshot) return false
+    const sortedTeams = [...selectedTeamIds].sort()
+    const teamsChanged =
+      sortedTeams.length !== initialSnapshot.teamIds.length ||
+      sortedTeams.some((id, idx) => id !== initialSnapshot.teamIds[idx])
     return (
       positionId !== initialSnapshot.positionId ||
-      group !== initialSnapshot.group ||
       name !== initialSnapshot.name ||
       channelId !== initialSnapshot.channelId ||
       model !== initialSnapshot.model ||
       effort !== initialSnapshot.effort ||
       instructions !== initialSnapshot.instructions ||
+      teamsChanged ||
       enabled !== initialSnapshot.enabled
     )
-  }, [initialSnapshot, positionId, group, name, channelId, model, effort, instructions, enabled])
+  }, [initialSnapshot, positionId, name, channelId, model, effort, instructions, selectedTeamIds, enabled])
 
   const validateName = (raw: string): string | undefined => {
     const trimmed = raw.trim()
@@ -371,13 +370,6 @@ export function EmployeePanel({
   const validatePosition = (val: string): string | undefined => {
     if (!val || !positions.some((p) => p.id === val)) {
       return '请选择所属岗位'
-    }
-    return undefined
-  }
-
-  const validateGroup = (val: EmployeeGroup | ''): string | undefined => {
-    if (val !== 'management' && val !== 'execution') {
-      return '请选择所属分组'
     }
     return undefined
   }
@@ -402,14 +394,6 @@ export function EmployeePanel({
     setPositionQuery(pos.name)
     setPromptExpanded(false)
     setErrors((prev) => ({ ...prev, positionId: undefined }))
-
-    if (!groupTouchedByUser) {
-      setGroup(pos.default_group)
-      setErrors((prev) => ({ ...prev, group: undefined }))
-      setGroupPrefillHint(
-        `已按岗位「${pos.name}」的建议分组预填为${groupLabel(pos.default_group)}，可按需修改`,
-      )
-    }
   }
 
   const handlePositionInputChange = (text: string) => {
@@ -493,7 +477,7 @@ export function EmployeePanel({
   const openQuickPositionWithQuery = (seedName = '') => {
     setShowQuickPosition(true)
     setQuickPositionName(seedName)
-    setQuickPositionGroup(defaultGroup ?? 'execution')
+    setQuickPositionGroup('execution')
     setQuickPositionPrompt('')
     setQuickPositionError(undefined)
     setTimeout(() => quickPosRef.current?.focus(), 0)
@@ -512,7 +496,7 @@ export function EmployeePanel({
       return
     }
     if (positions.some((p) => !p.archived && p.name.trim() === trimmed)) {
-      setQuickPositionError('当前项目已存在同名岗位')
+      setQuickPositionError('岗位池已存在同名岗位')
       return
     }
     const trimmedPrompt = quickPositionPrompt.trim()
@@ -526,28 +510,20 @@ export function EmployeePanel({
     try {
       const res = await client.createPosition(
         {
-          project_id: projectId,
           name: trimmed,
           prompt: trimmedPrompt,
-          default_group: quickPositionGroup,
+          group: quickPositionGroup,
         },
         newRequestId(),
       )
-      await onRefreshProject()
+      await onRefreshWorkspace()
       setPositionId(res.position_id)
       setPositionQuery(trimmed)
       setPromptExpanded(false)
       setErrors((prev) => ({ ...prev, positionId: undefined }))
-      if (!groupTouchedByUser) {
-        setGroup(quickPositionGroup)
-        setErrors((prev) => ({ ...prev, group: undefined }))
-        setGroupPrefillHint(
-          `已按岗位「${trimmed}」的建议分组预填为${groupLabel(quickPositionGroup)}，可按需修改`,
-        )
-      }
       setQuickPositionName('')
       setQuickPositionPrompt('')
-      setQuickPositionGroup(defaultGroup ?? 'execution')
+      setQuickPositionGroup('execution')
       setShowQuickPosition(false)
       toast({ message: `已创建岗位「${trimmed}」`, tone: 'done' })
     } catch (err) {
@@ -562,8 +538,8 @@ export function EmployeePanel({
     setEnablingChannel(true)
     setFormError(null)
     try {
-      await client.enableChannel(projectId, selectedChannel.id, true, newRequestId())
-      await onRefreshProject()
+      await client.enableChannel(selectedChannel.id, true, newRequestId())
+      await onRefreshWorkspace()
       toast({ message: `已启用渠道 ${channelShortName(selectedChannel)}`, tone: 'done' })
     } catch (err) {
       setFormError(formatBridgeErrorMessage(err))
@@ -574,7 +550,7 @@ export function EmployeePanel({
 
   const primaryDisabled =
     submitting ||
-    loadingProjectConfig ||
+    loadingWorkspace ||
     (mode === 'edit' && !isDirty)
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -583,26 +559,20 @@ export function EmployeePanel({
 
     const nameErr = validateName(name)
     const posErr = validatePosition(positionId)
-    const groupErr = validateGroup(group)
     const chErr = validateChannel(channelId)
     const modelErr = validateModel(model)
     const instErr = validateInstructions(instructions)
 
-    if (nameErr || posErr || groupErr || chErr || modelErr || instErr) {
+    if (nameErr || posErr || chErr || modelErr || instErr) {
       setErrors({
         name: nameErr,
         positionId: posErr,
-        group: groupErr,
         channelId: chErr,
         model: modelErr,
         instructions: instErr,
       })
       if (nameErr) nameRef.current?.focus()
       else if (posErr) positionInputRef.current?.focus()
-      else if (groupErr) {
-        const firstRadio = groupWrapRef.current?.querySelector<HTMLElement>('[role="radio"]')
-        firstRadio?.focus()
-      }
       return
     }
 
@@ -613,12 +583,9 @@ export function EmployeePanel({
 
     const trimmedName = name.trim()
     const trimmedModel = model.trim()
-    const validGroup = group as EmployeeGroup
     const payload = {
-      project_id: projectId,
       ...(mode === 'edit' && employee ? { employee_id: employee.id } : {}),
       position_id: positionId,
-      group: validGroup,
       name: trimmedName,
       channel_id: channelId,
       model: trimmedModel,
@@ -626,7 +593,7 @@ export function EmployeePanel({
       instructions,
       enabled,
     }
-    const signature = JSON.stringify(payload)
+    const signature = JSON.stringify({ ...payload, teamIds: [...selectedTeamIds].sort() })
     const requestId =
       requestStateRef.current?.signature === signature
         ? requestStateRef.current.requestId
@@ -638,6 +605,15 @@ export function EmployeePanel({
 
     try {
       const res = await client.saveEmployee(payload, requestId)
+      const prevTeamIds = mode === 'edit' ? (initialSnapshot?.teamIds ?? []) : []
+      const toAdd = selectedTeamIds.filter((tid) => !prevTeamIds.includes(tid))
+      const toRemove = prevTeamIds.filter((tid) => !selectedTeamIds.includes(tid))
+      for (const tid of toAdd) {
+        await client.setTeamMember({ team_id: tid, employee_id: res.employee_id }, newRequestId())
+      }
+      for (const tid of toRemove) {
+        await client.removeTeamMember({ team_id: tid, employee_id: res.employee_id }, newRequestId())
+      }
       await onAfterWrite(res.employee_id)
       onOpenChange(false)
       toast({
@@ -647,7 +623,7 @@ export function EmployeePanel({
     } catch (err) {
       if (err instanceof MVPBridgeError && err.code === 'not_found') {
         setFormError('对象已不存在或已被归档，请刷新后重试')
-        void onRefreshProject()
+        void onRefreshWorkspace()
         return
       }
       setFormError(formatBridgeErrorMessage(err))
@@ -666,10 +642,10 @@ export function EmployeePanel({
 
   const positionOptions: ComboboxOption[] = useMemo(
     () =>
-      sortPositionsByDefaultGroup(positions.filter((p) => !p.archived)).map((p) => ({
+      sortPositionsByGroup(positions.filter((p) => !p.archived)).map((p) => ({
         value: p.id,
         label: p.name,
-        description: p.prompt ? `${groupLabel(p.default_group)} · ${p.prompt.split('\n')[0]}` : `建议：${groupLabel(p.default_group)}`,
+        description: p.prompt ? `${groupLabel(p.group)} · ${p.prompt.split('\n')[0]}` : groupLabel(p.group),
       })),
     [positions],
   )
@@ -700,18 +676,14 @@ export function EmployeePanel({
 
   const effortFieldHint = effortSwitchHint ?? embeddedEffortHint ?? undefined
   const selectedPromptText = selectedPosition?.prompt.trim() ?? ''
-  const showDowngradeWarning =
-    mode === 'edit' &&
-    initialSnapshot?.group === 'management' &&
-    group === 'execution' &&
-    pendingCount > 0
+  const activeTeams = useMemo(() => teams.filter((t) => !t.archived), [teams])
 
   return (
     <SidePanel
       open={open}
       onOpenChange={onOpenChange}
       title={mode === 'create' ? '新建员工' : '编辑员工'}
-      subtitle={`所属项目：${projectName}`}
+      subtitle="全局员工 · 可加入多个团队或承接单人任务"
       size="md"
       dirty={isDirty}
       busy={submitting}
@@ -735,11 +707,11 @@ export function EmployeePanel({
         </>
       }
     >
-      {loadingProjectConfig ? (
-        <div className="cw-shell__panel-muted-line">正在读取项目配置…</div>
+      {loadingWorkspace ? (
+        <div className="cw-shell__panel-muted-line">正在读取全局组织配置…</div>
       ) : (
         <form id="employee-panel-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
-          <FormSection title="身份与归属">
+          <FormSection title="身份与岗位">
             <FormField label="员工名字" required error={errors.name}>
               <TextInput
                 ref={nameRef}
@@ -825,9 +797,9 @@ export function EmployeePanel({
                     }}
                   />
                 </FormField>
-                <FormField label="建议分组" required>
+                <FormField label="所属分组" required>
                   <SegmentedControl
-                    aria-label="新岗位建议分组"
+                    aria-label="新岗位所属分组"
                     disabled={creatingPosition}
                     value={quickPositionGroup}
                     options={[
@@ -875,6 +847,9 @@ export function EmployeePanel({
 
             {selectedPosition && (
               <div className="cw-shell__prompt-preview" data-testid="position-prompt-preview">
+                <div className="cw-shell__prompt-preview-readonly-group">
+                  所属分组：{groupLabel(selectedPosition.group)}（由岗位决定）
+                </div>
                 <div className="cw-shell__prompt-preview-header">
                   <span className="cw-shell__prompt-preview-title">岗位提示词（只读）</span>
                   <div className="cw-shell__prompt-preview-actions">
@@ -911,44 +886,6 @@ export function EmployeePanel({
                     该岗位尚未填写提示词，可点击「编辑岗位」补充
                   </div>
                 )}
-              </div>
-            )}
-
-            <FormField
-              label="所属分组"
-              required
-              error={errors.group}
-              hint={groupPrefillHint ?? undefined}
-            >
-              <div ref={groupWrapRef}>
-                <SegmentedControl
-                  className="cw-shell__group-segment"
-                  aria-label="所属分组"
-                  aria-required={true}
-                  disabled={submitting}
-                  value={group}
-                  options={[
-                    { value: 'management', label: '管理组' },
-                    { value: 'execution', label: '执行组' },
-                  ]}
-                  onChange={(val) => {
-                    if (val === 'management' || val === 'execution') {
-                      setGroup(val)
-                      setGroupTouchedByUser(true)
-                      setGroupPrefillHint(null)
-                      if (errors.group) setErrors((prev) => ({ ...prev, group: undefined }))
-                    }
-                  }}
-                />
-              </div>
-            </FormField>
-
-            {showDowngradeWarning && (
-              <div className="cw-shell__panel-inline-warning" role="status">
-                <IconAlertCircle size={14} />
-                <span>
-                  该成员名下有 {formatCompactCount(pendingCount)} 项待办；改为执行组后，已有待办将转入「未归属管理组」，历史记录保留。
-                </span>
               </div>
             )}
           </FormSection>
@@ -1027,7 +964,7 @@ export function EmployeePanel({
             </FormField>
           </FormSection>
 
-          <FormSection title="工作说明与状态">
+          <FormSection title="工作说明与团队">
             <FormField
               label="专属工作说明"
               error={errors.instructions}
@@ -1048,6 +985,37 @@ export function EmployeePanel({
                 }}
               />
             </FormField>
+
+            {activeTeams.length > 0 && (
+              <FormField
+                label="加入团队（可选，可多选）"
+                hint="加入后将按所选岗位的分组自动归入对应团队的管理组或执行组"
+              >
+                <div className="cw-shell__panel-team-checklist">
+                  {activeTeams.map((team) => {
+                    const checked = selectedTeamIds.includes(team.id)
+                    return (
+                      <label key={team.id} className="cw-shell__panel-check-row">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={submitting}
+                          onChange={(e) => {
+                            const nextChecked = e.target.checked
+                            setSelectedTeamIds((prev) =>
+                              nextChecked
+                                ? [...prev, team.id]
+                                : prev.filter((id) => id !== team.id),
+                            )
+                          }}
+                        />
+                        <span>{team.name}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </FormField>
+            )}
 
             <div className="cw-shell__panel-switch-block">
               <Switch

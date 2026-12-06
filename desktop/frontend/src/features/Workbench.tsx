@@ -135,6 +135,7 @@ export default function Workbench({
   const [loadingWorkspace, setLoadingWorkspace] = useState(true)
   const [workspaceError, setWorkspaceError] = useState('')
   const [projects, setProjects] = useState<Project[]>([])
+  const [globalPositions, setGlobalPositions] = useState<import('./types').Position[]>([])
   const [selectedProjectId, setSelectedProjectId] = useState('')
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null)
   const [projectError, setProjectError] = useState('')
@@ -235,6 +236,7 @@ export default function Workbench({
       try {
         const ws = await client.readWorkspace()
         setProjects(ws.projects)
+        setGlobalPositions(ws.positions ?? [])
         if (ws.projects.length === 0) {
           setSelectedProjectId('')
           setSnapshot(null)
@@ -531,7 +533,7 @@ export default function Workbench({
     if (teamSelection.kind === 'member' && snapshot.employees.some((e) => e.id === teamSelection.id)) {
       return teamSelection
     }
-    if (teamSelection.kind === 'position' && snapshot.positions.some((p) => p.id === teamSelection.id)) {
+    if (teamSelection.kind === 'position' && globalPositions.some((p) => p.id === teamSelection.id)) {
       return teamSelection
     }
     if (teamSelection.kind === 'channel' && snapshot.channels.some((c) => c.id === teamSelection.id)) {
@@ -593,7 +595,7 @@ export default function Workbench({
   const handleStartCreateMember = useCallback(
     (positionId?: string) => {
       if (!snapshot) return
-      const resolvedPos = positionId || snapshot.positions[0]?.id || ''
+      const resolvedPos = positionId || globalPositions[0]?.id || ''
       const key = `create-member:${positionId || 'default'}`
       setDraftsByKey((prev) => {
         if (prev[key]) return prev
@@ -676,13 +678,13 @@ export default function Workbench({
           return
         }
         const res = await client.createPosition(
-          { project_id: snapshot.project.id, name: title, default_group: 'execution' },
+          { name: title, group: 'execution' },
           newRequestId(),
         )
         setPositionTitle('')
         setOrgEditMode(null)
         setTeamSelection({ kind: 'position', id: res.position_id })
-        await refreshActiveProject()
+        await reloadWorkspace(snapshot.project.id)
         notify('success', `已创建岗位「${title}」`)
         return
       }
@@ -695,17 +697,10 @@ export default function Workbench({
         return
       }
       const isEdit = orgEditMode.kind === 'edit-member'
-      const existingEmp = isEdit
-        ? snapshot.employees.find((e) => e.id === orgEditMode.memberId)
-        : undefined
-      const selectedPos = snapshot.positions.find((p) => p.id === draft.positionId)
-      const group = existingEmp?.group ?? selectedPos?.default_group ?? 'execution'
       const res = await client.saveEmployee(
         {
-          project_id: snapshot.project.id,
           employee_id: isEdit ? orgEditMode.memberId : undefined,
           position_id: draft.positionId,
-          group,
           name: draft.name.trim(),
           channel_id: draft.channelId,
           model: draft.model.trim(),
@@ -752,7 +747,7 @@ export default function Workbench({
       if (!snapshot || channelPendingId) return
       setChannelPendingId(ch.id)
       try {
-        await client.enableChannel(snapshot.project.id, ch.id, nextEnabled, newRequestId())
+        await client.enableChannel(ch.id, nextEnabled, newRequestId())
         await refreshActiveProject()
         notify('success', nextEnabled ? `已启用渠道「${ch.name}」` : `已停用渠道「${ch.name}」`)
       } catch (err) {
@@ -803,7 +798,7 @@ export default function Workbench({
         return snapshot.employees.find((e) => e.id === effectiveTeamSelection.id)?.name
       }
       if (effectiveTeamSelection.kind === 'position') {
-        return snapshot.positions.find((p) => p.id === effectiveTeamSelection.id)?.name
+        return globalPositions.find((p) => p.id === effectiveTeamSelection.id)?.name
       }
       if (effectiveTeamSelection.kind === 'channel') {
         return displayChannels.find((c) => c.id === effectiveTeamSelection.id)?.name
@@ -833,7 +828,7 @@ export default function Workbench({
       <TeamAside
         project={snapshot.project}
         channels={displayChannels}
-        positions={snapshot.positions}
+        positions={globalPositions}
         employees={snapshot.employees}
         selection={effectiveTeamSelection}
         editMode={orgEditMode}
@@ -1141,7 +1136,7 @@ export default function Workbench({
             <OrganizationPanel
               projectName={snapshot.project.name}
               channels={displayChannels}
-              positions={snapshot.positions}
+              positions={globalPositions}
               employees={snapshot.employees}
               selection={effectiveTeamSelection}
               editMode={orgEditMode}
@@ -1164,7 +1159,7 @@ export default function Workbench({
               key={snapshot.project.id + selectedCaseId}
               projectId={snapshot.project.id}
               channels={displayChannels}
-              positions={snapshot.positions}
+              positions={globalPositions}
               employees={snapshot.employees}
               tasks={snapshot.tasks}
               cases={snapshot.cases}
@@ -1187,7 +1182,7 @@ export default function Workbench({
             <TaskBoardPanel
               projectId={snapshot.project.id}
               channels={displayChannels}
-              positions={snapshot.positions}
+              positions={globalPositions}
               employees={snapshot.employees}
               tasks={snapshot.tasks}
               taskOrigins={taskOrigins}

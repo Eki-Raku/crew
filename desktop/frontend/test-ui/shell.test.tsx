@@ -97,7 +97,7 @@ describe('新外壳', () => {
     expect(document.querySelector('.cw-shell')).toHaveAttribute('data-inspector-collapsed', 'true')
   })
 
-  it('左栏显示 4 个核心导航项并按顺序排列', async () => {
+  it('左栏显示 6 个核心导航项并按顺序排列', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
@@ -109,25 +109,10 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 核心 4 项按顺序（使用 textContent 查找）
-    const leftNav = document.querySelector('.cw-shell__nav')
-    expect(leftNav).toBeInTheDocument()
-
-    const navText = leftNav?.textContent || ''
-    expect(navText).toContain('首页')
-    expect(navText).toContain('员工')
-    expect(navText).toContain('团队')
-    expect(navText).toContain('项目空间')
-
-    // 验证顺序
-    const homeIdx = navText.indexOf('首页')
-    const empIdx = navText.indexOf('员工')
-    const teamIdx = navText.indexOf('团队')
-    const projIdx = navText.indexOf('项目空间')
-
-    expect(homeIdx).toBeLessThan(empIdx)
-    expect(empIdx).toBeLessThan(teamIdx)
-    expect(teamIdx).toBeLessThan(projIdx)
+    const labels = Array.from(document.querySelectorAll('.cw-shell__nav-pages .cw-shell__nav-label')).map(
+      (el) => el.textContent,
+    )
+    expect(labels).toEqual(['首页', '主控对话', '项目空间', '团队', '员工', '岗位池'])
   })
 
   it('置顶功能：置顶后出现在置顶区、刷新后仍在、取消置顶', async () => {
@@ -587,7 +572,7 @@ describe('新外壳', () => {
     })
   })
 
-  it('团队页出现「项目材料（只读）」和快照里的材料路径', async () => {
+  it('项目空间出现「项目材料（只读）」和快照里的材料路径', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
@@ -599,12 +584,12 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 点击团队页
+    // 点击项目空间页
     const navRows = Array.from(document.querySelectorAll('.cw-shell__nav-row'))
-    const teamRow = navRows.find((row) => row.textContent?.includes('团队'))
-    expect(teamRow).toBeTruthy()
-    if (teamRow) {
-      fireEvent.click(teamRow)
+    const projRow = navRows.find((row) => row.textContent?.includes('项目空间'))
+    expect(projRow).toBeTruthy()
+    if (projRow) {
+      fireEvent.click(projRow)
     }
 
     await waitFor(() => {

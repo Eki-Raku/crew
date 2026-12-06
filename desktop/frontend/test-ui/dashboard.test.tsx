@@ -72,14 +72,56 @@ describe('首页监控与员工筛选', () => {
   })
 
   it('TeamPage 与 Inspector 渠道·模型行显示短名与图标，title 保留完整渠道名，渠道详情头保留全名', () => {
-    const team = render(<UiProvider><TeamPage project={project} /></UiProvider>)
-    const memberMetas = Array.from(team.container.querySelectorAll('.cw-shell__member-meta'), el => el.textContent)
+    const globalPositions = project.positions.map((p) => ({
+      id: p.id,
+      name: p.name,
+      group: 'execution' as const,
+      prompt: '',
+    }))
+    const globalEmployees = project.employees.map((e) => ({
+      id: e.id,
+      name: e.name,
+      position_id: e.positionId,
+      channel_id: e.channelId,
+      model: e.model,
+      effort: '',
+      instructions: e.duty ?? '',
+      enabled: e.enabled,
+    }))
+    const globalTeams = [
+      {
+        id: 't-1',
+        name: '核心团队',
+        description: '',
+        roles: [],
+        members: globalEmployees.map((e) => ({ employee_id: e.id })),
+      },
+    ]
+    const globalChannels = project.channels.map((c) => ({
+      id: c.id,
+      name: c.name,
+      provider: ('provider' in c ? c.provider : c.id === 'antigravity' || c.name.includes('Antigravity') ? 'antigravity' : 'codex') as 'codex' | 'antigravity',
+      enabled: true,
+    }))
+    const team = render(
+      <UiProvider>
+        <TeamPage
+          project={project}
+          teams={globalTeams}
+          positions={globalPositions}
+          employees={globalEmployees}
+          channels={globalChannels}
+          onSelectTeam={() => undefined}
+        />
+      </UiProvider>,
+    )
+    const memberMetas = Array.from(team.container.querySelectorAll('.cw-shell__team-member-channel'), el => el.textContent)
     expect(memberMetas).toEqual([
       'Codex · gpt-6.2-sol',
       'Antigravity · gemini-4-hydrogen-high',
       'Codex · gpt-6.2-sol',
     ])
-    const teamTitles = Array.from(team.container.querySelectorAll('.cw-shell__member-meta .cw-shell__channel-inline'), el => el.getAttribute('title'))
+    const teamTitles = Array.from(team.container.querySelectorAll('.cw-shell__team-member-channel'), el => el.getAttribute('title'))
     expect(teamTitles).toEqual(['Codex 订阅', 'Antigravity 订阅', 'Codex 订阅'])
     team.unmount()
 

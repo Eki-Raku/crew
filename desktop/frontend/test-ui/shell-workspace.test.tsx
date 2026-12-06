@@ -26,7 +26,7 @@ it('空项目列表结束加载，保留本机来源并提供新建项目入口'
   expect(screen.getByRole('button', { name: /加载中/ })).toBeVisible()
   expect(await screen.findByRole('button', { name: '新建项目' })).toBeEnabled()
   expect(screen.getByRole('button', { name: /本机还没有项目/ })).toBeVisible()
-  expect(screen.getByText('创建项目并绑定本机工作目录后即可组建团队与派发任务')).toBeVisible()
+  expect(screen.getByText('创建项目并绑定本机工作目录后即可在项目内建任务')).toBeVisible()
   expect(screen.queryByRole('link', { name: '去旧工作台创建项目' })).toBeNull()
   expect(screen.getByText('无待办')).toBeVisible()
   expect(screen.getByText(/数据来源: 本机/)).toBeVisible()

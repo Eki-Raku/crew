@@ -12,18 +12,19 @@ import { createFixtureBridge } from '../src/shell/dev/fixtureBridge'
 import { UiProvider } from '../src/ui'
 
 const rawPage = response.data as unknown as EmployeePage
-const review = rawPage.employees[0]
-const audit = {
+const review: EmployeePage['employees'][number] = {
+  ...rawPage.employees[0],
+  teams: [{ team_id: 'team-review', team_name: '复核团队', group: 'execution' }],
+}
+const audit: EmployeePage['employees'][number] = {
   ...review,
   id: 'mvp-employee-audit-01',
-  project_id: 'mvp-project-audit-01',
-  project_name: '审计项目',
   channel_id: 'codex',
-  channel_key: 'mvp-project-audit-01:codex',
+  channel_key: 'codex',
   channel_name: 'Codex 订阅',
   position_id: 'mvp-position-audit-01',
   position_name: '审查',
-  group: 'execution' as const,
+  teams: [{ team_id: 'team-audit', team_name: '审计团队', group: 'execution' }],
   model: 'atlas',
 }
 const page: EmployeePage = { ...rawPage, total: 2, employees: [audit, review] }
@@ -74,9 +75,9 @@ it('十页仍有游标时报错', async () => {
 })
 
 const metadata = () => Array.from(document.querySelectorAll('.cw-shell__employee-icon-meta'), row => row.textContent)
-const both = ['执行组 · Codex · atlas · 审计项目', '执行组 · Antigravity · 未知模型 · 复核项目']
+const both = ['审计团队 · 执行组 · Codex · atlas', '复核团队 · 执行组 · Antigravity · 未知模型']
 
-it('按员工自身项目分组，精确显示组名和人数', async () => {
+it('按员工所属团队分组，精确显示组名和人数', async () => {
   render(<UiProvider><EmployeesPage directory={page} /></UiProvider>)
   expect(screen.getAllByText('Alice 林')).toHaveLength(2)
   expect(metadata()).toEqual(both)
@@ -86,10 +87,9 @@ it('按员工自身项目分组，精确显示组名和人数', async () => {
   expect(screen.queryByText(/最近活动/)).toBeNull()
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: '分组：不分组' }))
-  await user.click(screen.getByRole('menuitem', { name: '按项目' }))
+  await user.click(screen.getByRole('menuitem', { name: '按团队' }))
   expect(Array.from(document.querySelectorAll('.ui-grouped-list__group-header'), h =>
-    Array.from(h.children, child => child.textContent))).toEqual([['审计项目', '1'], ['复核项目', '1']])
-  expect(metadata()).toEqual(['执行组 · Codex · atlas', '执行组 · Antigravity · 未知模型'])
+    Array.from(h.children, child => child.textContent))).toEqual([['审计团队', '1'], ['复核团队', '1']])
 })
 
 it('按未知模型筛选，姓名搜索忽略大小写和两端空白', () => {
@@ -109,11 +109,32 @@ it('按未知模型筛选，姓名搜索忽略大小写和两端空白', () => {
 
 async function desktop(read: () => unknown) {
   const { bridge } = createFixtureBridge({
-    projects: page.employees.map(e => ({ id: e.project_id, name: e.project_name, directory: '/example/' + e.project_id })),
-    employeesByProject: Object.fromEntries(page.employees.map(e => [e.project_id, [{
-      ...e, model: e.model ?? '', effort: '', instructions: '',
-    }]])),
-    positionsByProject: Object.fromEntries(page.employees.map(e => [e.project_id, [{ id: e.position_id, name: e.position_name, prompt: '', default_group: e.group }]])),
+    projects: [{ id: 'p-1', name: '审计项目', directory: '/example/p-1' }],
+    positions: page.employees.map((e) => ({
+      id: e.position_id,
+      name: e.position_name,
+      prompt: '',
+      group: e.teams[0]?.group ?? 'execution',
+    })),
+    employees: page.employees.map((e) => ({
+      id: e.id,
+      name: e.name,
+      position_id: e.position_id,
+      channel_id: e.channel_id,
+      model: e.model ?? '',
+      effort: '',
+      instructions: '',
+      enabled: e.enabled,
+    })),
+    teams: page.employees.flatMap((e) =>
+      e.teams.map((t) => ({
+        id: t.team_id,
+        name: t.team_name,
+        description: '',
+        roles: [{ position_id: e.position_id, group: t.group }],
+        members: [{ employee_id: e.id, group: t.group }],
+      })),
+    ),
   })
   window.history.replaceState({}, '', '/')
   window.go = { main: { Desktop: { CallMVP: async raw =>
@@ -123,15 +144,14 @@ async function desktop(read: () => unknown) {
   fireEvent.click(screen.getByText('员工', { selector: '.cw-shell__nav-label' }))
 }
 
-it('点击另一项目同名员工后显示该项目及该员工的 Inspector', async () => {
+it('点击另一员工后显示该员工的 Inspector', async () => {
   await desktop(() => ({ ok: true, data: page }))
   const rowMeta = await screen.findByText((_, el) =>
     el?.classList.contains('cw-shell__employee-icon-meta') === true && el.textContent === both[1])
   fireEvent.click(rowMeta.closest('button')!)
-  expect(await screen.findByTitle('复核项目')).toHaveTextContent(/^复核项目$/)
   const inspector = within(document.querySelector('.cw-shell__inspector-empty') as HTMLElement)
   expect(inspector.getByText('Alice 林')).toBeVisible()
-  expect(inspector.getByText('复核项目')).toBeVisible()
+  expect(inspector.getByText('复核团队')).toBeVisible()
   expect(inspector.getByText('复查')).toBeVisible()
 })
 
@@ -144,14 +164,14 @@ it('目录刷新失败保留上一次的两行', async () => {
   expect(metadata()).toEqual(both)
 })
 
-it('首次读取失败回退到当前项目员工', async () => {
+it('首次读取失败回退到全局员工', async () => {
   await desktop(() => unavailable)
   expect(await screen.findByText('员工目录读取失败')).toBeVisible()
-  expect(screen.getAllByText('Alice 林')).toHaveLength(1)
-  expect(screen.getByText('1 / 1')).toBeVisible()
+  expect(screen.getAllByText('Alice 林')).toHaveLength(2)
+  expect(screen.getByText('2 / 2')).toBeVisible()
 })
 
-it('项目员工页列出已停用员工（排在启用员工后、带已停用标签）、计入总数并支持菜单启用', async () => {
+it('员工页列出已停用员工（排在启用员工后、带已停用标签）、计入总数并支持菜单启用', async () => {
   const user = userEvent.setup()
   const onToggle = vi.fn()
   const onEdit = vi.fn()
@@ -164,7 +184,7 @@ it('项目员工页列出已停用员工（排在启用员工后、带已停用�
           tasks: [],
           cases: [],
           channels: [{ id: 'ch-1', name: 'Codex', provider: 'codex', enabled: true }],
-          positions: [{ id: 'pos-1', name: '工程师', prompt: '', defaultGroup: 'execution' }],
+          positions: [{ id: 'pos-1', name: '工程师', prompt: '', group: 'execution' }],
           employees: [
             { id: 'emp-off', name: '陈默', positionId: 'pos-1', group: 'execution', channelId: 'ch-1', enabled: false, model: 'gpt-5.4' },
             { id: 'emp-on', name: '林岚', positionId: 'pos-1', group: 'execution', channelId: 'ch-1', enabled: true, model: 'gpt-5.4' },
@@ -190,5 +210,5 @@ it('项目员工页列出已停用员工（排在启用员工后、带已停用�
   const menuBtn = screen.getByRole('button', { name: '陈默 操作' })
   fireEvent.pointerDown(menuBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' })
   await user.click(await screen.findByRole('menuitem', { name: '启用' }))
-  expect(onToggle).toHaveBeenCalledWith('emp-off', 'p1', true)
+  expect(onToggle).toHaveBeenCalledWith('emp-off', true)
 })

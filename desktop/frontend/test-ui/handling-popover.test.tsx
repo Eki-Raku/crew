@@ -97,7 +97,7 @@ it('顶栏待办下拉菜单可打开对应办理弹窗发送回复，查看全�
   const user = userEvent.setup()
   const { state } = setup()
   const topBar = document.querySelector('.cw-shell__top') as HTMLElement
-  const topBtn = await within(topBar).findByRole('button', { name: '待办 4' })
+  const topBtn = await within(topBar).findByRole('button', { name: '待办 5' })
   await user.click(topBtn)
 
   const replyItem = await screen.findByRole('menuitem', { name: '审查任务书 · 待回复' })
@@ -124,7 +124,7 @@ it('顶栏待办下拉菜单可打开对应办理弹窗发送回复，查看全�
   )
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '办理 · 审查任务书' })).toBeNull())
 
-  await user.click(await within(topBar).findByRole('button', { name: '待办 4' }))
+  await user.click(await within(topBar).findByRole('button', { name: '待办 5' }))
   await user.click(await screen.findByRole('menuitem', { name: '查看全部' }))
   expect(await screen.findByRole('heading', { name: '项目空间' })).toBeVisible()
 })

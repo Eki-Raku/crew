@@ -3,11 +3,13 @@ import { BarChart, Button, ChannelIcon, channelShortName, ChartLegend, formatCom
 import { UsageOverview } from '@/ui/usage/UsageOverview'
 import type {
   MachineQuotaTool,
+  OnboardingStatus,
   QuotaHistoryResult,
   QuotaStatusResult,
   TaskEventPage,
   TokenUsageHistory,
 } from '@/features/types'
+import { OnboardingBanner } from './OnboardingBanner'
 import { evaluateMachineQuotaAlerts } from '@/features/quotaAlerts'
 import type { SnapProject } from '@/frame/chrome'
 import { eventLegend, snapshotWeeklyEvents, weeklyEvents } from './dashboardData'
@@ -35,8 +37,11 @@ interface HomePageProps {
   onSelectCase?: (caseId: string) => void
   onSelectEmployee?: (employeeId: string) => void
   onSelectChannel?: (channelId: string) => void
-  onNavigate?: (page: 'employees' | 'team' | 'projects' | 'usage') => void
+  onNavigate?: (page: 'employees' | 'team' | 'projects' | 'usage' | 'settings') => void
   onCreateProject?: () => void
+  onCreateEmployee?: () => void
+  onboarding?: OnboardingStatus | null
+  vacantCount?: number
   canWrite?: boolean
   handling?: HandlingContext
   confirmed?: Record<string, string>
@@ -58,6 +63,9 @@ export function HomePage({
   now = new Date(),
   onNavigate,
   onCreateProject,
+  onCreateEmployee,
+  onboarding,
+  vacantCount = 7,
   canWrite = true,
   handling,
   confirmed,
@@ -157,10 +165,18 @@ export function HomePage({
             </div>
           </div>
 
+          <OnboardingBanner
+            onboarding={onboarding}
+            vacantCount={vacantCount}
+            onGoChannels={() => onNavigate?.('settings')}
+            onCreateEmployee={() => onCreateEmployee?.()}
+            onGoTeam={() => onNavigate?.('team')}
+          />
+
           <div className="cw-shell__empty-project-banner" role="status">
             <div className="cw-shell__empty-project-banner-text">
               <strong>本机还没有项目</strong>
-              <span>创建项目并绑定本机工作目录后即可组建团队与派发任务</span>
+              <span>创建项目并绑定本机工作目录后即可在项目内建任务</span>
             </div>
             <Button
               variant="primary"
@@ -242,6 +258,14 @@ export function HomePage({
             {syncTime && <div className="cw-shell__home-timestamp">更新于 {syncTime}</div>}
           </div>
         </div>
+
+        <OnboardingBanner
+          onboarding={onboarding}
+          vacantCount={vacantCount}
+          onGoChannels={() => onNavigate?.('settings')}
+          onCreateEmployee={() => onCreateEmployee?.()}
+          onGoTeam={() => onNavigate?.('team')}
+        />
 
         <div className="cw-shell__home-summary">
           <div className="cw-shell__home-stats-grid">
