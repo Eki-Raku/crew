@@ -1,13 +1,17 @@
 import { useState } from 'react'
-import { ActivityTime, Button, ChannelIcon, channelShortName, EmptyState, FilterChips, formatCompactCount, GroupBySelect, GroupedList, Menu, SearchInput, StatusBadge, StatusSquare, Toolbar } from '@/ui'
+import { ActivityTime, Button, ChannelIcon, channelShortName, EmptyState, FilterChips, formatCompactCount, GroupBySelect, GroupedList, Menu, SearchInput, SegmentedControl, StatusBadge, StatusSquare, Toolbar } from '@/ui'
 import { channelQuotaText, type SnapProject } from '@/frame/chrome'
-import type { EmployeePage, QuotaStatusResult } from '@/features/types'
+import type { EmployeePage, PositionDimension, QuotaStatusResult } from '@/features/types'
 import { lowestPctFromStatus, physicalChannelId } from '@/features/quota'
 import { deriveEmployeeStatus } from './employeeStatus'
+import { dimensionLabel } from './labels'
 
 const groupOptions = [
-  { value: 'none', label: '不分组' }, { value: 'project', label: '按项目' },
-  { value: 'channel', label: '按渠道' }, { value: 'position', label: '按角色' },
+  { value: 'none', label: '不分组' },
+  { value: 'dimension', label: '按维度' },
+  { value: 'position', label: '按岗位' },
+  { value: 'project', label: '按项目' },
+  { value: 'channel', label: '按渠道' },
 ]
 
 export function EmployeesPage({
@@ -41,6 +45,7 @@ export function EmployeesPage({
 }) {
   const [group, setGroup] = useState('none')
   const [query, setQuery] = useState('')
+  const [dimensionFilter, setDimensionFilter] = useState<'all' | PositionDimension>('all')
   const [models, setModels] = useState(new Set<string>())
   const people = directory ? directory.employees.map(person => {
     const channel = person.project_id === project?.id
@@ -51,10 +56,12 @@ export function EmployeesPage({
     const channelShort = channelFullName === '未知' && !person.channel_id
       ? '未知'
       : channelShortName({ id: person.channel_id, name: channelFullName, provider: channelProvider })
+    const positionDimension = person.position_dimension
     return {
       ...person, projectName: person.project_name, projectId: person.project_id,
       channelId: person.channel_id, channelName: channelFullName, channelShort, channelProvider,
-      positionName: person.position_name, modelLabel: person.model || '未知模型', snapshot: undefined,
+      positionName: person.position_name, positionDimension, dimensionText: dimensionLabel(positionDimension),
+      modelLabel: person.model || '未知模型', snapshot: undefined,
     }
   }) : (project?.employees ?? []).map(person => {
     const channel = project?.channels.find(c => c.id === person.channelId)
@@ -63,31 +70,41 @@ export function EmployeesPage({
     const channelShort = channelFullName === '未知' && !person.channelId
       ? '未知'
       : channelShortName({ id: person.channelId, name: channelFullName, provider: channelProvider })
+    const pos = project?.positions?.find(p => p.id === person.positionId)
+    const positionDimension = pos?.dimension
     return {
       ...person, projectName: project?.name || '未知', projectId: project?.id,
       channelName: channelFullName, channelShort, channelProvider,
-      positionName: project?.positions?.find(p => p.id === person.positionId)?.name || '未知',
+      positionName: pos?.name || '未知', positionDimension, dimensionText: dimensionLabel(positionDimension),
       modelLabel: person.model || '未知', snapshot: person,
     }
   })
   people.sort((a, b) => Number(!a.enabled) - Number(!b.enabled))
   const chips = [...new Set(people.map(person => person.modelLabel))].map(id => ({ id, label: id }))
   const filtered = people.filter(person => person.name.toLowerCase().includes(query.trim().toLowerCase())
+    && (dimensionFilter === 'all' || person.positionDimension === dimensionFilter)
     && (!models.size || models.has(person.modelLabel)))
   const groups = new Map<string, { items: (typeof people)[number][]; channelId?: string; channelProvider?: string; channelName?: string }>()
-  for (const person of filtered) {
-    let label = '全部员工'
-    if (group === 'project') label = person.projectName
-    if (group === 'channel') label = person.channelShort
-    if (group === 'position') label = person.positionName
-    const entry = groups.get(label)
-    if (entry) entry.items.push(person)
-    else groups.set(label, {
-      items: [person],
-      channelId: person.channelId,
-      channelProvider: person.channelProvider,
-      channelName: person.channelName,
-    })
+  if (group === 'dimension') {
+    for (const label of ['管理协调', '控制执行', '未知']) {
+      const items = filtered.filter(person => person.dimensionText === label)
+      if (items.length > 0) groups.set(label, { items })
+    }
+  } else {
+    for (const person of filtered) {
+      let label = '全部员工'
+      if (group === 'project') label = person.projectName
+      if (group === 'channel') label = person.channelShort
+      if (group === 'position') label = person.positionName
+      const entry = groups.get(label)
+      if (entry) entry.items.push(person)
+      else groups.set(label, {
+        items: [person],
+        channelId: person.channelId,
+        channelProvider: person.channelProvider,
+        channelName: person.channelName,
+      })
+    }
   }
   return <div className="cw-shell__page-content"><div className="cw-shell__list-container">
     <div className="cw-shell__page-header-row">
@@ -113,8 +130,22 @@ export function EmployeesPage({
       />
     ) : <>
       <Toolbar filters={<>
-        <GroupBySelect value={group} options={directory ? groupOptions.map(opt => opt.value === 'position' ? { ...opt, label: '按岗位' } : opt) : groupOptions} onChange={setGroup} />
+        <GroupBySelect value={group} options={groupOptions} onChange={setGroup} />
         <SearchInput value={query} onChange={setQuery} placeholder="按名字搜索" />
+        <SegmentedControl
+          aria-label="按维度筛选"
+          value={dimensionFilter}
+          options={[
+            { value: 'all', label: '全部' },
+            { value: 'coordination', label: '管理协调' },
+            { value: 'execution', label: '控制执行' },
+          ]}
+          onChange={(val) => {
+            if (val === 'all' || val === 'coordination' || val === 'execution') {
+              setDimensionFilter(val)
+            }
+          }}
+        />
         <FilterChips chips={chips} selected={models} onChange={setModels} />
       </>} actions={<div className="cw-shell__toolbar-actions">
         <span>{formatCompactCount(filtered.length)} / {formatCompactCount(directory?.total ?? people.length)}</span>
@@ -176,6 +207,12 @@ export function EmployeesPage({
                 </span>
                 <span className="cw-shell__employee-icon-meta" title={person.channelName}>
                   {person.positionName}
+                  {group !== 'dimension' && (
+                    <>
+                      {' · '}
+                      <span className="cw-shell__dimension-badge">{person.dimensionText}</span>
+                    </>
+                  )}
                   {' · '}
                   {person.channelId && <ChannelIcon id={person.channelId} provider={person.channelProvider} size={14} />}
                   {person.channelShort}

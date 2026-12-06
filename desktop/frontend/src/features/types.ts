@@ -147,9 +147,13 @@ export interface Channel {
   quota?: ChannelQuota
 }
 
+export type PositionDimension = 'coordination' | 'execution'
+
 export interface Position {
   id: string
   name: string
+  dimension: PositionDimension
+  archived?: true
 }
 
 export interface Employee {
@@ -384,7 +388,8 @@ export interface ProjectArchiveInput {
 export interface PositionUpdateInput {
   project_id: string
   position_id: string
-  name: string
+  name?: string
+  dimension?: PositionDimension
 }
 
 export interface PositionArchiveInput {
@@ -486,6 +491,7 @@ export interface EmployeeDirectoryRow {
   channel_name: string
   position_id: string
   position_name: string
+  position_dimension: PositionDimension
   model: string | null
   quota: { status: 'unknown' | string }
   activity_state: string | null

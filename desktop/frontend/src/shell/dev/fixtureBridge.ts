@@ -6,9 +6,11 @@ import type {
   ChannelModelCandidate,
   ChannelModelsResult,
   Employee,
+  EmployeeDirectoryRow,
   MVPDesktopBridge,
   MachineQuotaTool,
   Position,
+  PositionDimension,
   Project,
   QuotaReading,
   QuotaStatusResult,
@@ -81,6 +83,57 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
         case 'workspace.read':
           return ok({ projects: state.projects })
 
+        case 'workspace.employees.read': {
+          const dimFilter = d.dimension
+          if (
+            dimFilter !== undefined &&
+            dimFilter !== 'coordination' &&
+            dimFilter !== 'execution'
+          ) {
+            return fail('invalid_request', '岗位维度只能是 管理协调 或 控制执行。')
+          }
+          const rows: EmployeeDirectoryRow[] = []
+          for (const proj of state.projects) {
+            if (d.project_id && proj.id !== String(d.project_id)) continue
+            const positions = state.positionsByProject[proj.id] ?? []
+            const channels = state.channelsByProject[proj.id] ?? []
+            for (const emp of state.employeesByProject[proj.id] ?? []) {
+              if (d.enabled !== undefined && emp.enabled !== Boolean(d.enabled)) continue
+              if (d.channel_id && emp.channel_id !== String(d.channel_id)) continue
+              if (d.position_id && emp.position_id !== String(d.position_id)) continue
+              if (d.query && !emp.name.toLowerCase().includes(String(d.query).toLowerCase())) continue
+              const pos = positions.find((p) => p.id === emp.position_id)
+              const posDim: PositionDimension = pos?.dimension ?? 'execution'
+              if (dimFilter && posDim !== dimFilter) continue
+              const ch = channels.find((c) => c.id === emp.channel_id)
+              rows.push({
+                id: emp.id,
+                name: emp.name,
+                enabled: emp.enabled,
+                project_id: proj.id,
+                project_name: proj.name,
+                channel_id: emp.channel_id,
+                channel_key: emp.channel_id,
+                channel_name: ch?.name ?? emp.channel_id,
+                position_id: emp.position_id,
+                position_name: pos?.name ?? '未知',
+                position_dimension: posDim,
+                model: emp.model || null,
+                quota: { status: 'unknown' },
+                activity_state: null,
+                last_activity_at: null,
+              })
+            }
+          }
+          return ok({
+            generated_at: new Date().toISOString(),
+            revision: 'fixture-1',
+            total: rows.length,
+            employees: rows,
+            next_page_cursor: null,
+          })
+        }
+
         case 'project.create': {
           const id = nextId('mvp-project')
           const project: Project = {
@@ -144,10 +197,22 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
 
         case 'position.create': {
           const pid = String(d.project_id)
+          const rawName = String(d.name ?? '')
+          let dimension: PositionDimension
+          if (d.dimension !== undefined) {
+            if (d.dimension !== 'coordination' && d.dimension !== 'execution') {
+              return fail('invalid_request', '岗位维度只能是 管理协调 或 控制执行。')
+            }
+            dimension = d.dimension
+          } else {
+            const lower = rawName.trim().toLowerCase()
+            const coordKeywords = ['项目经理', '项目管理', 'pmo', '协调', '调度', '总控', '主控', '项目主管']
+            dimension = coordKeywords.some((kw) => lower.includes(kw)) ? 'coordination' : 'execution'
+          }
           const id = nextId('mvp-position')
           state.positionsByProject[pid] = [
             ...(state.positionsByProject[pid] ?? []),
-            { id, name: String(d.name) },
+            { id, name: rawName, dimension },
           ]
           return ok({ position_id: id })
         }
@@ -155,13 +220,28 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
         case 'position.update': {
           const pid = String(d.project_id)
           const posId = String(d.position_id)
-          const name = String(d.name)
+          if (d.name === undefined && d.dimension === undefined) {
+            return fail('invalid_request', '请至少提供岗位名称或维度。')
+          }
+          if (
+            d.dimension !== undefined &&
+            d.dimension !== 'coordination' &&
+            d.dimension !== 'execution'
+          ) {
+            return fail('invalid_request', '岗位维度只能是 管理协调 或 控制执行。')
+          }
           const list = state.positionsByProject[pid] ?? []
-          if (!list.some((p) => p.id === posId)) return fail('not_found', '找不到所选岗位。')
-          if (list.some((p) => p.id !== posId && p.name === name)) {
+          const existing = list.find((p) => p.id === posId)
+          if (!existing) return fail('not_found', '找不到所选岗位。')
+          const nextName = d.name !== undefined ? String(d.name) : existing.name
+          const nextDimension: PositionDimension =
+            d.dimension !== undefined ? (d.dimension as PositionDimension) : existing.dimension
+          if (d.name !== undefined && list.some((p) => p.id !== posId && p.name === nextName)) {
             return fail('conflict', '当前项目已存在同名岗位')
           }
-          state.positionsByProject[pid] = list.map((p) => (p.id === posId ? { ...p, name } : p))
+          state.positionsByProject[pid] = list.map((p) =>
+            p.id === posId ? { ...p, name: nextName, dimension: nextDimension } : p,
+          )
           return ok({ position_id: posId })
         }
 

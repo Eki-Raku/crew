@@ -1,7 +1,8 @@
 /** 新建 / 编辑员工右侧抽屉（§18.5.2 / §18.6） */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBridgeErrorMessage, MVPBridgeError, newRequestId, type MVPOperationClient } from '@/features/bridge'
-import type { Channel, ChannelModelCandidate, ChannelModelsResult, Employee, Position } from '@/features/types'
+import type { Channel, ChannelModelCandidate, ChannelModelsResult, Employee, Position, PositionDimension } from '@/features/types'
+import { dimensionLabel, sortPositionsByDimension } from '../labels'
 import {
   Button,
   ChannelIcon,
@@ -10,6 +11,7 @@ import {
   FormField,
   FormSection,
   formatCompactCount,
+  SegmentedControl,
   Select,
   SidePanel,
   Switch,
@@ -143,6 +145,7 @@ export function EmployeePanel({
   // 行内快捷新建岗位
   const [showQuickPosition, setShowQuickPosition] = useState(false)
   const [quickPositionName, setQuickPositionName] = useState('')
+  const [quickPositionDimension, setQuickPositionDimension] = useState<PositionDimension>('execution')
   const [quickPositionError, setQuickPositionError] = useState<string | undefined>()
   const [creatingPosition, setCreatingPosition] = useState(false)
 
@@ -438,11 +441,12 @@ export function EmployeePanel({
     setCreatingPosition(true)
     setQuickPositionError(undefined)
     try {
-      const res = await client.createPosition(projectId, trimmed, newRequestId())
+      const res = await client.createPosition(projectId, trimmed, quickPositionDimension, newRequestId())
       await onRefreshProject()
       setPositionId(res.position_id)
       setErrors((prev) => ({ ...prev, positionId: undefined }))
       setQuickPositionName('')
+      setQuickPositionDimension('execution')
       setShowQuickPosition(false)
       toast({ message: `已创建岗位「${trimmed}」`, tone: 'done' })
     } catch (err) {
@@ -551,9 +555,10 @@ export function EmployeePanel({
     title: c.name,
   }))
 
-  const positionOptions = positions.map((p) => ({
+  const positionOptions = sortPositionsByDimension(positions).map((p) => ({
     value: p.id,
     label: p.name,
+    meta: dimensionLabel(p.dimension),
   }))
 
   const modelFieldHint = (() => {
@@ -674,6 +679,22 @@ export function EmployeePanel({
                   >
                     创建
                   </Button>
+                </div>
+                <div className="cw-shell__quick-position-dim">
+                  <SegmentedControl
+                    aria-label="新岗位所属维度"
+                    disabled={creatingPosition}
+                    value={quickPositionDimension}
+                    options={[
+                      { value: 'execution', label: '控制执行' },
+                      { value: 'coordination', label: '管理协调' },
+                    ]}
+                    onChange={(val) => {
+                      if (val === 'coordination' || val === 'execution') {
+                        setQuickPositionDimension(val)
+                      }
+                    }}
+                  />
                 </div>
               </div>
             )}

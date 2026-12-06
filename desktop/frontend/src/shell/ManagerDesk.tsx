@@ -18,12 +18,20 @@ export function ManagerDesk({ name, rows, selected, onSelect, onBack, orphan, sn
   const [filter, setFilter] = useState<AgendaKind>()
   const pending = rows.filter(row => row.pending)
   const visible = rows.filter(row => row.pending ? !filter || row.pending === filter : row === selected)
+  const hasExecutionReason = rows.some(row => row.unassignedReason === 'execution_dimension')
+  const hasNoManagerReason = rows.some(row => row.unassignedReason !== 'execution_dimension')
+  const orphanSubtitle = hasExecutionReason && !hasNoManagerReason
+    ? '负责人员所在岗位属于控制执行维度'
+    : hasExecutionReason && hasNoManagerReason
+      ? '部分待办缺少负责的项目经理，或负责人员所在岗位属于控制执行维度'
+      : '数据里没有负责的项目经理'
   return <div className="cw-shell__page-content"><div className="cw-shell__list-container"><div className="cw-shell__desk-heading">
       {onBack && <button type="button" className="cw-shell__desk-back" onClick={onBack}>← 团队</button>}
       <h1 className="cw-shell__page-title">{name} · 办理</h1>
+      {!orphan && <span className="cw-shell__dimension-badge">管理协调</span>}
       {snapshot && <span className="cw-shell__meta cw-shell__desk-snapshot">只读快照</span>}
     </div>
-    {orphan && <p className="cw-shell__desk-subtitle">数据里没有负责的项目经理</p>}
+    {orphan && <p className="cw-shell__desk-subtitle">{orphanSubtitle}</p>}
     <div className="cw-shell__home-stats-grid cw-shell__desk-stats">{AGENDA_ORDER.map(kind =>
       <StatCard key={kind} label={kindLabels[kind]} value={pending.filter(row => row.pending === kind).length}
         className={filter === kind ? 'cw-shell__filter-active' : undefined}

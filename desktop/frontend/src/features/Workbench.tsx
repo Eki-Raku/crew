@@ -675,7 +675,7 @@ export default function Workbench({
           setOrgEditError('请填写岗位名称。')
           return
         }
-        const res = await client.createPosition(snapshot.project.id, title, newRequestId())
+        const res = await client.createPosition(snapshot.project.id, title, 'execution', newRequestId())
         setPositionTitle('')
         setOrgEditMode(null)
         setTeamSelection({ kind: 'position', id: res.position_id })

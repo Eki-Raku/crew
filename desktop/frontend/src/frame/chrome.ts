@@ -167,7 +167,7 @@ export interface SnapProject {
   channels: SnapChannel[]
   /** 项目目录名（不含本机路径） */
   directory?: string
-  positions?: { id: string; name: string }[]
+  positions?: { id: string; name: string; dimension?: 'coordination' | 'execution' }[]
   employees?: SnapEmployee[]
   materials?: SnapMaterial[]
 }

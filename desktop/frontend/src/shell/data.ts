@@ -136,7 +136,7 @@ export function adaptProjectSnapshot(snapshot: ProjectSnapshot): SnapProject {
     id: project.id,
     name: project.name,
     directory: project.directory,
-    positions: positions.map((p) => ({ id: p.id, name: p.name })),
+    positions: positions.map((p) => ({ id: p.id, name: p.name, dimension: p.dimension })),
     employees: adaptedEmployees,
     cases: adaptedCases,
     tasks: adaptedTasks,

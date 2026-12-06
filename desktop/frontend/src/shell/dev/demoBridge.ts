@@ -13,7 +13,12 @@ export function createDemoBridge() {
   return createFixtureBridge({
     projects: [{ id: 'demo', name: '演示项目', directory: '内存' }],
     channelsByProject: { demo: [{ id: 'codex', name: '演示渠道', enabled: true, provider: 'codex' }] },
-    positionsByProject: { demo: [{ id: 'writer', name: '编辑' }, { id: 'management', name: '项目经理' }] },
+    positionsByProject: {
+      demo: [
+        { id: 'writer', name: '编辑', dimension: 'execution' },
+        { id: 'management', name: '项目经理', dimension: 'coordination' },
+      ],
+    },
     employeesByProject: { demo: [employee, { ...employee, id: 'editor', name: '周宁', position_id: 'management' }] },
     tasksByProject: { demo: tasks },
     artifacts: { 'demo:review:delivery:report': '已核对项目说明，目标和验收条件齐全。' },

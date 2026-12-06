@@ -3,11 +3,12 @@ import { Fragment } from 'react'
 import { ActivityTime, Button, ChannelIcon, channelShortName, EmptyState, FactTable, InspectorSection, StatusSquare } from '@/ui'
 import type { FactTableRow, StatusType } from '@/ui'
 import type { SnapChannel, SnapProject, SnapTask, SnapEmployee } from '@/frame/chrome'
-import { latestOf, executionAt, employeeOf, positionName } from '@/frame/overview'
+import { latestOf, executionAt, employeeOf } from '@/frame/overview'
 import { channelQuota } from '@/frame/chrome'
 import type { Selection } from './ShellApp'
 import { CaseInspector } from './CaseInspector'
 import { deriveEmployeeStatus } from './employeeStatus'
+import { dimensionLabel } from './labels'
 import type { Page } from './LeftNav'
 
 interface InspectorProps {
@@ -122,7 +123,10 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   }
 
   // 获取岗位和渠道·模型信息
-  const position = employee ? positionName(project, employee) : undefined
+  const positionObj = employee ? project.positions?.find((p) => p.id === employee.positionId) : undefined
+  const position = positionObj
+    ? (positionObj.dimension ? `${positionObj.name} · ${dimensionLabel(positionObj.dimension)}` : positionObj.name)
+    : undefined
   const channel = employee ? project.channels.find((c) => c.id === employee.channelId) : undefined
   const channelModelValue = renderChannelModel(channel, employee?.model)
 
@@ -326,11 +330,11 @@ function EmployeeInspector({ project, employee, showProject, onEditEmployee, can
   const facts: FactTableRow[] = [
     ...(showProject ? [{ label: '项目', value: project.name }] : []),
     { label: '岗位', value: position?.name ?? '未知' },
+    { label: '维度', value: dimensionLabel(position?.dimension) },
     {
       label: '渠道·模型',
       value: renderChannelModel(channel, employee.model) ?? '未知',
     },
-    { label: '启用', value: employee.enabled ? '是' : '否' },
     { label: '职责', value: employee.duty || '未知' },
     {
       label: '最近执行',
@@ -357,7 +361,8 @@ function EmployeeInspector({ project, employee, showProject, onEditEmployee, can
         </div>
         <div className="cw-shell__inspector-header-title">
           <StatusSquare employeeId={employee.id} employeeName={employee.name} status={empStatus} size={16} />
-          {employee.name}
+          <span>{employee.name}</span>
+          {!employee.enabled && <span className="cw-shell__disabled-badge">已停用</span>}
         </div>
       </div>
 

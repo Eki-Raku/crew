@@ -37,8 +37,8 @@ function seedProject() {
     },
     positionsByProject: {
       p1: [
-        { id: 'pos-fe', name: '前端架构' },
-        { id: 'pos-qa', name: '质量保障' },
+        { id: 'pos-fe', name: '前端架构', dimension: 'execution' as const },
+        { id: 'pos-qa', name: '质量保障', dimension: 'execution' as const },
       ],
     },
     employeesByProject: {

@@ -13,6 +13,7 @@ import type {
   MVPResponse,
   MachineQuotaResult,
   PositionArchiveInput,
+  PositionDimension,
   PositionUpdateInput,
   Project,
   ProjectArchiveInput,
@@ -81,7 +82,7 @@ export interface MVPOperationClient {
   createProject(name: string, directory: string, requestId?: string): Promise<{ project_id: string }>
   updateProject(input: ProjectUpdateInput, requestId?: string): Promise<{ project_id: string }>
   archiveProject(input: ProjectArchiveInput, requestId?: string): Promise<{ project_id: string; archived: boolean }>
-  readEmployees(): Promise<EmployeePage | null>
+  readEmployees(options?: { dimension?: PositionDimension }): Promise<EmployeePage | null>
   readTaskEvents(projectId: string, range: { from: string; to: string; tz: string }): Promise<TaskEventPage | null>
   readUsageHistory(range: { from: string; to: string; tz: string }): Promise<TokenUsageHistory | null>
   readMachineQuota(): Promise<MachineQuotaResult | null>
@@ -98,7 +99,12 @@ export interface MVPOperationClient {
     range: { from: string; to: string },
   ): Promise<QuotaHistoryResult | null>
   readProject(projectId: string): Promise<ProjectSnapshot>
-  createPosition(projectId: string, name: string, requestId?: string): Promise<{ position_id: string }>
+  createPosition(
+    projectId: string,
+    name: string,
+    dimension?: PositionDimension,
+    requestId?: string,
+  ): Promise<{ position_id: string }>
   updatePosition(input: PositionUpdateInput, requestId?: string): Promise<{ position_id: string }>
   archivePosition(input: PositionArchiveInput, requestId?: string): Promise<{ position_id: string; archived: boolean }>
   saveEmployee(input: EmployeeSaveInput, requestId?: string): Promise<{ employee_id: string }>
@@ -279,7 +285,7 @@ export function createMVPClient(
       return call<{ project_id: string; archived: boolean }>('project.archive', { ...input }, requestId)
     },
 
-    async readEmployees() {
+    async readEmployees(options) {
       async function readPages(canRestart: boolean): Promise<EmployeePage | null> {
         const employees: EmployeePage['employees'] = []
         let cursor: string | undefined
@@ -287,7 +293,10 @@ export function createMVPClient(
           let page: EmployeePage
           try {
             page = await call<EmployeePage>('workspace.employees.read', {
-              enabled: true, limit: 200, page_cursor: cursor,
+              enabled: true,
+              limit: 200,
+              page_cursor: cursor,
+              ...(options?.dimension ? { dimension: options.dimension } : {}),
             })
           } catch (error) {
             if (error instanceof MVPBridgeError) {
@@ -426,8 +435,12 @@ export function createMVPClient(
       return call<ProjectSnapshot>('project.read', { project_id: projectId })
     },
 
-    createPosition(projectId, name, requestId = newRequestId()) {
-      return call<{ position_id: string }>('position.create', { project_id: projectId, name }, requestId)
+    createPosition(projectId, name, dimension = 'execution', requestId = newRequestId()) {
+      return call<{ position_id: string }>(
+        'position.create',
+        { project_id: projectId, name, dimension },
+        requestId,
+      )
     },
 
     updatePosition(input, requestId = newRequestId()) {

@@ -93,7 +93,7 @@ describe('Crew Workbench 业务全流程', () => {
           { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity', enabled: true },
         ],
       },
-      positionsByProject: { 'p-root': [{ id: 'pos1', name: '后端工程师' }] },
+      positionsByProject: { 'p-root': [{ id: 'pos1', name: '后端工程师', dimension: 'execution' }] },
       employeesByProject: {
         'p-root': [
           {
@@ -324,8 +324,8 @@ describe('Crew Workbench 业务全流程', () => {
       },
       positionsByProject: {
         [projectId]: [
-          { id: 'pos-mgr', name: '项目经理' },
-          { id: 'pos-sec', name: '安全审查' },
+          { id: 'pos-mgr', name: '项目经理', dimension: 'coordination' },
+          { id: 'pos-sec', name: '安全审查', dimension: 'execution' },
         ],
       },
       employeesByProject: {
@@ -604,7 +604,7 @@ describe('Crew Workbench 业务全流程', () => {
             },
           ],
         },
-        positionsByProject: { [projectId]: [{ id: 'p1', name: '安全审查' }] },
+        positionsByProject: { [projectId]: [{ id: 'p1', name: '安全审查', dimension: 'execution' }] },
         employeesByProject: {
           [projectId]: [
             {
@@ -799,8 +799,8 @@ describe('Crew Workbench 业务全流程', () => {
       },
       positionsByProject: {
         [projectId]: [
-          { id: 'pos-mgr', name: '项目经理' },
-          { id: 'pos-sec', name: '安全审查员' },
+          { id: 'pos-mgr', name: '项目经理', dimension: 'coordination' },
+          { id: 'pos-sec', name: '安全审查员', dimension: 'execution' },
         ],
       },
       employeesByProject: {
@@ -1285,8 +1285,8 @@ describe('Crew Workbench 业务全流程', () => {
       },
       positionsByProject: {
         [projectId]: [
-          { id: 'pos-mgr', name: '项目经理' },
-          { id: 'pos-sec', name: '安全审查' },
+          { id: 'pos-mgr', name: '项目经理', dimension: 'coordination' },
+          { id: 'pos-sec', name: '安全审查', dimension: 'execution' },
         ],
       },
       employeesByProject: {
@@ -1450,7 +1450,7 @@ describe('Crew Workbench 业务全流程', () => {
       channelsByProject: {
         [projectId]: [{ id: 'codex', name: 'Codex 订阅', provider: 'codex', enabled: true }],
       },
-      positionsByProject: { [projectId]: [{ id: 'pos', name: '开发' }] },
+      positionsByProject: { [projectId]: [{ id: 'pos', name: '开发', dimension: 'execution' }] },
       employeesByProject: {
         [projectId]: [
           { id: 'e1', position_id: 'pos', name: '成员一', channel_id: 'codex', model: '', effort: '', instructions: '', enabled: true },

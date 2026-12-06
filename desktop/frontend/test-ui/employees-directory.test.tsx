@@ -5,12 +5,13 @@ import request from '../../../contracts/testdata/mvp-monitor/employees.request.j
 import response from '../../../contracts/testdata/mvp-monitor/employees.response.json'
 import invalid from '../../../contracts/testdata/mvp-monitor/employees.error.json'
 import { createMVPClient } from '../src/features/bridge'
+import type { EmployeePage } from '../src/features/types'
 import { EmployeesPage } from '../src/shell/EmployeesPage'
 import { ShellApp } from '../src/shell/ShellApp'
 import { createFixtureBridge } from '../src/shell/dev/fixtureBridge'
 import { UiProvider } from '../src/ui'
 
-const page = response.data
+const page = response.data as unknown as EmployeePage
 const [audit, review] = page.employees
 const base = { op: request.op, data: { enabled: request.data.enabled, limit: request.data.limit } }
 const next = { op: request.op, data: { ...base.data, page_cursor: 'next' } }
@@ -59,7 +60,7 @@ it('十页仍有游标时报错', async () => {
 })
 
 const metadata = () => Array.from(document.querySelectorAll('.cw-shell__employee-icon-meta'), row => row.textContent)
-const both = ['审查 · Codex · atlas · 审计项目', '复查 · Antigravity · 未知模型 · 复核项目']
+const both = ['审查 · 控制执行 · Codex · atlas · 审计项目', '复查 · 控制执行 · Antigravity · 未知模型 · 复核项目']
 
 it('按员工自身项目分组，精确显示组名和人数', async () => {
   render(<UiProvider><EmployeesPage directory={page} /></UiProvider>)
@@ -74,7 +75,7 @@ it('按员工自身项目分组，精确显示组名和人数', async () => {
   await user.click(screen.getByRole('menuitem', { name: '按项目' }))
   expect(Array.from(document.querySelectorAll('.ui-grouped-list__group-header'), h =>
     Array.from(h.children, child => child.textContent))).toEqual([['审计项目', '1'], ['复核项目', '1']])
-  expect(metadata()).toEqual(['审查 · Codex · atlas', '复查 · Antigravity · 未知模型'])
+  expect(metadata()).toEqual(['审查 · 控制执行 · Codex · atlas', '复查 · 控制执行 · Antigravity · 未知模型'])
 })
 
 it('按未知模型筛选，姓名搜索忽略大小写和两端空白', () => {
@@ -98,7 +99,7 @@ async function desktop(read: () => unknown) {
     employeesByProject: Object.fromEntries(page.employees.map(e => [e.project_id, [{
       ...e, model: e.model ?? '', effort: '', instructions: '',
     }]])),
-    positionsByProject: Object.fromEntries(page.employees.map(e => [e.project_id, [{ id: e.position_id, name: e.position_name }]])),
+    positionsByProject: Object.fromEntries(page.employees.map(e => [e.project_id, [{ id: e.position_id, name: e.position_name, dimension: e.position_dimension }]])),
   })
   window.history.replaceState({}, '', '/')
   window.go = { main: { Desktop: { CallMVP: async raw =>
@@ -110,7 +111,9 @@ async function desktop(read: () => unknown) {
 
 it('点击另一项目同名员工后显示该项目及该员工的 Inspector', async () => {
   await desktop(() => response)
-  fireEvent.click((await screen.findByText(both[1])).closest('button')!)
+  const rowMeta = await screen.findByText((_, el) =>
+    el?.classList.contains('cw-shell__employee-icon-meta') === true && el.textContent === both[1])
+  fireEvent.click(rowMeta.closest('button')!)
   expect(await screen.findByTitle('复核项目')).toHaveTextContent(/^复核项目$/)
   const inspector = within(document.querySelector('.cw-shell__inspector-empty') as HTMLElement)
   expect(inspector.getByText('Alice 林')).toBeVisible()
@@ -147,7 +150,7 @@ it('项目员工页列出已停用员工（排在启用员工后、带已停用�
           tasks: [],
           cases: [],
           channels: [{ id: 'ch-1', name: 'Codex', provider: 'codex', enabled: true }],
-          positions: [{ id: 'pos-1', name: '工程师' }],
+          positions: [{ id: 'pos-1', name: '工程师', dimension: 'execution' }],
           employees: [
             { id: 'emp-off', name: '陈默', positionId: 'pos-1', channelId: 'ch-1', enabled: false, model: 'gpt-5.4' },
             { id: 'emp-on', name: '林岚', positionId: 'pos-1', channelId: 'ch-1', enabled: true, model: 'gpt-5.4' },

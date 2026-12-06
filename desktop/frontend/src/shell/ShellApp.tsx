@@ -16,6 +16,7 @@ import type {
   EmployeePage,
   MachineQuotaTool,
   Position,
+  PositionDimension,
   Project,
   ProjectSnapshot,
   QuotaHistoryResult,
@@ -746,6 +747,7 @@ export function ShellApp() {
     open: boolean
     mode: 'create' | 'edit'
     position?: Position
+    defaultDimension?: PositionDimension
   }>({ open: false, mode: 'create' })
 
   const [movePositionPanel, setMovePositionPanel] = useState<{
@@ -872,8 +874,8 @@ export function ShellApp() {
     }
   }, [client, raw, afterWrite, toast])
 
-  const openCreatePosition = useCallback(() => {
-    setPositionPanel({ open: true, mode: 'create' })
+  const openCreatePosition = useCallback((dimension: PositionDimension = 'execution') => {
+    setPositionPanel({ open: true, mode: 'create', defaultDimension: dimension })
   }, [])
 
   const openEditPosition = useCallback((positionId: string) => {
@@ -1183,6 +1185,12 @@ export function ShellApp() {
           projectName={raw.project.name}
           positions={raw.positions}
           position={positionPanel.position}
+          defaultDimension={positionPanel.defaultDimension}
+          pendingCount={
+            positionPanel.position
+              ? rows.filter((r) => r.pending && r.owner === positionPanel.position?.id).length
+              : 0
+          }
           members={
             positionPanel.position
               ? raw.employees.filter((e) => e.position_id === positionPanel.position?.id)

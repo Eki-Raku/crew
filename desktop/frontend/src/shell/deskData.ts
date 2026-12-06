@@ -20,6 +20,7 @@ export interface WorkRow {
   version?: string | null
   at?: string | null
   pending?: AgendaKind
+  unassignedReason?: 'no_manager' | 'execution_dimension'
 }
 export function deskAgenda(project?: SnapProject) {
   const agenda = buildAgenda(project)
@@ -45,26 +46,34 @@ export function workRows(project: SnapProject): WorkRow[] {
   const agenda = new Map(deskAgenda(project).groups.flatMap(group =>
     group.items.map(item => [item.key, item.kind] as const)))
   const employee = (id?: string) => project.employees?.find(person => person.id === id)
-  function owner(manager?: string) {
-    const position = employee(manager)?.positionId
-    return project.positions?.find(p => p.id === position)?.id ?? unassigned
+  function ownerInfo(manager?: string): { owner: string; reason?: 'no_manager' | 'execution_dimension' } {
+    if (!manager) return { owner: unassigned, reason: 'no_manager' }
+    const positionId = employee(manager)?.positionId
+    const pos = project.positions?.find(p => p.id === positionId)
+    if (!pos) return { owner: unassigned, reason: 'no_manager' }
+    if (pos.dimension === 'coordination') return { owner: pos.id }
+    return { owner: unassigned, reason: 'execution_dimension' }
   }
   return [
-    ...project.cases.map((c): WorkRow => ({
-      kind: 'case', id: c.id, title: c.title, state: c.state, label: caseStateLabel(c.state),
-      owner: owner(c.managerId), employee: employee(c.managerId)?.name ?? '未知',
-      version: c.planVersion == null ? null : 'v' + c.planVersion, at: c.lastTurn?.at,
-      pending: agenda.get('case:' + c.id),
-    })),
+    ...project.cases.map((c): WorkRow => {
+      const info = ownerInfo(c.managerId)
+      return {
+        kind: 'case', id: c.id, title: c.title, state: c.state, label: caseStateLabel(c.state),
+        owner: info.owner, unassignedReason: info.reason, employee: employee(c.managerId)?.name ?? '未知',
+        version: c.planVersion == null ? null : 'v' + c.planVersion, at: c.lastTurn?.at,
+        pending: agenda.get('case:' + c.id),
+      }
+    }),
     ...project.tasks.map((t): WorkRow => {
       const parents = project.cases.filter(c => c.assignmentTaskIds.includes(t.id))
       const parent = parents.length === 1 ? parents[0] : undefined
       const latest = latestOf(t)
       const assigned = parent?.plan?.assignments.find(a => a.taskId === t.id)
+      const info = ownerInfo(parent?.managerId)
       return { kind: 'task', id: t.id, title: t.title,
         caseTitle: t.caseTitle ?? parent?.title ?? (t.caseId ? project.cases.find(c => c.id === t.caseId)?.title : undefined),
         state: t.state, label: taskStateLabel(t.state),
-        owner: owner(parent?.managerId), employee: employee(latest?.employeeId)?.name ?? latest?.employee ??
+        owner: info.owner, unassignedReason: info.reason, employee: employee(latest?.employeeId)?.name ?? latest?.employee ??
           t.latest?.employee ?? employee(assigned?.employeeId)?.name ?? '未知',
         version: latest?.ordinal != null ? 'v' + latest.ordinal : t.latest?.ordinal != null ? 'v' + t.latest.ordinal : null,
         at: executionAt(latest) ?? t.latest?.deliveredAt,

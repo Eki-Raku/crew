@@ -281,7 +281,7 @@ describe('EmployeesPage icon list (0.6.0)', () => {
         { id: 'emp-2', name: '王明', positionId: 'pos-1', channelId: 'ch-1', enabled: true, model: 'claude-3' },
       ],
       channels: [{ id: 'ch-1', name: 'Claude' }],
-      positions: [{ id: 'pos-1', name: '工程师' }],
+      positions: [{ id: 'pos-1', name: '工程师', dimension: 'execution' }],
     }
 
     const { container } = render(
@@ -294,7 +294,8 @@ describe('EmployeesPage icon list (0.6.0)', () => {
     const items = container.querySelectorAll('.cw-shell__employee-icon-item')
     expect(items.length).toBe(2)
 
-    expect(screen.getAllByText('工程师 · Claude · claude-3')).toHaveLength(2)
+    const metas = Array.from(document.querySelectorAll('.cw-shell__employee-icon-meta'), el => el.textContent)
+    expect(metas).toEqual(['工程师 · 控制执行 · CClaude · claude-3', '工程师 · 控制执行 · CClaude · claude-3'])
     expect(screen.getByRole('button', { name: /林安.*空闲/ })).toBeVisible()
     // 每行应有 StatusBadge
     items.forEach((item) => {

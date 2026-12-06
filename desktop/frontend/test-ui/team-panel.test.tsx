@@ -113,8 +113,8 @@ describe('团队（岗位）新建、编辑、归档与移岗（§18.5.3 / §18.
       channelsByProject: { p1: [{ id: 'codex', name: 'Codex', provider: 'codex', enabled: true }] },
       positionsByProject: {
         p1: [
-          { id: 'pos-a', name: '前端组' },
-          { id: 'pos-b', name: '后端组' },
+          { id: 'pos-a', name: '前端组', dimension: 'execution' },
+          { id: 'pos-b', name: '后端组', dimension: 'execution' },
         ],
       },
       employeesByProject: {
@@ -156,7 +156,7 @@ describe('团队（岗位）新建、编辑、归档与移岗（§18.5.3 / §18.
 
     const moveDialog = await screen.findByRole('dialog', { name: '移至其他岗位' })
     await user.click(within(moveDialog).getByRole('button', { name: '目标岗位' }))
-    await user.click(await screen.findByRole('option', { name: '后端组' }))
+    await user.click(await screen.findByRole('option', { name: /后端组/ }))
     await user.click(within(moveDialog).getByRole('button', { name: '确认移岗' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '移至其他岗位' })).not.toBeInTheDocument())
@@ -195,7 +195,7 @@ describe('团队（岗位）新建、编辑、归档与移岗（§18.5.3 / §18.
     const fixture = setupTeamApp({
       projects: [{ id: 'p1', name: '演示项目', directory: '/Users/test/demo' }],
       channelsByProject: { p1: [{ id: 'codex', name: 'Codex', provider: 'codex', enabled: true }] },
-      positionsByProject: { p1: [{ id: 'pos-a', name: '前端组' }] },
+      positionsByProject: { p1: [{ id: 'pos-a', name: '前端组', dimension: 'execution' }] },
       employeesByProject: {
         p1: [
           {
@@ -236,11 +236,11 @@ describe('团队（岗位）新建、编辑、归档与移岗（§18.5.3 / §18.
     expect(memberRows[1]).toHaveAttribute('data-disabled', 'true')
     expect(within(memberRows[1] as HTMLElement).getByText('已停用')).toBeInTheDocument()
 
-    // 点击停用员工，Inspector 显示「启用：否」并保留编辑入口
+    // 点击停用员工，Inspector 显示「已停用」徽标并保留编辑入口
     await user.click(within(memberRows[1] as HTMLElement).getByRole('button', { name: /陈默.*已停用/ }))
     const inspector = within(document.querySelector('.cw-shell__inspector-empty') as HTMLElement)
     expect(inspector.getByText('陈默')).toBeVisible()
-    expect(inspector.getByText('否')).toBeVisible()
+    expect(inspector.getByText('已停用')).toBeVisible()
     expect(inspector.getByRole('button', { name: '编辑' })).toBeEnabled()
 
     // 行菜单「启用」可恢复员工
@@ -260,8 +260,8 @@ describe('团队（岗位）新建、编辑、归档与移岗（§18.5.3 / §18.
       channelsByProject: { p1: [{ id: 'codex', name: 'Codex', provider: 'codex', enabled: true }] },
       positionsByProject: {
         p1: [
-          { id: 'pos-mixed', name: '混合组' },
-          { id: 'pos-disabled-only', name: '待撤组' },
+          { id: 'pos-mixed', name: '混合组', dimension: 'execution' },
+          { id: 'pos-disabled-only', name: '待撤组', dimension: 'execution' },
         ],
       },
       employeesByProject: {

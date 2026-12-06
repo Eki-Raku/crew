@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatBridgeErrorMessage, newRequestId, type MVPOperationClient } from '@/features/bridge'
 import type { Employee, Position } from '@/features/types'
+import { dimensionLabel, sortPositionsByDimension } from '../labels'
 import { Button, FormField, FormSection, Select, SidePanel, useToast } from '@/ui'
 import { IconAlertCircle } from '@/ui/icons'
 
@@ -45,9 +46,13 @@ export function MovePositionPanel({
     requestStateRef.current = null
   }, [open, employee?.id])
 
-  const targetOptions = positions
-    .filter((p) => p.id !== employee?.position_id)
-    .map((p) => ({ value: p.id, label: p.name }))
+  const targetOptions = sortPositionsByDimension(
+    positions.filter((p) => p.id !== employee?.position_id),
+  ).map((p) => ({
+    value: p.id,
+    label: p.name,
+    meta: dimensionLabel(p.dimension),
+  }))
 
   const isDirty = targetPositionId !== ''
 

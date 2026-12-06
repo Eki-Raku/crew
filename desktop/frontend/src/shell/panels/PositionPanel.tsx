@@ -1,7 +1,8 @@
 /** 新建 / 编辑岗位右侧抽屉（§18.5.3 / §18.7） */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBridgeErrorMessage, MVPBridgeError, newRequestId, type MVPOperationClient } from '@/features/bridge'
-import type { Channel, Employee, Position } from '@/features/types'
+import type { Channel, Employee, Position, PositionDimension } from '@/features/types'
+import { dimensionLabel, sortPositionsByDimension } from '../labels'
 import {
   Button,
   ChannelIcon,
@@ -11,6 +12,7 @@ import {
   FormSection,
   formatCompactCount,
   Menu,
+  SegmentedControl,
   SidePanel,
   StatusSquare,
   TextInput,
@@ -38,6 +40,8 @@ export interface PositionPanelProps {
   projectName: string
   positions: Position[]
   position?: Position
+  defaultDimension?: PositionDimension
+  pendingCount?: number
   members: Employee[]
   channels: Channel[]
   client?: MVPOperationClient
@@ -53,6 +57,8 @@ export function PositionPanel({
   projectName,
   positions,
   position,
+  defaultDimension = 'execution',
+  pendingCount = 0,
   members,
   channels,
   client,
@@ -66,6 +72,9 @@ export function PositionPanel({
   const [name, setName] = useState('')
   const [initialName, setInitialName] = useState('')
   const [nameError, setNameError] = useState<string | undefined>()
+  const [dimension, setDimension] = useState<PositionDimension>('execution')
+  const [initialDimension, setInitialDimension] = useState<PositionDimension>('execution')
+  const [dimensionError, setDimensionError] = useState<string | undefined>()
   const [formError, setFormError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [movingEmployeeId, setMovingEmployeeId] = useState<string | null>(null)
@@ -79,9 +88,13 @@ export function PositionPanel({
   useEffect(() => {
     if (!open) return
     const nextName = mode === 'edit' ? (position?.name ?? '') : ''
+    const nextDimension: PositionDimension = mode === 'edit' ? (position?.dimension ?? 'execution') : defaultDimension
     setName(nextName)
     setInitialName(nextName)
     setNameError(undefined)
+    setDimension(nextDimension)
+    setInitialDimension(nextDimension)
+    setDimensionError(undefined)
     setFormError(null)
     setSubmitting(false)
     setMovingEmployeeId(null)
@@ -91,9 +104,9 @@ export function PositionPanel({
     requestStateRef.current = null
     archiveRequestIdRef.current = null
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mode, position?.id])
+  }, [open, mode, position?.id, defaultDimension])
 
-  const isDirty = name !== initialName
+  const isDirty = name !== initialName || dimension !== initialDimension
   const editTargetMissing = mode === 'edit' && position != null && !positions.some((p) => p.id === position.id)
 
   const validateName = (rawName: string): string | undefined => {
@@ -133,27 +146,32 @@ export function PositionPanel({
       nameRef.current?.focus()
       return
     }
+    if (dimension !== 'coordination' && dimension !== 'execution') {
+      setDimensionError('请选择岗位所属维度')
+      return
+    }
     if (!client) {
       setFormError('当前未连接桌面宿主，无法保存。')
       return
     }
 
     const trimmed = name.trim()
-    const signature = JSON.stringify({ mode, projectId, posId: position?.id ?? '', name: trimmed })
+    const signature = JSON.stringify({ mode, projectId, posId: position?.id ?? '', name: trimmed, dimension })
     const requestId = getRequestId(signature)
 
     setSubmitting(true)
     setFormError(null)
     setNameError(undefined)
+    setDimensionError(undefined)
     try {
       if (mode === 'create') {
-        await client.createPosition(projectId, trimmed, requestId)
+        await client.createPosition(projectId, trimmed, dimension, requestId)
         await onAfterWrite()
         onOpenChange(false)
         toast({ message: `已创建岗位「${trimmed}」`, tone: 'done' })
       } else if (position) {
         await client.updatePosition(
-          { project_id: projectId, position_id: position.id, name: trimmed },
+          { project_id: projectId, position_id: position.id, name: trimmed, dimension },
           requestId,
         )
         await onAfterWrite()
@@ -233,7 +251,7 @@ export function PositionPanel({
     }
   }
 
-  const otherPositions = positions.filter((p) => p.id !== position?.id)
+  const otherPositions = sortPositionsByDimension(positions.filter((p) => p.id !== position?.id))
 
   return (
     <>
@@ -306,6 +324,44 @@ export function PositionPanel({
                 }}
               />
             </FormField>
+
+            <FormField
+              label="所属维度"
+              required
+              error={dimensionError}
+              hint={
+                dimension === 'coordination'
+                  ? '负责沟通需求、派发任务、签收与退回（如项目经理、PMO）'
+                  : '负责领取任务、独立执行与交付产物（如后端开发、架构师、运维）'
+              }
+            >
+              <SegmentedControl
+                className="cw-shell__dimension-segment"
+                aria-label="所属维度"
+                aria-required={true}
+                disabled={submitting}
+                value={dimension}
+                options={[
+                  { value: 'coordination', label: '管理协调' },
+                  { value: 'execution', label: '控制执行' },
+                ]}
+                onChange={(val) => {
+                  if (val === 'coordination' || val === 'execution') {
+                    setDimension(val)
+                    if (dimensionError) setDimensionError(undefined)
+                    if (formError) setFormError(null)
+                  }
+                }}
+              />
+            </FormField>
+            {mode === 'edit' && initialDimension === 'coordination' && dimension === 'execution' && pendingCount > 0 && (
+              <div className="cw-shell__panel-inline-warning" role="status">
+                <IconAlertCircle size={14} />
+                <span>
+                  该岗位下有 {formatCompactCount(pendingCount)} 项待办；改为控制执行后，已有待办将转入「未归属管理岗」，历史记录保留。
+                </span>
+              </div>
+            )}
           </FormSection>
 
           {mode === 'edit' && (
@@ -348,7 +404,12 @@ export function PositionPanel({
                             }
                             items={otherPositions.map((target) => ({
                               id: target.id,
-                              label: target.name,
+                              label: (
+                                <span className="cw-shell__menu-item-with-meta">
+                                  <span>{target.name}</span>
+                                  <span className="cw-shell__menu-item-meta">{dimensionLabel(target.dimension)}</span>
+                                </span>
+                              ),
                               onSelect: () => void handleMoveMember(emp, target),
                             }))}
                           />
