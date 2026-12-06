@@ -28,6 +28,7 @@ interface HomePageProps {
   machineQuotaHistoryByChannel?: Record<string, QuotaHistoryResult | null>
   now?: Date
   project?: SnapProject
+  emptyProject?: boolean
   selection: Selection
   onSelectTask?: (taskId: string) => void
   onPending?: (kind: 'case' | 'task', id: string) => void
@@ -42,6 +43,7 @@ interface HomePageProps {
 
 export function HomePage({
   project,
+  emptyProject,
   selection,
   tokenHistory,
   tokenPreview,
@@ -58,7 +60,7 @@ export function HomePage({
   onHandled,
 }: HomePageProps) {
   const [openKey, setOpenKey] = useState<string | null>(null)
-  if (!project) {
+  if (!project && !emptyProject) {
     return (
       <div className="cw-shell__page-content">
         <EmptyState
@@ -69,9 +71,112 @@ export function HomePage({
     )
   }
 
+  const alertSummary = evaluateMachineQuotaAlerts(
+    machineQuotaTools ?? [],
+    machineQuotaHistoryByChannel ?? {},
+    now,
+  )
+  const hasTokenData = !!tokenHistory && tokenHistory.buckets.length > 0
+  const channels = project?.channels ?? []
+  const syncTime: string | null = null
+
+  const tokenCard = (
+    <section aria-label="token 消耗" className="cw-shell__token-card">
+      <Panel
+        title={hasTokenData ? 'token 消耗' : undefined}
+        headerAction={tokenPreview ? <small className="cw-shell__preview-badge">预览数据</small> : undefined}
+      >
+        <UsageOverview
+          variant="card"
+          history={tokenHistory}
+          channels={channels}
+          onOpenDetails={() => onNavigate?.('usage')}
+        />
+      </Panel>
+    </section>
+  )
+
+  const quotaAlertPanel = (
+    <Panel
+      title="额度预警"
+      className={project ? 'cw-shell__home-panel-span-5' : 'cw-shell__home-panel-span-12'}
+      headerAction={
+        alertSummary.alerts.length > 0 ? (
+          <span>预警 {formatCompactCount(alertSummary.alerts.length)}</span>
+        ) : undefined
+      }
+    >
+      {alertSummary.alerts.length === 0 ? (
+        <div className="cw-shell__home-empty-panel">
+          <div>暂无预警</div>
+          <small className="cw-shell__quota-alert-summary">{alertSummary.emptySummary}</small>
+        </div>
+      ) : (
+        alertSummary.alerts.map((alert) => {
+          const pct = Math.max(0, Math.min(100, Math.round((alert.remainingPct ?? 0) * 10) / 10))
+          const shortName = channelShortName({ id: alert.channelId, provider: alert.channelId })
+          const label = `${shortName} · ${alert.windowLabel}`
+          return (
+            <div
+              key={`${alert.channelId}:${alert.windowKey}`}
+              className="cw-shell__quota-row"
+              title={alert.detailText ?? label}
+            >
+              <QuotaBar
+                label={label}
+                labelTitle={label}
+                labelIcon={<ChannelIcon id={alert.channelId} provider={alert.channelId} size={14} />}
+                value={pct / 100}
+                showPercentage
+                threshold={{ warning: 0.4, danger: 0.1 }}
+              />
+              <div className="cw-shell__quota-alert-meta">
+                <small>{alert.detailText}</small>
+                {alert.alsoLow && (
+                  <span className="cw-shell__quota-low-badge">低额度</span>
+                )}
+              </div>
+            </div>
+          )
+        })
+      )}
+    </Panel>
+  )
+
+  if (!project) {
+    return (
+      <div className="cw-shell__page-content">
+        <div className="cw-shell__home-dashboard">
+          <div className="cw-shell__home-header">
+            <div>
+              <h1 className="cw-shell__home-h1">首页</h1>
+            </div>
+          </div>
+
+          <div className="cw-shell__empty-project-banner" role="status">
+            <div className="cw-shell__empty-project-banner-text">
+              <strong>本机还没有项目</strong>
+              <span>新建项目还在迁入中</span>
+            </div>
+            <a className="ui-button ui-button--secondary ui-button--sm" href="?legacy=1">
+              去旧工作台创建项目
+            </a>
+          </div>
+
+          <div className="cw-shell__home-summary">
+            {tokenCard}
+          </div>
+
+          <div className="cw-shell__home-panels">
+            {quotaAlertPanel}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const agenda = deskAgenda(project)
   const employees = project.employees ?? []
-  const channels = project.channels ?? []
 
   // 当前项目读数
   const stats = {
@@ -95,12 +200,6 @@ export function HomePage({
   )
   const healthValue = employees.length ? `${formatCompactCount(available.length)} / ${formatCompactCount(employees.length)}` : '未知'
   const healthSubtitle = employees.length ? '可用 / 总数' : '未配置员工'
-  const alertSummary = evaluateMachineQuotaAlerts(
-    machineQuotaTools ?? [],
-    machineQuotaHistoryByChannel ?? {},
-    now,
-  )
-  const hasTokenData = !!tokenHistory && tokenHistory.buckets.length > 0
   // Keep the chart on the fetched calendar window if a refresh fails across midnight.
   const historyDay = eventPage ? new Date(Date.parse(eventPage.coverage.to) - 1) : now
   const weekly = eventPage ? weeklyEvents(eventPage.events, historyDay, eventPage.tz, eventPage.coverage.status)
@@ -116,8 +215,6 @@ export function HomePage({
   // 等你处理（取前 6 条）
   const pendingItems = agenda.groups.flatMap((g) => g.items).slice(0, 6)
   const KIND_LABEL: Record<string, string> = { reply: '待回复', dispatch: '待派发', failed: '失败', review: '待签收' }
-
-  const syncTime: string | null = null
 
   const rows = workRows(project)
   const confirmedList = confirmed ? Object.values(confirmed) : []
@@ -150,19 +247,7 @@ export function HomePage({
             <StatCard label="待签收" value={formatCompactCount(stats.review)}
               subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
           </div>
-          <section aria-label="token 消耗" className="cw-shell__token-card">
-            <Panel
-              title={hasTokenData ? 'token 消耗' : undefined}
-              headerAction={tokenPreview ? <small className="cw-shell__preview-badge">预览数据</small> : undefined}
-            >
-              <UsageOverview
-                variant="card"
-                history={tokenHistory}
-                channels={channels}
-                onOpenDetails={() => onNavigate?.('usage')}
-              />
-            </Panel>
-          </section>
+          {tokenCard}
         </div>
 
         {/* 数据面板区（12 栅格：第一排 7+5，第二排 7+5）*/}
@@ -242,50 +327,7 @@ export function HomePage({
             )}
           </Panel>
 
-          <Panel
-            title="额度预警"
-            className="cw-shell__home-panel-span-5"
-            headerAction={
-              alertSummary.alerts.length > 0 ? (
-                <span>预警 {formatCompactCount(alertSummary.alerts.length)}</span>
-              ) : undefined
-            }
-          >
-            {alertSummary.alerts.length === 0 ? (
-              <div className="cw-shell__home-empty-panel">
-                <div>暂无预警</div>
-                <small className="cw-shell__quota-alert-summary">{alertSummary.emptySummary}</small>
-              </div>
-            ) : (
-              alertSummary.alerts.map((alert) => {
-                const pct = Math.max(0, Math.min(100, Math.round((alert.remainingPct ?? 0) * 10) / 10))
-                const shortName = channelShortName({ id: alert.channelId, provider: alert.channelId })
-                const label = `${shortName} · ${alert.windowLabel}`
-                return (
-                  <div
-                    key={`${alert.channelId}:${alert.windowKey}`}
-                    className="cw-shell__quota-row"
-                    title={alert.detailText ?? label}
-                  >
-                    <QuotaBar
-                      label={label}
-                      labelTitle={label}
-                      labelIcon={<ChannelIcon id={alert.channelId} provider={alert.channelId} size={14} />}
-                      value={pct / 100}
-                      showPercentage
-                      threshold={{ warning: 0.4, danger: 0.1 }}
-                    />
-                    <div className="cw-shell__quota-alert-meta">
-                      <small>{alert.detailText}</small>
-                      {alert.alsoLow && (
-                        <span className="cw-shell__quota-low-badge">低额度</span>
-                      )}
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </Panel>
+          {quotaAlertPanel}
 
           <Panel title="进行中的任务" className="cw-shell__home-panel-span-7">
             {runningTasks.length === 0 ? (

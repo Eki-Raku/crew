@@ -135,7 +135,7 @@ describe('Machine-level quota bridge & UI', () => {
     expect(screen.getByText('项目渠道额度采集')).toBeVisible()
     expect(screen.getByText('未检测到：Antigravity')).toBeVisible()
     expect(
-      screen.getByText('首次读取时 macOS 会弹出钥匙串授权，需要点「允许」，Crew 只在读取时使用、不保存。'),
+      screen.getByText('读取额度需要可用的订阅登录凭据；读不到时如实显示未采样，不影响其他渠道。可随时关闭此项读取。'),
     ).toBeVisible()
     expect(screen.getByText('最近错误：钥匙串访问被拒绝，可在系统弹窗中重新允许')).toBeVisible()
 

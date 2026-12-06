@@ -48,6 +48,7 @@ const GROUP_LABELS: Record<GroupKind, string> = {
 
 export function ProjectsPage({
   project,
+  emptyProject,
   selectedId,
   selectedKind,
   onSelect,
@@ -56,6 +57,7 @@ export function ProjectsPage({
   onHandled,
 }: {
   project?: SnapProject
+  emptyProject?: boolean
   selectedId?: string
   selectedKind?: string
   onSelect?: (id: string, type: 'case' | 'task') => void
@@ -65,7 +67,16 @@ export function ProjectsPage({
 }) {
   const { addPin, removePin, isPinned, canAddMore } = usePins()
   const [openKey, setOpenKey] = useState<string | null>(null)
-  if (!project) return <EmptyState message="未连接桌面宿主" />
+  if (!project) {
+    return emptyProject ? (
+      <div className="cw-shell__page-content">
+        <div className="cw-shell__list-container">
+          <h1 className="cw-shell__page-title">项目空间</h1>
+          <EmptyState title="本机还没有项目" message="新建项目还在迁入中，可前往旧工作台创建项目。" />
+        </div>
+      </div>
+    ) : <EmptyState message="未连接桌面宿主" />
+  }
   const rows = workRows(project)
   const tasks = new Map(project.tasks.map(task => [task.id, task]))
   function table(title: string, items: WorkRow[]) {

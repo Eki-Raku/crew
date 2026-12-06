@@ -204,7 +204,7 @@ export function SettingsPage({
                     )}
                     {isClaude && (
                       <div className="cw-shell__quota-muted-note">
-                        首次读取时 macOS 会弹出钥匙串授权，需要点「允许」，Crew 只在读取时使用、不保存。
+                        读取额度需要可用的订阅登录凭据；读不到时如实显示未采样，不影响其他渠道。可随时关闭此项读取。
                       </div>
                     )}
                     {isTosBlocked && (

@@ -10,8 +10,8 @@ const groupOptions = [
   { value: 'channel', label: '按渠道' }, { value: 'position', label: '按角色' },
 ]
 
-export function EmployeesPage({ project, directory, quotaByChannel, preview, onSelectEmployee, selectedId, now = new Date() }: {
-  project?: SnapProject; directory?: EmployeePage | null; quotaByChannel?: Record<string, QuotaStatusResult | null>; preview?: boolean; onSelectEmployee?: (id: string, projectId?: string) => void; selectedId?: string; now?: Date
+export function EmployeesPage({ project, emptyProject, directory, quotaByChannel, preview, onSelectEmployee, selectedId, now = new Date() }: {
+  project?: SnapProject; emptyProject?: boolean; directory?: EmployeePage | null; quotaByChannel?: Record<string, QuotaStatusResult | null>; preview?: boolean; onSelectEmployee?: (id: string, projectId?: string) => void; selectedId?: string; now?: Date
 }) {
   const [group, setGroup] = useState('none')
   const [query, setQuery] = useState('')
@@ -67,7 +67,12 @@ export function EmployeesPage({ project, directory, quotaByChannel, preview, onS
       <h1 className="cw-shell__page-title">员工</h1>
       {preview && <small className="cw-shell__preview-badge">预览数据</small>}
     </div>
-    {!project && !directory ? <EmptyState message="未连接桌面宿主" /> : <>
+    {!project && !directory ? (
+      <EmptyState
+        title={emptyProject ? '本机还没有项目' : undefined}
+        message={emptyProject ? '创建或导入项目后，员工目录会显示在这里。' : '未连接桌面宿主'}
+      />
+    ) : <>
       <Toolbar filters={<>
         <GroupBySelect value={group} options={directory ? groupOptions.map(opt => opt.value === 'position' ? { ...opt, label: '按岗位' } : opt) : groupOptions} onChange={setGroup} />
         <SearchInput value={query} onChange={setQuery} placeholder="按名字搜索" />

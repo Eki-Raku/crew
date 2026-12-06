@@ -294,7 +294,7 @@ describe('D. Settings page quota controls', () => {
     expect(screen.getByText(`最近成功：${formatted} · agy --print /usage`)).toBeVisible()
     expect(screen.getByText(`最近成功：${formatted} · 会话日志`)).toBeVisible()
     expect(screen.getByText(`最近成功：${formatted} · 官方 CLI`)).toBeVisible()
-    expect(screen.queryByText('最近错误：未登录')).toBeNull()
+    expect(screen.queryByText('最近错误：没有可用的登录凭据，未采样')).toBeNull()
 
     // Newer error on app-server after web success -> error is shown
     rerender(
@@ -319,7 +319,7 @@ describe('D. Settings page quota controls', () => {
       </UiProvider>,
     )
 
-    expect(screen.getByText('最近错误：未登录')).toBeVisible()
+    expect(screen.getByText('最近错误：没有可用的登录凭据，未采样')).toBeVisible()
   })
 
   it('renders Claude keychain note, Antigravity official command switch/note without web fallback, and hides stale web errors for Antigravity', () => {
@@ -424,7 +424,7 @@ describe('D. Settings page quota controls', () => {
 
     expect(screen.getByText('网页读取不可用：未找到可用于网页读取的登录信息，当前通过 官方 CLI 读取')).toBeVisible()
     expect(screen.queryByText(/当前通过 agy/)).toBeNull()
-    expect(screen.queryByText('最近错误：未登录')).toBeNull()
+    expect(screen.queryByText('最近错误：没有可用的登录凭据，未采样')).toBeNull()
   })
 
   it('hides non-web error at equal timestamp with success, and shows strictly newer error', () => {

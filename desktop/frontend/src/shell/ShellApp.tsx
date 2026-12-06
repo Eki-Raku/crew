@@ -754,20 +754,17 @@ export function ShellApp() {
         {project && activePage === 'team' && desk !== undefined && selectedRow?.owner === desk && (client || isSnapshot) && <ActionBar key={[project.id, selection?.kind, selection?.id].join('/')}
           project={project} raw={raw} selection={selection} client={client} snapshot={isSnapshot} refresh={afterWrite} />}
         {sync.kind === 'live' && sync.error && <div className="cw-shell__inline-error" role="alert">{sync.error}</div>}
-        {!project ? (
+        {!project && !empty ? (
           <div className="cw-shell__page-content">
             <div className="ui-empty-state">
               <strong>{statusTitle}</strong>
               {disconnected && <div>在 Crew 桌面窗口中运行才能读取本机项目。</div>}
-              {empty && <>
-                <div>新建项目还在迁入中</div>
-                <a className="ui-button ui-button--secondary ui-button--sm" href="?legacy=1">去旧工作台创建项目</a>
-              </>}
             </div>
           </div>
         ) : activePage === 'home' ? (
           <HomePage tokenHistory={tokenHistory} tokenPreview={isPreviewTokens} quotaByChannel={quotaByChannel} machineQuotaTools={machineQuotaTools} machineQuotaHistoryByChannel={machineQuotaHistoryByChannel} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
             project={project}
+            emptyProject={empty}
             selection={selection}
             onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}
             onSelectTask={handleSelectTask}
@@ -782,7 +779,7 @@ export function ShellApp() {
         ) : activePage === 'usage' ? (
           <UsagePage
             history={tokenHistory}
-            channels={project.channels}
+            channels={project?.channels ?? []}
             machineQuotaTools={machineQuotaTools}
             quotaHistoryByChannel={machineQuotaTools.length > 0 ? machineQuotaHistoryByChannel : quotaHistoryByChannel}
             selectedQuotaChannelId={activeQuotaChannelId}
@@ -792,7 +789,7 @@ export function ShellApp() {
         ) : activePage === 'employees' ? (
           <>
             {directoryFailed && <div role="status">{directory ? '刷新失败，显示上次员工目录' : '员工目录读取失败'}</div>}
-            <EmployeesPage directory={effectiveDirectory} quotaByChannel={quotaByChannel} preview={employeesPreview} now={referenceTime} selectedId={selection?.id} project={project}
+            <EmployeesPage directory={effectiveDirectory} quotaByChannel={quotaByChannel} preview={employeesPreview} now={referenceTime} selectedId={selection?.id} project={project} emptyProject={empty}
               onSelectEmployee={(id, projectId) => {
                 if (projectId && projectId !== project?.id) handleProjectSwitch(projectId)
                 handleSelectEmployee(id)
@@ -802,10 +799,11 @@ export function ShellApp() {
           project && desk !== undefined ? <ManagerDesk key={desk + '/' + historyIndex} name={deskName(project, desk)}
             rows={rows.filter(row => row.owner === desk)} selected={selectedRow} orphan={!desk} snapshot={isSnapshot}
             onSelect={selectDeskRow} onBack={() => navigate('team')} /> :
-          <TeamPage rows={rows} onDesk={id => navigate('team', null, id)} project={project} onSelectEmployee={handleSelectEmployee} />
+          <TeamPage rows={rows} onDesk={id => navigate('team', null, id)} project={project} emptyProject={empty} onSelectEmployee={handleSelectEmployee} />
         ) : activePage === 'projects' ? (
           <ProjectsPage
             project={project}
+            emptyProject={empty}
             selectedKind={selection?.kind} selectedId={selection?.id}
             onSelect={(id, type) => {
               if (type === 'task') {
@@ -820,8 +818,8 @@ export function ShellApp() {
           />
         ) : activePage === 'settings' ? (
           <SettingsPage
-            projectId={project.id}
-            channels={project.channels}
+            projectId={project?.id}
+            channels={project?.channels ?? []}
             quotaByChannel={quotaByChannel}
             onUpdateQuotaSettings={handleUpdateQuotaSettings}
             onRefreshQuota={handleRefreshQuota}

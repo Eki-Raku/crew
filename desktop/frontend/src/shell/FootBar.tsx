@@ -21,39 +21,44 @@ interface FootBarProps {
   }
 }
 
+function renderMachineQuotaReadouts(tools: MachineQuotaTool[]) {
+  return tools.filter((tool) => tool.detected).map((tool) => {
+    const lowest = selectLowestQuotaReading(tool.readings)
+    const pct = lowest ? Math.max(0, Math.min(100, Math.round(lowest.remaining_fraction * 100))) : null
+    const shortName = channelShortName({ id: tool.channel_id, provider: tool.channel_id })
+    const text = pct !== null ? `${shortName} ${pct}%` : `${shortName} 未采样`
+    const detailText = lowest ? `${quotaWindowLabel(lowest.window, lowest.label)} 剩余 ${pct}%` : '未采样'
+    return (
+      <Readout
+        key={tool.channel_id}
+        text={text}
+        title={shortName}
+        ariaLabel={shortName}
+        icon={
+          <>
+            <ChannelIcon id={tool.channel_id} provider={tool.channel_id} size={14} />
+            {pct !== null && (
+              <ProgressBar
+                className="cw-shell__mini-quota"
+                value={pct / 100}
+                threshold={{ warning: 0.4, danger: 0.2 }}
+              />
+            )}
+          </>
+        }
+        details={<div>{detailText}</div>}
+      />
+    )
+  })
+}
+
 export function FootBar({ readings, extraData, channels, projectId, quotaByChannel, machineQuotaTools, now = new Date() }: FootBarProps) {
+  const hasQuotaReading = readings.some((r) => r.id === 'quota')
   return (
     <div className="cw-shell__foot">
       {readings.map((r) => {
         if (r.id === 'quota' && machineQuotaTools && machineQuotaTools.length > 0) {
-          return machineQuotaTools.filter((tool) => tool.detected).map((tool) => {
-            const lowest = selectLowestQuotaReading(tool.readings)
-            const pct = lowest ? Math.max(0, Math.min(100, Math.round(lowest.remaining_fraction * 100))) : null
-            const shortName = channelShortName({ id: tool.channel_id, provider: tool.channel_id })
-            const text = pct !== null ? `${shortName} ${pct}%` : `${shortName} 未采样`
-            const detailText = lowest ? `${quotaWindowLabel(lowest.window, lowest.label)} 剩余 ${pct}%` : '未采样'
-            return (
-              <Readout
-                key={tool.channel_id}
-                text={text}
-                title={shortName}
-                ariaLabel={shortName}
-                icon={
-                  <>
-                    <ChannelIcon id={tool.channel_id} provider={tool.channel_id} size={14} />
-                    {pct !== null && (
-                      <ProgressBar
-                        className="cw-shell__mini-quota"
-                        value={pct / 100}
-                        threshold={{ warning: 0.4, danger: 0.2 }}
-                      />
-                    )}
-                  </>
-                }
-                details={<div>{detailText}</div>}
-              />
-            )
-          })
+          return renderMachineQuotaReadouts(machineQuotaTools)
         }
         if (r.id === 'quota' && channels) return channels.map(channel => {
           const liveStatus = quotaByChannel?.[channel.id] ?? (projectId ? quotaByChannel?.[physicalChannelId(projectId, channel.id)] : undefined)
@@ -95,6 +100,7 @@ export function FootBar({ readings, extraData, channels, projectId, quotaByChann
           />
         )
       })}
+      {!hasQuotaReading && machineQuotaTools && machineQuotaTools.length > 0 && renderMachineQuotaReadouts(machineQuotaTools)}
       {extraData?.runningCount !== undefined && (
         <Readout
           text={`运行中 ${formatCompactCount(extraData.runningCount)}`}

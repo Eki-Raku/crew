@@ -5,7 +5,7 @@ export const QUOTA_ERROR_LABELS: Record<string, string> = {
   auth_expired: '登录已过期',
   request_failed: '请求失败',
   parse_failed: '返回格式变化',
-  not_signed_in: '未登录',
+  not_signed_in: '没有可用的登录凭据，未采样',
   cli_missing: '未找到命令行',
   rate_limited: '请求过于频繁',
   tos_blocked: '厂商拒绝·已自动关闭',

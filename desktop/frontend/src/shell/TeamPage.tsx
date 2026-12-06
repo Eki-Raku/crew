@@ -3,10 +3,19 @@ import type { SnapProject } from '@/frame/chrome'
 import { deriveEmployeeStatus } from './employeeStatus'
 import { type WorkRow, unassigned } from './deskData'
 
-export function TeamPage({ project, rows = [], onDesk, onSelectEmployee }: {
-  project?: SnapProject; rows?: WorkRow[]; onDesk?: (id: string) => void; onSelectEmployee?: (id: string) => void
+export function TeamPage({ project, emptyProject, rows = [], onDesk, onSelectEmployee }: {
+  project?: SnapProject; emptyProject?: boolean; rows?: WorkRow[]; onDesk?: (id: string) => void; onSelectEmployee?: (id: string) => void
 }) {
-  if (!project) return <EmptyState message="未连接桌面宿主" />
+  if (!project) {
+    return emptyProject ? (
+      <div className="cw-shell__page-content">
+        <div className="cw-shell__list-container">
+          <h1 className="cw-shell__page-title">团队</h1>
+          <EmptyState title="本机还没有项目" message="创建或导入项目后，可在这里查看团队与岗位分工。" />
+        </div>
+      </div>
+    ) : <EmptyState message="未连接桌面宿主" />
+  }
   const employees = project.employees ?? []
   const managers = new Set(project.cases.map(c => c.managerId))
   const pending = rows.filter(row => row.pending)
