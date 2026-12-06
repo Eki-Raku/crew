@@ -1,7 +1,7 @@
 /** 新外壳 — 顶栏组件 */
 import { useRef, useState } from 'react'
 import { formatCompactCount, IconButton, Menu } from '@/ui'
-import { ChevronLeft, ChevronRight, IconCheck, IconChevronDown, PanelLeft, PanelRight } from '@/ui/icons'
+import { ChevronLeft, ChevronRight, IconCheck, IconChevronDown, IconPlus, PanelLeft, PanelRight } from '@/ui/icons'
 import type { AgendaItem, AgendaKind, SnapProject } from '@/frame/chrome'
 import { HandlingPopover } from './HandlingPopover'
 import type { HandlingContext } from './ProjectsPage'
@@ -30,6 +30,9 @@ interface TopBarProps {
   projectEmptyLabel?: string
   onProjectSwitch?: (projectId: string) => void
   onProjectClick?: () => void
+  onCreateProject?: () => void
+  onEditProject?: () => void
+  canWrite?: boolean
   nextAction?: { verb: string; title: string } | null
   pendingCount?: number
   pendingItems?: AgendaItem[]
@@ -58,6 +61,9 @@ export function TopBar({
   projectEmptyLabel = '加载中',
   onProjectSwitch,
   onProjectClick,
+  onCreateProject,
+  onEditProject,
+  canWrite = true,
   nextAction,
   pendingCount,
   pendingItems = [],
@@ -206,7 +212,36 @@ export function TopBar({
                   onSelect: () => onProjectSwitch?.(p.id),
                 }))
               : [{ id: 'empty', label: projectEmptyLabel, disabled: true }]
-          return <Menu align="start" trigger={projectTrigger} items={projectItems} />
+          const actionItems = [
+            ...(projectId && onEditProject
+              ? [{
+                  id: 'edit-current-project',
+                  label: '编辑当前项目',
+                  disabled: !canWrite,
+                  onSelect: onEditProject,
+                }]
+              : []),
+            ...(onCreateProject
+              ? [{
+                  id: 'create-project',
+                  label: '新建项目',
+                  icon: <IconPlus size={14} />,
+                  disabled: !canWrite,
+                  onSelect: onCreateProject,
+                }]
+              : []),
+          ]
+          return (
+            <Menu
+              align="start"
+              trigger={projectTrigger}
+              groups={
+                actionItems.length > 0
+                  ? [{ items: projectItems }, { items: actionItems }]
+                  : [{ items: projectItems }]
+              }
+            />
+          )
         })()}
       </div>
 

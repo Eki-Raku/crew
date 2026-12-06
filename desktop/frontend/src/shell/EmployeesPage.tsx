@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityTime, ChannelIcon, channelShortName, EmptyState, FilterChips, formatCompactCount, GroupBySelect, GroupedList, SearchInput, StatusBadge, StatusSquare, Toolbar } from '@/ui'
+import { ActivityTime, Button, ChannelIcon, channelShortName, EmptyState, FilterChips, formatCompactCount, GroupBySelect, GroupedList, Menu, SearchInput, StatusBadge, StatusSquare, Toolbar } from '@/ui'
 import { channelQuotaText, type SnapProject } from '@/frame/chrome'
 import type { EmployeePage, QuotaStatusResult } from '@/features/types'
 import { lowestPctFromStatus, physicalChannelId } from '@/features/quota'
@@ -10,8 +10,34 @@ const groupOptions = [
   { value: 'channel', label: '按渠道' }, { value: 'position', label: '按角色' },
 ]
 
-export function EmployeesPage({ project, emptyProject, directory, quotaByChannel, preview, onSelectEmployee, selectedId, now = new Date() }: {
-  project?: SnapProject; emptyProject?: boolean; directory?: EmployeePage | null; quotaByChannel?: Record<string, QuotaStatusResult | null>; preview?: boolean; onSelectEmployee?: (id: string, projectId?: string) => void; selectedId?: string; now?: Date
+export function EmployeesPage({
+  project,
+  emptyProject,
+  directory,
+  quotaByChannel,
+  preview,
+  onSelectEmployee,
+  onCreateProject,
+  onCreateEmployee,
+  onEditEmployee,
+  onToggleEmployeeEnabled,
+  canWrite = true,
+  selectedId,
+  now = new Date(),
+}: {
+  project?: SnapProject
+  emptyProject?: boolean
+  directory?: EmployeePage | null
+  quotaByChannel?: Record<string, QuotaStatusResult | null>
+  preview?: boolean
+  onSelectEmployee?: (id: string, projectId?: string) => void
+  onCreateProject?: () => void
+  onCreateEmployee?: () => void
+  onEditEmployee?: (id: string, projectId?: string) => void
+  onToggleEmployeeEnabled?: (id: string, projectId?: string, enabled?: boolean) => void
+  canWrite?: boolean
+  selectedId?: string
+  now?: Date
 }) {
   const [group, setGroup] = useState('none')
   const [query, setQuery] = useState('')
@@ -71,13 +97,53 @@ export function EmployeesPage({ project, emptyProject, directory, quotaByChannel
       <EmptyState
         title={emptyProject ? '本机还没有项目' : undefined}
         message={emptyProject ? '创建或导入项目后，员工目录会显示在这里。' : '未连接桌面宿主'}
+        action={
+          emptyProject && onCreateProject ? (
+            <Button
+              variant="primary"
+              disabled={!canWrite}
+              title={!canWrite ? '只读预览模式，无法修改' : undefined}
+              onClick={onCreateProject}
+            >
+              新建项目
+            </Button>
+          ) : undefined
+        }
       />
     ) : <>
       <Toolbar filters={<>
         <GroupBySelect value={group} options={directory ? groupOptions.map(opt => opt.value === 'position' ? { ...opt, label: '按岗位' } : opt) : groupOptions} onChange={setGroup} />
         <SearchInput value={query} onChange={setQuery} placeholder="按名字搜索" />
         <FilterChips chips={chips} selected={models} onChange={setModels} />
-      </>} actions={<span>{formatCompactCount(filtered.length)} / {formatCompactCount(directory?.total ?? people.length)}</span>} />
+      </>} actions={<div className="cw-shell__toolbar-actions">
+        <span>{formatCompactCount(filtered.length)} / {formatCompactCount(directory?.total ?? people.length)}</span>
+        {onCreateEmployee && project && (people.length > 0 || Boolean(directory)) && (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!canWrite}
+            title={!canWrite ? '只读预览模式，无法修改' : undefined}
+            onClick={onCreateEmployee}
+          >
+            新建员工
+          </Button>
+        )}
+      </div>} />
+      {people.length === 0 && !directory && onCreateEmployee ? (
+        <EmptyState
+          message="这个项目还没有员工"
+          action={
+            <Button
+              variant="primary"
+              disabled={!canWrite}
+              title={!canWrite ? '只读预览模式，无法修改' : undefined}
+              onClick={onCreateEmployee}
+            >
+              新建员工
+            </Button>
+          }
+        />
+      ) : (
       <GroupedList itemKey={person => person.id} groups={Array.from(groups, ([label, entry]) => ({
         key: label,
         label,
@@ -98,25 +164,74 @@ export function EmployeesPage({ project, emptyProject, directory, quotaByChannel
             quotaByChannel?.[person.channelId] ??
             (person.projectId ? quotaByChannel?.[physicalChannelId(person.projectId, person.channelId)] : undefined)
           const livePct = lowestPctFromStatus(liveQuota)
-          return <button className="cw-shell__employee-icon-item" aria-pressed={person.id === selectedId}
-            onClick={() => onSelectEmployee?.(person.id, person.projectId)}>
-            {activity && <StatusSquare employeeId={person.id} employeeName={person.name} status={activity.status} size={16} />}
-            <span className="cw-shell__employee-icon-info"><strong className="cw-shell__employee-icon-name">{person.name}</strong>
-              <span className="cw-shell__employee-icon-meta" title={person.channelName}>
-                {person.positionName}
-                {' · '}
-                {person.channelId && <ChannelIcon id={person.channelId} provider={person.channelProvider} size={14} />}
-                {person.channelShort}
-                {' · '}
-                {person.modelLabel}
-                {directory && group !== 'project' ? ` · ${person.projectName}` : null}
-              </span></span>
-            {activity && <><small>最近活动 <ActivityTime value={activity.lastAt} /></small>
-            <small>额度 {livePct !== null ? `${livePct}%` : channel ? channelQuotaText(channel, now) : '未知'}</small>
-            <StatusBadge status={activity.status} /></>}
-            {directory && <><small>{livePct !== null ? `额度 ${livePct}%` : '额度未知'}</small>{channel?.enabled === false && <small>渠道已停用</small>}</>}
-          </button>
+          return <div className="cw-shell__employee-row-wrap">
+            <button className="cw-shell__employee-icon-item" aria-pressed={person.id === selectedId}
+              onClick={() => onSelectEmployee?.(person.id, person.projectId)}>
+              {activity && <StatusSquare employeeId={person.id} employeeName={person.name} status={activity.status} size={16} />}
+              <span className="cw-shell__employee-icon-info"><strong className="cw-shell__employee-icon-name">{person.name}</strong>
+                <span className="cw-shell__employee-icon-meta" title={person.channelName}>
+                  {person.positionName}
+                  {' · '}
+                  {person.channelId && <ChannelIcon id={person.channelId} provider={person.channelProvider} size={14} />}
+                  {person.channelShort}
+                  {' · '}
+                  {person.modelLabel}
+                  {directory && group !== 'project' ? ` · ${person.projectName}` : null}
+                </span></span>
+              {activity && <><small>最近活动 <ActivityTime value={activity.lastAt} /></small>
+              <small>额度 {livePct !== null ? `${livePct}%` : channel ? channelQuotaText(channel, now) : '未知'}</small>
+              <StatusBadge status={activity.status} /></>}
+              {directory && <><small>{livePct !== null ? `额度 ${livePct}%` : '额度未知'}</small>{channel?.enabled === false && <small>渠道已停用</small>}</>}
+            </button>
+            {onEditEmployee && (
+              <div className="cw-shell__employee-row-actions" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!canWrite}
+                  title={!canWrite ? '只读预览模式，无法修改' : undefined}
+                  onClick={() => {
+                    onSelectEmployee?.(person.id, person.projectId)
+                    onEditEmployee(person.id, person.projectId)
+                  }}
+                >
+                  编辑
+                </Button>
+                <Menu
+                  align="end"
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={`${person.name} 操作`}
+                      className="cw-shell__menu-trigger"
+                      disabled={!canWrite}
+                    >
+                      ⋯
+                    </button>
+                  }
+                  items={[
+                    {
+                      id: 'edit',
+                      label: '编辑',
+                      onSelect: () => {
+                        onSelectEmployee?.(person.id, person.projectId)
+                        onEditEmployee(person.id, person.projectId)
+                      },
+                    },
+                    ...(onToggleEmployeeEnabled
+                      ? [{
+                          id: 'toggle',
+                          label: person.enabled ? '停用' : '启用',
+                          onSelect: () => onToggleEmployeeEnabled(person.id, person.projectId, !person.enabled),
+                        }]
+                      : []),
+                  ]}
+                />
+              </div>
+            )}
+          </div>
         }} />
+      )}
     </>}
   </div></div>
 }

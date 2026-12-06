@@ -342,6 +342,29 @@ export interface MVPDesktopBridge {
   OpenMVPProjectDirectory?: (projectId: string) => Promise<void>
 }
 
+export interface ProjectUpdateInput {
+  project_id: string
+  name?: string
+  directory?: string
+}
+
+export interface ProjectArchiveInput {
+  project_id: string
+  archived: boolean
+}
+
+export interface PositionUpdateInput {
+  project_id: string
+  position_id: string
+  name: string
+}
+
+export interface PositionArchiveInput {
+  project_id: string
+  position_id: string
+  archived: boolean
+}
+
 export interface EmployeeSaveInput {
   project_id: string
   employee_id?: string

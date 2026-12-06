@@ -6,18 +6,27 @@ import './ui.css'
 export interface SettingsGroupProps {
   /** 分组标题 */
   title: string
+  /** 分组标题行右侧操作 */
+  headerAction?: ReactNode
   /** 分组内容（通常是多个 SettingsRow）*/
   children: ReactNode
   /** 自定义类名 */
   className?: string
 }
 
-export function SettingsGroup({ title, children, className }: SettingsGroupProps) {
+export function SettingsGroup({ title, headerAction, children, className }: SettingsGroupProps) {
   const classes = ['ui-settings-group', className].filter(Boolean).join(' ')
 
   return (
     <div className={classes}>
-      <h3 className="ui-settings-group__title">{title}</h3>
+      {headerAction ? (
+        <div className="ui-settings-group__header">
+          <h3 className="ui-settings-group__title">{title}</h3>
+          <div className="ui-settings-group__action">{headerAction}</div>
+        </div>
+      ) : (
+        <h3 className="ui-settings-group__title">{title}</h3>
+      )}
       <div className="ui-settings-group__body">{children}</div>
     </div>
   )

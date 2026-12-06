@@ -19,14 +19,15 @@ function openShell(call?: (raw: string) => Promise<string>) {
   render(<UiProvider><ShellApp /></UiProvider>)
 }
 
-it('空项目列表结束加载，保留本机来源并提供旧工作台入口', async () => {
+it('空项目列表结束加载，保留本机来源并提供新建项目入口', async () => {
   const { bridge, state } = createDemoBridge()
   state.projects.length = 0
   openShell(raw => bridge.CallMVP!(raw))
   expect(screen.getByRole('button', { name: /加载中/ })).toBeVisible()
-  expect(await screen.findByRole('link', { name: '去旧工作台创建项目' })).toHaveAttribute('href', '?legacy=1')
+  expect(await screen.findByRole('button', { name: '新建项目' })).toBeEnabled()
   expect(screen.getByRole('button', { name: /本机还没有项目/ })).toBeVisible()
-  expect(screen.getByText('新建项目还在迁入中')).toBeVisible()
+  expect(screen.getByText('创建项目并绑定本机工作目录后即可组建团队与派发任务')).toBeVisible()
+  expect(screen.queryByRole('link', { name: '去旧工作台创建项目' })).toBeNull()
   expect(screen.getByText('无待办')).toBeVisible()
   expect(screen.getByText(/数据来源: 本机/)).toBeVisible()
   expect(screen.queryByText('加载中')).toBeNull()
@@ -59,7 +60,7 @@ it('零项目 + 无数据时显示紧凑提示条与如实的未知/空状态', 
   const { bridge, state } = createDemoBridge()
   state.projects.length = 0
   openShell(raw => bridge.CallMVP!(raw))
-  expect(await screen.findByRole('link', { name: '去旧工作台创建项目' })).toHaveAttribute('href', '?legacy=1')
+  expect(await screen.findByRole('button', { name: '新建项目' })).toBeEnabled()
   expect(document.querySelector('.cw-shell__empty-project-banner')).toBeInTheDocument()
   expect(screen.getByText('暂无本机用量采样')).toBeVisible()
   expect(screen.getByText('额度预警')).toBeVisible()
@@ -216,7 +217,7 @@ it('零项目 + 有 token 历史与机器级额度时首页、底栏及各页面
   openShell(raw => bridge.CallMVP!(raw))
 
   // 紧凑提示条
-  expect(await screen.findByRole('link', { name: '去旧工作台创建项目' })).toHaveAttribute('href', '?legacy=1')
+  expect(await screen.findByRole('button', { name: '新建项目' })).toBeEnabled()
   expect(document.querySelector('.cw-shell__empty-project-banner')).toBeInTheDocument()
 
   // 首页渲染 token 消耗卡与额度预警卡

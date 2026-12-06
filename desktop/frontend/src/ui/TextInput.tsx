@@ -1,17 +1,20 @@
 /** TextInput 组件（§6.3） */
-import { type InputHTMLAttributes } from 'react'
+import { type InputHTMLAttributes, type Ref } from 'react'
 import { IconAlertCircle } from './icons'
 import './ui.css'
 
 export interface TextInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
   error?: string
   'aria-describedby'?: string
+  ref?: Ref<HTMLInputElement>
 }
 
 export function TextInput({
   error,
   'aria-describedby': ariaDescribedby,
+  'aria-invalid': ariaInvalid,
   className,
+  ref,
   ...props
 }: TextInputProps) {
   const errorId = error && ariaDescribedby ? ariaDescribedby : undefined
@@ -26,10 +29,11 @@ export function TextInput({
   return (
     <div>
       <input
+        ref={ref}
         type="text"
         className={inputClassName}
-        aria-invalid={!!error}
-        aria-describedby={errorId}
+        aria-invalid={ariaInvalid ?? !!error}
+        aria-describedby={ariaDescribedby ?? errorId}
         {...props}
       />
       {error && (

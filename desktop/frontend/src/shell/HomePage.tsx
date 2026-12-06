@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BarChart, ChannelIcon, channelShortName, ChartLegend, formatCompactCount, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import { BarChart, Button, ChannelIcon, channelShortName, ChartLegend, formatCompactCount, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import { UsageOverview } from '@/ui/usage/UsageOverview'
 import type {
   MachineQuotaTool,
@@ -36,6 +36,8 @@ interface HomePageProps {
   onSelectEmployee?: (employeeId: string) => void
   onSelectChannel?: (channelId: string) => void
   onNavigate?: (page: 'employees' | 'team' | 'projects' | 'usage') => void
+  onCreateProject?: () => void
+  canWrite?: boolean
   handling?: HandlingContext
   confirmed?: Record<string, string>
   onHandled?: (targetKey: string, message: string) => void
@@ -55,6 +57,8 @@ export function HomePage({
   onPending,
   now = new Date(),
   onNavigate,
+  onCreateProject,
+  canWrite = true,
   handling,
   confirmed,
   onHandled,
@@ -156,11 +160,17 @@ export function HomePage({
           <div className="cw-shell__empty-project-banner" role="status">
             <div className="cw-shell__empty-project-banner-text">
               <strong>本机还没有项目</strong>
-              <span>新建项目还在迁入中</span>
+              <span>创建项目并绑定本机工作目录后即可组建团队与派发任务</span>
             </div>
-            <a className="ui-button ui-button--secondary ui-button--sm" href="?legacy=1">
-              去旧工作台创建项目
-            </a>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!canWrite}
+              title={!canWrite ? '只读预览模式，无法修改' : undefined}
+              onClick={onCreateProject}
+            >
+              新建项目
+            </Button>
           </div>
 
           <div className="cw-shell__home-summary">

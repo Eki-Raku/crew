@@ -11,8 +11,12 @@ import type {
   MVPErrorCode,
   MVPResponse,
   MachineQuotaResult,
+  PositionArchiveInput,
+  PositionUpdateInput,
   Project,
+  ProjectArchiveInput,
   ProjectSnapshot,
+  ProjectUpdateInput,
   QuotaHistoryResult,
   QuotaStatusResult,
   Task,
@@ -74,6 +78,8 @@ export interface MVPOperationClient {
   pickMVPBrief(): Promise<BriefPickResult | null>
   readWorkspace(): Promise<{ projects: Project[] }>
   createProject(name: string, directory: string, requestId?: string): Promise<{ project_id: string }>
+  updateProject(input: ProjectUpdateInput, requestId?: string): Promise<{ project_id: string }>
+  archiveProject(input: ProjectArchiveInput, requestId?: string): Promise<{ project_id: string; archived: boolean }>
   readEmployees(): Promise<EmployeePage | null>
   readTaskEvents(projectId: string, range: { from: string; to: string; tz: string }): Promise<TaskEventPage | null>
   readUsageHistory(range: { from: string; to: string; tz: string }): Promise<TokenUsageHistory | null>
@@ -92,6 +98,8 @@ export interface MVPOperationClient {
   ): Promise<QuotaHistoryResult | null>
   readProject(projectId: string): Promise<ProjectSnapshot>
   createPosition(projectId: string, name: string, requestId?: string): Promise<{ position_id: string }>
+  updatePosition(input: PositionUpdateInput, requestId?: string): Promise<{ position_id: string }>
+  archivePosition(input: PositionArchiveInput, requestId?: string): Promise<{ position_id: string; archived: boolean }>
   saveEmployee(input: EmployeeSaveInput, requestId?: string): Promise<{ employee_id: string }>
   enableChannel(
     projectId: string,
@@ -250,6 +258,14 @@ export function createMVPClient(
       return call<{ project_id: string }>('project.create', { name, directory }, requestId)
     },
 
+    updateProject(input, requestId = newRequestId()) {
+      return call<{ project_id: string }>('project.update', { ...input }, requestId)
+    },
+
+    archiveProject(input, requestId = newRequestId()) {
+      return call<{ project_id: string; archived: boolean }>('project.archive', { ...input }, requestId)
+    },
+
     async readEmployees() {
       async function readPages(canRestart: boolean): Promise<EmployeePage | null> {
         const employees: EmployeePage['employees'] = []
@@ -401,6 +417,14 @@ export function createMVPClient(
       return call<{ position_id: string }>('position.create', { project_id: projectId, name }, requestId)
     },
 
+    updatePosition(input, requestId = newRequestId()) {
+      return call<{ position_id: string }>('position.update', { ...input }, requestId)
+    },
+
+    archivePosition(input, requestId = newRequestId()) {
+      return call<{ position_id: string; archived: boolean }>('position.archive', { ...input }, requestId)
+    },
+
     saveEmployee(input, requestId = newRequestId()) {
       return call<{ employee_id: string }>('employee.save', { ...input }, requestId)
     },
@@ -493,4 +517,22 @@ export function isTaskInFlight(task: Task): boolean {
   if (['starting', 'running'].includes(task.state)) return true
   const latest = task.executions.at(-1)
   return Boolean(latest && ['starting', 'running'].includes(latest.state))
+}
+
+export function isUnsupportedOpError(error: unknown): boolean {
+  if (!(error instanceof MVPBridgeError)) return false
+  return /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(`${error.message} ${error.code}`)
+}
+
+export function formatBridgeErrorMessage(error: unknown, fallback = '操作失败，请稍后重试。'): string {
+  if (isUnsupportedOpError(error)) {
+    return '当前宿主版本暂不支持该操作'
+  }
+  if (error instanceof MVPBridgeError) {
+    return error.message || fallback
+  }
+  if (error instanceof Error) {
+    return error.message || fallback
+  }
+  return fallback
 }

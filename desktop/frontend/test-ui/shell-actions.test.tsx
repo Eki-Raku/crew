@@ -20,7 +20,7 @@ function setup(query = '') {
 async function select(title: string) {
   await projects()
   fireEvent.click(await screen.findByRole('row', { name: new RegExp(title) }))
-  expect(document.querySelector('.cw-shell__page-header-actions')).toBeNull()
+  expect(document.querySelectorAll('.cw-shell__page-header-actions .ui-button--primary')).toHaveLength(0)
   fireEvent.click(button('团队'))
   const deskButton = title === '整理交付目录' ? button('待办 1') : button(/^待办 [23]$/)
   fireEvent.click(deskButton)

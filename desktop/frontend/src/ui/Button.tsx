@@ -12,7 +12,10 @@ export interface ButtonProps {
   children: ReactNode
   onClick?: () => void
   type?: 'button' | 'submit' | 'reset'
+  form?: string
+  title?: string
   'aria-label'?: string
+  ref?: React.Ref<HTMLButtonElement>
 }
 
 export function Button({
@@ -24,7 +27,10 @@ export function Button({
   children,
   onClick,
   type = 'button',
+  form,
+  title,
   'aria-label': ariaLabel,
+  ref,
 }: ButtonProps) {
   const className = [
     'ui-button',
@@ -37,7 +43,10 @@ export function Button({
 
   return (
     <button
+      ref={ref}
       type={type}
+      form={form}
+      title={title}
       className={className}
       disabled={disabled || loading}
       onClick={onClick}

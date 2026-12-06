@@ -1,7 +1,7 @@
 /** 新外壳主入口 */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { bridgeMode } from '@/app/bridge'
-import { createMVPClient } from '@/features/bridge'
+import { createMVPClient, formatBridgeErrorMessage, newRequestId } from '@/features/bridge'
 import type { SnapProject, SyncState } from '@/frame/chrome'
 import { buildFooter } from '@/frame/chrome'
 import { adaptCase, adaptProjectSnapshot, createLiveSyncState } from './data'
@@ -12,8 +12,11 @@ import { eventRange } from './dashboardData'
 import { usageRange } from '@/features/usageRange'
 import { physicalChannelId } from '@/features/quota'
 import type {
+  Employee,
   EmployeePage,
   MachineQuotaTool,
+  Position,
+  Project,
   ProjectSnapshot,
   QuotaHistoryResult,
   QuotaStatusResult,
@@ -31,8 +34,13 @@ import { ProjectsPage } from './ProjectsPage'
 import { UsagePage } from './UsagePage'
 import { SettingsPage } from './SettingsPage'
 import { Inspector } from './Inspector'
-import { EmptyState } from '@/ui'
+import { Button, Dialog, EmptyState, formatCompactCount, useToast } from '@/ui'
+import { IconAlertCircle } from '@/ui/icons'
 import { useShortcuts } from './useShortcuts'
+import { ProjectPanel } from './panels/ProjectPanel'
+import { EmployeePanel } from './panels/EmployeePanel'
+import { PositionPanel } from './panels/PositionPanel'
+import { MovePositionPanel } from './panels/MovePositionPanel'
 import './shell.css'
 import snapshotData from '@/frame/snapshot.json'
 
@@ -123,6 +131,8 @@ export function ShellApp() {
   }, [source])
   const client = isSnapshot ? undefined : isDemo ? demoClient : mode === 'desktop' ? liveClient : undefined
   const [requestedProject, setRequestedProject] = useState('')
+  const requestedProjectRef = useRef(requestedProject)
+  requestedProjectRef.current = requestedProject
   const [directory, setDirectory] = useState<EmployeePage | null>(null)
   const [directoryFailed, setDirectoryFailed] = useState(false)
   const [eventHistory, setEventHistory] = useState<TaskEventPage | null>()
@@ -147,12 +157,13 @@ export function ShellApp() {
 
   const sequence = useRef(0)
   const lastOk = useRef<string>(undefined)
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (overrideProjectId?: string) => {
     const revision = ++sequence.current
+    const activeReqProject = overrideProjectId ?? requestedProjectRef.current
     if (isSnapshot) {
       const projects = snapshotData.projects
       setAllProjects(projects)
-      setProject((projects.find(p => p.id === requestedProject) ?? projects[0]) as SnapProject)
+      setProject((projects.find(p => p.id === activeReqProject) ?? projects[0]) as SnapProject)
       return
     }
     if (!client) return
@@ -166,7 +177,7 @@ export function ShellApp() {
     const [workspace] = await Promise.all([client.readWorkspace(), directoryRead])
     if (revision !== sequence.current) return
     setAllProjects(workspace.projects)
-    const target = workspace.projects.find(p => p.id === requestedProject) ?? workspace.projects[0]
+    const target = workspace.projects.find(p => p.id === activeReqProject) ?? workspace.projects[0]
     if (!target) {
       setProject(undefined)
       setRaw(undefined)
@@ -221,9 +232,9 @@ export function ShellApp() {
   const currentFetchUsage = useRef(fetchUsageHistory)
   currentFetchUsage.current = fetchUsageHistory
   const manualRead = useRef(false)
-  const afterWrite = useCallback(async () => {
+  const afterWrite = useCallback(async (overrideProjectId?: string) => {
     manualRead.current = true
-    try { await Promise.all([currentRefresh.current(), currentFetchUsage.current()]) }
+    try { await Promise.all([currentRefresh.current(overrideProjectId), currentFetchUsage.current()]) }
     finally { manualRead.current = false }
   }, [])
   useEffect(() => {
@@ -711,6 +722,203 @@ export function ShellApp() {
     }
   }, [])
 
+  const { toast } = useToast()
+  const canWrite = Boolean(client) && !isSnapshot
+
+  const [projectPanel, setProjectPanel] = useState<{
+    open: boolean
+    mode: 'create' | 'edit'
+    project?: Project
+  }>({ open: false, mode: 'create' })
+
+  const [employeePanel, setEmployeePanel] = useState<{
+    open: boolean
+    mode: 'create' | 'edit'
+    projectId: string
+    projectName: string
+    employee?: Employee
+    defaultPositionId?: string
+    loadingConfig: boolean
+    snapshot?: ProjectSnapshot
+  }>({ open: false, mode: 'create', projectId: '', projectName: '', loadingConfig: false })
+
+  const [positionPanel, setPositionPanel] = useState<{
+    open: boolean
+    mode: 'create' | 'edit'
+    position?: Position
+  }>({ open: false, mode: 'create' })
+
+  const [movePositionPanel, setMovePositionPanel] = useState<{
+    open: boolean
+    employee?: Employee
+  }>({ open: false })
+
+  const [archivePositionDialog, setArchivePositionDialog] = useState<{
+    open: boolean
+    position?: Position
+    archiving: boolean
+    error: string | null
+  }>({ open: false, archiving: false, error: null })
+  const cancelArchivePositionRef = useRef<HTMLButtonElement>(null)
+  const archivePositionReqIdRef = useRef<string | null>(null)
+  const employeeFetchSeqRef = useRef(0)
+
+  const openCreateProject = useCallback(() => {
+    setProjectPanel({ open: true, mode: 'create' })
+  }, [])
+
+  const openEditProject = useCallback(() => {
+    if (!raw?.project) return
+    setProjectPanel({ open: true, mode: 'edit', project: raw.project })
+  }, [raw?.project])
+
+  const openCreateEmployee = useCallback((defaultPositionId?: string) => {
+    if (!raw?.project) return
+    setEmployeePanel({
+      open: true,
+      mode: 'create',
+      projectId: raw.project.id,
+      projectName: raw.project.name,
+      defaultPositionId,
+      loadingConfig: false,
+      snapshot: raw,
+    })
+  }, [raw])
+
+  const openEditEmployee = useCallback(async (employeeId: string, targetProjectId?: string) => {
+    const resolvedProjectId = targetProjectId ?? raw?.project.id ?? ''
+    if (!resolvedProjectId) return
+
+    if (raw && raw.project.id === resolvedProjectId) {
+      const emp = raw.employees.find((e) => e.id === employeeId)
+      if (!emp) return
+      setEmployeePanel({
+        open: true,
+        mode: 'edit',
+        projectId: raw.project.id,
+        projectName: raw.project.name,
+        employee: emp,
+        loadingConfig: false,
+        snapshot: raw,
+      })
+      return
+    }
+
+    if (!client) return
+    const fetchSeq = ++employeeFetchSeqRef.current
+    const projMeta = allProjects?.find((p) => p.id === resolvedProjectId)
+    setEmployeePanel({
+      open: true,
+      mode: 'edit',
+      projectId: resolvedProjectId,
+      projectName: projMeta?.name ?? '加载中',
+      loadingConfig: true,
+    })
+    try {
+      const snap = await client.readProject(resolvedProjectId)
+      if (fetchSeq !== employeeFetchSeqRef.current) return
+      const emp = snap.employees.find((e) => e.id === employeeId)
+      setEmployeePanel({
+        open: true,
+        mode: 'edit',
+        projectId: snap.project.id,
+        projectName: snap.project.name,
+        employee: emp,
+        loadingConfig: false,
+        snapshot: snap,
+      })
+    } catch {
+      if (fetchSeq !== employeeFetchSeqRef.current) return
+      setEmployeePanel((prev) => ({ ...prev, loadingConfig: false }))
+    }
+  }, [raw, client, allProjects])
+
+  const handleToggleEmployeeEnabled = useCallback(async (
+    employeeId: string,
+    targetProjectId: string | undefined,
+    nextEnabled: boolean,
+  ) => {
+    if (!client) return
+    const pid = targetProjectId ?? raw?.project.id
+    if (!pid) return
+    let snap = raw && raw.project.id === pid ? raw : undefined
+    if (!snap) {
+      snap = await client.readProject(pid)
+    }
+    const emp = snap.employees.find((e) => e.id === employeeId)
+    if (!emp) return
+    try {
+      await client.saveEmployee(
+        {
+          project_id: pid,
+          employee_id: emp.id,
+          position_id: emp.position_id,
+          name: emp.name,
+          channel_id: emp.channel_id,
+          model: emp.model,
+          effort: emp.effort,
+          instructions: emp.instructions,
+          enabled: nextEnabled,
+        },
+        newRequestId(),
+      )
+      await afterWrite()
+      toast({
+        message: nextEnabled ? `已启用员工「${emp.name}」` : `已停用员工「${emp.name}」`,
+        tone: 'done',
+      })
+    } catch (err) {
+      toast({ message: formatBridgeErrorMessage(err), tone: 'failed' })
+    }
+  }, [client, raw, afterWrite, toast])
+
+  const openCreatePosition = useCallback(() => {
+    setPositionPanel({ open: true, mode: 'create' })
+  }, [])
+
+  const openEditPosition = useCallback((positionId: string) => {
+    const pos = raw?.positions.find((p) => p.id === positionId)
+    if (!pos) return
+    setPositionPanel({ open: true, mode: 'edit', position: pos })
+  }, [raw?.positions])
+
+  const openArchivePosition = useCallback((positionId: string) => {
+    const pos = raw?.positions.find((p) => p.id === positionId)
+    if (!pos) return
+    archivePositionReqIdRef.current = null
+    setArchivePositionDialog({ open: true, position: pos, archiving: false, error: null })
+  }, [raw?.positions])
+
+  const openMoveEmployee = useCallback((employeeId: string) => {
+    const emp = raw?.employees.find((e) => e.id === employeeId)
+    if (!emp) return
+    setMovePositionPanel({ open: true, employee: emp })
+  }, [raw?.employees])
+
+  const handleConfirmArchivePosition = useCallback(async () => {
+    if (!client || !raw?.project || !archivePositionDialog.position || archivePositionDialog.archiving) return
+    if (!archivePositionReqIdRef.current) {
+      archivePositionReqIdRef.current = newRequestId()
+    }
+    const pos = archivePositionDialog.position
+    setArchivePositionDialog((prev) => ({ ...prev, archiving: true, error: null }))
+    try {
+      await client.archivePosition(
+        { project_id: raw.project.id, position_id: pos.id, archived: true },
+        archivePositionReqIdRef.current,
+      )
+      setArchivePositionDialog({ open: false, archiving: false, error: null })
+      await afterWrite()
+      toast({ message: `已归档岗位「${pos.name}」`, tone: 'done' })
+    } catch (err) {
+      setArchivePositionDialog((prev) => ({
+        ...prev,
+        archiving: false,
+        error: formatBridgeErrorMessage(err),
+      }))
+    }
+  }, [client, raw?.project, archivePositionDialog.position, archivePositionDialog.archiving, afterWrite, toast])
+
   return (
     <div className="cw-shell" data-nav-collapsed={navCollapsed} data-inspector-collapsed={inspectorCollapsed}>
       {/* 顶栏 */}
@@ -730,6 +938,9 @@ export function ShellApp() {
         projectMenuDisabled={mode === 'browser' && !isSnapshot && !isDemo}
         projectEmptyLabel={statusTitle}
         onProjectSwitch={handleProjectSwitch}
+        onCreateProject={openCreateProject}
+        onEditProject={raw?.project ? openEditProject : undefined}
+        canWrite={canWrite}
         nextAction={agenda.next ? { verb: nextVerb, title: agenda.next.title } : null}
         pendingCount={project || empty ? agenda.total : undefined}
         pendingItems={pendingItems}
@@ -772,6 +983,8 @@ export function ShellApp() {
             onSelectEmployee={handleSelectEmployee}
             onSelectChannel={handleSelectChannel}
             onNavigate={(page) => navigate(page)}
+            onCreateProject={openCreateProject}
+            canWrite={canWrite}
             handling={handlingContext}
             confirmed={confirmed}
             onHandled={handleHandled}
@@ -793,13 +1006,34 @@ export function ShellApp() {
               onSelectEmployee={(id, projectId) => {
                 if (projectId && projectId !== project?.id) handleProjectSwitch(projectId)
                 handleSelectEmployee(id)
-              }} />
+              }}
+              onCreateProject={openCreateProject}
+              onCreateEmployee={() => openCreateEmployee()}
+              onEditEmployee={(id, projectId) => void openEditEmployee(id, projectId)}
+              onToggleEmployeeEnabled={(id, projectId, nextEnabled) => void handleToggleEmployeeEnabled(id, projectId, Boolean(nextEnabled))}
+              canWrite={canWrite}
+            />
           </>
         ) : activePage === 'team' ? (
           project && desk !== undefined ? <ManagerDesk key={desk + '/' + historyIndex} name={deskName(project, desk)}
             rows={rows.filter(row => row.owner === desk)} selected={selectedRow} orphan={!desk} snapshot={isSnapshot}
             onSelect={selectDeskRow} onBack={() => navigate('team')} /> :
-          <TeamPage rows={rows} onDesk={id => navigate('team', null, id)} project={project} emptyProject={empty} onSelectEmployee={handleSelectEmployee} />
+          <TeamPage
+            rows={rows}
+            onDesk={id => navigate('team', null, id)}
+            project={project}
+            emptyProject={empty}
+            onSelectEmployee={handleSelectEmployee}
+            onCreateProject={openCreateProject}
+            onCreatePosition={openCreatePosition}
+            onEditPosition={openEditPosition}
+            onArchivePosition={openArchivePosition}
+            onCreateEmployeeInPosition={(posId) => openCreateEmployee(posId)}
+            onEditEmployee={(id) => void openEditEmployee(id)}
+            onMoveEmployee={openMoveEmployee}
+            onToggleEmployeeEnabled={(id, nextEnabled) => void handleToggleEmployeeEnabled(id, project?.id, nextEnabled)}
+            canWrite={canWrite}
+          />
         ) : activePage === 'projects' ? (
           <ProjectsPage
             project={project}
@@ -815,6 +1049,9 @@ export function ShellApp() {
             handling={handlingContext}
             confirmed={confirmed}
             onHandled={handleHandled}
+            onCreateProject={openCreateProject}
+            onEditProject={raw?.project ? openEditProject : undefined}
+            canWrite={canWrite}
           />
         ) : activePage === 'settings' ? (
           <SettingsPage
@@ -866,6 +1103,8 @@ export function ShellApp() {
               project={project}
               selection={selection}
               onSelectTask={id => desk !== undefined ? openDesk(rows.find(row => row.kind === 'task' && row.id === id)) : handleSelectTask(id)}
+              onEditEmployee={(id) => void openEditEmployee(id)}
+              canWrite={canWrite}
               activePage={activePage}
               inDesk={activePage === 'team' && desk !== undefined}
             />
@@ -881,6 +1120,159 @@ export function ShellApp() {
         pendingCount,
         source: dataSource,
       }} />
+
+      {/* 0.7.3 新建与编辑右侧抽屉 */}
+      <ProjectPanel
+        open={projectPanel.open}
+        onOpenChange={(open) => setProjectPanel((prev) => ({ ...prev, open }))}
+        mode={projectPanel.mode}
+        project={projectPanel.project}
+        allProjects={allProjects ?? []}
+        runningTaskCount={
+          project?.tasks.filter((t) => t.state === 'starting' || t.state === 'running').length ?? 0
+        }
+        client={client}
+        onAfterWrite={async (focusProjectId) => {
+          if (focusProjectId) {
+            requestedProjectRef.current = focusProjectId
+            setRequestedProject(focusProjectId)
+          } else if (projectPanel.mode === 'edit') {
+            requestedProjectRef.current = ''
+            setRequestedProject('')
+            setSelection(null)
+          }
+          await afterWrite(focusProjectId)
+        }}
+        onReconcileWorkspace={async () => {
+          if (!client) return []
+          const ws = await client.readWorkspace()
+          return ws.projects
+        }}
+      />
+
+      <EmployeePanel
+        open={employeePanel.open}
+        onOpenChange={(open) => setEmployeePanel((prev) => ({ ...prev, open }))}
+        mode={employeePanel.mode}
+        projectId={employeePanel.projectId}
+        projectName={employeePanel.projectName}
+        positions={(employeePanel.snapshot?.project.id === raw?.project.id ? raw?.positions : employeePanel.snapshot?.positions) ?? raw?.positions ?? []}
+        channels={(employeePanel.snapshot?.project.id === raw?.project.id ? raw?.channels : employeePanel.snapshot?.channels) ?? raw?.channels ?? []}
+        employee={employeePanel.employee}
+        defaultPositionId={employeePanel.defaultPositionId}
+        loadingProjectConfig={employeePanel.loadingConfig}
+        client={client}
+        onRefreshProject={async () => {
+          await afterWrite()
+        }}
+        onAfterWrite={async (savedEmployeeId) => {
+          await afterWrite()
+          if (savedEmployeeId) {
+            setSelection({ kind: 'employee', id: savedEmployeeId })
+            if (isWide) setInspectorCollapsed(false)
+          }
+        }}
+      />
+
+      {raw?.project && (
+        <PositionPanel
+          open={positionPanel.open}
+          onOpenChange={(open) => setPositionPanel((prev) => ({ ...prev, open }))}
+          mode={positionPanel.mode}
+          projectId={raw.project.id}
+          projectName={raw.project.name}
+          positions={raw.positions}
+          position={positionPanel.position}
+          members={
+            positionPanel.position
+              ? raw.employees.filter((e) => e.position_id === positionPanel.position?.id)
+              : []
+          }
+          channels={raw.channels}
+          client={client}
+          onAfterWrite={async () => {
+            await afterWrite()
+          }}
+        />
+      )}
+
+      {raw?.project && (
+        <MovePositionPanel
+          open={movePositionPanel.open}
+          onOpenChange={(open) => setMovePositionPanel((prev) => ({ ...prev, open }))}
+          projectId={raw.project.id}
+          projectName={raw.project.name}
+          employee={movePositionPanel.employee}
+          positions={raw.positions}
+          client={client}
+          onAfterWrite={async () => {
+            await afterWrite()
+          }}
+        />
+      )}
+
+      {archivePositionDialog.position && (
+        <Dialog
+          open={archivePositionDialog.open}
+          onOpenChange={(open) =>
+            setArchivePositionDialog((prev) => ({ ...prev, open }))
+          }
+          stacked
+          dismissDisabled={archivePositionDialog.archiving}
+          initialFocusRef={cancelArchivePositionRef}
+          title={`归档岗位「${archivePositionDialog.position.name}」`}
+          footer={
+            <>
+              <Button
+                ref={cancelArchivePositionRef}
+                variant="secondary"
+                disabled={archivePositionDialog.archiving}
+                onClick={() =>
+                  setArchivePositionDialog({ open: false, archiving: false, error: null })
+                }
+              >
+                取消
+              </Button>
+              <Button
+                variant="danger"
+                loading={archivePositionDialog.archiving}
+                disabled={
+                  (raw?.employees.filter(
+                    (e) => e.position_id === archivePositionDialog.position?.id,
+                  ).length ?? 0) > 0
+                }
+                onClick={() => void handleConfirmArchivePosition()}
+              >
+                归档岗位
+              </Button>
+            </>
+          }
+        >
+          <div className="cw-shell__confirm-body">
+            {(() => {
+              const memberCount =
+                raw?.employees.filter(
+                  (e) => e.position_id === archivePositionDialog.position?.id,
+                ).length ?? 0
+              return memberCount > 0 ? (
+                <p className="ui-dialog__body-text">
+                  该岗位下仍有 {formatCompactCount(memberCount)} 位员工，请先在编辑岗位面板中将员工移至其他岗位后再归档。
+                </p>
+              ) : (
+                <p className="ui-dialog__body-text">
+                  归档后该岗位将从团队列表隐藏，历史执行记录保留。
+                </p>
+              )
+            })()}
+            {archivePositionDialog.error && (
+              <div className="cw-shell__panel-form-error" role="alert">
+                <IconAlertCircle size={14} />
+                <span>{archivePositionDialog.error}</span>
+              </div>
+            )}
+          </div>
+        </Dialog>
+      )}
     </div>
   )
 }

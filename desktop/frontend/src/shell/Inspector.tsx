@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 /** 新外壳 — 右栏 Inspector 组件（支持任务、任务书、员工、渠道）*/
-import { ActivityTime, ChannelIcon, channelShortName, EmptyState, FactTable, InspectorSection, StatusSquare } from '@/ui'
+import { ActivityTime, Button, ChannelIcon, channelShortName, EmptyState, FactTable, InspectorSection, StatusSquare } from '@/ui'
 import type { FactTableRow, StatusType } from '@/ui'
 import type { SnapChannel, SnapProject, SnapTask, SnapEmployee } from '@/frame/chrome'
 import { latestOf, executionAt, employeeOf, positionName } from '@/frame/overview'
@@ -14,12 +14,14 @@ interface InspectorProps {
   project?: SnapProject
   selection: Selection
   onSelectTask?: (taskId: string) => void
+  onEditEmployee?: (employeeId: string) => void
+  canWrite?: boolean
   showEmployeeProject?: boolean
   activePage: Page
   inDesk?: boolean
 }
 
-export function Inspector({ project, selection, onSelectTask, activePage, showEmployeeProject, inDesk }: InspectorProps) {
+export function Inspector({ project, selection, onSelectTask, onEditEmployee, canWrite = true, activePage, showEmployeeProject, inDesk }: InspectorProps) {
   if (!project) {
     return (
       <div className="cw-shell__inspector-empty">
@@ -68,7 +70,7 @@ export function Inspector({ project, selection, onSelectTask, activePage, showEm
         </div>
       )
     }
-    return <EmployeeInspector project={project} employee={employee} showProject={showEmployeeProject} />
+    return <EmployeeInspector project={project} employee={employee} showProject={showEmployeeProject} onEditEmployee={onEditEmployee} canWrite={canWrite} />
   }
 
   if (selection.kind === 'channel') {
@@ -299,7 +301,7 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   )
 }
 
-function EmployeeInspector({ project, employee, showProject }: { project: SnapProject; employee: SnapEmployee; showProject?: boolean }) {
+function EmployeeInspector({ project, employee, showProject, onEditEmployee, canWrite = true }: { project: SnapProject; employee: SnapEmployee; showProject?: boolean; onEditEmployee?: (employeeId: string) => void; canWrite?: boolean }) {
   const position = project.positions?.find((p) => p.id === employee.positionId)
   const channel = project.channels?.find((c) => c.id === employee.channelId)
 
@@ -339,7 +341,20 @@ function EmployeeInspector({ project, employee, showProject }: { project: SnapPr
   return (
     <div className="cw-shell__inspector-empty">
       <div className="cw-shell__inspector-header">
-        <div className="cw-shell__inspector-header-label">员工</div>
+        <div className="cw-shell__inspector-header-row">
+          <div className="cw-shell__inspector-header-label">员工</div>
+          {onEditEmployee && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!canWrite}
+              title={!canWrite ? '只读预览模式，无法修改' : undefined}
+              onClick={() => onEditEmployee(employee.id)}
+            >
+              编辑
+            </Button>
+          )}
+        </div>
         <div className="cw-shell__inspector-header-title">
           <StatusSquare employeeId={employee.id} employeeName={employee.name} status={empStatus} size={16} />
           {employee.name}

@@ -132,3 +132,28 @@ export type { FilterChipsProps, FilterChip } from './toolbar/FilterChips'
 
 export { GroupedList } from './toolbar/GroupedList'
 export type { GroupedListProps, GroupedListGroup } from './toolbar/GroupedList'
+
+// Form & SidePanel Components (0.7.3)
+export { SidePanel, useSidePanelClose } from './SidePanel'
+export type { SidePanelProps } from './SidePanel'
+
+export { FormSection } from './FormSection'
+export type { FormSectionProps } from './FormSection'
+
+export { FormField } from './FormField'
+export type { FormFieldProps } from './FormField'
+
+export { Select } from './Select'
+export type { SelectProps, SelectOption } from './Select'
+
+export { Combobox } from './Combobox'
+export type { ComboboxProps, ComboboxOption } from './Combobox'
+
+export { Textarea } from './Textarea'
+export type { TextareaProps } from './Textarea'
+
+export { PathField } from './PathField'
+export type { PathFieldProps } from './PathField'
+
+export { ToastProvider, useToast } from './Toast'
+export type { ToastItem, ToastContextValue } from './Toast'

@@ -98,10 +98,11 @@ describe('盲审控件与布局修复回归测试', () => {
 
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' })
     const items = await screen.findAllByRole('menuitem')
-    expect(items).toHaveLength(2)
+    expect(items).toHaveLength(3)
     expect(items[0].querySelector('.cw-shell__project-check svg')).not.toBeNull()
     expect(items[1].querySelector('.cw-shell__project-check')).not.toBeNull()
     expect(items[1].querySelector('.cw-shell__project-check svg')).toBeNull()
+    expect(items[2]).toHaveTextContent('新建项目')
 
     fireEvent.keyDown(items[0], { key: 'Escape' })
     await waitFor(() => {

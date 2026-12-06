@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityTime, DataTable, EmptyState, formatCompactCount, Menu, Panel } from '@/ui'
+import { ActivityTime, Button, DataTable, EmptyState, formatCompactCount, Menu, Panel } from '@/ui'
 import type { MVPOperationClient } from '@/features/bridge'
 import type { ProjectSnapshot } from '@/features/types'
 import type { SnapProject, SnapTask } from '@/frame/chrome'
@@ -55,6 +55,9 @@ export function ProjectsPage({
   handling,
   confirmed,
   onHandled,
+  onCreateProject,
+  onEditProject,
+  canWrite = true,
 }: {
   project?: SnapProject
   emptyProject?: boolean
@@ -64,6 +67,9 @@ export function ProjectsPage({
   handling?: HandlingContext
   confirmed?: Record<string, string>
   onHandled?: (targetKey: string, message: string) => void
+  onCreateProject?: () => void
+  onEditProject?: () => void
+  canWrite?: boolean
 }) {
   const { addPin, removePin, isPinned, canAddMore } = usePins()
   const [openKey, setOpenKey] = useState<string | null>(null)
@@ -72,7 +78,22 @@ export function ProjectsPage({
       <div className="cw-shell__page-content">
         <div className="cw-shell__list-container">
           <h1 className="cw-shell__page-title">项目空间</h1>
-          <EmptyState title="本机还没有项目" message="新建项目还在迁入中，可前往旧工作台创建项目。" />
+          <EmptyState
+            title="本机还没有项目"
+            message="创建项目并绑定本机工作目录后即可组建团队与派发任务。"
+            action={
+              onCreateProject ? (
+                <Button
+                  variant="primary"
+                  disabled={!canWrite}
+                  title={!canWrite ? '只读预览模式，无法修改' : undefined}
+                  onClick={onCreateProject}
+                >
+                  新建项目
+                </Button>
+              ) : undefined
+            }
+          />
         </div>
       </div>
     ) : <EmptyState message="未连接桌面宿主" />
@@ -185,7 +206,33 @@ export function ProjectsPage({
   return (
     <div className="cw-shell__page-content">
       <div className="cw-shell__list-container">
-        <h1 className="cw-shell__page-title">项目空间</h1>
+        <div className="cw-shell__page-header-row">
+          <h1 className="cw-shell__page-title">项目空间</h1>
+          <div className="cw-shell__page-header-actions">
+            {onEditProject && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!canWrite}
+                title={!canWrite ? '只读预览模式，无法修改' : undefined}
+                onClick={onEditProject}
+              >
+                编辑项目
+              </Button>
+            )}
+            {onCreateProject && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canWrite}
+                title={!canWrite ? '只读预览模式，无法修改' : undefined}
+                onClick={onCreateProject}
+              >
+                新建项目
+              </Button>
+            )}
+          </div>
+        </div>
         {!rows.length && <EmptyState message="这个项目还没有任务书" />}
         {table('任务书', rows.filter(row => row.kind === 'case'))}
         {(Object.keys(GROUP_LABELS) as GroupKind[]).map(kind =>

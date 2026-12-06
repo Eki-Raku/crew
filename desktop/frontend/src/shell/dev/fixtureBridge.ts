@@ -96,6 +96,30 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           return ok({ project_id: id })
         }
 
+        case 'project.update': {
+          const pid = String(d.project_id)
+          const idx = state.projects.findIndex((p) => p.id === pid)
+          if (idx < 0) return fail('not_found', '找不到所选项目。')
+          const nextName = d.name !== undefined ? String(d.name) : state.projects[idx].name
+          const nextDir = d.directory !== undefined ? String(d.directory) : state.projects[idx].directory
+          if (state.projects.some((p) => p.id !== pid && p.name === nextName)) {
+            return fail('conflict', '已存在同名项目，请更换名称')
+          }
+          state.projects[idx] = { ...state.projects[idx], name: nextName, directory: nextDir }
+          return ok({ project_id: pid })
+        }
+
+        case 'project.archive': {
+          const pid = String(d.project_id)
+          const idx = state.projects.findIndex((p) => p.id === pid)
+          if (idx < 0) return fail('not_found', '找不到所选项目。')
+          const archived = Boolean(d.archived)
+          if (archived) {
+            state.projects.splice(idx, 1)
+          }
+          return ok({ project_id: pid, archived })
+        }
+
         case 'project.read': {
           const pid = String(d.project_id)
           const project = state.projects.find((p) => p.id === pid)
@@ -122,6 +146,35 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
             { id, name: String(d.name) },
           ]
           return ok({ position_id: id })
+        }
+
+        case 'position.update': {
+          const pid = String(d.project_id)
+          const posId = String(d.position_id)
+          const name = String(d.name)
+          const list = state.positionsByProject[pid] ?? []
+          if (!list.some((p) => p.id === posId)) return fail('not_found', '找不到所选岗位。')
+          if (list.some((p) => p.id !== posId && p.name === name)) {
+            return fail('conflict', '当前项目已存在同名岗位')
+          }
+          state.positionsByProject[pid] = list.map((p) => (p.id === posId ? { ...p, name } : p))
+          return ok({ position_id: posId })
+        }
+
+        case 'position.archive': {
+          const pid = String(d.project_id)
+          const posId = String(d.position_id)
+          const archived = Boolean(d.archived)
+          const list = state.positionsByProject[pid] ?? []
+          if (!list.some((p) => p.id === posId)) return fail('not_found', '找不到所选岗位。')
+          if (archived) {
+            const members = (state.employeesByProject[pid] ?? []).filter((e) => e.position_id === posId)
+            if (members.length > 0) {
+              return fail('conflict', `该岗位下仍有 ${members.length} 位员工，请先移至其他岗位后再归档。`)
+            }
+            state.positionsByProject[pid] = list.filter((p) => p.id !== posId)
+          }
+          return ok({ position_id: posId, archived })
         }
 
         case 'employee.save': {
@@ -153,6 +206,18 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
             c.id === cid ? { ...c, enabled: Boolean(d.enabled) } : c,
           )
           return ok({ channel_id: cid })
+        }
+
+        case 'channel.inspect': {
+          const pid = String(d.project_id)
+          const cid = String(d.channel_id)
+          const slug = String(d.model ?? '')
+          const ch = (state.channelsByProject[pid] ?? []).find((c) => c.id === cid)
+          const catalogItem = ch?.model_catalog?.find((m) => m.slug === slug) ?? ch?.model_catalog?.[0]
+          return ok({
+            model: catalogItem ?? { status: 'unknown', slug },
+            quota: ch?.quota,
+          })
         }
 
         case 'task.create': {

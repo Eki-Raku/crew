@@ -6,6 +6,8 @@ import './ui.css'
 export interface MenuItem {
   id: string
   label: ReactNode
+  icon?: ReactNode
+  danger?: boolean
   disabled?: boolean
   onSelect?: () => void
 }
@@ -32,10 +34,11 @@ export function Menu({ trigger, items, groups, align }: MenuProps) {
             items.map((item) => (
               <DropdownMenu.Item
                 key={item.id}
-                className="ui-menu__item"
+                className={item.danger ? 'ui-menu__item ui-menu__item--danger' : 'ui-menu__item'}
                 disabled={item.disabled}
                 onSelect={item.onSelect}
               >
+                {item.icon && <span className="ui-menu__item-icon" aria-hidden="true">{item.icon}</span>}
                 {item.label}
               </DropdownMenu.Item>
             ))}
@@ -47,10 +50,11 @@ export function Menu({ trigger, items, groups, align }: MenuProps) {
                 {group.items.map((item) => (
                   <DropdownMenu.Item
                     key={item.id}
-                    className="ui-menu__item"
+                    className={item.danger ? 'ui-menu__item ui-menu__item--danger' : 'ui-menu__item'}
                     disabled={item.disabled}
                     onSelect={item.onSelect}
                   >
+                    {item.icon && <span className="ui-menu__item-icon" aria-hidden="true">{item.icon}</span>}
                     {item.label}
                   </DropdownMenu.Item>
                 ))}
