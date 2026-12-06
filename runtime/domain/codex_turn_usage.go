@@ -59,11 +59,13 @@ func (s *Store) RecordCodexTurnUsage(ctx context.Context, target ExecutionDispla
 		from, to := turn.StartedAt.UTC().Format(time.RFC3339Nano), turn.CompletedAt.UTC().Format(time.RFC3339Nano)
 		var scanned bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events
-			WHERE project_id=? AND `+resourceHistoryPredicate+`
-			AND json_extract(body,'$.data.channel_id')=?
-			AND json_extract(body,'$.data.request_usage.native_session_id')=?
+			WHERE project_id=?1 AND `+resourceHistoryPredicate+`
+			AND json_extract(body,'$.data.channel_id')=?2
+			AND json_extract(body,'$.data.request_usage.native_session_id')=?3
 			AND json_extract(body,'$.data.meter.source')='codex-rollout'
-			AND `+resourceHistoryInstant+` BETWEEN ? AND ?)`, target.ProjectID, target.ChannelID,
+			AND `+resourceHistoryInstant+` BETWEEN ?4 AND ?5
+			UNION ALL SELECT 1 FROM local_request_usage WHERE provider='codex' AND native_id=?3
+			AND sampled_at IS NOT NULL AND `+localUsageInstant+` BETWEEN ?4 AND ?5)`, target.ProjectID, target.ChannelID,
 			target.NativeSessionID, instantKey(from), instantKey(to)).Scan(&scanned)
 		if err != nil || scanned {
 			return err

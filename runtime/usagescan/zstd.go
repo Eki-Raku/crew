@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	q "crew.local/runtime/internal/quotareading"
-
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -33,6 +31,7 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 	relocated bool, now time.Time, change *Change, spool *recordSpool) (int, bool, error) {
 	prior := change.Prior
 	verify := func() error { return verifyFileInfo(f, path, info) }
+	attribution := attributionKey(change.Target)
 	var cursor compressedCursor
 	var err error
 	next.Head, err = compressedDigest(ctx, f, next.Size)
@@ -67,7 +66,7 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 			if err := json.Unmarshal([]byte(prior.ParserState), &cursor); err != nil {
 				return 0, false, err
 			}
-			if cursor.QuotaVersion != codexQuotaVersion {
+			if cursor.Version != scannerVersion || cursor.Attribution != attribution || cursor.QuotaVersion != codexQuotaVersion {
 				cursor = compressedCursor{}
 			} else if next.Size == prior.Size && next.Mtime == prior.Mtime {
 				if relocated {
@@ -111,7 +110,7 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 		}
 		state.gap()
 	}, func(line []byte) bool {
-		// Drain the decoder even after rejecting attribution, so a broken
+		// Drain the decoder even after rejecting session identity, so a broken
 		// frame still counts as a decoding error.
 		if state.Codex != nil && state.Codex.Invalid {
 			return true
@@ -120,10 +119,10 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 			headerPending = false
 			state.parse(change.Session, line, now)
 			state.Codex.Invalid = len(line) > 64<<10 || !state.Codex.Bound
+			if change.Quota == nil {
+				state.Codex.AccountRef = ""
+			}
 			return true
-		}
-		if change.Quota == nil {
-			change.Quota = make(map[[3]string]q.TimedWindow)
 		}
 		if record := state.Codex.parse(native, line, now, change.Quota); record != nil {
 			writeErr = spool.write(*record)
@@ -144,6 +143,8 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 	}
 	change.CodexProviderRef = state.Codex.ProviderRef
 	cursor.DecodedOffset = offset
+	cursor.Version = scannerVersion
+	cursor.Attribution = attribution
 	cursor.QuotaVersion = codexQuotaVersion
 	parser, err := json.Marshal(cursor)
 	if err != nil {
@@ -151,7 +152,9 @@ func readCompressed(ctx context.Context, f *os.File, info os.FileInfo, path stri
 	}
 	next.ParserState = string(parser)
 	change.Next = next
-	change.Replay = spool.replay
+	if spool.file != nil {
+		change.Replay = spool.replay
+	}
 	change.Verify = verifyDigest
 	return long, true, nil
 }

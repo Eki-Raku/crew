@@ -3,10 +3,13 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"crew.local/runtime/usagescan"
 )
 
 func usageCount(n int64) *int64 { return &n }
@@ -385,6 +388,14 @@ func TestMVPUsageHistoryGolden(t *testing.T) {
 	u.OutputIncludesReasoning = nil
 	f.writeUsage(u, "unknown-model", "2026-07-01T10:44:12+08:00")
 	f.writeUsage(u, "undated", "")
+	roots := usagescan.HomeRoots(t.TempDir())
+	putUsageLog(t, filepath.Join(roots.CodexSessions, "golden-local-thread.jsonl"), []byte(
+		`{"type":"session_meta","payload":{"id":"golden-local-thread"}}`+"\n"+
+			`{"type":"turn_context","payload":{"model":"observed-model"}}`+"\n"+
+			`{"timestamp":"2026-07-01T02:21:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":14,"cached_input_tokens":2,"output_tokens":6,"reasoning_output_tokens":1,"total_tokens":20}}}}`+"\n"))
+	if stats := runUsageScan(t, f.store, roots); stats.NonCrewImported != 1 {
+		t.Fatalf("golden local import: %+v", stats)
+	}
 	fields := object{"from": "2026-07-01T10:00:00+08:00", "to": "2026-07-01T11:00:00+08:00", "tz": "Asia/Taipei", "channel_ids": []string{"codex"}}
 	req := MVPRequest{Op: mvpUsageHistoryOp, Data: asJSON(t, fields)}
 	assertMVPMonitorGolden(t, "usage-history.request.json", req)

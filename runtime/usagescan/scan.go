@@ -127,7 +127,7 @@ func scan(ctx context.Context, store Store, roots Roots, now func() time.Time) (
 		root.dir, err = filepath.Abs(root.dir)
 		if err != nil {
 			counts.Errors++
-			failures = append(failures, err)
+			failures = append(failures, safeScanError(err))
 			continue
 		}
 		rootKey := digest([]byte(root.provider + "\x00" + root.dir))
@@ -137,11 +137,6 @@ func scan(ctx context.Context, store Store, roots Roots, now func() time.Time) (
 			key := digest([]byte(root.provider + "\x00" + path))
 			present[key] = true
 			session := Session{root.provider, native}
-			if _, known := sessions[session]; !known {
-				stats.Unattributed++
-				counts.Skipped++
-				return nil
-			}
 			files = append(files, candidate{session, path, key, rootKey})
 			return nil
 		})
@@ -150,7 +145,7 @@ func scan(ctx context.Context, store Store, roots Roots, now func() time.Time) (
 		}
 		if err != nil {
 			counts.Errors++
-			failures = append(failures, err)
+			failures = append(failures, safeScanError(err))
 			continue
 		}
 		for _, prior := range active[rootKey] {
@@ -170,10 +165,13 @@ func scan(ctx context.Context, store Store, roots Roots, now func() time.Time) (
 		}
 		switch stats.applied(err, &failures) {
 		case nil:
-			stats.Imported += result.written
+			written := result.imports.Crew + result.imports.NonCrew
+			stats.Imported += written
+			stats.CrewImported += result.imports.Crew
+			stats.NonCrewImported += result.imports.NonCrew
 			stats.LongLines += result.long
 			stats.Tombstoned += result.retired
-			if result.written > 0 {
+			if written > 0 {
 				counts.Imported++
 			} else {
 				counts.Skipped++
@@ -206,12 +204,20 @@ func scanDeferred(err error) bool {
 	return errors.Is(err, ErrFileChanged) || errors.Is(err, ErrOutdated) || errors.Is(err, fs.ErrNotExist)
 }
 
+func safeScanError(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
+}
+
 func (s *Stats) applied(err error, failures *[]error) error {
 	switch {
 	case scanDeferred(err):
 		s.Changed++
 	case err != nil:
-		*failures = append(*failures, err)
+		*failures = append(*failures, safeScanError(err))
 	}
 	return err
 }
@@ -234,8 +240,9 @@ func sameSnapshot(a, b os.FileInfo) bool {
 }
 
 type fileResult struct {
-	written, long, retired int
-	decoded                bool
+	imports       Imports
+	long, retired int
+	decoded       bool
 }
 
 func scanFile(ctx context.Context, store Store, file candidate, target Target,
@@ -275,13 +282,16 @@ func scanFile(ctx context.Context, store Store, file candidate, target Target,
 	next := Checkpoint{Provider: file.session.Provider, Identity: identity, Root: file.root, Path: file.key,
 		Size: info.Size(), Mtime: info.ModTime().UnixNano(), Revision: prior.Revision + 1}
 	change := Change{Prior: prior, Session: file.session, Target: target}
+	if file.session.Provider == Codex && target.ProjectID != "" {
+		change.Quota = make(map[[3]string]q.TimedWindow)
+	}
 	var result fileResult
 	var spool recordSpool
 	defer spool.close()
 	if strings.HasSuffix(file.path, ".zst") {
 		result.long, result.decoded, err = readCompressed(ctx, f, info, file.path, next, relocated, now, &change, &spool)
 	} else {
-		result.long, err = readPlain(ctx, f, next, relocated, now, &change)
+		result.long, err = readPlain(ctx, f, next, relocated, now, &change, &spool)
 		change.Verify = func() error { return verifySnapshot(f, file.path, info, change.Next) }
 	}
 	if err != nil || change.Next.Revision == 0 {
@@ -297,7 +307,7 @@ func scanFile(ctx context.Context, store Store, file candidate, target Target,
 	if err != nil {
 		return result, err
 	}
-	result.written = written
+	result.imports = written
 	byIdentity[key] = change.Next
 	if relocated {
 		delete(byPath, prior.Path)
@@ -311,8 +321,9 @@ func scanFile(ctx context.Context, store Store, file candidate, target Target,
 	return result, nil
 }
 
-func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool, now time.Time, change *Change) (int, error) {
+func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool, now time.Time, change *Change, spool *recordSpool) (int, error) {
 	prior, session := change.Prior, change.Session
+	attribution := attributionKey(change.Target)
 	var header parserState
 	headerOffset := int64(0)
 	if session.Provider == Codex {
@@ -320,6 +331,9 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 		headerOffset, ok = readCodexHeader(f, next.Size, session.NativeID, &header, now)
 		if !ok {
 			return 0, nil
+		}
+		if change.Quota == nil {
+			header.Codex.AccountRef = ""
 		}
 	}
 	var state parserState
@@ -337,9 +351,8 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 			if err := json.Unmarshal([]byte(prior.ParserState), &state); err != nil {
 				return 0, err
 			}
-			// Revisit an older parser checkpoint once to recover newly supported
-			// quota buckets and provider metadata from the same stream.
-			if session.Provider != Codex || state.QuotaVersion == codexQuotaVersion {
+			if state.Version == scannerVersion && state.Attribution == attribution &&
+				(session.Provider != Codex || state.QuotaVersion == codexQuotaVersion) {
 				if !relocated && next.Size == prior.Size {
 					return 0, nil
 				}
@@ -348,32 +361,38 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 		}
 	}
 
-	if session.Provider == Codex && next.Offset == 0 {
-		next.Offset, state = headerOffset, header
-		state.QuotaVersion = codexQuotaVersion
+	if next.Offset == 0 {
+		state = header
+		if session.Provider == Codex {
+			next.Offset = headerOffset
+			state.QuotaVersion = codexQuotaVersion
+		}
 	}
+	state.Version = scannerVersion
+	state.Attribution = attribution
 	next.Head, err = windowDigest(f, min(next.Size, digestBytes))
 	if err != nil {
 		return 0, ErrFileChanged
 	}
 
+	var writeErr error
 	offset, long, err := readLines(ctx, io.NewSectionReader(f, next.Offset, next.Size-next.Offset), next.Offset, &state.DiscardLine, state.gap, func(line []byte) bool {
 		var record *Record
 		if session.Provider == Codex {
-			if change.Quota == nil {
-				change.Quota = make(map[[3]string]q.TimedWindow)
-			}
 			record = state.Codex.parse(session.NativeID, line, now, change.Quota)
 		} else {
 			record = state.parse(session, line, now)
 		}
 		if record != nil {
-			change.Records = append(change.Records, *record)
+			writeErr = spool.write(*record)
 		}
-		return state.Codex == nil || !state.Codex.Invalid
+		return writeErr == nil && (state.Codex == nil || !state.Codex.Invalid)
 	})
 	if err != nil {
 		return 0, err
+	}
+	if writeErr != nil {
+		return 0, writeErr
 	}
 	if state.Codex != nil && state.Codex.Invalid {
 		return 0, nil
@@ -392,6 +411,9 @@ func readPlain(ctx context.Context, f *os.File, next Checkpoint, relocated bool,
 	}
 	next.ParserState = string(parser)
 	change.Next = next
+	if spool.file != nil {
+		change.Replay = spool.replay
+	}
 	return long, nil
 }
 

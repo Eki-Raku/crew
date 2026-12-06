@@ -10,7 +10,6 @@ import (
 
 const usageScanBindings = `SELECT provider,native,min(project),min(channel) FROM (` + usageSessionBindings + `)`
 
-// UsageScanSessions selects only native IDs with one Crew attribution.
 type usageScanQueries interface {
 	queryer
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -18,6 +17,7 @@ type usageScanQueries interface {
 
 type usageScanReader struct{ q usageScanQueries }
 
+// UsageScanSessions returns the optional Crew attribution for native IDs.
 func (s *Store) UsageScanSessions(ctx context.Context) (map[usagescan.Session]usagescan.Target, error) {
 	return (usageScanReader{s.db}).UsageScanSessions(ctx)
 }
@@ -66,69 +66,118 @@ func (r usageScanReader) UsageScanCheckpoints(ctx context.Context) ([]usagescan.
 
 // ApplyUsageScan commits the file's facts and cursor together. The revision
 // check also protects concurrent scans using separate Store instances.
-func (s *Store) ApplyUsageScan(ctx context.Context, change usagescan.Change) (int, error) {
-	var written int
+func (s *Store) ApplyUsageScan(ctx context.Context, change usagescan.Change) (usagescan.Imports, error) {
+	var written usagescan.Imports
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var err error
 		written, err = applyUsageScan(ctx, tx, change)
 		return err
 	})
 	if err != nil {
-		return 0, err
+		return usagescan.Imports{}, err
 	}
 	return written, nil
 }
 
-func applyUsageScan(ctx context.Context, tx *sql.Tx, change usagescan.Change) (int, error) {
+func applyUsageScan(ctx context.Context, tx *sql.Tx, change usagescan.Change) (usagescan.Imports, error) {
+	var written usagescan.Imports
 	if change.Next.Tombstone {
-		return 0, retireUsageFile(ctx, tx, change.Prior)
+		return written, retireUsageFile(ctx, tx, change.Prior)
 	}
-	var provider, native string
+	provider, native := change.Session.Provider, change.Session.NativeID
 	var target usagescan.Target
-	err := tx.QueryRowContext(ctx, usageScanBindings+` WHERE provider=? AND native=? GROUP BY provider,native HAVING count(*)=1`,
-		change.Session.Provider, change.Session.NativeID).Scan(&provider, &native, &target.ProjectID, &target.ChannelID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && target != change.Target {
-		return 0, usagescan.ErrOutdated
+	err := tx.QueryRowContext(ctx, `SELECT min(project),min(channel) FROM (`+usageSessionBindings+`)
+		WHERE provider=? AND native=? HAVING count(*)=1`, provider, native).Scan(&target.ProjectID, &target.ChannelID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return written, err
 	}
-	if err != nil {
-		return 0, err
+	if target != change.Target {
+		return written, usagescan.ErrOutdated
 	}
 	if change.Retire.Revision > 0 {
 		if err := retireUsageFile(ctx, tx, change.Retire); err != nil {
-			return 0, err
+			return written, err
 		}
 	}
 	if err := saveUsageCheckpoint(ctx, tx, change.Prior, change.Next); err != nil {
-		return 0, err
+		return written, err
 	}
 	var routes []ChannelBinding
-	if provider == usagescan.Codex {
+	attributed := target.ProjectID != ""
+	if attributed && provider == usagescan.Codex {
 		routes, err = codexRolloutBindings(ctx, tx, target.ProjectID, target.ChannelID, native)
 		if err != nil {
-			return 0, err
+			return written, err
 		}
-		if !codexRolloutProviderMatches(routes, change.CodexProviderRef) {
-			return 0, change.Verify()
+		attributed = codexRolloutProviderMatches(routes, change.CodexProviderRef)
+	}
+	if change.Replay != nil {
+		written, err = applyScannedRequests(ctx, tx, change, target, attributed)
+		if err != nil {
+			return written, err
 		}
 	}
-	written := 0
-	add := func(r usagescan.Record) error {
+	if attributed && len(change.Quota) != 0 {
+		if err := recordRolloutQuota(ctx, tx, target.ProjectID, target.ChannelID, native, routes, change.Quota); err != nil {
+			return written, err
+		}
+	}
+	return written, change.Verify()
+}
+
+func applyScannedRequests(ctx context.Context, tx *sql.Tx, change usagescan.Change, target usagescan.Target, attributed bool) (usagescan.Imports, error) {
+	var written usagescan.Imports
+	provider, native := change.Session.Provider, change.Session.NativeID
+	var execution string
+	var priorTargets []usagescan.Target
+	if attributed {
+		// An unmanaged or reused native session may have no unique execution.
+		err := tx.QueryRowContext(ctx, `SELECT CASE WHEN count(*)=1 THEN min(e.id) ELSE '' END
+			FROM executions e JOIN events b ON b.project_id=e.project_id AND b.event_id='bind:'||e.id
+			WHERE e.project_id=? AND e.launch_attempted=1 AND json_extract(e.body,'$.initial_config.channel_id')=?
+			AND json_extract(b.body,'$.event')='execution.started' AND json_extract(b.body,'$.data.session.native_id')=?`,
+			target.ProjectID, target.ChannelID, native).Scan(&execution)
+		if err != nil {
+			return written, err
+		}
+	} else {
+		// A now-ambiguous binding can still have receipts or log facts from
+		// an earlier scan. Preserve their precedence without reassigning them.
+		var err error
+		priorTargets, err = crewUsageTargets(ctx, tx, provider, native)
+		if err != nil {
+			return written, err
+		}
+	}
+	err := change.Replay(func(r usagescan.Record) error {
 		usage := NativeRequestUsage{
-			ProjectID: target.ProjectID, ChannelID: target.ChannelID, NativeSessionID: native,
+			ProjectID: target.ProjectID, ChannelID: target.ChannelID, NativeSessionID: native, executionID: execution,
 			ReceiptID: r.ReceiptID, Source: r.Source, Model: r.Model, OccurredAt: r.OccurredAt, SourceOffset: r.SourceOffset,
 			InputTokens: r.Input, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite, Output: r.Output,
 			TotalTokens: r.Total, OutputIncludesReasoning: r.OutputIncludesReasoning,
 		}
-		var keys []string
-		var covered bool
-		var err error
-		switch r.Source {
-		case claudeLogSource:
-			keys = ClaudeUsageKeys(usage.ChannelID, native, r.ReceiptID, r.ClaudeRequestID)
-			covered, err = claudeRunCoversLog(ctx, tx, usage, keys)
-		case "codex-rollout":
-			covered, err = codexTurnCovered(ctx, tx, usage)
+		if !attributed {
+			for _, prior := range priorTargets {
+				usage.ProjectID, usage.ChannelID = prior.ProjectID, prior.ChannelID
+				seen, err := hasCrewRequestUsage(ctx, tx, usage, r.ClaudeRequestID)
+				if err != nil || seen {
+					return err
+				}
+			}
+			added, err := recordLocalRequestUsage(ctx, tx, provider, usage, r.ClaudeRequestID)
+			if added {
+				written.NonCrew++
+			}
+			return err
 		}
+		seen, err := hasLocalRequestUsage(ctx, tx, provider, usage)
+		if err != nil {
+			return err
+		}
+		if seen {
+			return rememberLocalClaudeAlias(ctx, tx, usage, r.ClaudeRequestID)
+		}
+		keys, covered, err := crewRunCoversLog(ctx, tx, usage, r.ClaudeRequestID)
 		if err != nil || covered {
 			return err
 		}
@@ -137,29 +186,55 @@ func applyUsageScan(ctx context.Context, tx *sql.Tx, change usagescan.Change) (i
 			return err
 		}
 		if added {
-			written++
+			written.Crew++
 		}
 		return recordClaudeLogKeys(ctx, tx, usage, keys)
+	})
+	return written, err
+}
+
+func crewRunCoversLog(ctx context.Context, tx *sql.Tx, usage NativeRequestUsage, claudeRequestID string) ([]string, bool, error) {
+	switch usage.Source {
+	case claudeLogSource:
+		keys := ClaudeUsageKeys(usage.ChannelID, usage.NativeSessionID, usage.ReceiptID, claudeRequestID)
+		covered, err := claudeRunCoversLog(ctx, tx, usage, keys)
+		return keys, covered, err
+	case "codex-rollout":
+		covered, err := codexTurnCovered(ctx, tx, usage)
+		return nil, covered, err
+	default:
+		return nil, false, nil
 	}
-	for _, r := range change.Records {
-		if err := add(r); err != nil {
-			return 0, err
+}
+
+func crewUsageTargets(ctx context.Context, tx *sql.Tx, provider, native string) ([]usagescan.Target, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT e.project_id,c.id FROM events e`+usageHistoryChannelJoin+
+		` WHERE `+usageHistoryRequestPredicate+` AND `+usageHistoryNativeID+`=? AND c.app_id=?`, native, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var targets []usagescan.Target
+	for rows.Next() {
+		var target usagescan.Target
+		if err := rows.Scan(&target.ProjectID, &target.ChannelID); err != nil {
+			return nil, err
 		}
+		targets = append(targets, target)
 	}
-	if change.Replay != nil {
-		if err := change.Replay(add); err != nil {
-			return 0, err
-		}
+	return targets, rows.Err()
+}
+
+func hasCrewRequestUsage(ctx context.Context, tx *sql.Tx, u NativeRequestUsage, claudeRequestID string) (bool, error) {
+	var seen bool
+	id := eventKey("request-usage", u.ChannelID, u.NativeSessionID, u.ReceiptID)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events
+		WHERE project_id=? AND event_id=? AND `+usageHistoryRequestPredicate+`)`, u.ProjectID, id).Scan(&seen)
+	if err != nil || seen {
+		return seen, err
 	}
-	if len(change.Quota) != 0 {
-		if err := recordRolloutQuota(ctx, tx, target.ProjectID, target.ChannelID, native, routes, change.Quota); err != nil {
-			return 0, err
-		}
-	}
-	if err := change.Verify(); err != nil {
-		return 0, err
-	}
-	return written, nil
+	_, covered, err := crewRunCoversLog(ctx, tx, u, claudeRequestID)
+	return covered, err
 }
 
 func retireUsageFile(ctx context.Context, tx *sql.Tx, prior usagescan.Checkpoint) error {

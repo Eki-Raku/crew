@@ -40,8 +40,8 @@ func (p *usageScanProbe) UsageScanCheckpoints(context.Context) ([]usagescan.Chec
 	return nil, nil
 }
 
-func (p *usageScanProbe) ApplyUsageScan(context.Context, usagescan.Change) (int, error) {
-	return 0, errors.New("unexpected fixture write")
+func (p *usageScanProbe) ApplyUsageScan(context.Context, usagescan.Change) (usagescan.Imports, error) {
+	return usagescan.Imports{}, errors.New("unexpected fixture write")
 }
 
 func TestDesktopUsageScanLifecycle(t *testing.T) {

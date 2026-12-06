@@ -96,6 +96,10 @@ func (s *Store) RecordClaudeTurnUsage(ctx context.Context, target ExecutionDispl
 		if err != nil || scanned {
 			return err
 		}
+		scanned, err = localClaudeCoversTurn(ctx, tx, target, turn.Keys, from, to)
+		if err != nil || scanned {
+			return err
+		}
 		var firstEvent string
 		for _, m := range turn.Models {
 			id := eventKey("claude-result", target.ExecutionID, from, m.Model)
@@ -121,6 +125,41 @@ func (s *Store) RecordClaudeTurnUsage(ctx context.Context, target ExecutionDispl
 			target.ProjectID, firstEvent, target.ChannelID, target.NativeSessionID, string(keys), from, to)
 		return err
 	})
+}
+
+// A native session may have been scanned before its Crew binding was recorded.
+func localClaudeCoversTurn(ctx context.Context, tx *sql.Tx, target ExecutionDisplayTarget, keys []string, from, to string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT receipt_id,claude_request_id,sampled_at FROM local_request_usage
+		WHERE provider='claude' AND native_id=?`, target.NativeSessionID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	nativeKeys := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		nativeKeys[key] = true
+	}
+	for rows.Next() {
+		var message, request string
+		var sampledAt *string
+		if err := rows.Scan(&message, &request, &sampledAt); err != nil {
+			return false, err
+		}
+		if sampledAt != nil {
+			at := instantKey(*sampledAt)
+			if at >= from && at <= to {
+				return true, nil
+			}
+		} else if len(keys) == 0 {
+			return true, nil
+		}
+		for _, key := range ClaudeUsageKeys(target.ChannelID, target.NativeSessionID, message, request) {
+			if nativeKeys[key] {
+				return true, nil
+			}
+		}
+	}
+	return false, rows.Err()
 }
 
 func claudeRunCoversLog(ctx context.Context, tx *sql.Tx, u NativeRequestUsage, keys []string) (bool, error) {

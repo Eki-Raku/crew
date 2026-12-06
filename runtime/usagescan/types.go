@@ -1,4 +1,4 @@
-// Package usagescan imports usage from local logs for Crew-attributed native sessions.
+// Package usagescan imports usage from local native session logs.
 package usagescan
 
 import (
@@ -59,7 +59,6 @@ type Change struct {
 	Retire           Checkpoint // Replaced physical file at the same path, if any.
 	Session          Session
 	Target           Target
-	Records          []Record
 	CodexProviderRef string // Hash of the bound rollout header model_provider.
 	Quota            map[[3]string]q.TimedWindow
 	Replay           func(func(Record) error) error // Stream a validated batch into the store.
@@ -73,14 +72,18 @@ var (
 )
 
 type Store interface {
+	// UsageScanSessions supplies attribution for sessions that have a unique
+	// Crew binding. A session absent from the map is still scanned.
 	UsageScanSessions(context.Context) (map[Session]Target, error)
 	UsageScanCheckpoints(context.Context) ([]Checkpoint, error)
-	ApplyUsageScan(context.Context, Change) (written int, err error)
+	ApplyUsageScan(context.Context, Change) (Imports, error)
 }
 
+type Imports struct{ Crew, NonCrew int }
+
 type Stats struct {
-	Imported, Unattributed, CompressedDecoded, LongLines, Changed, Tombstoned int
-	Sources                                                                   Sources
+	Imported, CrewImported, NonCrewImported, CompressedDecoded, LongLines, Changed, Tombstoned int
+	Sources                                                                                    Sources
 }
 
 type SourceStats struct {

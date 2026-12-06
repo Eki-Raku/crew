@@ -83,8 +83,36 @@ func TestCodexStreamAndRolloutUseOneMeteringSource(t *testing.T) {
 				!bytes.Contains(rows[0], []byte(`"output_includes_reasoning":true`)) {
 				t.Fatalf("metering %s (%v)", rows, err)
 			}
+			if first == "codex-rollout" && !bytes.Contains(rows[0], []byte(`"execution_id":"`+target.ExecutionID+`"`)) {
+				t.Fatalf("rollout lost its verified execution attribution: %s", rows)
+			}
 			assertMeterRedaction(t, f.store)
 		})
+	}
+}
+
+func TestCodexLocalRolloutPrecedesLaterCrewReceipt(t *testing.T) {
+	f := newTaskEventFixture(t)
+	roots := usagescan.HomeRoots(t.TempDir())
+	log := filepath.Join(roots.CodexSessions, "meter-native.jsonl")
+	putUsageLog(t, log, []byte(codexMeterHeader+codexMeterToken))
+	if got := runUsageScan(t, f.store, roots); got.NonCrewImported != 1 {
+		t.Fatalf("local import: %+v", got)
+	}
+	target, _ := f.managedCodexMetering("meter-native")
+	turn := CodexTurnUsage{ReceiptID: "late-run-receipt",
+		StartedAt: *usageTime(t, "2026-07-01T02:01:00Z"), CompletedAt: *usageTime(t, "2026-07-01T02:03:00Z"),
+		InputTokens: usageCount(99), CachedInput: usageCount(5), OutputTokens: usageCount(9)}
+	if err := f.store.RecordCodexTurnUsage(f.ctx, target, turn); err != nil {
+		t.Fatal(err)
+	}
+	if got := runUsageScan(t, f.store, roots); got.Imported != 0 {
+		t.Fatalf("replayed binding duplicated the local request: %+v", got)
+	}
+	history := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", nil)
+	if len(history.Buckets) != 1 || history.Buckets[0].Requests != 1 || history.Buckets[0].CrewRequests != 0 ||
+		history.Buckets[0].FreshInput.Int64() != 15 {
+		t.Fatalf("first source lost after binding: %+v", history)
 	}
 }
 
@@ -148,6 +176,26 @@ func TestCustomCodexProviderRolloutMeteringSources(t *testing.T) {
 	raw, err := f.store.ReadResourceHistory(f.ctx, f.project, "2026-07-01T02:00:00Z", "2026-07-01T03:00:00Z", 1<<30)
 	if err != nil || len(raw) != 2 || !bytes.Contains(raw[0], []byte(`"source":"codex-rollout"`)) {
 		t.Fatalf("custom usage %s (%v)", raw, err)
+	}
+}
+
+func TestCodexRolloutWithMismatchedProviderStillCountsLocally(t *testing.T) {
+	f := newTaskEventFixture(t)
+	target, _ := f.managedCodexMetering("meter-native")
+	f.exec(`UPDATE executions SET intent=json_set(intent,'$.Binding.CredentialRef','codex-provider:other-provider',
+		'$.Binding.Kind','relay') WHERE id=?`, target.ExecutionID)
+	roots := usagescan.HomeRoots(t.TempDir())
+	putUsageLog(t, filepath.Join(roots.CodexSessions, "meter-native.jsonl"), []byte(codexMeterHeader+codexMeterToken+
+		`{"timestamp":"2026-07-01T02:03:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"fixture-model","secondary":{"used_percent":20,"window_minutes":300}}}}`+"\n"))
+	if got := runUsageScan(t, f.store, roots); got.NonCrewImported != 1 || got.CrewImported != 0 {
+		t.Fatalf("unverified route usage: %+v", got)
+	}
+	if n := displayEvents(t, f.store); n != 0 {
+		t.Fatalf("unverified route wrote %d project usage or quota events", n)
+	}
+	history := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", nil)
+	if len(history.Buckets) != 1 || history.Buckets[0].FreshInput.Int64() != 15 {
+		t.Fatalf("unverified route missing from machine history: %+v", history)
 	}
 }
 

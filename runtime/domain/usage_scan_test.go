@@ -1,11 +1,14 @@
 package domain
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -96,9 +99,9 @@ func TestUsageScanHistory(t *testing.T) {
 	putUsageLog(t, filepath.Join(roots.CodexArchived, "rollout-2026-07-01T02-00-00-codex-fixture.jsonl.zst"), zstdUsageFixture(t, parent))
 
 	stats := runUsageScan(t, f.store, roots)
-	wantStats := usagescan.Stats{Imported: 9, Unattributed: 1, CompressedDecoded: 1,
+	wantStats := usagescan.Stats{Imported: 10, CrewImported: 9, NonCrewImported: 1, CompressedDecoded: 1,
 		Sources: usagescan.Sources{
-			Claude:      usagescan.SourceStats{Seen: 2, Skipped: 1, Imported: 1},
+			Claude:      usagescan.SourceStats{Seen: 2, Imported: 2},
 			Codex:       usagescan.SourceStats{Seen: 5, Skipped: 1, Imported: 4},
 			Antigravity: usagescan.SourceStats{Seen: 1, Imported: 1},
 		}}
@@ -109,11 +112,12 @@ func TestUsageScanHistory(t *testing.T) {
 		t.Fatalf("repeat scan: %+v", stats)
 	}
 	history := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", nil)
-	if len(history.Buckets) != 4 || history.Coverage.UndatedSessions != 1 || history.Coverage.Status != "partial" {
+	if len(history.Buckets) != 5 || history.Coverage.UndatedSessions != 1 || history.Coverage.Status != "partial" {
 		t.Fatalf("wrong buckets or coverage: %+v", history)
 	}
 	want := map[string]string{
 		"claude/claude-fixture-model": "1,5,2,3,7",
+		"claude/":                     "1,99999,<nil>,<nil>,99999",
 		"codex/gpt-fixture":           "5,32,11,<nil>,15",
 		"antigravity/":                "1,12,4,<nil>,6",
 		"antigravity/gemini-fixture":  "1,6,1,0,9",
@@ -128,6 +132,9 @@ func TestUsageScanHistory(t *testing.T) {
 		if got != want[key] || b.Start != "2026-07-01T02:00:00Z" {
 			t.Errorf("bucket %s: %s at %s, want %s", key, got, b.Start, want[key])
 		}
+		if (key == "claude/" && b.CrewRequests != 0) || (key != "claude/" && b.CrewRequests != b.Requests) {
+			t.Errorf("Crew breakdown for %s: %d of %d", key, b.CrewRequests, b.Requests)
+		}
 		if b.ChannelID == "codex" && (b.OutputIncludesReasoning == nil || !*b.OutputIncludesReasoning || b.InputSemantics != "includes_cache") {
 			t.Errorf("Codex semantics: %+v", b)
 		}
@@ -135,6 +142,154 @@ func TestUsageScanHistory(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Errorf("missing buckets: %v", want)
+	}
+	projectHistory := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", object{"project_id": f.project})
+	if len(projectHistory.Buckets) != 4 || len(projectHistory.Coverage.Notes) != 0 {
+		t.Fatalf("project filter included local usage: %+v", projectHistory)
+	}
+}
+
+func TestUsageScanWithoutCrewProjects(t *testing.T) {
+	f := &taskEventFixture{t: t, ctx: context.Background(), store: monitorOpen(t, t.TempDir())}
+	roots := usagescan.HomeRoots(t.TempDir())
+	putUsageLog(t, filepath.Join(roots.ClaudeProjects, "claude-fixture.jsonl"), usageLogFixture(t, "claude"))
+	codex := zstdUsageFixture(t, usageLogFixture(t, "codex"))
+	putUsageLog(t, filepath.Join(roots.CodexArchived, "codex-fixture.jsonl.zst"), codex)
+	putUsageLog(t, filepath.Join(roots.CodexSessions, "codex-fixture.jsonl"), usageLogFixture(t, "codex"))
+	putUsageLog(t, filepath.Join(roots.Gemini, "antigravity-fixture", "brain", "agy-fixture", ".system_generated", "logs", "transcript_full.jsonl"),
+		usageLogFixture(t, "antigravity"))
+	got := runUsageScan(t, f.store, roots)
+	if got.Imported != 6 || got.CrewImported != 0 || got.NonCrewImported != 6 || got.CompressedDecoded != 1 {
+		t.Fatalf("first scan: %+v", got)
+	}
+	if got := runUsageScan(t, f.store, roots); got.Imported != 0 || got.CompressedDecoded != 0 {
+		t.Fatalf("unchanged scan: %+v", got)
+	}
+	if n := monitorScalar[int](t, f.store.db, "SELECT count(*) FROM local_request_usage WHERE usage_scope='non_crew'"); n != 6 {
+		t.Fatalf("stored non-Crew requests: %d", n)
+	}
+	history := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", nil)
+	if history.Coverage.UndatedSessions != 1 || !reflect.DeepEqual(history.Coverage.Notes, []string{machineUsageNote}) {
+		t.Fatalf("coverage: %+v", history.Coverage)
+	}
+	want := map[string]int64{"claude/claude-fixture-model": 5, "codex/gpt-fixture": 22, "antigravity/gemini-fixture": 6, "antigravity/": 12}
+	for _, b := range history.Buckets {
+		key := b.ChannelID + "/"
+		if b.Model != nil {
+			key += *b.Model
+		}
+		if b.FreshInput.Int64() != want[key] || b.CrewRequests != 0 {
+			t.Fatalf("wrong non-Crew bucket: %+v", b)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing non-Crew buckets: %v", want)
+	}
+	codexOnly := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", object{"channel_ids": []string{"codex"}})
+	if len(codexOnly.Buckets) != 1 || codexOnly.Buckets[0].Requests != 2 || codexOnly.Coverage.UndatedSessions != 0 {
+		t.Fatalf("Codex filter: %+v", codexOnly)
+	}
+}
+
+type crewOnlyUsageFixture struct{ *Store }
+
+func (s crewOnlyUsageFixture) ApplyUsageScan(ctx context.Context, change usagescan.Change) (usagescan.Imports, error) {
+	if change.Target.ProjectID == "" {
+		return usagescan.Imports{}, nil // v11 skipped these files before checkpointing.
+	}
+	return s.Store.ApplyUsageScan(ctx, change)
+}
+
+func TestUsageScanUpgradesCrewOnlyDatabaseCopy(t *testing.T) {
+	f := newTaskEventFixture(t)
+	f.bindScanSession("claude", "claude-fixture")
+	f.bindScanSession("codex", "codex-fixture")
+	roots := usagescan.HomeRoots(t.TempDir())
+	claude := usageLogFixture(t, "claude")
+	putUsageLog(t, filepath.Join(roots.ClaudeProjects, "claude-fixture.jsonl"), claude)
+	putUsageLog(t, filepath.Join(roots.ClaudeProjects, "claude-local.jsonl"),
+		bytes.ReplaceAll(claude, []byte(`"claude-fixture"`), []byte(`"claude-local"`)))
+	putUsageLog(t, filepath.Join(roots.CodexArchived, "codex-fixture.jsonl.zst"), zstdUsageFixture(t, usageLogFixture(t, "codex")))
+	if got := runUsageScan(t, crewOnlyUsageFixture{f.store}, roots); got.Imported != 4 || got.NonCrewImported != 0 {
+		t.Fatalf("Crew-only scan: %+v", got)
+	}
+	const events = "SELECT project_id,seq,event_id,body FROM events ORDER BY project_id,seq"
+	prior := monitorRows(t, f.store.db, events)
+	// Reconstruct the v11 schema and parser cursor format around the real
+	// fixture scan. The legacy cursor has no scanner version field.
+	f.exec(`DROP TABLE local_request_usage; DROP INDEX request_usage_native_id; ALTER TABLE events DROP COLUMN usage_scope;
+		UPDATE usage_scan_checkpoints SET parser_state=json_remove(parser_state,'$.version','$.attribution');
+		PRAGMA user_version=11;`)
+	monitorIntegrity(t, f.store.db, 11)
+	path := filepath.Join(f.store.dir, "control.sqlite3")
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	oldBytes := monitorBytes(t, path)
+	machine := t.TempDir()
+	copyPath := monitorDBPath(machine)
+	putUsageLog(t, copyPath, oldBytes)
+	f.store = monitorOpen(t, machine)
+	monitorIntegrity(t, f.store.db, schemaVersion)
+	if got := monitorScalar[int](t, f.store.db, "SELECT count(*) FROM events WHERE usage_scope='crew'"); got != 4 {
+		t.Fatalf("legacy Crew tags: %d", got)
+	}
+	got := runUsageScan(t, f.store, roots)
+	if got.Imported != 2 || got.NonCrewImported != 2 || got.CrewImported != 0 || got.CompressedDecoded != 1 {
+		t.Fatalf("upgrade scan: %+v", got)
+	}
+	if updated := monitorScalar[int](t, f.store.db, "SELECT count(*) FROM usage_scan_checkpoints WHERE revision=2"); updated != 2 {
+		t.Fatalf("both legacy checkpoints should have replayed, updated=%d", updated)
+	}
+	if after := monitorRows(t, f.store.db, events); !reflect.DeepEqual(prior, after) {
+		t.Fatal("upgrade scan changed the prior Crew journal")
+	}
+	if !bytes.Equal(oldBytes, monitorBytes(t, path)) {
+		t.Fatal("migration changed the original fixture")
+	}
+	if got := runUsageScan(t, f.store, roots); got.Imported != 0 || got.CompressedDecoded != 0 {
+		t.Fatalf("repeat upgraded scan: %+v", got)
+	}
+	history := f.usageHistory(usageScanFrom, usageScanTo, "Asia/Taipei", nil)
+	if len(history.Buckets) != 2 || history.Coverage.UndatedSessions != 2 ||
+		history.Buckets[0].Requests != 2 || history.Buckets[0].CrewRequests != 1 {
+		t.Fatalf("upgraded history: %+v", history)
+	}
+	var requests, crew, fresh int64
+	for _, b := range history.Buckets {
+		requests, crew, fresh = requests+b.Requests, crew+b.CrewRequests, fresh+b.FreshInput.Int64()
+	}
+	if requests != 4 || crew != 3 || fresh != 32 {
+		t.Fatalf("upgraded totals: requests=%d crew=%d fresh_input=%d", requests, crew, fresh)
+	}
+}
+
+func TestUsageScanLocalClaudeRecordsLaterRequestAlias(t *testing.T) {
+	f := newTaskEventFixture(t)
+	roots := usagescan.HomeRoots(t.TempDir())
+	log := filepath.Join(roots.ClaudeProjects, "claude-fixture.jsonl")
+	putUsageLog(t, log, []byte(claudeScanFrame("same-message")))
+	if got := runUsageScan(t, f.store, roots); got.NonCrewImported != 1 {
+		t.Fatalf("local import: %+v", got)
+	}
+	bound := f.bindScanSession("claude", "claude-fixture")
+	frame := strings.Replace(claudeScanFrame("same-message"), `"type":"assistant"`, `"type":"assistant","requestId":"later-alias"`, 1)
+	appendUsageLog(t, log, frame)
+	if got := runUsageScan(t, f.store, roots); got.Imported != 0 {
+		t.Fatalf("alias imported a duplicate: %+v", got)
+	}
+	target := ExecutionDisplayTarget{ChannelID: bound.ChannelID, NativeSessionID: bound.NativeSessionID}
+	keys := ClaudeUsageKeys(target.ChannelID, target.NativeSessionID, "", "later-alias")
+	err := f.store.transaction(f.ctx, func(tx *sql.Tx) error {
+		covered, err := localClaudeCoversTurn(f.ctx, tx, target, keys, instantKey("2026-07-01T02:20:00Z"), instantKey("2026-07-01T02:30:00Z"))
+		if err == nil && !covered {
+			return errors.New("request alias failed to correlate outside the execution span")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -231,7 +386,7 @@ type modifyBeforeUsageCommit struct {
 	modify func()
 }
 
-func (s modifyBeforeUsageCommit) ApplyUsageScan(ctx context.Context, change usagescan.Change) (int, error) {
+func (s modifyBeforeUsageCommit) ApplyUsageScan(ctx context.Context, change usagescan.Change) (usagescan.Imports, error) {
 	verify := change.Verify
 	change.Verify = func() error {
 		s.modify()

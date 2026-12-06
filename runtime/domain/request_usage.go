@@ -165,6 +165,11 @@ func recordRequestUsage(ctx context.Context, tx *sql.Tx, u NativeRequestUsage, l
 	if err != nil {
 		return false, err
 	}
+	if !logReplay {
+		if seen, err := hasLocalRequestUsage(ctx, tx, provider, u); err != nil || seen {
+			return false, err
+		}
+	}
 	// Event IDs are unique within a project. Check the other project journals
 	// by their indexed keys in case the physical channel is shared.
 	var other bool
@@ -190,7 +195,7 @@ func recordRequestUsage(ctx context.Context, tx *sql.Tx, u NativeRequestUsage, l
 	return writeDisplayFact(ctx, tx, f)
 }
 
-func requestUsageData(u NativeRequestUsage, stamp *string, provider, employee, offset string) (json.RawMessage, error) {
+func usageBreakdown(u NativeRequestUsage, provider string) requestTokenBreakdown {
 	b := requestTokenBreakdown{FreshInput: u.InputTokens, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output,
 		InputSemantics: "excludes_cache", OutputIncludesReasoning: u.OutputIncludesReasoning}
 	if provider == "codex" {
@@ -201,18 +206,26 @@ func requestUsageData(u NativeRequestUsage, stamp *string, provider, employee, o
 			b.FreshInput = &fresh
 		}
 	}
+	return b
+}
+
+func usageModel(u NativeRequestUsage) *string {
+	if name := strings.TrimSpace(u.Model); name != "" && !u.ModelIsAlias {
+		return &name
+	}
+	return nil
+}
+
+func requestUsageData(u NativeRequestUsage, stamp *string, provider, employee, offset string) (json.RawMessage, error) {
+	b := usageBreakdown(u, provider)
 	breakdown, err := json.Marshal(b)
 	if err != nil {
 		return nil, err
 	}
-	var model *string
-	if name := strings.TrimSpace(u.Model); name != "" && !u.ModelIsAlias {
-		model = &name
-	}
 	meter, err := json.Marshal(struct {
 		resourceMeter
 		Model *string `json:"model"`
-	}{resourceMeter: resourceMeter{Source: u.Source, TokenBreakdown: breakdown, SampleOffset: offset, EstimateMethod: u.EstimateMethod}, Model: model})
+	}{resourceMeter: resourceMeter{Source: u.Source, TokenBreakdown: breakdown, SampleOffset: offset, EstimateMethod: u.EstimateMethod}, Model: usageModel(u)})
 	if err != nil {
 		return nil, err
 	}
