@@ -561,7 +561,8 @@
         "quota": {"type": "object"},
         "source_label": {"type": "string"},
         "fetched_at": {"type": "string"},
-        "model_catalog": {"type": "array", "items": {"type": "object"}}
+        "model_catalog": {"type": "array", "items": {"type": "object"}},
+        "default_model": {"type": "string", "minLength": 1, "description": "Desktop-added: the model the subscription app uses when an employee sets none (Codex: top-level model in config.toml). Absent when unknown."}
       },
       "required": ["id", "provider", "name", "enabled", "quota"]
     },

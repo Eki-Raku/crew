@@ -85,6 +85,9 @@ func (d *Desktop) CallMVP(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if (req.Op == "workspace.read" || req.Op == "project.read") && reply.OK {
+		mvpChannelDefaultModels(reply.Data, mvpCodexHome())
+	}
 	if req.Op == "project.read" && reply.OK {
 		var data struct {
 			Project string `json:"project_id"`

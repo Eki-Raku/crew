@@ -33,6 +33,7 @@ import { lowestPctFromStatus } from '@/features/quota'
 import { deriveEmployeeStatus } from './employeeStatus'
 import { employeeGroup, groupLabel } from './labels'
 import { OnboardingBanner } from './OnboardingBanner'
+import { modelLabel } from '@/frame/modelLabel'
 
 const groupOptions = [
   { value: 'none', label: '不分组' },
@@ -124,7 +125,7 @@ export function EmployeesPage({
             channelName: channelFullName,
             channelShort,
             channelProvider,
-            modelLabel: person.model || '未知模型',
+            modelLabel: modelLabel(person.model, ch),
             rawModel: person.model || '',
           }
         })
@@ -177,7 +178,7 @@ export function EmployeesPage({
           channelName: channelFullName,
           channelShort,
           channelProvider,
-          modelLabel: emp.model || '未知模型',
+          modelLabel: modelLabel(emp.model, ch),
           rawModel: emp.model || '',
         }
       })

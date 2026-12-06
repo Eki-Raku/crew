@@ -24,6 +24,7 @@ import {
 import type { Check, Selection } from './overview'
 import { Chip, Facts, LinkButton, RealActions, Section, When, WorkRowItem, onNavKeys, rowTime, runTime } from './overviewParts'
 import type { OverviewCtx } from './overviewParts'
+import { modelLabel } from './modelLabel'
 
 /**
  * 右栏：先说选了什么、现在什么状态，再给依据和下一步，原始记录放最后。
@@ -464,7 +465,7 @@ function EmployeeInspector({ ctx, id }: { ctx: OverviewCtx; id: string }) {
       <Facts
         rows={[
           { label: '渠道', value: channel?.name ?? e.channelId },
-          { label: '模型', value: e.model ?? '渠道默认' },
+          { label: '模型', value: modelLabel(e.model, channel) },
           { label: '工作说明', value: e.duty },
         ]}
       />

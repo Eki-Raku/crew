@@ -47,6 +47,7 @@ import type {
   ProviderKind,
   Task,
 } from './types'
+import { modelLabel } from '@/frame/modelLabel'
 
 const OFFICIAL_PROVIDER_DOCS: Record<ProviderKind, { label: string; url: string }> = {
   codex: {
@@ -475,7 +476,7 @@ export function TeamAside({
     const facts: InspectorFact[] = [
       { label: '所属岗位', value: positionName(positions, selectedMember.position_id) },
       { label: '绑定渠道', value: channelLabel(channel) },
-      { label: '配置模型', value: selectedMember.model || '渠道默认' },
+      { label: '配置模型', value: modelLabel(selectedMember.model, channel) },
       { label: '思考强度', value: selectedMember.effort || '渠道默认' },
       { label: '状态', value: selectedMember.enabled ? '可用' : '已停用' },
     ]

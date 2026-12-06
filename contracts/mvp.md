@@ -1,4 +1,4 @@
-# Crew MVP 前端桥契约 · SQLite v16
+# Crew MVP 前端桥契约 · SQLite v17
 
 使用 `window.go.main.Desktop.PickProjectDirectory(): Promise<string>` 和 `window.go.main.Desktop.CallMVP(request: string): Promise<string>`。前者复用系统目录选择框，取消返回 `""`。后者是薄桥，沿用 Go domain/projectrun 持久化、执行和产物，前端无需构造旧三层组织或旧 `crew.v1` 信封。无需调用 `ReadSetupDraft`、`ScanApplications` 或验证接口解锁保存。Go 方法已接入，验收结果请看交付回执。
 
@@ -79,6 +79,7 @@ type Task = { id: string; binding: TaskBinding; title: string; objective: string
 - 项目登记只需要名称和目录，绑定发生在任务上。目录保存时解析符号链接并拒绝重复目录。归档或换目录前，项目须无进行中或待对账的执行。已登记项目均可按 ID 读取，`project.read.include_archived` 保留兼容，历史引用始终可读。回读返回任务所引用的员工和团队以及被引用团队的成员。项目视图继续显示项目额度渠道，员工工作配置和引导使用全局渠道。执行入口使用任务项目原有的用量和额度路由，启动前检查其已钉住的员工全局渠道。
 - 写入成功后在同一事务保存回执。相同操作和数据使用相同 `request_id` 返回原回执，同一 ID 配不同操作或数据返回 `conflict`。失败请求回滚，不写成功回执。
 - 本机 v15 → v16 迁移清空旧组织和执行投影，保留项目登记、项目事件日志、机器设置、渠道与绑定、用量历史和检查点、额度样本与设置。工作台重新登记员工和组队。版本化 `crew.v1` 的旧控制器继续服务历史入口，MVP 总览直接读取本机组织与任务。
+- v16 → v17 只给任务书加 `created_at`、`updated_at`，保留全部数据。新建任务书两者同时写入；调整名单、发送沟通、经理回复和派发都会刷新 `updated_at`，被拒的请求不改。v17 之前的任务书两项回 `null`。`case.read` 与 `project.read` 的任务书摘要都带这两项。
 
 组织读写示例由 [MVP 组织 schema](mvp-organization.schema.json) 校验。桌面通道模型详情仍可通过 `channel.inspect` 查询。
 
@@ -311,6 +312,8 @@ type ChannelDetails = {
 ```
 
 Codex 模型说明返回本机供应商模型缓存的原始描述及抓取时间。Antigravity 的 Gemini 4 Hydrogen 和 Neon 返回已核对的官网用途、原始链接与核对日期。其他型号没有可回查说明时返回 unknown。Antigravity 的 Gemini 与 Claude/GPT 额度组分别展示，已明确模型类别时只回对应组，每条周期保留实测比例与重置时间。Codex 当前额度无可核验采样时保持 unknown。
+
+`workspace.read` 和 `project.read` 的 Codex 渠道可附 `default_model`：员工未设模型时订阅应用实际使用的模型，取 Codex 主目录 `config.toml` 的顶层 `model`；读不到即省略，界面显示「渠道默认模型」。Antigravity 暂不提供。
 
 `project.read` 的 Codex 渠道可附 `model_catalog`（已配置模型的真实供应商说明）、`fetched_at` 和 `source_label`。查询编辑中的新模型可使用 channel.inspect。
 

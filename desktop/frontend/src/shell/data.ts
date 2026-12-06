@@ -122,6 +122,7 @@ export function adaptProjectSnapshot(
     id: c.id,
     name: c.name,
     enabled: c.enabled,
+    ...(c.default_model ? { defaultModel: c.default_model } : {}),
     quota: c.quota
       ? {
           status: c.quota.status,

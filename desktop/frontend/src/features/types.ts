@@ -145,6 +145,8 @@ export interface Channel {
   models?: string[]
   model_catalog?: ChannelModelInfo[]
   model_notes?: string
+  /** 桌面端补充：员工未设模型时订阅应用实际使用的默认模型（Codex 取 config.toml 顶层 model）；未知则缺省 */
+  default_model?: string
   source_label?: string
   fetched_at?: string
   quota?: ChannelQuota

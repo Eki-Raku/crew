@@ -75,7 +75,7 @@ it('十页仍有游标时报错', async () => {
 })
 
 const metadata = () => Array.from(document.querySelectorAll('.cw-shell__employee-icon-meta'), row => row.textContent)
-const both = ['审计团队 · 执行组 · Codex · atlas', '复核团队 · 执行组 · Antigravity · 未知模型']
+const both = ['审计团队 · 执行组 · Codex · atlas', '复核团队 · 执行组 · Antigravity · 渠道默认模型']
 
 it('按员工所属团队分组，精确显示组名和人数', async () => {
   render(<UiProvider><EmployeesPage directory={page} /></UiProvider>)
@@ -92,9 +92,10 @@ it('按员工所属团队分组，精确显示组名和人数', async () => {
     Array.from(h.children, child => child.textContent))).toEqual([['审计团队', '1'], ['复核团队', '1']])
 })
 
-it('按未知模型筛选，姓名搜索忽略大小写和两端空白', () => {
+it('按渠道默认模型筛选，姓名搜索忽略大小写和两端空白', () => {
   render(<UiProvider><EmployeesPage directory={page} /></UiProvider>)
-  const chip = screen.getByRole('button', { name: '未知模型' })
+  expect(screen.queryByText(/未知模型/)).toBeNull()
+  const chip = screen.getByRole('button', { name: '渠道默认模型' })
   fireEvent.click(chip)
   expect(metadata()).toEqual([both[1]])
   expect(screen.getByText('1 / 2')).toBeVisible()

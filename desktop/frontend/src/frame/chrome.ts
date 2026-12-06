@@ -159,6 +159,8 @@ export interface SnapChannel {
   name: string
   provider?: string
   enabled?: boolean
+  /** 员工未设模型时渠道实际使用的默认模型；未知则缺省 */
+  defaultModel?: string
   quota?: {
     status?: string
     sampled_at?: string
