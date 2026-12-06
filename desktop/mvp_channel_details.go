@@ -112,7 +112,11 @@ func (d *Desktop) mvpRefreshChannels(req domain.MVPRequest) (domain.MVPReply, er
 			return domain.MVPReply{Error: problem}, nil
 		}
 	}
-	reply, err := store.CallMVP(d.ctx, domain.MVPRequest{Op: "project.read", Data: req.Data}, nil)
+	projectData, err := json.Marshal(map[string]string{"project_id": a.Project})
+	if err != nil {
+		return domain.MVPReply{}, err
+	}
+	reply, err := store.CallMVP(d.ctx, domain.MVPRequest{Op: "project.read", Data: projectData}, nil)
 	if err == nil && reply.OK {
 		d.mvpProjectChannelDetails(a.Project, reply.Data)
 		if view, ok := reply.Data.(map[string]any); ok {
@@ -131,8 +135,9 @@ func (d *Desktop) mvpProjectChannelDetails(project string, data any) {
 	employees, _ := view["employees"].([]map[string]any)
 	models := codexModelDescriptions(mvpCodexModelCachePath())
 	for _, channel := range channels {
-		provider, _ := channel["id"].(string)
-		if channel["id"] == "antigravity" {
+		id, _ := channel["id"].(string)
+		provider, _ := channel["provider"].(string)
+		if provider == "antigravity" {
 			quota, _ := d.mvpAntigravityQuota(project, "", false)
 			channel["quota"] = quota
 		}
@@ -140,7 +145,7 @@ func (d *Desktop) mvpProjectChannelDetails(project string, data any) {
 		catalog := []mvpModelInfo{}
 		for _, employee := range employees {
 			model, _ := employee["model"].(string)
-			if employee["channel_id"] != provider || seen[model] || model == "" {
+			if employee["channel_id"] != id || seen[model] || model == "" {
 				continue
 			}
 			seen[model] = true

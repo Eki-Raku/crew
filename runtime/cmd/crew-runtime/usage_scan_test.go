@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -22,6 +23,15 @@ func TestUsageScanCommandSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	db, err := sql.Open("sqlite", filepath.Join(machine, "crew-v1", "control.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO channels(id,app_id,kind,credential_ref,enabled,models,verified_at)
+		VALUES ('codex','codex','subscription','os-profile:codex-default',1,'null','')`); err != nil {
+		t.Fatal(err)
+	}
 	setup := func(op string, fields map[string]string, id string) string {
 		t.Helper()
 		data, err := json.Marshal(fields)
@@ -35,9 +45,9 @@ func TestUsageScanCommandSummary(t *testing.T) {
 		return reply.Data.(map[string]any)[id].(string)
 	}
 	project := setup("project.create", map[string]string{"name": "fixture", "directory": t.TempDir()}, "project_id")
-	position := setup("position.create", map[string]string{"project_id": project, "name": "fixture"}, "position_id")
+	position := setup("position.create", map[string]string{"group": "execution", "name": "fixture"}, "position_id")
 	employee := setup("employee.save", map[string]string{
-		"project_id": project, "position_id": position, "group": "execution", "name": "fixture", "channel_id": "codex",
+		"position_id": position, "name": "fixture", "channel_id": "codex",
 	}, "employee_id")
 	const nativeID = "private-native-fixture"
 	if err := store.BindSession(ctx, domain.SessionBinding{

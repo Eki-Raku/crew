@@ -17,7 +17,7 @@ import (
 func (f *taskEventFixture) managedCodexMetering(native string) (ExecutionDisplayTarget, MVPExecutable) {
 	f.t.Helper()
 	resolve := fixtureDisplayProgram(f.t)
-	task := f.call("task.create", "metering-task", object{"project_id": f.project, "title": "计量夹具",
+	task := f.call("task.create", "metering-task", object{"project_id": f.project, "title": "计量夹具", "employee_id": f.employee,
 		"objective": "核对来源", "acceptance": []string{"仅使用夹具"}}).Data.(object)["task_id"]
 	reply, err := f.store.CallMVP(f.ctx, MVPRequest{Op: "task.dispatch", ID: "metering-run",
 		Data: asJSON(f.t, object{"project_id": f.project, "employee_id": f.employee, "task_id": task})}, resolve)
@@ -250,6 +250,8 @@ func assertMeterRedaction(t *testing.T, s *Store) {
 func TestCodexRolloutUsesRegisteredNativeOwner(t *testing.T) {
 	f := newTaskEventFixture(t)
 	const scope = "os-profile:codex-default"
+	channel := mvpChannel(f.project, "codex")
+	f.exec("UPDATE employees SET channel_id=? WHERE id=?", channel, f.employee)
 	if err := f.store.BindSession(f.ctx, SessionBinding{ProjectID: f.project, EmployeeID: f.employee,
 		ExecutionID: "registered-run", SessionID: "registered-session", RunnerID: "fixture-runner",
 		Harness: "codex", NativeID: "meter-native", ProviderScope: scope, UpstreamRef: "fixture-process"}); err != nil {
@@ -260,7 +262,7 @@ func TestCodexRolloutUsesRegisteredNativeOwner(t *testing.T) {
 	putUsageLog(t, log, []byte(codexMeterHeader+`{"timestamp":"2026-07-01T02:03:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":20,"window_minutes":10080}}}}`+"\n"))
 	runUsageScan(t, f.store, roots)
 	at := *usageTime(t, "2026-07-01T02:00:00Z")
-	quota, err := f.store.QuotaDisplayHistory(f.ctx, f.project, mvpChannel(f.project, "codex"), at, at.Add(time.Hour))
+	quota, err := f.store.QuotaDisplayHistory(f.ctx, f.project, channel, at, at.Add(time.Hour))
 	if err != nil || len(quota) != 1 || quota[0].Window != "seven_day" || quota[0].Source != "rollout" {
 		t.Fatalf("quota %+v (%v)", quota, err)
 	}

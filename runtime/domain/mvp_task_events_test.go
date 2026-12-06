@@ -28,9 +28,10 @@ func newTaskEventFixture(t *testing.T) *taskEventFixture {
 		t.Fatal("task event fixture attempted a channel probe")
 		return ChannelProbeResult{}, nil
 	})}
+	fixtureGlobalChannels(t, f.store)
 	f.project = f.call("project.create", "history-project", object{"name": "历史项目", "directory": t.TempDir()}).Data.(object)["project_id"].(string)
-	position := f.call("position.create", "history-position", object{"project_id": f.project, "name": "执行岗"}).Data.(object)["position_id"]
-	f.employee = f.call("employee.save", "history-employee", object{"project_id": f.project, "position_id": position, "group": "execution", "name": "员工", "channel_id": "codex"}).Data.(object)["employee_id"].(string)
+	position := f.call("position.create", "history-position", object{"group": "execution", "name": "执行岗"}).Data.(object)["position_id"]
+	f.employee = f.call("employee.save", "history-employee", object{"position_id": position, "name": "员工", "channel_id": "codex"}).Data.(object)["employee_id"].(string)
 	return f
 }
 
@@ -55,7 +56,7 @@ func (f *taskEventFixture) exec(query string, args ...any) {
 
 func (f *taskEventFixture) execution(taskID, id, state string, version int) {
 	f.t.Helper()
-	f.exec("INSERT OR IGNORE INTO mvp_tasks VALUES(?,?,?,?,?)", f.project, taskID, "核对 "+taskID, "固定目标", `["提供回执"]`)
+	f.exec("INSERT OR IGNORE INTO mvp_tasks VALUES(?,?,?,?,?,?)", f.project, taskID, "核对 "+taskID, "固定目标", `["提供回执"]`, f.employee)
 	work := step{ID: "work", Revision: 1, Kind: "work", State: "claimed", Execution: &id}
 	t := task{ID: taskID, Project: f.project, Employee: f.employee, State: "running", Steps: []step{work}}
 	f.exec("INSERT OR IGNORE INTO tasks VALUES(?,?,?,?,?)", f.project, taskID, "goal", f.employee, asJSON(f.t, t))
@@ -229,7 +230,7 @@ func TestMVPTaskEventsFiltersAndBoundaries(t *testing.T) {
 		{"manager", "failed", taskEventAt},
 	} {
 		if item.state == "waiting_quota" || item.state == "unknown" {
-			f.exec("INSERT INTO employees(id,name,position_id,channel_id,config,hiring_source,archived,grp) SELECT id||?,name,position_id,channel_id,config,hiring_source,archived,grp FROM employees WHERE id=?", item.id, f.employee)
+			f.exec("INSERT INTO employees(id,name,position_id,channel_id,config,hiring_source,archived) SELECT id||?,name,position_id,channel_id,config,hiring_source,archived FROM employees WHERE id=?", item.id, f.employee)
 			original := f.employee
 			f.employee += item.id
 			f.execution(item.id, item.id, item.state, 1)
@@ -239,7 +240,7 @@ func TestMVPTaskEventsFiltersAndBoundaries(t *testing.T) {
 		}
 		f.terminal(item.id+"-event", item.id, item.state, item.at, "+08:00")
 	}
-	f.exec("INSERT INTO mvp_cases VALUES(?,?,?,?,?,?,?)", f.project, "case", "任务书", f.employee, "[]", "{}", nil)
+	f.exec("INSERT INTO mvp_cases VALUES(?,?,?,?,?,?,?,?)", f.project, "case", "任务书", f.employee, "[]", "{}", nil, nil)
 	f.exec("INSERT INTO mvp_case_turns VALUES(?,?,?,?,?,?,?)", f.project, "case", "manager", "manager", "", "discuss", nil)
 	f.event("failed-proof", "step.recorded", taskEventAt, taskEventRecorded, source{"user", "desktop"},
 		object{"execution_id": "stopped", "state": "failed"})

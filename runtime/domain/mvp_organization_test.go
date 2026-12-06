@@ -116,99 +116,15 @@ func TestMVPProjectUpdateAndArchive(t *testing.T) {
 	}
 }
 
-func TestMVPPositionAndEmployeeChanges(t *testing.T) {
-	f := newMVPOrgTest(t, t.TempDir())
-	project := f.id("project.create", "project", "project_id", object{"name": "项目", "directory": t.TempDir()})
-	other := f.id("project.create", "other-project", "project_id", object{"name": "外部项目", "directory": t.TempDir()})
-	oldPos := f.id("position.create", "source", "position_id", object{"project_id": project, "name": " 开发 "})
-	newPos := f.id("position.create", "dest", "position_id", object{"project_id": project, "name": "审查"})
-	foreignPos := f.id("position.create", "foreign", "position_id", object{"project_id": other, "name": "审查"})
-	f.reject("position.create", object{"project_id": project, "name": " 开发 "}, "conflict", "此项目已有同名岗位。")
-	f.reject("position.update", object{"project_id": project, "position_id": oldPos, "name": " "}, "invalid_request", "请输入岗位名称。")
-	f.reject("position.update", object{"project_id": project, "position_id": oldPos, "name": " 审查 "}, "conflict", "此项目已有同名岗位。")
-	f.reject("position.update", object{"project_id": project, "position_id": foreignPos, "name": "越界"}, "not_found", "找不到所选项目或记录。")
-	f.reject("position.archive", object{"project_id": project, "position_id": oldPos}, "invalid_request", "请选择归档或恢复岗位。")
-	f.reject("position.archive", object{"project_id": project, "position_id": foreignPos, "archived": true}, "not_found", "找不到所选项目或记录。")
-	rename := object{"project_id": project, "position_id": oldPos, "name": " 工程 "}
-	for range 2 {
-		if got := f.id("position.update", "rename", "position_id", rename); got != oldPos {
-			t.Fatal(got)
-		}
-	}
-
-	employee := object{"project_id": project, "position_id": oldPos, "group": "execution", "name": " 小林 ", "channel_id": "codex"}
-	employeeID := f.id("employee.save", "hire", "employee_id", employee)
-	blocker := object{"project_id": project, "position_id": oldPos, "group": "execution", "name": "小陈", "channel_id": "codex"}
-	blockerID := f.id("employee.save", "hire-blocker", "employee_id", blocker)
-	archive := object{"project_id": project, "position_id": oldPos, "archived": true}
-	f.reject("position.archive", archive, "conflict", "此岗位仍有 2 名启用员工，请先移岗或停用。")
-	duplicate := object{"project_id": project, "position_id": newPos, "group": "execution", "name": "小林", "channel_id": "codex"}
-	f.reject("employee.save", duplicate, "conflict", "此项目已有同名的启用员工。")
-	duplicate["enabled"] = false
-	duplicateID := f.id("employee.save", "disabled-name", "employee_id", duplicate)
-	duplicate["employee_id"], duplicate["enabled"] = duplicateID, true
-	f.reject("employee.save", duplicate, "conflict", "此项目已有同名的启用员工。")
-	employee["employee_id"], employee["position_id"] = employeeID, foreignPos
-	f.reject("employee.save", employee, "not_found", "找不到所选项目或记录。")
-	employee["employee_id"], employee["position_id"] = "missing", newPos
-	f.reject("employee.save", employee, "not_found", "找不到所选项目或记录。")
-	employee["employee_id"], employee["name"] = employeeID, " "
-	f.reject("employee.save", employee, "invalid_request", "请输入员工名称并选择岗位。")
-	employee["name"], employee["channel_id"] = " 小林 ", other+":codex"
-	f.reject("employee.save", employee, "invalid_request", "请选择 Codex 或 Antigravity 订阅渠道。")
-	employee["channel_id"], employee["effort"] = "antigravity", " -unsafe "
-	f.reject("employee.save", employee, "invalid_request", "模型或推理强度格式无效。")
-	channel := object{"project_id": project, "channel_id": "antigravity", "enabled": false}
-	f.call("channel.enable", "channel-off", channel, nil)
-	employee["model"], employee["effort"] = " 未知模型 ", " custom "
-	f.reject("employee.save", employee, "channel_disabled", "所选订阅渠道已停用，请先启用或选择其他渠道。")
-	channel["enabled"] = true
-	f.call("channel.enable", "channel-on", channel, nil)
-	for range 2 {
-		if got := f.id("employee.save", "move", "employee_id", employee); got != employeeID {
-			t.Fatal(got)
-		}
-	}
-	view := f.project(project, false)
-	if got := view["employees"].([]object)[0]; got["id"] != employeeID || got["name"] != "小林" || got["position_id"] != newPos ||
-		got["channel_id"] != "antigravity" || got["model"] != " 未知模型 " || got["effort"] != " custom " || got["enabled"] != true {
-		t.Fatalf("moved employee: %v", got)
-	}
-	var revisionCount int
-	if err := f.store.db.QueryRow("SELECT count(*) FROM config_history WHERE employee_id=?", employeeID).Scan(&revisionCount); err != nil || revisionCount != 2 {
-		t.Fatalf("duplicate replay wrote config history: %d %v", revisionCount, err)
-	}
-	f.call("channel.enable", "old-channel-off", object{"project_id": project, "channel_id": "codex", "enabled": false}, nil)
-	blocker["employee_id"], blocker["enabled"] = blockerID, false
-	f.call("employee.save", "disable", blocker, nil)
-	f.call("position.archive", "position-archive", archive, nil)
-	view = f.project(project, false)
-	if got := view["positions"].([]object); len(got) != 1 || got[0]["id"] != newPos {
-		t.Fatalf("default positions: %v", got)
-	}
-	if got := view["employees"].([]object)[1]; got["id"] != blockerID || got["position_id"] != oldPos || got["enabled"] != false {
-		t.Fatalf("disabled employee disappeared or changed: %v", got)
-	}
-	if got := f.project(project, true)["positions"].([]object); len(got) != 2 || got[0]["name"] != "工程" || got[0]["archived"] != true {
-		t.Fatalf("all positions: %v", got)
-	}
-	blocker["enabled"] = true
-	f.reject("employee.save", blocker, "conflict", "所选岗位已归档，请恢复岗位或选择其他岗位。")
-	f.call("position.archive", "position-restore", object{"project_id": project, "position_id": oldPos, "archived": false}, nil)
-	f.call("position.archive", "position-archive", archive, nil)
-	if got := f.project(project, false)["positions"].([]object); len(got) != 2 || got[0]["id"] != oldPos || got[0]["archived"] != nil {
-		t.Fatalf("replay re-archived a restored position: %v", got)
-	}
-}
-
 func TestMVPOrganizationExecutionConflictsAndRelocatedRetry(t *testing.T) {
 	f := newMVPOrgTest(t, t.TempDir())
 	oldDir, newDir := t.TempDir(), t.TempDir()
 	project := f.id("project.create", "project", "project_id", object{"name": "项目", "directory": oldDir})
-	position := f.id("position.create", "position", "position_id", object{"project_id": project, "name": "开发"})
-	employee := object{"project_id": project, "position_id": position, "group": "execution", "name": "小林", "channel_id": "codex"}
+	position := f.id("position.create", "position", "position_id", object{"group": "execution", "name": "开发"})
+	fixtureGlobalChannels(t, f.store)
+	employee := object{"position_id": position, "name": "小林", "channel_id": "codex"}
 	employeeID := f.id("employee.save", "hire", "employee_id", employee)
-	task := f.id("task.create", "task", "task_id", object{"project_id": project, "title": "草稿", "objective": "完成草稿", "acceptance": []string{"有结果"}})
+	task := f.id("task.create", "task", "task_id", object{"project_id": project, "title": "草稿", "employee_id": employeeID, "objective": "完成草稿", "acceptance": []string{"有结果"}})
 	request := object{"project_id": project, "task_id": task, "employee_id": employeeID}
 	program := filepath.Join(t.TempDir(), "fixture")
 	if err := os.WriteFile(program, []byte("test executable identity only"), 0700); err != nil {
@@ -235,10 +151,9 @@ func TestMVPOrganizationExecutionConflictsAndRelocatedRetry(t *testing.T) {
 		f.reject("employee.save", employee, "conflict", "员工仍有执行进行中或等待对账，暂不能停用。")
 	}
 	f.call("project.update", "rename-while-active", object{"project_id": project, "name": "新名称"}, nil)
-	f.call("position.update", "position-while-active", object{"project_id": project, "position_id": position, "default_group": "management", "prompt": "审查任务"}, nil)
+	f.call("position.update", "position-while-active", object{"position_id": position, "group": "management", "prompt": "审查任务"}, nil)
 	if got := f.project(project, false); got["project"].(mvpProject).Directory != original.WorkspaceRoot ||
-		got["employees"].([]object)[0]["enabled"] != true || got["positions"].([]object)[0]["default_group"] != "management" ||
-		got["employees"].([]object)[0]["group"] != "execution" {
+		got["employees"].([]object)[0]["enabled"] != true || got["employees"].([]object)[0]["group"] != nil {
 		t.Fatalf("active project, employee or position changed unexpectedly: %v", got)
 	}
 	if _, err := f.store.db.Exec("UPDATE executions SET state='reserved' WHERE id=?", run); err != nil {
@@ -270,19 +185,11 @@ func TestMVPOrganizationExecutionConflictsAndRelocatedRetry(t *testing.T) {
 	}
 }
 
-func TestMVPArchiveTablesInitializeExistingCurrentVersion(t *testing.T) {
-	root := t.TempDir()
-	f := newMVPOrgTest(t, root)
-	project := f.id("project.create", "project", "project_id", object{"name": "已登记项目", "directory": t.TempDir()})
-	pos := f.id("position.create", "position", "position_id", object{"project_id": project, "name": "开发"})
-	f.id("employee.save", "employee", "employee_id", object{"project_id": project, "position_id": pos, "group": "execution", "name": "小林", "channel_id": "codex"})
-	before := asJSON(t, f.project(project, false))
-	if _, err := f.store.db.Exec("DROP TABLE mvp_archived_positions; DROP TABLE mvp_archived_projects"); err != nil {
+func fixtureGlobalChannels(t *testing.T, store *Store) {
+	t.Helper()
+	if _, err := store.db.Exec(`INSERT OR IGNORE INTO channels(id,app_id,kind,credential_ref,enabled,models,verified_at)
+		VALUES ('codex','codex','subscription','os-profile:codex-default',1,'null',''),
+		       ('antigravity','antigravity','subscription','os-profile:antigravity-default',1,'null','')`); err != nil {
 		t.Fatal(err)
-	}
-	reopened := newMVPOrgTest(t, root)
-	monitorIntegrity(t, reopened.store.db, schemaVersion)
-	if got := asJSON(t, reopened.project(project, false)); string(got) != string(before) {
-		t.Fatalf("opening the old database changed the project: %s != %s", got, before)
 	}
 }

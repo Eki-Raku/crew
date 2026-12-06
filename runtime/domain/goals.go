@@ -209,8 +209,10 @@ func (s *Store) planTask(ctx context.Context, tx *sql.Tx, r request) (string, er
 	if err := validatePlan(t); err != nil {
 		return "", err
 	}
-	if err := employeeScope(ctx, tx, t.Employee, t.Project); err != nil {
-		return "", err
+	if r.Op != "mvp.task.plan" {
+		if err := employeeScope(ctx, tx, t.Employee, t.Project); err != nil {
+			return "", err
+		}
 	}
 	if slices.ContainsFunc(t.Steps, func(st step) bool { return st.Kind == "work" || st.Kind == "merge" }) {
 		if err := checkDevelopmentRole(ctx, tx, t, t.Employee, "work"); err != nil {

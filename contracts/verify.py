@@ -452,7 +452,7 @@ def verify_mvp_organization(formats):
     for request in fixtures["invalid_requests"]:
         require(not request_validator.is_valid(request), f"Accepted invalid {request['op']} request")
     position = {"op": "position.create", "request_id": "prompt-limit",
-                "data": {"project_id": "project-1", "name": "审查", "prompt": "　" + "界" * 8000 + "\n"}}
+                "data": {"group": "execution", "name": "审查", "prompt": "　" + "界" * 8000 + "\n"}}
     request_validator.validate(position)
     position["data"]["prompt"] = "界" * 8001
     require(not request_validator.is_valid(position), "Accepted a position prompt above the trimmed length limit")
@@ -462,18 +462,30 @@ def verify_mvp_organization(formats):
     directory = {key: json.loads((monitor / f"employees.{key}.json").read_text())
                  for key in ("request", "response")}
     validator.validate(directory)
-    require(all(row["group"] == directory["request"]["data"]["group"]
-                for row in directory["response"]["data"]["employees"]),
-            "Employee directory example contains employees outside the group filter")
+    criteria = directory["request"]["data"]
+    require(all(any(team["team_id"] == criteria["team_id"] and team["group"] == criteria["group"]
+                    for team in row["teams"]) for row in directory["response"]["data"]["employees"]),
+            "Employee directory example contains employees outside the team group filter")
     validator.validate(json.loads((monitor / "employees.error.json").read_text()))
     for invalid_group in (None, "coordination", ""):
         bad = deepcopy(directory)
-        row = bad["response"]["data"]["employees"][0]
+        member = bad["response"]["data"]["employees"][0]["teams"][0]
         if invalid_group is None:
-            del row["group"]
+            del member["group"]
         else:
-            row["group"] = invalid_group
-        require(not validator.is_valid(bad), "Accepted employee row without a valid employee group")
+            member["group"] = invalid_group
+        require(not validator.is_valid(bad), "Accepted a membership without its derived group")
+    overview = json.loads((monitor / "master-overview.response.json").read_text())
+    validator.validate({"request": {"op": "master.overview.read", "data": {}}, "response": overview})
+    result = overview["data"]
+    teams = result["teams"]
+    categories = ("total", "active", "waiting_review", "done")
+    for counts in [result["solo"]["tasks"]] + [item["tasks"] for item in teams + result["projects"]]:
+        require(counts["total"] == sum(counts[k] for k in categories[1:]), "Overview totals differ from state counts")
+    for key in categories:
+        require(sum(project["tasks"][key] for project in result["projects"]) ==
+                result["solo"]["tasks"][key] + sum(team["tasks"][key] for team in teams),
+                f"Overview counted {key} more than once or lost a task")
 
 
 def main():

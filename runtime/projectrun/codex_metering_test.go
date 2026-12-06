@@ -39,7 +39,7 @@ func TestCodexRunMeteringFromHostThroughSyncAndScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	begin := time.Now().UTC().Add(-time.Second)
-	task := mvpID(f.op("task.create", "metered-task", mvpObject{"title": "计量任务", "objective": "读取使用量",
+	task := mvpID(f.op("task.create", "metered-task", mvpObject{"title": "计量任务", "employee_id": f.alpha, "objective": "读取使用量",
 		"acceptance": []string{"应有运行回执"}}, ""), "task_id")
 	run := mvpID(f.op("task.dispatch", "metered-dispatch", mvpObject{"task_id": task, "employee_id": f.alpha}, ""), "execution_id")
 	f.completed(task)

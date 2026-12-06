@@ -26,7 +26,7 @@ func TestAntigravityUsesBrainLogWithoutCountingRunResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	begin := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
-	task := mvpID(f.op("task.create", "agy-metering-task", mvpObject{"title": "计量夹具", "objective": "核对日志来源",
+	task := mvpID(f.op("task.create", "agy-metering-task", mvpObject{"title": "计量夹具", "employee_id": f.beta, "objective": "核对日志来源",
 		"acceptance": []string{"保存已归属的用量"}}, ""), "task_id")
 	run := mvpID(f.op("task.dispatch", "agy-metering-run", mvpObject{"task_id": task, "employee_id": f.beta}, ""), "execution_id")
 	f.completed(task)

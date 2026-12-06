@@ -290,12 +290,24 @@ Sol xhigh 按下表顺序实施，每片约半天至一天。每片交付可从�
 1. **额度多久主动采一次？** 建议沿用当前“用户点击刷新才读取账号额度，五分钟内复用”的行为，真实执行产生的回执随执行入库。若希望闲置时也有连续的额度曲线，可另行决定哪些渠道允许后台读取及频率。工作台每五秒回读现有数据可独立落地。
 2. **旧记录不足时如何展示 token 总量？** 建议只展示可明确归日的“已采样用量”，提供缺失分项和未分日条数；无可归时样本显示“未采样”。默认不按天均摊跨日累计差，也不按比例补齐未接入渠道。由此得到的数字可从支持的本机日志和执行回执复核。
 
-## 10. MVP 项目与组织维护
+## 10. MVP 全局组织与任务绑定 · SQLite v16
 
-React 工作台通过 `Desktop.CallMVP` 更新项目名称与目录、维护岗位名称、提示词和建议分组，以及归档或恢复项目和岗位。员工移岗与停用沿用 `employee.save`。请求字段、中文错误和恢复时的读取参数见 [MVP 桥契约](../contracts/mvp.md#项目岗位和员工)。
+本节记录 t39u 的实施结果。上文中的项目内组织与员工目录属于历史方案。当前桥接报文由 [MVP 桥契约](../contracts/mvp.md) 定义。
 
-项目改目录或归档、员工停用均检查相关执行是否结清。新执行使用当前目录，执行历史保留原目录。归档岗位前应先移岗或停用启用员工。SQLite 首次打开时创建缺失的项目、岗位归档标记表。
+- 岗位、员工和团队模板属于本机。岗位明确归属管理组或执行组，成员及岗位槽位的分组随岗位读取。首开只预置七个敏捷岗位和「敏捷软件开发团队」模板。用户连接渠道后创建员工，再添加团队成员。
+- 项目登记名称和工作目录。一份任务书只绑定一个团队或一名员工。团队任务书由团队管理组经理对话及筹划，派给同队指定的执行组成员。单人任务书直接与绑定员工对话，方案只派给本人。返工仍走既有执行和产物流程。
+- 岗位分组变更和跨组调岗受未完成团队任务约束。团队有未完成任务时不能归档，相关经理和执行名单成员不能移除。全部分工签收为团队任务完成。
+- 主控总览只读本机数据，汇总团队及项目的任务和人员。每份任务书只计一次，未识别的状态不计。旧固定目标入口仍可用于绑定员工的直接派工。
 
-团队分组存于员工，取值为 `management`（管理组）或 `execution`（执行组），`employee.save` 必须显式提供。岗位为项目内的标签，携带提示词 `prompt` 和用于客户端预填的建议分组 `default_group`，默认建议执行组。SQLite v15 原地迁移 v14，旧 `coordination` 映射为 `management` 并回填岗位建议分组和员工分组，移除旧列。工作区总控岗位仍在项目范围之外。
+### v15 → v16 迁移
 
-`project.read` 返回岗位提示词和建议分组，并在员工行返回所属分组。`workspace.employees.read` 可按员工 `group` 与 `position_id` 取交集。派工时把岗位提示词放在员工专属工作说明之前，两项都存在时用空行分隔。岗位提示词修改从下一次派工起生效，已派工记录继续使用原快照。
+| 处理 | 表及范围 |
+|---|---|
+| 保留 | `settings`、`channels`、`channel_bindings`、`projects`、`mvp_projects`、`mvp_archived_projects`、`events`、`material_git_pending` |
+| 保留用量 | `usage_scan_checkpoints`、`local_request_usage`、`codex_run_usage_spans`、`claude_usage_receipts` |
+| 保留额度与采集设置 | `quota_samples`、`provider_quota_samples`、`quota_display_hourly`、`quota_display_retention`、`channel_sample_state`、`channel_collector_settings`、`quota_collector_settings`、`machine_quota_samples`、`machine_quota_hourly`、`machine_channel_sample_state`、`machine_collector_settings` |
+| 清空组织与执行投影 | `positions`、`employees`、`config_history`、`mvp_cases`、`mvp_case_turns`、`mvp_case_assignments`、`mvp_claims`、`mvp_tasks`、`mvp_reviews`、`tasks`、`executions`、`artifacts`、`run_updates`、`update_attempts`、`work_conflicts`、`session_owners`、`owner_commands`、`observations`、`quota_exits`。岗位归档改存在 `positions` 内，移除 `mvp_archived_positions` |
+| 按记录清理 | 移除 `work_heads` 的 `objective`、`loop`，以及 `project_materials` 的 `objective`、`loop`、`plan`、`signoff`、`handoff`、`artifact`、`evidence`。移除被清空记录对应的组织及任务写入回执。保留其他记录和本地文件 |
+| 新建及预置 | `teams`、`team_roles`、`team_members`。在全局岗位池为空时预置岗位和敏捷团队槽位 |
+
+迁移保留旧项目事件序号及事件体，供用量与额度历史继续引用。MVP 不使用旧项目岗位树或工作区控制器。运行时保留旧版 `crew.v1` 入口及项目额度路由。工作执行按项目记录统计，启动前按快照检查全局员工渠道是否启用。

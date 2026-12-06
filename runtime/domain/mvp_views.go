@@ -44,7 +44,19 @@ type mvpReview struct {
 	EventSeq   int64  `json:"event_seq,omitempty"`
 }
 
+type mvpBinding struct {
+	Kind     string `json:"kind"`
+	Team     string `json:"team_id,omitempty"`
+	Employee string `json:"employee_id,omitempty"`
+	Case     string `json:"case_id,omitempty"`
+}
+
+func mvpEmployeeBinding(employee string) mvpBinding {
+	return mvpBinding{Kind: "employee", Employee: employee}
+}
+
 type mvpTask struct {
+	Binding     mvpBinding     `json:"binding"`
 	ID          string         `json:"id"`
 	Title       string         `json:"title"`
 	Objective   string         `json:"objective"`
@@ -69,7 +81,15 @@ func mvpWorkspace(ctx context.Context, tx *sql.Tx, includeArchived bool) (object
 		}
 		return view, err
 	}, includeArchived)
-	return object{"projects": rows}, err
+	if err != nil {
+		return nil, err
+	}
+	view, err := mvpOrganization(ctx, tx, includeArchived)
+	if err != nil {
+		return nil, err
+	}
+	view["projects"] = rows
+	return view, nil
 }
 
 func mvpProjectByID(ctx context.Context, tx *sql.Tx, id string) (mvpProject, error) {
@@ -82,15 +102,17 @@ func mvpProjectByID(ctx context.Context, tx *sql.Tx, id string) (mvpProject, err
 
 func mvpTaskByID(ctx context.Context, tx *sql.Tx, project, id string) (mvpTask, error) {
 	return scanMVPTask(tx.QueryRowContext(ctx,
-		"SELECT id,title,objective,acceptance FROM mvp_tasks WHERE project_id=? AND id=?", project, id))
+		"SELECT id,title,objective,acceptance,coalesce(bound_employee_id,'') FROM mvp_tasks WHERE project_id=? AND id=?", project, id))
 }
 
 func scanMVPTask(row scanner, extra ...any) (mvpTask, error) {
 	t := mvpTask{State: "queued", Executions: []MVPExecution{}}
 	var rules []byte
-	if err := row.Scan(append([]any{&t.ID, &t.Title, &t.Objective, &rules}, extra...)...); err != nil {
+	var employee string
+	if err := row.Scan(append([]any{&t.ID, &t.Title, &t.Objective, &rules, &employee}, extra...)...); err != nil {
 		return t, noRows(err, "task")
 	}
+	t.Binding = mvpEmployeeBinding(employee)
 	err := json.Unmarshal(rules, &t.Acceptance)
 	return t, err
 }
@@ -106,49 +128,38 @@ func mvpChannelName(provider string) string {
 	}
 }
 
-func mvpReadProject(ctx context.Context, tx *sql.Tx, id string, includeArchived bool) (object, error) {
+func mvpProjectChannels(ctx context.Context, tx *sql.Tx, project string) ([]object, error) {
+	// Keep the project quota channels readable before onboarding connects an
+	// employee channel. A connected channel with the same ID takes precedence.
+	return records(ctx, tx, `WITH connected AS (
+		SELECT c.id,c.app_id,c.enabled FROM channels c WHERE `+mvpGlobalChannel+`
+	)
+	SELECT id,app_id,enabled FROM connected
+	UNION ALL
+	SELECT c.app_id,c.app_id,c.enabled FROM channels c
+	WHERE c.id IN (?,?) AND NOT EXISTS(SELECT 1 FROM connected g WHERE g.id=c.app_id)
+	ORDER BY 1`, mvpChannelView, mvpChannel(project, "codex"), mvpChannel(project, "antigravity"))
+}
+
+func mvpReadProject(ctx context.Context, tx *sql.Tx, id string) (object, error) {
 	p, err := mvpProjectByID(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}
-	channels, err := records(ctx, tx, "SELECT app_id,enabled FROM channels WHERE id IN (?,?) ORDER BY rowid", func(row *sql.Rows) (object, error) {
-		var provider string
-		var enabled bool
-		err := row.Scan(&provider, &enabled)
-		return object{"id": provider, "provider": provider, "name": mvpChannelName(provider), "enabled": enabled,
-			"quota": object{"status": "unknown"}}, err
-	}, mvpChannel(id, "codex"), mvpChannel(id, "antigravity"))
+	channels, err := mvpProjectChannels(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}
-	positions, err := records(ctx, tx, `SELECT p.id,p.name,p.prompt,p.default_group,a.position_id IS NOT NULL FROM positions p
-		LEFT JOIN mvp_archived_positions a ON a.position_id=p.id
-		WHERE p.project_id=? AND (? OR a.position_id IS NULL) ORDER BY p.rowid`, func(row *sql.Rows) (object, error) {
-		var id, name, prompt, group string
-		var archived bool
-		err := row.Scan(&id, &name, &prompt, &group, &archived)
-		view := object{"id": id, "name": name, "prompt": prompt, "default_group": group}
-		if archived {
-			view["archived"] = true
-		}
-		return view, err
-	}, id, includeArchived)
+	employees, err := mvpOrgEmployees(ctx, tx, ` AND e.id IN (
+		SELECT manager_id FROM mvp_cases WHERE project_id=?1 UNION
+		SELECT value FROM mvp_cases AS c,json_each(c.roster) WHERE c.project_id=?1 UNION
+		SELECT bound_employee_id FROM mvp_tasks WHERE project_id=?1 UNION
+		SELECT employee_id FROM team_members WHERE team_id IN (SELECT team_id FROM mvp_cases WHERE project_id=?1)
+	)`, id)
 	if err != nil {
 		return nil, err
 	}
-	employees, err := records(ctx, tx, `SELECT e.id,e.position_id,e.grp,e.name,e.config,e.archived FROM employees e
-		JOIN positions p ON p.id=e.position_id WHERE p.project_id=? ORDER BY e.rowid`, func(row *sql.Rows) (object, error) {
-		var id, position, group, name string
-		var raw []byte
-		var archived bool
-		if err := row.Scan(&id, &position, &group, &name, &raw, &archived); err != nil {
-			return nil, err
-		}
-		var c config
-		err := json.Unmarshal(raw, &c)
-		return object{"id": id, "position_id": position, "group": group, "name": name, "channel_id": c.Harness,
-			"model": c.Model, "effort": c.Effort, "instructions": c.Duty, "enabled": !archived}, err
-	}, id)
+	teams, err := mvpOrgTeams(ctx, tx, `WHERE t.id IN (SELECT team_id FROM mvp_cases WHERE project_id=?)`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +180,7 @@ func mvpReadProject(ctx context.Context, tx *sql.Tx, id string, includeArchived 
 	if err != nil {
 		return nil, err
 	}
-	return object{"project": p, "channels": channels, "positions": positions, "employees": employees, "tasks": tasks, "cases": cases}, nil
+	return object{"project": p, "channels": channels, "teams": teams, "employees": employees, "tasks": tasks, "cases": cases}, nil
 }
 
 const mvpPublicTask = `NOT EXISTS(SELECT 1 FROM mvp_case_turns turn WHERE turn.project_id=t.project_id AND turn.task_id=t.id)`
@@ -177,12 +188,12 @@ const mvpPublicTask = `NOT EXISTS(SELECT 1 FROM mvp_case_turns turn WHERE turn.p
 func mvpReadTasks(ctx context.Context, tx *sql.Tx, project string) ([]mvpTask, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.title,
 		coalesce((SELECT json_extract(a.value,'$.objective') FROM json_each(c.plan,'$.assignments') a
-		WHERE json_extract(a.value,'$.task_id')=t.id),t.objective),t.acceptance,
-		coalesce(c.id,''),coalesce(c.title,''),coalesce(ca.plan_version,0)
+		WHERE json_extract(a.value,'$.task_id')=t.id),t.objective),t.acceptance,coalesce(t.bound_employee_id,''),
+		coalesce(c.id,''),coalesce(c.title,''),coalesce(ca.plan_version,0),coalesce(c.team_id,'')
 		FROM mvp_tasks t
 		LEFT JOIN mvp_case_assignments ca ON ca.project_id=t.project_id AND ca.task_id=t.id
 		LEFT JOIN mvp_cases c ON c.project_id=ca.project_id AND c.id=ca.case_id
-		WHERE t.project_id=? AND `+mvpPublicTask+`
+		WHERE t.project_id=? AND t.bound_employee_id IS NOT NULL AND `+mvpPublicTask+`
 		ORDER BY t.rowid`, project)
 	if err != nil {
 		return nil, err
@@ -190,13 +201,16 @@ func mvpReadTasks(ctx context.Context, tx *sql.Tx, project string) ([]mvpTask, e
 	defer rows.Close()
 	tasks := []mvpTask{}
 	for rows.Next() {
-		var caseID, caseTitle string
+		var caseID, caseTitle, team string
 		var version int
-		t, err := scanMVPTask(rows, &caseID, &caseTitle, &version)
+		t, err := scanMVPTask(rows, &caseID, &caseTitle, &version, &team)
 		if err != nil {
 			return nil, err
 		}
 		t.CaseID, t.CaseTitle, t.CaseVersion = caseID, caseTitle, version
+		if team != "" {
+			t.Binding = mvpBinding{Kind: "team", Team: team, Case: caseID}
+		}
 		tasks = append(tasks, t)
 	}
 	if err = rows.Err(); err != nil {
@@ -241,7 +255,10 @@ func mvpIncludeExecution(ctx context.Context, tx *sql.Tx, project string, t *mvp
 		if err = json.Unmarshal(raw, &e); err != nil {
 			return err
 		}
-		x.ID, x.Employee, x.Channel = e.ID, e.Employee, e.Config.Harness
+		x.ID, x.Employee, x.Channel = e.ID, e.Employee, e.EmployeeChannel
+		if x.Channel == "" {
+			x.Channel = e.Config.Harness
+		}
 		x.Model, x.Effort = e.Config.Model, e.Config.Effort
 		x.State = e.State
 		switch {
@@ -328,9 +345,13 @@ func mvpExecutionError(detail string) string {
 
 func mvpPinnedEmployee(ctx context.Context, tx *sql.Tx, e execution) error {
 	var archived, enabled bool
+	channel := e.EmployeeChannel
+	if channel == "" {
+		channel = e.Config.ChannelID
+	}
 	err := tx.QueryRowContext(ctx, `SELECT e.archived,c.enabled FROM employees e
 	JOIN positions p ON p.id=e.position_id JOIN channels c ON c.id=?
-	WHERE p.project_id=? AND e.id=?`, e.Config.ChannelID, e.Project, e.Employee).Scan(&archived, &enabled)
+	WHERE p.level='global' AND NOT p.archived AND e.id=?`, channel, e.Employee).Scan(&archived, &enabled)
 	switch {
 	case errors.Is(err, sql.ErrNoRows) || archived:
 		return reject("employee_unavailable", "所选员工不可用。")

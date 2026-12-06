@@ -358,7 +358,7 @@ func TestExecutionDisplayLeavesAdmissionUnchanged(t *testing.T) {
 func TestMVPExecutionDisplayRequiresAttemptAndBoundSession(t *testing.T) {
 	f := newTaskEventFixture(t)
 	ctx, s, resolve := f.ctx, f.store, fixtureDisplayProgram(t)
-	task := f.call("task.create", "display-task", object{"project_id": f.project, "title": "读数测试",
+	task := f.call("task.create", "display-task", object{"project_id": f.project, "title": "读数测试", "employee_id": f.employee,
 		"objective": "核对读数归属", "acceptance": []string{"有回执"}}).Data.(object)["task_id"]
 	reply, err := s.CallMVP(ctx, MVPRequest{Op: "task.dispatch", ID: "display-run", Data: asJSON(t,
 		object{"project_id": f.project, "task_id": task, "employee_id": f.employee})}, resolve)

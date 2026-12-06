@@ -149,7 +149,7 @@
         "level": {"enum":["controller","coordinator","executor"]},
         "name": {"$ref":"#/$defs/Id"},
         "prompt": {"type":"string"},
-        "default_group": {"$ref":"#/$defs/EmployeeGroup"}
+        "group": {"$ref":"#/$defs/EmployeeGroup"}
       },
       "required": ["id","project_id","parent_id","level","name"]
     },
@@ -360,6 +360,7 @@
         "attempt": {"$ref":"#/$defs/Revision"},
         "employee_id": {"$ref":"#/$defs/Id"},
         "initial_config": {"$ref":"#/$defs/Configuration"},
+        "employee_channel_id": {"$ref":"#/$defs/Id"},
         "channel_revision": {"$ref":"#/$defs/Revision"},
         "objective": {"$ref":"#/$defs/VersionRef"},
         "cycle_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},

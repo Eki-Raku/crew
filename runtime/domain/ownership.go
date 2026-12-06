@@ -158,8 +158,9 @@ func (s *Store) BindSession(ctx context.Context, b SessionBinding) error {
 				return reject("employee_busy", "Employee has another reserved execution.")
 			}
 			var scope, harness string
-			err = tx.QueryRowContext(ctx, `SELECT coalesce(p.project_id,''), c.app_id FROM employees e JOIN positions p ON e.position_id=p.id
-            JOIN channels c ON c.id=e.channel_id WHERE e.id=?`, b.EmployeeID).Scan(&scope, &harness)
+			err = tx.QueryRowContext(ctx, `SELECT CASE WHEN p.level='global' AND EXISTS(SELECT 1 FROM mvp_projects WHERE project_id=?)
+				THEN ? ELSE coalesce(p.project_id,'') END,c.app_id FROM employees e JOIN positions p ON e.position_id=p.id
+            JOIN channels c ON c.id=e.channel_id WHERE e.id=?`, b.ProjectID, b.ProjectID, b.EmployeeID).Scan(&scope, &harness)
 			if errors.Is(err, sql.ErrNoRows) {
 				return reject("not_found", "Unknown execution employee.")
 			}

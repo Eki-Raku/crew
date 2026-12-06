@@ -35,7 +35,7 @@ var monitorSQL string
 var machineQuotaDDL string
 
 const applicationID = 0x43525731 // CRW1
-const schemaVersion = 15
+const schemaVersion = 16
 const contractVersion = "crew.v1"
 
 type ChannelProbeRequest struct {
@@ -190,8 +190,8 @@ func initializeControl(tx *sql.Tx) error {
 	if err := initializeLocalUsage(tx); err != nil {
 		return err
 	}
-	if version < 15 {
-		if err := migrateEmployeeGroups(tx); err != nil {
+	if version < 16 {
+		if err := upgradeOrganizationV16(tx, version); err != nil {
 			return err
 		}
 	}
@@ -211,7 +211,7 @@ func initializedControl(tx *sql.Tx) (int, bool, error) {
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='claude_usage_receipts') AND
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_request_usage') AND
 		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN (
-			'mvp_archived_projects','mvp_archived_positions'))=2 AND
+			'mvp_archived_projects','teams','team_roles','team_members'))=4 AND
 		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN (
 			'machine_quota_samples','machine_quota_hourly','machine_channel_sample_state','machine_collector_settings'))=4`).Scan(&ready)
 	return version, ready, err

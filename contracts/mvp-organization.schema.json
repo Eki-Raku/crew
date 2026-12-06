@@ -4,72 +4,172 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["request", "response"],
-  "properties": {
-    "request": {"$ref": "#/$defs/Request"},
-    "response": {"$ref": "#/$defs/Response"}
-  },
+  "properties": {"request": {"$ref": "#/$defs/Request"}, "response": {"$ref": "#/$defs/Response"}},
   "allOf": [
     {
       "if": {"properties": {"request": {"properties": {"op": {"const": "workspace.read"}}}}},
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/Workspace"}}}}}
     },
     {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "workspace.employees.read"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/EmployeePage"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "master.overview.read"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/MasterOverview"}}}}}
+    },
+    {
       "if": {"properties": {"request": {"properties": {"op": {"const": "project.read"}}}}},
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ProjectView"}}}}}
     },
     {
-      "if": {"properties": {"request": {"properties": {"op": {"const": "workspace.employees.read"}}}}},
-      "then": {"properties": {"response": {"properties": {
-        "data": {"$ref": "#/$defs/EmployeePage"},
-        "error": {"properties": {"code": {"enum": ["invalid_request", "not_found", "cursor_invalid"]}}}
-      }}}},
-      "else": {"properties": {"response": {"properties": {"error": {"properties": {"code": {"not": {"const": "cursor_invalid"}}}}}}}}
-    },
-    {
-      "if": {"properties": {"request": {"properties": {"op": {"enum": ["project.create", "project.update", "project.archive"]}}}}},
+      "if": {"properties": {"request": {"properties": {"op": {"const": "project.create"}}}}},
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ProjectReceipt"}}}}}
     },
     {
-      "if": {"properties": {"request": {"properties": {"op": {"enum": ["position.create", "position.update", "position.archive"]}}}}},
+      "if": {"properties": {"request": {"properties": {"op": {"const": "project.update"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ProjectReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "project.archive"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ProjectArchive"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "position.create"}}}}},
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/PositionReceipt"}}}}}
     },
     {
-      "if": {"properties": {"request": {"properties": {"op": {"enum": ["project.archive", "position.archive"]}}}}},
-      "then": {"properties": {"response": {"properties": {"data": {"required": ["archived"]}}}}},
-      "else": {"properties": {"response": {"properties": {"data": {"properties": {"archived": false}}}}}}
+      "if": {"properties": {"request": {"properties": {"op": {"const": "position.update"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/PositionReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "position.archive"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/PositionArchive"}}}}}
     },
     {
       "if": {"properties": {"request": {"properties": {"op": {"const": "employee.save"}}}}},
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/EmployeeReceipt"}}}}}
     },
     {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "team.create"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/TeamReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "team.update"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/TeamReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "team.archive"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/TeamArchive"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "team.member.set"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/TeamMemberCommand"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "team.member.remove"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/TeamMemberCommand"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "channel.enable"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ChannelReceipt"}}}}}
+    },
+    {
       "if": {"properties": {"request": {"properties": {"op": {"const": "channel.models"}}}}},
-      "then": {
-        "properties": {"response": {"properties": {
-          "data": {"$ref": "#/$defs/ChannelModelCatalog"},
-          "error": {"properties": {"code": {"const": "invalid_request"}}}
-        }}}
-      }
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ChannelModelCatalog"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "case.create"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/CaseReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "case.read"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/CaseView"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "case.roster"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/CaseReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "case.message"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/CaseMessageReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "case.dispatch"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/CaseDispatchReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "task.create"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/TaskReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "task.dispatch"}}}}},
+      "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ExecutionReceipt"}}}}}
     }
   ],
   "$defs": {
     "ID": {"type": "string", "minLength": 1},
-    "EmployeeGroup": {"enum": ["management", "execution"]},
-    "PositionPrompt": {"type": "string", "description": "At most 8000 Unicode code points after trimming.", "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*[\\s\\S]{0,8000}[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"},
+    "PositionPrompt": {
+      "type": "string",
+      "description": "At most 8000 Unicode code points after trimming.",
+      "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*[\\s\\S]{0,8000}[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"
+    },
     "Request": {
       "type": "object",
       "additionalProperties": false,
       "required": ["op", "data"],
       "properties": {
-        "op": {"enum": ["workspace.read", "workspace.employees.read", "project.read", "project.create", "project.update", "project.archive", "position.create", "position.update", "position.archive", "employee.save", "channel.models"]},
+        "op": {
+          "enum": [
+            "workspace.read",
+            "workspace.employees.read",
+            "master.overview.read",
+            "project.read",
+            "project.create",
+            "project.update",
+            "project.archive",
+            "position.create",
+            "position.update",
+            "position.archive",
+            "employee.save",
+            "team.create",
+            "team.update",
+            "team.archive",
+            "team.member.set",
+            "team.member.remove",
+            "channel.enable",
+            "channel.models",
+            "case.create",
+            "case.read",
+            "case.roster",
+            "case.message",
+            "case.dispatch",
+            "task.create",
+            "task.dispatch"
+          ]
+        },
         "request_id": {"type": "string", "pattern": "\\S", "maxLength": 128},
         "data": {"type": "object"}
       },
-      "if": {"properties": {"op": {"enum": ["workspace.read", "workspace.employees.read", "project.read", "channel.models"]}}},
+      "if": {
+        "properties": {
+          "op": {
+            "enum": [
+              "workspace.read",
+              "workspace.employees.read",
+              "master.overview.read",
+              "project.read",
+              "channel.models",
+              "case.read"
+            ]
+          }
+        }
+      },
       "else": {"required": ["request_id"]},
       "oneOf": [
         {"properties": {"op": {"const": "workspace.read"}, "data": {"$ref": "#/$defs/WorkspaceQuery"}}},
         {"properties": {"op": {"const": "workspace.employees.read"}, "data": {"$ref": "#/$defs/EmployeePageQuery"}}},
+        {"properties": {"op": {"const": "master.overview.read"}, "data": {"$ref": "#/$defs/EmptyQuery"}}},
         {"properties": {"op": {"const": "project.read"}, "data": {"$ref": "#/$defs/ProjectQuery"}}},
         {"properties": {"op": {"const": "project.create"}, "data": {"$ref": "#/$defs/ProjectCreate"}}},
         {"properties": {"op": {"const": "project.update"}, "data": {"$ref": "#/$defs/ProjectUpdate"}}},
@@ -78,73 +178,94 @@
         {"properties": {"op": {"const": "position.update"}, "data": {"$ref": "#/$defs/PositionUpdate"}}},
         {"properties": {"op": {"const": "position.archive"}, "data": {"$ref": "#/$defs/PositionArchive"}}},
         {"properties": {"op": {"const": "employee.save"}, "data": {"$ref": "#/$defs/EmployeeSave"}}},
-        {"properties": {"op": {"const": "channel.models"}, "data": {"$ref": "#/$defs/ChannelModelsQuery"}}}
+        {"properties": {"op": {"const": "team.create"}, "data": {"$ref": "#/$defs/TeamCreate"}}},
+        {"properties": {"op": {"const": "team.update"}, "data": {"$ref": "#/$defs/TeamUpdate"}}},
+        {"properties": {"op": {"const": "team.archive"}, "data": {"$ref": "#/$defs/TeamArchive"}}},
+        {"properties": {"op": {"const": "team.member.set"}, "data": {"$ref": "#/$defs/TeamMemberCommand"}}},
+        {"properties": {"op": {"const": "team.member.remove"}, "data": {"$ref": "#/$defs/TeamMemberCommand"}}},
+        {"properties": {"op": {"const": "channel.enable"}, "data": {"$ref": "#/$defs/ChannelEnable"}}},
+        {"properties": {"op": {"const": "channel.models"}, "data": {"$ref": "#/$defs/ChannelModelsQuery"}}},
+        {"properties": {"op": {"const": "case.create"}, "data": {"$ref": "#/$defs/CaseCreate"}}},
+        {"properties": {"op": {"const": "case.read"}, "data": {"$ref": "#/$defs/CaseQuery"}}},
+        {"properties": {"op": {"const": "case.roster"}, "data": {"$ref": "#/$defs/CaseRoster"}}},
+        {"properties": {"op": {"const": "case.message"}, "data": {"$ref": "#/$defs/CaseMessage"}}},
+        {"properties": {"op": {"const": "case.dispatch"}, "data": {"$ref": "#/$defs/CaseDispatch"}}},
+        {"properties": {"op": {"const": "task.create"}, "data": {"$ref": "#/$defs/TaskCreate"}}},
+        {"properties": {"op": {"const": "task.dispatch"}, "data": {"$ref": "#/$defs/TaskDispatch"}}}
       ]
     },
-    "WorkspaceQuery": {
-      "additionalProperties": false,
-      "properties": {"include_archived": {"type": "boolean"}}
-    },
+    "WorkspaceQuery": {"additionalProperties": false, "properties": {"include_archived": {"type": "boolean"}}},
     "ProjectQuery": {
       "additionalProperties": false,
       "required": ["project_id"],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "include_archived": {"type": "boolean"}}
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "include_archived": {"type": "boolean"}},
+      "type": "object"
     },
     "ProjectCreate": {
       "additionalProperties": false,
       "required": ["name", "directory"],
-      "properties": {"name": {"type": "string"}, "directory": {"type": "string"}}
+      "properties": {"name": {"type": "string"}, "directory": {"type": "string"}},
+      "type": "object"
     },
     "ProjectUpdate": {
       "additionalProperties": false,
       "required": ["project_id"],
       "anyOf": [{"required": ["name"]}, {"required": ["directory"]}],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "directory": {"type": "string"}}
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "directory": {"type": "string"}},
+      "type": "object"
     },
     "ProjectArchive": {
       "additionalProperties": false,
       "required": ["project_id", "archived"],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "archived": {"type": "boolean"}}
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "archived": {"type": "boolean"}},
+      "type": "object"
     },
     "PositionCreate": {
+      "type": "object",
       "additionalProperties": false,
-      "required": ["project_id", "name"],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "prompt": {"$ref": "#/$defs/PositionPrompt"}, "default_group": {"$ref": "#/$defs/EmployeeGroup"}}
+      "properties": {
+        "name": {"type": "string", "pattern": "\\S"},
+        "prompt": {"$ref": "#/$defs/PositionPrompt"},
+        "group": {"$ref": "#/$defs/PositionGroup"}
+      },
+      "required": ["name", "group"]
     },
     "PositionUpdate": {
+      "type": "object",
       "additionalProperties": false,
-      "required": ["project_id", "position_id"],
-      "anyOf": [{"required": ["name"]}, {"required": ["prompt"]}, {"required": ["default_group"]}],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "prompt": {"$ref": "#/$defs/PositionPrompt"}, "default_group": {"$ref": "#/$defs/EmployeeGroup"}}
+      "properties": {
+        "position_id": {"$ref": "#/$defs/ID"},
+        "name": {"type": "string", "pattern": "\\S"},
+        "prompt": {"$ref": "#/$defs/PositionPrompt"},
+        "group": {"$ref": "#/$defs/PositionGroup"}
+      },
+      "required": ["position_id"],
+      "anyOf": [{"required": ["name"]}, {"required": ["prompt"]}, {"required": ["group"]}]
     },
     "PositionArchive": {
+      "type": "object",
       "additionalProperties": false,
-      "required": ["project_id", "position_id", "archived"],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "archived": {"type": "boolean"}}
+      "properties": {"position_id": {"$ref": "#/$defs/ID"}, "archived": {"type": "boolean"}},
+      "required": ["position_id", "archived"]
     },
     "EmployeeSave": {
+      "type": "object",
       "additionalProperties": false,
-      "required": ["project_id", "position_id", "group", "name", "channel_id"],
       "properties": {
-        "project_id": {"$ref": "#/$defs/ID"},
         "employee_id": {"$ref": "#/$defs/ID"},
+        "name": {"type": "string", "pattern": "\\S"},
         "position_id": {"$ref": "#/$defs/ID"},
-        "group": {"$ref": "#/$defs/EmployeeGroup"},
-        "name": {"type": "string"},
-        "channel_id": {"enum": ["codex", "antigravity"]},
+        "channel_id": {"$ref": "#/$defs/ID"},
         "model": {"type": "string"},
         "effort": {"type": "string"},
         "instructions": {"type": "string"},
         "enabled": {"type": "boolean"}
-      }
+      },
+      "required": ["name", "position_id", "channel_id"]
     },
     "ChannelModelsQuery": {
       "required": ["channel_id"],
-      "properties": {
-        "channel_id": {"type": "string", "pattern": "\\S"},
-        "refresh": {"type": "boolean"},
-        "project_id": {}
-      }
+      "properties": {"channel_id": {"type": "string", "pattern": "\\S"}, "refresh": {"type": "boolean"}, "project_id": {}}
     },
     "ChannelModelCatalog": {
       "type": "object",
@@ -153,7 +274,9 @@
       "properties": {
         "channel_id": {"type": "string", "pattern": "\\S"},
         "status": {"enum": ["known", "unavailable"]},
-        "reason": {"enum": ["no_cache", "invalid_cache", "cli_missing", "timeout", "command_failed", "parse_failed", "unsupported"]},
+        "reason": {
+          "enum": ["no_cache", "invalid_cache", "cli_missing", "timeout", "command_failed", "parse_failed", "unsupported"]
+        },
         "source_label": {"$ref": "#/$defs/ID"},
         "fetched_at": {"$ref": "#/$defs/ID"},
         "models": {"type": "array", "items": {"$ref": "#/$defs/ChannelModelCandidate"}}
@@ -179,87 +302,101 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["ok"],
-      "properties": {
-        "ok": {"type": "boolean"},
-        "data": {"type": "object"},
-        "error": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["code", "message"],
-          "properties": {
-            "code": {"enum": ["invalid_request", "not_found", "conflict", "directory_unavailable", "channel_disabled", "cursor_invalid"]},
-            "message": {"type": "string", "minLength": 1}
-          }
-        }
-      },
+      "properties": {"ok": {"type": "boolean"}, "data": {"type": "object"}, "error": {"$ref": "#/$defs/Problem"}},
       "if": {"properties": {"ok": {"const": true}}},
       "then": {"required": ["data"], "properties": {"error": false}},
       "else": {"required": ["error"], "properties": {"data": false}}
     },
     "ProjectReceipt": {
+      "type": "object",
       "additionalProperties": false,
-      "required": ["project_id"],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "archived": {"type": "boolean"}}
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}},
+      "required": ["project_id"]
     },
     "PositionReceipt": {
+      "type": "object",
       "additionalProperties": false,
-      "required": ["position_id"],
-      "properties": {"position_id": {"$ref": "#/$defs/ID"}, "archived": {"type": "boolean"}}
+      "properties": {"position_id": {"$ref": "#/$defs/ID"}},
+      "required": ["position_id"]
     },
     "EmployeeReceipt": {
       "additionalProperties": false,
       "required": ["employee_id"],
-      "properties": {"employee_id": {"$ref": "#/$defs/ID"}}
+      "properties": {"employee_id": {"$ref": "#/$defs/ID"}},
+      "type": "object"
     },
     "Project": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "name", "directory"],
       "properties": {
-        "id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "directory": {"type": "string"}, "archived": {"const": true}
+        "id": {"$ref": "#/$defs/ID"},
+        "name": {"type": "string"},
+        "directory": {"type": "string"},
+        "archived": {"const": true}
       }
     },
     "Workspace": {
+      "type": "object",
       "additionalProperties": false,
-      "required": ["projects"],
-      "properties": {"projects": {"type": "array", "items": {"$ref": "#/$defs/Project"}}}
-    },
-    "ProjectView": {
-      "additionalProperties": false,
-      "required": ["project", "channels", "positions", "employees", "tasks", "cases"],
       "properties": {
-        "project": {"$ref": "#/$defs/Project"},
-        "channels": {"type": "array", "items": {"type": "object"}},
+        "projects": {"type": "array", "items": {"$ref": "#/$defs/Project"}},
         "positions": {"type": "array", "items": {"$ref": "#/$defs/Position"}},
         "employees": {"type": "array", "items": {"$ref": "#/$defs/Employee"}},
-        "tasks": {"type": "array", "items": {"type": "object"}},
-        "cases": {"type": "array", "items": {"type": "object"}}
-      }
+        "teams": {"type": "array", "items": {"$ref": "#/$defs/Team"}},
+        "channels": {"type": "array", "items": {"$ref": "#/$defs/Channel"}},
+        "onboarding": {"$ref": "#/$defs/Onboarding"}
+      },
+      "required": ["projects", "positions", "employees", "teams", "channels", "onboarding"]
+    },
+    "ProjectView": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {"$ref": "#/$defs/Project"},
+        "channels": {"type": "array", "items": {"$ref": "#/$defs/Channel"}},
+        "teams": {"type": "array", "items": {"$ref": "#/$defs/Team"}},
+        "employees": {"type": "array", "items": {"$ref": "#/$defs/Employee"}},
+        "tasks": {"type": "array", "items": {"$ref": "#/$defs/TaskView"}},
+        "cases": {"type": "array", "items": {"$ref": "#/$defs/CaseSummary"}}
+      },
+      "required": ["project", "channels", "teams", "employees", "tasks", "cases"]
     },
     "Position": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "prompt", "default_group"],
-      "properties": {"id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "prompt": {"type": "string", "maxLength": 8000}, "default_group": {"$ref": "#/$defs/EmployeeGroup"}, "archived": {"const": true}}
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"},
+        "name": {"type": "string"},
+        "prompt": {"type": "string", "maxLength": 8000},
+        "group": {"$ref": "#/$defs/PositionGroup"},
+        "archived": {"type": "boolean"}
+      },
+      "required": ["id", "name", "prompt", "group", "archived"]
     },
     "EmployeePageQuery": {
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": ["boolean", "null"]},
         "query": {"type": "string"},
-        "project_id": {"$ref": "#/$defs/ID"}, "channel_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"},
-        "group": {"$ref": "#/$defs/EmployeeGroup"},
+        "channel_id": {"$ref": "#/$defs/ID"},
+        "position_id": {"$ref": "#/$defs/ID"},
+        "group": {"$ref": "#/$defs/PositionGroup"},
         "models": {"type": "array", "items": {"type": ["string", "null"]}},
         "limit": {"type": "integer", "minimum": 1, "maximum": 200},
-        "page_cursor": {"$ref": "#/$defs/ID"}
-      }
+        "page_cursor": {"$ref": "#/$defs/ID"},
+        "team_id": {"$ref": "#/$defs/ID"}
+      },
+      "dependentRequired": {"group": ["team_id"]},
+      "type": "object"
     },
     "EmployeePage": {
       "type": "object",
       "additionalProperties": false,
       "required": ["generated_at", "revision", "total", "employees", "next_page_cursor"],
       "properties": {
-        "generated_at": {"type": "string", "format": "date-time"}, "revision": {"$ref": "#/$defs/ID"},
+        "generated_at": {"type": "string", "format": "date-time"},
+        "revision": {"$ref": "#/$defs/ID"},
         "total": {"type": "integer", "minimum": 0},
         "employees": {"type": "array", "items": {"$ref": "#/$defs/EmployeeRow"}},
         "next_page_cursor": {"type": ["string", "null"]}
@@ -268,26 +405,513 @@
     "EmployeeRow": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "enabled", "project_id", "project_name", "channel_id", "channel_key", "channel_name", "position_id", "position_name", "group", "model", "quota", "activity_state", "last_activity_at"],
+      "required": [
+        "id",
+        "name",
+        "enabled",
+        "channel_id",
+        "channel_key",
+        "channel_name",
+        "position_id",
+        "position_name",
+        "model",
+        "quota",
+        "activity_state",
+        "last_activity_at",
+        "teams"
+      ],
       "properties": {
-        "id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "enabled": {"type": "boolean"},
-        "project_id": {"$ref": "#/$defs/ID"}, "project_name": {"type": "string"},
-        "channel_id": {"$ref": "#/$defs/ID"}, "channel_key": {"$ref": "#/$defs/ID"}, "channel_name": {"type": "string"},
-        "position_id": {"$ref": "#/$defs/ID"}, "position_name": {"type": "string"}, "group": {"$ref": "#/$defs/EmployeeGroup"},
+        "id": {"$ref": "#/$defs/ID"},
+        "name": {"type": "string"},
+        "enabled": {"type": "boolean"},
+        "channel_id": {"$ref": "#/$defs/ID"},
+        "channel_key": {"$ref": "#/$defs/ID"},
+        "channel_name": {"type": "string"},
+        "position_id": {"$ref": "#/$defs/ID"},
+        "position_name": {"type": "string"},
         "model": {"type": ["string", "null"]},
-        "quota": {"type": "object", "required": ["status"], "properties": {"status": {"const": "unknown"}}, "additionalProperties": false},
-        "activity_state": {"type": "null"}, "last_activity_at": {"type": "null"}
+        "quota": {
+          "type": "object",
+          "required": ["status"],
+          "properties": {"status": {"const": "unknown"}},
+          "additionalProperties": false
+        },
+        "activity_state": {"type": "null"},
+        "last_activity_at": {"type": "null"},
+        "teams": {"type": "array", "items": {"$ref": "#/$defs/EmployeeMembership"}}
       }
     },
     "Employee": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "position_id", "group", "name", "channel_id", "model", "effort", "instructions", "enabled"],
       "properties": {
-        "id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "group": {"$ref": "#/$defs/EmployeeGroup"}, "name": {"type": "string"},
-        "channel_id": {"enum": ["codex", "antigravity"]},
-        "model": {"type": "string"}, "effort": {"type": "string"}, "instructions": {"type": "string"}, "enabled": {"type": "boolean"}
-      }
+        "id": {"$ref": "#/$defs/ID"},
+        "position_name": {"type": "string"},
+        "name": {"type": "string"},
+        "position_id": {"$ref": "#/$defs/ID"},
+        "channel_id": {"$ref": "#/$defs/ID"},
+        "model": {"type": "string"},
+        "effort": {"type": "string"},
+        "instructions": {"type": "string"},
+        "enabled": {"type": "boolean"}
+      },
+      "required": ["id", "position_name", "name", "position_id", "channel_id", "model", "effort", "instructions", "enabled"]
+    },
+    "PositionGroup": {"enum": ["management", "execution"]},
+    "TeamRoleInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"position_id": {"$ref": "#/$defs/ID"}},
+      "required": ["position_id"]
+    },
+    "TeamRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"position_id": {"$ref": "#/$defs/ID"}, "group": {"$ref": "#/$defs/PositionGroup"}},
+      "required": ["position_id", "group"]
+    },
+    "TeamMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"employee_id": {"$ref": "#/$defs/ID"}, "group": {"$ref": "#/$defs/PositionGroup"}},
+      "required": ["employee_id", "group"]
+    },
+    "TeamCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "\\S"},
+        "description": {"type": "string"},
+        "roles": {"type": "array", "items": {"$ref": "#/$defs/TeamRoleInput"}}
+      },
+      "required": ["name"]
+    },
+    "TeamUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "team_id": {"$ref": "#/$defs/ID"},
+        "name": {"type": "string", "pattern": "\\S"},
+        "description": {"type": "string"},
+        "roles": {"type": "array", "items": {"$ref": "#/$defs/TeamRoleInput"}}
+      },
+      "required": ["team_id"],
+      "anyOf": [{"required": ["name"]}, {"required": ["description"]}, {"required": ["roles"]}]
+    },
+    "TeamArchive": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"team_id": {"$ref": "#/$defs/ID"}, "archived": {"type": "boolean"}},
+      "required": ["team_id", "archived"]
+    },
+    "TeamReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"team_id": {"$ref": "#/$defs/ID"}},
+      "required": ["team_id"]
+    },
+    "TeamMemberCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"team_id": {"$ref": "#/$defs/ID"}, "employee_id": {"$ref": "#/$defs/ID"}},
+      "required": ["team_id", "employee_id"]
+    },
+    "Team": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"},
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "archived": {"type": "boolean"},
+        "roles": {"type": "array", "items": {"$ref": "#/$defs/TeamRole"}},
+        "members": {"type": "array", "items": {"$ref": "#/$defs/TeamMember"}}
+      },
+      "required": ["id", "name", "description", "archived", "roles", "members"]
+    },
+    "ChannelEnable": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"channel_id": {"$ref": "#/$defs/ID"}, "enabled": {"type": "boolean"}},
+      "required": ["channel_id", "enabled"]
+    },
+    "ChannelReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"channel_id": {"$ref": "#/$defs/ID"}},
+      "required": ["channel_id"]
+    },
+    "Channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"},
+        "provider": {"enum": ["codex", "antigravity"]},
+        "name": {"type": "string"},
+        "enabled": {"type": "boolean"},
+        "quota": {"type": "object"},
+        "source_label": {"type": "string"},
+        "fetched_at": {"type": "string"},
+        "model_catalog": {"type": "array", "items": {"type": "object"}}
+      },
+      "required": ["id", "provider", "name", "enabled", "quota"]
+    },
+    "Onboarding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "channels_enabled": {"type": "integer", "minimum": 0},
+        "employees": {"type": "integer", "minimum": 0},
+        "teams_with_members": {"type": "integer", "minimum": 0}
+      },
+      "required": ["channels_enabled", "employees", "teams_with_members"]
+    },
+    "EmployeeMembership": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"team_id": {"$ref": "#/$defs/ID"}, "team_name": {"type": "string"}, "group": {"$ref": "#/$defs/PositionGroup"}},
+      "required": ["team_id", "team_name", "group"]
+    },
+    "CaseBinding": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"kind": {"const": "employee"}, "employee_id": {"$ref": "#/$defs/ID"}},
+          "required": ["kind", "employee_id"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"kind": {"const": "team"}, "team_id": {"$ref": "#/$defs/ID"}},
+          "required": ["kind", "team_id"]
+        }
+      ]
+    },
+    "TaskBinding": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"kind": {"const": "employee"}, "employee_id": {"$ref": "#/$defs/ID"}},
+          "required": ["kind", "employee_id"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"kind": {"const": "team"}, "team_id": {"$ref": "#/$defs/ID"}, "case_id": {"$ref": "#/$defs/ID"}},
+          "required": ["kind", "team_id", "case_id"]
+        }
+      ]
+    },
+    "Brief": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"name": {"type": "string", "pattern": "^[^/]+\\.[mM][dD]$"}, "markdown": {"type": "string", "pattern": "\\S"}},
+      "required": ["name", "markdown"]
+    },
+    "CaseCreate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project_id": {"$ref": "#/$defs/ID"},
+            "title": {"type": "string", "pattern": "\\S"},
+            "brief": {"$ref": "#/$defs/Brief"},
+            "team_id": {"$ref": "#/$defs/ID"},
+            "manager_id": {"$ref": "#/$defs/ID"},
+            "employee_ids": {"type": "array", "items": {"$ref": "#/$defs/ID"}, "uniqueItems": true}
+          },
+          "required": ["project_id", "title", "brief", "team_id", "manager_id"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project_id": {"$ref": "#/$defs/ID"},
+            "title": {"type": "string", "pattern": "\\S"},
+            "brief": {"$ref": "#/$defs/Brief"},
+            "employee_id": {"$ref": "#/$defs/ID"}
+          },
+          "required": ["project_id", "title", "brief", "employee_id"]
+        }
+      ]
+    },
+    "CaseRoster": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {"$ref": "#/$defs/ID"},
+        "case_id": {"$ref": "#/$defs/ID"},
+        "employee_ids": {"type": "array", "items": {"$ref": "#/$defs/ID"}, "uniqueItems": true}
+      },
+      "required": ["project_id", "case_id", "employee_ids"]
+    },
+    "CaseQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "case_id": {"$ref": "#/$defs/ID"}},
+      "required": ["project_id", "case_id"]
+    },
+    "CaseMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {"$ref": "#/$defs/ID"},
+        "case_id": {"$ref": "#/$defs/ID"},
+        "text": {"type": "string"},
+        "action": {"enum": ["discuss", "dispatch"]}
+      },
+      "required": ["project_id", "case_id", "action"]
+    },
+    "CaseDispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {"$ref": "#/$defs/ID"},
+        "case_id": {"$ref": "#/$defs/ID"},
+        "version": {"type": "integer", "minimum": 1}
+      },
+      "required": ["project_id", "case_id", "version"]
+    },
+    "CaseReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"case_id": {"$ref": "#/$defs/ID"}},
+      "required": ["case_id"]
+    },
+    "CaseMessageReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"case_id": {"$ref": "#/$defs/ID"}, "execution_id": {"$ref": "#/$defs/ID"}},
+      "required": ["case_id", "execution_id"]
+    },
+    "CaseDispatchReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {"$ref": "#/$defs/ID"},
+        "assignments": {"type": "array", "items": {"$ref": "#/$defs/AssignmentReceipt"}}
+      },
+      "required": ["case_id", "assignments"]
+    },
+    "Problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"code": {"type": "string", "pattern": "\\S"}, "message": {"type": "string", "pattern": "\\S"}},
+      "required": ["code", "message"]
+    },
+    "AssignmentReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "employee_id": {"$ref": "#/$defs/ID"},
+        "task_id": {"$ref": "#/$defs/ID"},
+        "execution_id": {"$ref": "#/$defs/ID"},
+        "error": {"$ref": "#/$defs/Problem"}
+      },
+      "required": ["employee_id", "task_id"],
+      "oneOf": [{"required": ["execution_id"]}, {"required": ["error"]}]
+    },
+    "CaseSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"},
+        "title": {"type": "string"},
+        "state": {"enum": ["discussing", "manager_running", "ready_to_dispatch", "dispatched", "unknown"]},
+        "manager_id": {"$ref": "#/$defs/ID"},
+        "employee_ids": {"type": "array", "items": {"$ref": "#/$defs/ID"}},
+        "binding": {"$ref": "#/$defs/CaseBinding"},
+        "team_id": {"$ref": "#/$defs/ID"},
+        "team_name": {"type": "string"}
+      },
+      "required": ["id", "title", "state", "manager_id", "employee_ids", "binding"],
+      "dependentRequired": {"team_id": ["team_name"], "team_name": ["team_id"]}
+    },
+    "CaseView": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"},
+        "title": {"type": "string"},
+        "state": {"enum": ["discussing", "manager_running", "ready_to_dispatch", "dispatched", "unknown"]},
+        "manager_id": {"$ref": "#/$defs/ID"},
+        "employee_ids": {"type": "array", "items": {"$ref": "#/$defs/ID"}},
+        "binding": {"$ref": "#/$defs/CaseBinding"},
+        "team_id": {"$ref": "#/$defs/ID"},
+        "team_name": {"type": "string"},
+        "brief": {"$ref": "#/$defs/Brief"},
+        "turns": {"type": "array", "items": {"$ref": "#/$defs/CaseTurn"}},
+        "plan": {"$ref": "#/$defs/CasePlan"}
+      },
+      "required": ["id", "title", "state", "manager_id", "employee_ids", "binding", "brief", "turns"],
+      "dependentRequired": {"team_id": ["team_name"], "team_name": ["team_id"]}
+    },
+    "CaseTurn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"},
+        "text": {"type": "string"},
+        "action": {"enum": ["discuss", "dispatch"]},
+        "execution": {"type": "object"},
+        "reply": {"type": "string"},
+        "questions": {"type": "array", "items": {"type": "string"}},
+        "error": {"type": "string"}
+      },
+      "required": ["id", "text", "action", "execution"]
+    },
+    "CasePlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"type": "integer", "minimum": 1},
+        "trigger": {"enum": ["requirements_clear", "user_instruction"]},
+        "objective": {"type": "string"},
+        "constraints": {"type": "array", "items": {"type": "string"}},
+        "acceptance": {"type": "array", "items": {"type": "string"}},
+        "assignments": {"type": "array", "items": {"$ref": "#/$defs/Assignment"}}
+      },
+      "required": ["version", "trigger", "objective", "constraints", "acceptance", "assignments"]
+    },
+    "Assignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "employee_id": {"$ref": "#/$defs/ID"},
+        "task_id": {"$ref": "#/$defs/ID"},
+        "title": {"type": "string"},
+        "scope": {"type": "string"},
+        "objective": {"type": "string"},
+        "brief_excerpt": {"type": "string"},
+        "constraints": {"type": "array", "items": {"type": "string"}},
+        "acceptance": {"type": "array", "items": {"type": "string"}},
+        "context_digest": {"$ref": "#/$defs/ID"},
+        "input_files": {"type": "array", "items": {"type": "string"}},
+        "sources": {"type": "array", "items": {"type": "object"}}
+      },
+      "required": [
+        "employee_id",
+        "task_id",
+        "title",
+        "scope",
+        "objective",
+        "brief_excerpt",
+        "constraints",
+        "acceptance",
+        "context_digest"
+      ]
+    },
+    "TaskCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {"$ref": "#/$defs/ID"},
+        "title": {"type": "string", "pattern": "\\S"},
+        "objective": {"type": "string", "pattern": "\\S"},
+        "acceptance": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1},
+        "employee_id": {"$ref": "#/$defs/ID"}
+      },
+      "required": ["project_id", "title", "objective", "acceptance", "employee_id"]
+    },
+    "TaskDispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "task_id": {"$ref": "#/$defs/ID"}, "employee_id": {"$ref": "#/$defs/ID"}},
+      "required": ["project_id", "task_id", "employee_id"]
+    },
+    "TaskReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"task_id": {"$ref": "#/$defs/ID"}},
+      "required": ["task_id"]
+    },
+    "ExecutionReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"execution_id": {"$ref": "#/$defs/ID"}},
+      "required": ["execution_id"]
+    },
+    "TaskView": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"},
+        "title": {"type": "string"},
+        "objective": {"type": "string"},
+        "acceptance": {"type": "array", "items": {"type": "string"}},
+        "state": {"type": "string"},
+        "executions": {"type": "array", "items": {"type": "object"}},
+        "binding": {"$ref": "#/$defs/TaskBinding"},
+        "case_id": {"$ref": "#/$defs/ID"},
+        "case_title": {"type": "string"},
+        "case_version": {"type": "integer", "minimum": 1},
+        "review": {"type": "object"}
+      },
+      "required": ["id", "title", "objective", "acceptance", "state", "executions", "binding"]
+    },
+    "EmptyQuery": {"type": "object", "additionalProperties": false, "properties": {}},
+    "TaskCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "total": {"type": "integer", "minimum": 0},
+        "active": {"type": "integer", "minimum": 0},
+        "waiting_review": {"type": "integer", "minimum": 0},
+        "done": {"type": "integer", "minimum": 0}
+      },
+      "required": ["total", "active", "waiting_review", "done"]
+    },
+    "GroupCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"members": {"type": "integer", "minimum": 0}, "enabled": {"type": "integer", "minimum": 0}},
+      "required": ["members", "enabled"]
+    },
+    "OverviewProjectRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}},
+      "required": ["id", "name"]
+    },
+    "OverviewProject": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "tasks": {"$ref": "#/$defs/TaskCounts"}},
+      "required": ["id", "name", "tasks"]
+    },
+    "OverviewTeam": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"},
+        "name": {"type": "string"},
+        "tasks": {"$ref": "#/$defs/TaskCounts"},
+        "management": {"$ref": "#/$defs/GroupCounts"},
+        "execution": {"$ref": "#/$defs/GroupCounts"},
+        "roles_unfilled": {"type": "array", "items": {"type": "string"}},
+        "projects": {"type": "array", "items": {"$ref": "#/$defs/OverviewProjectRef"}},
+        "archived": {"const": true}
+      },
+      "required": ["id", "name", "tasks", "management", "execution", "roles_unfilled", "projects"]
+    },
+    "MasterOverview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generated_at": {"type": "string", "format": "date-time"},
+        "teams": {"type": "array", "items": {"$ref": "#/$defs/OverviewTeam"}},
+        "solo": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"tasks": {"$ref": "#/$defs/TaskCounts"}},
+          "required": ["tasks"]
+        },
+        "projects": {"type": "array", "items": {"$ref": "#/$defs/OverviewProject"}}
+      },
+      "required": ["generated_at", "teams", "solo", "projects"]
     }
   }
 }

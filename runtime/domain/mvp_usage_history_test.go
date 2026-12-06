@@ -30,7 +30,11 @@ func (f *taskEventFixture) usageSession(project, employee, channel, native strin
 		ProviderScope: "fixture-profile", UpstreamRef: "fixture-run"}); err != nil {
 		f.t.Fatal(err)
 	}
-	return NativeRequestUsage{ProjectID: project, ChannelID: mvpChannel(project, channel), NativeSessionID: native,
+	var channelID string
+	if err := f.store.db.QueryRow("SELECT channel_id FROM employees WHERE id=?", employee).Scan(&channelID); err != nil {
+		f.t.Fatal(err)
+	}
+	return NativeRequestUsage{ProjectID: project, ChannelID: channelID, NativeSessionID: native,
 		ReceiptID: "first-receipt", Source: "native-usage-fixture", InputTokens: usageCount(10), CacheRead: usageCount(3),
 		CacheWrite: usageCount(0), Output: usageCount(5), Model: "observed-model"}
 }
@@ -148,7 +152,7 @@ func TestRecordRequestUsage(t *testing.T) {
 func TestRecordRequestUsageFromManagedExecution(t *testing.T) {
 	f := newTaskEventFixture(t)
 	fields := object{"project_id": f.project, "employee_id": f.employee}
-	fields["task_id"] = f.call("task.create", "usage-task", object{"project_id": f.project, "title": "用量归属",
+	fields["task_id"] = f.call("task.create", "usage-task", object{"project_id": f.project, "title": "用量归属", "employee_id": f.employee,
 		"objective": "核对绑定", "acceptance": []string{"保留原生身份"}}).Data.(object)["task_id"]
 	reply, err := f.store.CallMVP(f.ctx, MVPRequest{Op: "task.dispatch", ID: "usage-run", Data: asJSON(t, fields)}, fixtureDisplayProgram(t))
 	if err != nil || !reply.OK {
@@ -334,9 +338,9 @@ func TestMVPUsageHistoryCoverageAndFilters(t *testing.T) {
 	check(read(object{"channel_ids": []string{"antigravity"}}), "unknown", 0, 0)
 
 	other := f.call("project.create", "usage-other", object{"name": "用量二", "directory": t.TempDir()}).Data.(object)["project_id"].(string)
-	position := f.call("position.create", "usage-position", object{"project_id": other, "name": "用量岗位"}).Data.(object)["position_id"]
-	employee := f.call("employee.save", "usage-employee", object{"project_id": other, "position_id": position,
-		"name": "用量员工", "group": "execution", "channel_id": "antigravity"}).Data.(object)["employee_id"].(string)
+	position := f.call("position.create", "usage-position", object{"group": "execution", "name": "用量岗位"}).Data.(object)["position_id"]
+	employee := f.call("employee.save", "usage-employee", object{"position_id": position,
+		"name": "用量员工", "channel_id": "antigravity"}).Data.(object)["employee_id"].(string)
 	v := f.usageSession(other, employee, "antigravity", "second-thread")
 	f.writeUsage(v, "first-dated", from)
 	check(read(object{"project_id": other}), "complete", 1, 0)

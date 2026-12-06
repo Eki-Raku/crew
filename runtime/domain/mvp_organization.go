@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -12,9 +11,6 @@ import (
 const mvpArchiveSchema = `
 CREATE TABLE IF NOT EXISTS mvp_archived_projects (
 	project_id TEXT PRIMARY KEY NOT NULL REFERENCES mvp_projects(project_id)
-);
-CREATE TABLE IF NOT EXISTS mvp_archived_positions (
-	position_id TEXT PRIMARY KEY NOT NULL REFERENCES positions(id)
 );`
 
 func mvpCheckProjectName(ctx context.Context, tx *sql.Tx, id, name string) error {
@@ -91,84 +87,5 @@ func mvpArchiveProject(ctx context.Context, tx *sql.Tx, project string, archived
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM mvp_archived_projects WHERE project_id=?", project)
-	return err
-}
-
-func mvpPositionByID(ctx context.Context, tx *sql.Tx, project, position string) (string, bool, error) {
-	var name string
-	var archived bool
-	err := tx.QueryRowContext(ctx, `SELECT p.name,a.position_id IS NOT NULL FROM positions p
-		LEFT JOIN mvp_archived_positions a ON a.position_id=p.id WHERE p.project_id=? AND p.id=?`,
-		project, position).Scan(&name, &archived)
-	return name, archived, noRows(err, "position")
-}
-
-func mvpCheckPositionName(ctx context.Context, tx *sql.Tx, project, position, name string) error {
-	if name == "" {
-		return invalid("请输入岗位名称。")
-	}
-	var duplicate bool
-	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM positions WHERE project_id=? AND id<>? AND name=?)",
-		project, position, name).Scan(&duplicate)
-	if err == nil && duplicate {
-		return reject("conflict", "此项目已有同名岗位。")
-	}
-	return err
-}
-
-func mvpUpdatePosition(ctx context.Context, tx *sql.Tx, a mvpArgs, fields map[string]json.RawMessage) error {
-	_, rename := fields["name"]
-	group, err := requestedGroup(fields["default_group"], defaultGroupError)
-	if err != nil {
-		return err
-	}
-	prompt, err := requestedPositionPrompt(fields["prompt"])
-	if err != nil {
-		return err
-	}
-	if !rename && prompt == nil && group == "" {
-		return invalid("请提供岗位名称、岗位提示词或默认分组。")
-	}
-	old, _, err := mvpPositionByID(ctx, tx, a.Project, a.Position)
-	if err != nil {
-		return err
-	}
-	name := old
-	if rename {
-		name = strings.TrimSpace(a.Name)
-		if name == "" || name != old {
-			if err := mvpCheckPositionName(ctx, tx, a.Project, a.Position, name); err != nil {
-				return err
-			}
-		}
-	}
-	if name == old && prompt == nil && group == "" {
-		return nil
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE positions SET name=?,prompt=coalesce(?,prompt),
-		default_group=coalesce(nullif(?,''),default_group) WHERE id=?`, name, prompt, group, a.Position)
-	return err
-}
-
-func mvpArchivePosition(ctx context.Context, tx *sql.Tx, a mvpArgs) error {
-	if a.Archived == nil {
-		return invalid("请选择归档或恢复岗位。")
-	}
-	if _, _, err := mvpPositionByID(ctx, tx, a.Project, a.Position); err != nil {
-		return err
-	}
-	if *a.Archived {
-		var enabled int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM employees WHERE position_id=? AND NOT archived",
-			a.Position).Scan(&enabled); err != nil {
-			return err
-		}
-		if enabled != 0 {
-			return reject("conflict", fmt.Sprintf("此岗位仍有 %d 名启用员工，请先移岗或停用。", enabled))
-		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO mvp_archived_positions VALUES(?) ON CONFLICT DO NOTHING", a.Position)
-		return err
-	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM mvp_archived_positions WHERE position_id=?", a.Position)
 	return err
 }

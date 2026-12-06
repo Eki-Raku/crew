@@ -33,7 +33,7 @@ func TestDisplayReceiptReplaysAfterDesktopCloses(t *testing.T) {
 	at := time.Now().UTC()
 	for _, state := range []string{"delivered", "failed"} {
 		t.Run(state, func(t *testing.T) {
-			task := mvpID(f.op("task.create", state, mvpObject{"title": state, "objective": "Check recovered receipt",
+			task := mvpID(f.op("task.create", state, mvpObject{"title": state, "employee_id": f.alpha, "objective": "Check recovered receipt",
 				"acceptance": []string{"Check the source"}}, ""), "task_id")
 			raw, err := json.Marshal(mvpObject{"project_id": f.project, "task_id": task, "employee_id": f.alpha})
 			if err != nil {

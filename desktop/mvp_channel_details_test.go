@@ -114,7 +114,7 @@ func TestMVPQuotaRefreshExposesFailureAndPassiveReadsStayUnknown(t *testing.T) {
 	if !reply.OK || json.Unmarshal(reply.Data, &inspected) != nil || inspected.Quota.Status != "unknown" || len(inspected.Quota.Windows) != 0 {
 		t.Fatalf("passive model read did not preserve unknown quota: %+v", reply)
 	}
-	if project := callMVPMetadata(t, d, "project.read", data); !project.OK {
+	if project := callMVPMetadata(t, d, "project.read", map[string]any{"project_id": created.Project}); !project.OK {
 		t.Fatalf("passive project read failed: %+v", project)
 	}
 	if runs != 1 {

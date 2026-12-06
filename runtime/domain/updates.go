@@ -61,7 +61,8 @@ func (s *Store) configure(ctx context.Context, tx *sql.Tx, r request) (string, e
 		return "", err
 	}
 	c := a.Config
-	old, err := fetchJSON[config](ctx, tx, "SELECT config FROM employees WHERE id=?", a.ID)
+	old, err := fetchJSON[config](ctx, tx, `SELECT e.config FROM employees e JOIN positions p ON p.id=e.position_id
+		WHERE e.id=? AND p.level<>'global'`, a.ID)
 	if err != nil {
 		return "", noRows(err, "employee")
 	}

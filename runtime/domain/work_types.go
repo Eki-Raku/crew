@@ -79,6 +79,7 @@ type loop struct {
 }
 
 type execution struct {
+	EmployeeChannel   string      `json:"employee_channel_id,omitempty"`
 	LocalSubscription bool        `json:"local_subscription,omitempty"`
 	ChannelRevision   int         `json:"channel_revision,omitempty"`
 	ID                string      `json:"id"`

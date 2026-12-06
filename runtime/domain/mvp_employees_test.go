@@ -11,7 +11,7 @@ import (
 type employeeDirectoryFixture struct {
 	t                                               *testing.T
 	store                                           *Store
-	firstProject, secondProject                     string
+	firstTeam, secondTeam                           string
 	firstPosition, secondPosition                   string
 	firstEmployee, secondEmployee, disabledEmployee string
 }
@@ -22,17 +22,23 @@ func newEmployeeDirectoryFixture(t *testing.T) *employeeDirectoryFixture {
 		t.Fatal("employee directory attempted a channel probe")
 		return ChannelProbeResult{}, nil
 	})}
-	f.firstProject = f.save("project.create", "directory-first", "project_id", object{"name": "审计项目", "directory": t.TempDir()})
-	f.secondProject = f.save("project.create", "directory-second", "project_id", object{"name": "复核项目", "directory": t.TempDir()})
-	f.firstPosition = f.save("position.create", "directory-first", "position_id", object{"project_id": f.firstProject, "name": "审查"})
-	f.secondPosition = f.save("position.create", "directory-second", "position_id", object{"project_id": f.secondProject, "name": "复查"})
-	f.firstEmployee = f.save("employee.save", "directory-first", "employee_id", object{"project_id": f.firstProject,
-		"position_id": f.firstPosition, "group": "management", "name": "Alice 林", "channel_id": "codex", "model": "atlas"})
-	f.secondEmployee = f.save("employee.save", "directory-second", "employee_id", object{"project_id": f.secondProject,
-		"position_id": f.secondPosition, "group": "execution", "name": "Alice 林", "channel_id": "antigravity"})
-	f.disabledEmployee = f.save("employee.save", "directory-disabled", "employee_id", object{"project_id": f.firstProject,
-		"position_id": f.firstPosition, "group": "execution", "name": "Disabled 员工", "channel_id": "antigravity", "model": "nova", "enabled": false})
-	f.save("channel.enable", "directory-disable-channel", "channel_id", object{"project_id": f.firstProject, "channel_id": "codex", "enabled": false})
+	fixtureGlobalChannels(t, f.store)
+	f.firstTeam = f.save("team.create", "directory-first", "team_id", object{"name": "审计团队"})
+	f.secondTeam = f.save("team.create", "directory-second", "team_id", object{"name": "复核团队"})
+	f.firstPosition = f.save("position.create", "directory-first", "position_id", object{"name": "审查", "group": "management"})
+	f.secondPosition = f.save("position.create", "directory-second", "position_id", object{"name": "复查", "group": "execution"})
+	f.firstEmployee = f.save("employee.save", "directory-first", "employee_id", object{
+		"position_id": f.firstPosition, "name": "Alice 林", "channel_id": "codex", "model": "atlas"})
+	f.secondEmployee = f.save("employee.save", "directory-second", "employee_id", object{
+		"position_id": f.secondPosition, "name": "Alice 林", "channel_id": "antigravity"})
+	f.disabledEmployee = f.save("employee.save", "directory-disabled", "employee_id", object{
+		"position_id": f.firstPosition, "name": "Disabled 员工", "channel_id": "antigravity", "model": "nova", "enabled": false})
+	f.save("channel.enable", "directory-disable-channel", "channel_id", object{"channel_id": "codex", "enabled": false})
+	for _, member := range []struct{ team, employee string }{
+		{f.firstTeam, f.firstEmployee}, {f.secondTeam, f.secondEmployee}, {f.firstTeam, f.disabledEmployee}, {f.secondTeam, f.firstEmployee},
+	} {
+		f.save("team.member.set", hash([]byte(member.team+member.employee)), "employee_id", object{"team_id": member.team, "employee_id": member.employee})
+	}
 
 	// Workspace control positions have no project. Their employees may still
 	// use a registered channel, so the position join must determine membership.
@@ -85,26 +91,28 @@ func (f *employeeDirectoryFixture) reject(data any, code string) {
 	}
 }
 
-func TestMVPEmployeesProjectAndChannelIdentity(t *testing.T) {
+func TestMVPEmployeesTeamAndChannelIdentity(t *testing.T) {
 	f := newEmployeeDirectoryFixture(t)
 	var receiptCount int
 	if err := f.store.db.QueryRow("SELECT count(*) FROM receipts").Scan(&receiptCount); err != nil {
 		t.Fatal(err)
 	}
 	page := f.page(object{})
-	if page.Total != 2 || len(page.Employees) != 2 || page.NextPageCursor != nil || page.Employees[0].Project >= page.Employees[1].Project {
+	if page.Total != 2 || len(page.Employees) != 2 || page.NextPageCursor != nil || page.Employees[0].ID >= page.Employees[1].ID {
 		t.Fatalf("directory: %+v", page)
 	}
 	model := "atlas"
 	quota := mvpEmployeeQuota{Status: "unknown"}
 	want := map[string]mvpEmployeeRow{
-		f.firstEmployee: {ID: f.firstEmployee, Name: "Alice 林", Enabled: true, Project: f.firstProject, ProjectName: "审计项目",
-			Channel: "codex", ChannelKey: mvpChannel(f.firstProject, "codex"), ChannelName: "Codex 订阅", Position: f.firstPosition,
-			PositionName: "审查", Group: "management", Model: &model, Quota: quota},
-		f.secondEmployee: {ID: f.secondEmployee, Name: "Alice 林", Enabled: true, Project: f.secondProject, ProjectName: "复核项目",
-			Channel: "antigravity", ChannelKey: mvpChannel(f.secondProject, "antigravity"), ChannelName: "Antigravity 订阅",
-			Position: f.secondPosition, PositionName: "复查", Group: "execution", Quota: quota},
+		f.firstEmployee: {ID: f.firstEmployee, Name: "Alice 林", Enabled: true,
+			Channel: "codex", ChannelKey: "codex", ChannelName: "Codex 订阅", Position: f.firstPosition,
+			PositionName: "审查", Teams: []mvpEmployeeTeam{{f.firstTeam, "审计团队", "management"}, {f.secondTeam, "复核团队", "management"}}, Model: &model, Quota: quota},
+		f.secondEmployee: {ID: f.secondEmployee, Name: "Alice 林", Enabled: true,
+			Channel: "antigravity", ChannelKey: "antigravity", ChannelName: "Antigravity 订阅",
+			Position: f.secondPosition, PositionName: "复查", Teams: []mvpEmployeeTeam{{f.secondTeam, "复核团队", "execution"}}, Quota: quota},
 	}
+	first := want[f.firstEmployee]
+	slices.SortFunc(first.Teams, func(a, b mvpEmployeeTeam) int { return strings.Compare(a.Team, b.Team) })
 	for _, row := range page.Employees {
 		if string(asJSON(t, row)) != string(asJSON(t, want[row.ID])) {
 			t.Fatalf("employee mismatch\ngot: %s\nwant: %s", asJSON(t, row), asJSON(t, want[row.ID]))
@@ -133,12 +141,12 @@ func TestMVPEmployeesFilters(t *testing.T) {
 		{"model union", object{"models": []any{"atlas", nil}, "enabled": nil}, []string{f.firstEmployee, f.secondEmployee}},
 		{"empty model selection", object{"models": []string{}}, []string{}},
 		{"channel and enabled", object{"channel_id": "antigravity"}, []string{f.secondEmployee}},
-		{"intersect project channel and position", object{"enabled": nil, "project_id": f.firstProject,
+		{"intersect team channel and position", object{"enabled": nil, "team_id": f.firstTeam,
 			"channel_id": "antigravity", "position_id": f.firstPosition}, []string{f.disabledEmployee}},
-		{"group only", object{"group": "management"}, []string{f.firstEmployee}},
-		{"group and position", object{"enabled": nil, "group": "execution", "position_id": f.firstPosition}, []string{f.disabledEmployee}},
-		{"group and different position", object{"group": "management", "position_id": f.secondPosition}, []string{}},
-		{"conflicting position", object{"enabled": nil, "project_id": f.firstProject,
+		{"team and group", object{"team_id": f.firstTeam, "group": "management"}, []string{f.firstEmployee}},
+		{"group and position", object{"enabled": nil, "team_id": f.firstTeam, "group": "management", "position_id": f.firstPosition, "channel_id": "antigravity"}, []string{f.disabledEmployee}},
+		{"group and different position", object{"team_id": f.secondTeam, "group": "management", "position_id": f.secondPosition}, []string{}},
+		{"conflicting position", object{"enabled": nil, "team_id": f.firstTeam,
 			"channel_id": "antigravity", "position_id": f.secondPosition}, []string{}},
 		{"unknown channel", object{"channel_id": "unmatched"}, []string{}},
 		{"no name match", object{"query": "unmatched"}, []string{}},
@@ -168,7 +176,7 @@ func TestMVPEmployeesPaging(t *testing.T) {
 	}
 	for i := 1; i < len(full.Employees); i++ {
 		prev, row := full.Employees[i-1], full.Employees[i]
-		if prev.Project > row.Project || prev.Project == row.Project && prev.ID >= row.ID {
+		if prev.ID >= row.ID {
 			t.Fatalf("out of order: %+v before %+v", prev, row)
 		}
 	}
@@ -195,8 +203,8 @@ func TestMVPEmployeesPaging(t *testing.T) {
 	f.reject(object{"query": "alice", "models": []any{"atlas", nil}, "page_cursor": *first.NextPageCursor + "A"}, "cursor_invalid")
 
 	// The renamed employee is outside the query, and employee.save writes no event.
-	f.save("employee.save", "directory-rename", "employee_id", object{"employee_id": f.disabledEmployee, "project_id": f.firstProject,
-		"position_id": f.firstPosition, "group": "execution", "name": "Renamed 员工", "channel_id": "antigravity", "model": "nova", "enabled": false})
+	f.save("employee.save", "directory-rename", "employee_id", object{"employee_id": f.disabledEmployee,
+		"position_id": f.firstPosition, "name": "Renamed 员工", "channel_id": "antigravity", "model": "nova", "enabled": false})
 	f.reject(object{"query": "alice", "models": []any{"atlas", nil}, "page_cursor": first.NextPageCursor}, "cursor_invalid")
 	refreshed := f.page(object{"query": "alice", "models": []any{"atlas", nil}})
 	if refreshed.Revision == first.Revision || refreshed.Total != first.Total {
@@ -211,16 +219,17 @@ func TestMVPEmployeesInvalidRequests(t *testing.T) {
 		data any
 		code string
 	}{
-		{"unknown project", object{"project_id": "missing"}, "not_found"},
+		{"unknown team", object{"team_id": "missing"}, "not_found"},
 		{"zero limit", object{"limit": 0}, "invalid_request"},
 		{"excessive limit", object{"limit": 201}, "invalid_request"},
 		{"fractional limit", object{"limit": 1.5}, "invalid_request"},
 		{"null limit", object{"limit": nil}, "invalid_request"},
-		{"empty project", object{"project_id": " "}, "invalid_request"},
+		{"empty team", object{"team_id": " "}, "invalid_request"},
 		{"null channel", object{"channel_id": nil}, "invalid_request"},
 		{"invalid position type", object{"position_id": 42}, "invalid_request"},
 		{"invalid enabled type", object{"enabled": "true"}, "invalid_request"},
 		{"removed filter", object{"dimension": "coordination"}, "invalid_request"},
+		{"group requires team", object{"group": "management"}, "invalid_request"},
 		{"invalid group", object{"group": "coordination"}, "invalid_request"},
 		{"untrimmed group", object{"group": " management"}, "invalid_request"},
 		{"null group", object{"group": nil}, "invalid_request"},
@@ -260,7 +269,7 @@ func TestMVPEmployeesPageSizes(t *testing.T) {
 
 func TestMVPEmployeesGolden(t *testing.T) {
 	f := newEmployeeDirectoryFixture(t)
-	data := object{"enabled": true, "group": "execution", "query": "Alice", "models": []any{"atlas", nil}, "limit": 200}
+	data := object{"enabled": true, "team_id": f.secondTeam, "group": "execution", "query": "Alice", "models": []any{"atlas", nil}, "limit": 200}
 	request := MVPRequest{Op: mvpEmployeesOp, Data: asJSON(t, data)}
 	reply := f.call(mvpEmployeesOp, "", data)
 	if !reply.OK {

@@ -1,184 +1,658 @@
 {
   "exchanges": [
     {
-      "request": {"op": "project.create", "request_id": "org-01", "data": {"name": "工作台", "directory": "/work/中文 项目"}},
-      "response": {"ok": true, "data": {"project_id": "project-1"}}
-    },
-    {
-      "request": {"op": "project.create", "request_id": "org-02", "data": {"name": " 工作台 ", "directory": "/work/另一目录"}},
-      "response": {"ok": false, "error": {"code": "conflict", "message": "已有同名项目。"}}
-    },
-    {
-      "request": {"op": "project.update", "request_id": "org-03", "data": {"project_id": "project-1", "name": " 新工作台 ", "directory": "/work/新工作台"}},
-      "response": {"ok": true, "data": {"project_id": "project-1"}}
-    },
-    {
-      "request": {"op": "project.update", "request_id": "org-04", "data": {"project_id": "project-1", "directory": "/work/变更目录"}},
-      "response": {"ok": false, "error": {"code": "conflict", "message": "项目仍有执行进行中或等待对账，暂不能更改工作目录。"}}
-    },
-    {
-      "request": {"op": "project.update", "request_id": "org-05", "data": {"project_id": "project-1", "directory": "relative"}},
-      "response": {"ok": false, "error": {"code": "directory_unavailable", "message": "工作目录不可访问，请检查目录是否仍在原位置以及访问权限。"}}
-    },
-    {
-      "request": {"op": "project.archive", "request_id": "org-06", "data": {"project_id": "project-1", "archived": true}},
-      "response": {"ok": false, "error": {"code": "conflict", "message": "项目仍有执行进行中或等待对账，暂不能归档或恢复。"}}
-    },
-    {
-      "request": {"op": "project.archive", "request_id": "org-07", "data": {"project_id": "project-1", "archived": true}},
-      "response": {"ok": true, "data": {"project_id": "project-1", "archived": true}}
-    },
-    {
-      "request": {"op": "workspace.read", "data": {}},
-      "response": {"ok": true, "data": {"projects": []}}
-    },
-    {
-      "request": {"op": "workspace.read", "data": {"include_archived": true}},
-      "response": {
-        "ok": true,
-        "data": {"projects": [{"id": "project-1", "name": "新工作台", "directory": "/work/新工作台", "archived": true}]}
-      }
-    },
-    {
-      "request": {"op": "project.archive", "request_id": "org-08", "data": {"project_id": "project-1", "archived": false}},
-      "response": {"ok": true, "data": {"project_id": "project-1", "archived": false}}
-    },
-    {
-      "request": {"op": "position.create", "request_id": "org-09", "data": {"project_id": "project-1", "name": "开发"}},
-      "response": {"ok": true, "data": {"position_id": "position-1"}}
-    },
-    {
-      "request": {"op": "position.create", "request_id": "org-09-explicit", "data": {"project_id": "project-1", "name": "审查", "prompt": "检查边界条件", "default_group": "execution"}},
-      "response": {"ok": true, "data": {"position_id": "position-2"}}
-    },
-    {
-      "request": {"op": "position.create", "request_id": "org-10", "data": {"project_id": "project-1", "name": " 开发 "}},
-      "response": {"ok": false, "error": {"code": "conflict", "message": "此项目已有同名岗位。"}}
-    },
-    {
-      "request": {"op": "position.update", "request_id": "org-11", "data": {"project_id": "project-1", "position_id": "position-1", "name": " 工程 "}},
-      "response": {"ok": true, "data": {"position_id": "position-1"}}
-    },
-    {
-      "request": {"op": "position.update", "request_id": "org-11-default-group", "data": {"project_id": "project-1", "position_id": "position-1", "default_group": "management"}},
-      "response": {"ok": true, "data": {"position_id": "position-1"}}
-    },
-    {
-      "request": {"op": "position.update", "request_id": "org-11-both", "data": {"project_id": "project-1", "position_id": "position-2", "name": " 审查 ", "prompt": "", "default_group": "execution"}},
-      "response": {"ok": true, "data": {"position_id": "position-2"}}
-    },
-    {
-      "request": {"op": "position.update", "request_id": "org-12", "data": {"project_id": "project-1", "position_id": "position-1", "name": " "}},
-      "response": {"ok": false, "error": {"code": "invalid_request", "message": "请输入岗位名称。"}}
-    },
-    {
-      "request": {"op": "position.archive", "request_id": "org-13", "data": {"project_id": "project-1", "position_id": "position-1", "archived": true}},
-      "response": {"ok": false, "error": {"code": "conflict", "message": "此岗位仍有 2 名启用员工，请先移岗或停用。"}}
-    },
-    {
-      "request": {"op": "employee.save", "request_id": "org-14", "data": {"project_id": "project-1", "employee_id": "employee-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort"}},
-      "response": {"ok": true, "data": {"employee_id": "employee-1"}}
-    },
-    {
-      "request": {"op": "employee.save", "request_id": "org-15", "data": {"project_id": "project-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "codex"}},
-      "response": {"ok": false, "error": {"code": "conflict", "message": "此项目已有同名的启用员工。"}}
-    },
-    {
-      "request": {"op": "employee.save", "request_id": "org-16", "data": {"project_id": "project-1", "employee_id": "employee-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "antigravity"}},
-      "response": {"ok": false, "error": {"code": "channel_disabled", "message": "所选订阅渠道已停用，请先启用或选择其他渠道。"}}
-    },
-    {
-      "request": {"op": "employee.save", "request_id": "org-17", "data": {"project_id": "project-1", "employee_id": "employee-2", "position_id": "position-1", "group": "execution", "name": "小陈", "channel_id": "codex", "enabled": false}},
-      "response": {"ok": false, "error": {"code": "conflict", "message": "员工仍有执行进行中或等待对账，暂不能停用。"}}
-    },
-    {
-      "request": {"op": "employee.save", "request_id": "org-18", "data": {"project_id": "project-1", "employee_id": "employee-2", "position_id": "position-1", "group": "execution", "name": "小陈", "channel_id": "codex", "enabled": false}},
-      "response": {"ok": true, "data": {"employee_id": "employee-2"}}
-    },
-    {
-      "request": {"op": "position.archive", "request_id": "org-19", "data": {"project_id": "project-1", "position_id": "position-1", "archived": true}},
-      "response": {"ok": true, "data": {"position_id": "position-1", "archived": true}}
-    },
-    {
-      "request": {"op": "project.read", "data": {"project_id": "project-1", "include_archived": true}},
+      "request": {
+        "op": "position.create",
+        "data": {
+          "name": "财务",
+          "group": "execution",
+          "prompt": "核对原始凭证。"
+        },
+        "request_id": "position.create-fixture"
+      },
       "response": {
         "ok": true,
         "data": {
-          "project": {"id": "project-1", "name": "新工作台", "directory": "/work/新工作台"},
-          "channels": [{"id": "codex", "provider": "codex", "name": "Codex 订阅", "enabled": true}, {"id": "antigravity", "provider": "antigravity", "name": "Antigravity 订阅", "enabled": false}],
-          "positions": [{"id": "position-1", "name": "工程", "prompt": "", "default_group": "management", "archived": true}, {"id": "position-2", "name": "审查", "prompt": "", "default_group": "execution"}],
-          "employees": [{"id": "employee-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort", "instructions": "", "enabled": true}, {"id": "employee-2", "position_id": "position-1", "group": "execution", "name": "小陈", "channel_id": "codex", "model": "", "effort": "", "instructions": "", "enabled": false}],
-          "tasks": [], "cases": []
+          "position_id": "pos-finance"
         }
       }
     },
     {
-      "request": {"op": "project.read", "data": {"project_id": "unknown"}},
-      "response": {"ok": false, "error": {"code": "not_found", "message": "找不到所选项目或记录。"}}
+      "request": {
+        "op": "position.update",
+        "data": {
+          "position_id": "pos-finance",
+          "prompt": ""
+        },
+        "request_id": "position.update-fixture"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "position_id": "pos-finance"
+        }
+      }
     },
     {
-      "request": {"op": "position.archive", "request_id": "org-20", "data": {"project_id": "project-1", "position_id": "position-1", "archived": false}},
-      "response": {"ok": true, "data": {"position_id": "position-1", "archived": false}}
+      "request": {
+        "op": "employee.save",
+        "data": {
+          "name": "小陈",
+          "position_id": "pos-finance",
+          "channel_id": "codex",
+          "instructions": "核对应收款。"
+        },
+        "request_id": "employee.save-fixture"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "employee_id": "employee-b"
+        }
+      }
     },
     {
-      "request": {"op": "channel.models", "data": {"channel_id": "codex"}},
-      "response": {"ok": true, "data": {
-        "channel_id": "codex", "status": "known", "source_label": "Codex 供应商模型缓存（models_cache.json）",
-        "fetched_at": "2026-12-06T09:30:45Z",
-        "models": [{"slug": "gpt-5.4", "label": "GPT-5.4", "description": "模型缓存中的说明", "efforts": ["low", "medium", "high"], "default_effort": "medium"}]
-      }}
+      "request": {
+        "op": "team.create",
+        "data": {
+          "name": "结算组",
+          "roles": [
+            {
+              "position_id": "pos-finance"
+            }
+          ]
+        },
+        "request_id": "team.create-fixture"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "team_id": "team-finance"
+        }
+      }
     },
     {
-      "request": {"op": "channel.models", "data": {"channel_id": "antigravity", "project_id": "unregistered", "refresh": true}},
-      "response": {"ok": true, "data": {
-        "channel_id": "antigravity", "status": "known", "source_label": "Antigravity CLI（agy models）",
-        "fetched_at": "2026-12-06T09:32:45Z",
-        "models": [{"slug": "gemini-4-hydrogen-medium", "label": "Gemini 4 Hydrogen (Medium)", "efforts": ["medium"]},
-                   {"slug": "gemini-pro-orchestrator-neon", "label": "Orchestrator (Neon)"}]
-      }}
+      "request": {
+        "op": "team.update",
+        "data": {
+          "team_id": "team-finance",
+          "description": "每月核对结算。"
+        },
+        "request_id": "team.update-fixture"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "team_id": "team-finance"
+        }
+      }
     },
     {
-      "request": {"op": "channel.models", "data": {"channel_id": "codex"}},
-      "response": {"ok": true, "data": {"channel_id": "codex", "status": "unavailable", "reason": "no_cache", "source_label": "Codex 供应商模型缓存（models_cache.json）", "models": []}}
+      "request": {
+        "op": "team.member.set",
+        "data": {
+          "team_id": "team-finance",
+          "employee_id": "employee-b"
+        },
+        "request_id": "team.member.set-fixture"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "team_id": "team-finance",
+          "employee_id": "employee-b"
+        }
+      }
     },
     {
-      "request": {"op": "channel.models", "data": {"channel_id": "antigravity"}},
-      "response": {"ok": true, "data": {"channel_id": "antigravity", "status": "unavailable", "reason": "timeout", "source_label": "Antigravity CLI（agy models）", "models": []}}
+      "request": {
+        "op": "project.create",
+        "data": {
+          "name": "十二月结算",
+          "directory": "/workspace/结算"
+        },
+        "request_id": "project.create-fixture"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "project_id": "project-1"
+        }
+      }
     },
     {
-      "request": {"op": "channel.models", "data": {"channel_id": "claude"}},
-      "response": {"ok": true, "data": {"channel_id": "claude", "status": "unavailable", "reason": "unsupported", "source_label": "无模型候选来源", "models": []}}
+      "request": {
+        "op": "case.create",
+        "data": {
+          "project_id": "project-1",
+          "title": "本月核对",
+          "employee_id": "employee-b",
+          "brief": {
+            "name": "check.md",
+            "markdown": "# 核对应收款"
+          }
+        },
+        "request_id": "case.create-fixture"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "case_id": "case-one"
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "case.read",
+        "data": {
+          "project_id": "project-1",
+          "case_id": "case-one"
+        }
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "id": "case-one",
+          "title": "本月核对",
+          "manager_id": "employee-b",
+          "employee_ids": [],
+          "binding": {
+            "kind": "employee",
+            "employee_id": "employee-b"
+          },
+          "state": "discussing",
+          "brief": {
+            "name": "check.md",
+            "markdown": "# 核对应收款"
+          },
+          "turns": []
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "project.read",
+        "data": {
+          "project_id": "project-1"
+        }
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "project": {
+            "id": "project-1",
+            "name": "十二月结算",
+            "directory": "/workspace/结算"
+          },
+          "channels": [
+            {
+              "id": "codex",
+              "name": "Codex 订阅",
+              "provider": "codex",
+              "enabled": true,
+              "quota": {
+                "status": "unknown"
+              }
+            }
+          ],
+          "employees": [
+            {
+              "id": "employee-b",
+              "name": "小陈",
+              "position_id": "pos-finance",
+              "position_name": "财务",
+              "channel_id": "codex",
+              "model": "",
+              "effort": "",
+              "instructions": "核对应收款。",
+              "enabled": true
+            }
+          ],
+          "teams": [],
+          "tasks": [],
+          "cases": [
+            {
+              "id": "case-one",
+              "title": "本月核对",
+              "manager_id": "employee-b",
+              "employee_ids": [],
+              "binding": {
+                "kind": "employee",
+                "employee_id": "employee-b"
+              },
+              "state": "discussing"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "workspace.read",
+        "data": {}
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "projects": [
+            {
+              "id": "project-1",
+              "name": "十二月结算",
+              "directory": "/workspace/结算"
+            }
+          ],
+          "positions": [
+            {
+              "id": "pos-finance",
+              "name": "财务",
+              "prompt": "核对原始凭证。",
+              "group": "execution",
+              "archived": false
+            }
+          ],
+          "employees": [
+            {
+              "id": "employee-b",
+              "name": "小陈",
+              "position_id": "pos-finance",
+              "position_name": "财务",
+              "channel_id": "codex",
+              "model": "",
+              "effort": "",
+              "instructions": "核对应收款。",
+              "enabled": true
+            }
+          ],
+          "teams": [
+            {
+              "id": "team-finance",
+              "name": "结算组",
+              "description": "每月核对结算。",
+              "archived": false,
+              "roles": [
+                {
+                  "position_id": "pos-finance",
+                  "group": "execution"
+                }
+              ],
+              "members": [
+                {
+                  "employee_id": "employee-b",
+                  "group": "execution"
+                }
+              ]
+            }
+          ],
+          "channels": [
+            {
+              "id": "codex",
+              "name": "Codex 订阅",
+              "provider": "codex",
+              "enabled": true,
+              "quota": {
+                "status": "unknown"
+              }
+            }
+          ],
+          "onboarding": {
+            "channels_enabled": 1,
+            "employees": 1,
+            "teams_with_members": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "master.overview.read",
+        "data": {}
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "generated_at": "2026-12-06T12:00:00Z",
+          "projects": [
+            {
+              "id": "mvp-project-244210e48437b6556980a70249a99369934a352429034cef9d7bd253b3bf2c01",
+              "name": "测试项目",
+              "tasks": {
+                "total": 3,
+                "active": 1,
+                "waiting_review": 1,
+                "done": 1
+              }
+            }
+          ],
+          "solo": {
+            "tasks": {
+              "total": 2,
+              "active": 1,
+              "waiting_review": 1,
+              "done": 0
+            }
+          },
+          "teams": [
+            {
+              "id": "mvp-team-agile",
+              "name": "敏捷软件开发团队",
+              "archived": true,
+              "management": {
+                "members": 1,
+                "enabled": 1
+              },
+              "execution": {
+                "members": 0,
+                "enabled": 0
+              },
+              "roles_unfilled": [
+                "产品负责人",
+                "前端开发",
+                "后端开发",
+                "架构师",
+                "测试工程师",
+                "运维工程师（DevOps）"
+              ],
+              "tasks": {
+                "total": 1,
+                "active": 0,
+                "waiting_review": 0,
+                "done": 1
+              },
+              "projects": [
+                {
+                  "id": "mvp-project-244210e48437b6556980a70249a99369934a352429034cef9d7bd253b3bf2c01",
+                  "name": "测试项目"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "channel.models",
+        "data": {
+          "channel_id": "codex"
+        }
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "channel_id": "codex",
+          "status": "known",
+          "source_label": "Codex 供应商模型缓存（models_cache.json）",
+          "fetched_at": "2026-12-06T09:30:45Z",
+          "models": [
+            {
+              "slug": "gpt-5.4",
+              "label": "GPT-5.4",
+              "description": "模型缓存中的说明",
+              "efforts": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "default_effort": "medium"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "channel.models",
+        "data": {
+          "channel_id": "antigravity",
+          "project_id": "unregistered",
+          "refresh": true
+        }
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "channel_id": "antigravity",
+          "status": "known",
+          "source_label": "Antigravity CLI（agy models）",
+          "fetched_at": "2026-12-06T09:32:45Z",
+          "models": [
+            {
+              "slug": "gemini-4-hydrogen-medium",
+              "label": "Gemini 4 Hydrogen (Medium)",
+              "efforts": [
+                "medium"
+              ]
+            },
+            {
+              "slug": "gemini-pro-orchestrator-neon",
+              "label": "Orchestrator (Neon)"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "channel.models",
+        "data": {
+          "channel_id": "codex"
+        }
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "channel_id": "codex",
+          "status": "unavailable",
+          "reason": "no_cache",
+          "source_label": "Codex 供应商模型缓存（models_cache.json）",
+          "models": []
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "channel.models",
+        "data": {
+          "channel_id": "antigravity"
+        }
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "channel_id": "antigravity",
+          "status": "unavailable",
+          "reason": "timeout",
+          "source_label": "Antigravity CLI（agy models）",
+          "models": []
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "channel.models",
+        "data": {
+          "channel_id": "claude"
+        }
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "channel_id": "claude",
+          "status": "unavailable",
+          "reason": "unsupported",
+          "source_label": "无模型候选来源",
+          "models": []
+        }
+      }
     }
   ],
   "invalid_requests": [
-    {"op": "workspace.read", "data": {"include_archived": "yes"}},
-    {"op": "project.read", "data": {"project_id": "project-1", "include_archived": null}},
-    {"op": "project.update", "request_id": "bad-01", "data": {"project_id": "project-1"}},
-    {"op": "project.archive", "request_id": "bad-02", "data": {"project_id": "project-1", "archived": null}},
-    {"op": "position.create", "request_id": "bad-default-group", "data": {"project_id": "project-1", "name": "开发", "default_group": "coordination"}},
-    {"op": "position.update", "data": {"project_id": "project-1", "position_id": "position-1", "name": "工程"}},
-    {"op": "position.update", "request_id": "bad-empty-update", "data": {"project_id": "project-1", "position_id": "position-1"}},
-    {"op": "position.update", "request_id": "bad-null-default-group", "data": {"project_id": "project-1", "position_id": "position-1", "default_group": null}},
-    {"op": "position.archive", "request_id": "bad-03", "data": {"project_id": "project-1", "position_id": "position-1"}},
-    {"op": "employee.save", "request_id": "bad-missing-group", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "codex"}},
-    {"op": "employee.save", "request_id": "bad-04", "data": {"project_id": "project-1", "position_id": "position-2", "group": "execution", "name": "小林", "channel_id": "project-2:codex"}},
-    {"op": "channel.models", "data": {}},
-    {"op": "channel.models", "data": {"channel_id": 123}},
-    {"op": "channel.models", "data": {"channel_id": "codex", "refresh": "true"}},
-    {"op": "channel.models", "data": {"channel_id": "antigravity", "refresh": null}}
+    {
+      "op": "position.create",
+      "data": {
+        "name": "财务"
+      },
+      "request_id": "position.create-fixture"
+    },
+    {
+      "op": "position.create",
+      "data": {
+        "name": "财务",
+        "group": null
+      },
+      "request_id": "position.create-fixture"
+    },
+    {
+      "op": "position.create",
+      "data": {
+        "name": "财务",
+        "group": "finance"
+      },
+      "request_id": "position.create-fixture"
+    },
+    {
+      "op": "position.create",
+      "data": {
+        "name": "财务",
+        "group": "execution",
+        "default_group": "execution"
+      },
+      "request_id": "position.create-fixture"
+    },
+    {
+      "op": "employee.save",
+      "data": {
+        "name": "小陈",
+        "channel_id": "codex"
+      },
+      "request_id": "employee.save-fixture"
+    },
+    {
+      "op": "employee.save",
+      "data": {
+        "name": "小陈",
+        "position_id": "pos-finance",
+        "channel_id": "codex",
+        "group": "execution"
+      },
+      "request_id": "employee.save-fixture"
+    },
+    {
+      "op": "team.member.set",
+      "data": {
+        "team_id": "team-finance",
+        "employee_id": "employee-b",
+        "group": "execution"
+      },
+      "request_id": "team.member.set-fixture"
+    },
+    {
+      "op": "team.create",
+      "data": {
+        "name": "结算组",
+        "roles": [
+          {
+            "position_id": "pos-finance",
+            "group": "execution"
+          }
+        ]
+      },
+      "request_id": "team.create-fixture"
+    },
+    {
+      "op": "workspace.employees.read",
+      "data": {
+        "group": "execution"
+      }
+    },
+    {
+      "op": "workspace.employees.read",
+      "data": {
+        "project_id": "old"
+      }
+    },
+    {
+      "op": "case.create",
+      "data": {
+        "project_id": "project-1",
+        "title": "本月核对",
+        "employee_id": "employee-b",
+        "brief": {
+          "name": "check.md",
+          "markdown": "# 核对应收款"
+        },
+        "team_id": "team-finance"
+      },
+      "request_id": "case.create-fixture"
+    },
+    {
+      "op": "case.create",
+      "data": {
+        "project_id": "project-1",
+        "title": "本月核对",
+        "employee_id": "employee-b",
+        "brief": {
+          "name": "check.md",
+          "markdown": "# 核对应收款"
+        },
+        "employee_ids": []
+      },
+      "request_id": "case.create-fixture"
+    },
+    {
+      "op": "master.overview.read",
+      "data": {
+        "team_id": "team-finance"
+      }
+    },
+    {
+      "op": "task.create",
+      "data": {
+        "project_id": "project-1",
+        "title": "核对",
+        "objective": "应收",
+        "acceptance": [
+          "状态可核"
+        ]
+      },
+      "request_id": "task.create-fixture"
+    }
   ],
   "invalid_exchanges": [
     {
-      "request": {"op": "channel.models", "data": {"channel_id": "antigravity"}},
-      "response": {"ok": true, "data": {"channel_id": "antigravity", "status": "unavailable", "reason": "timeout", "source_label": "Antigravity CLI（agy models）", "models": null}}
-    },
-    {
-      "request": {"op": "channel.models", "data": {"channel_id": "codex"}},
-      "response": {"ok": true, "data": {"channel_id": "codex", "status": "known", "source_label": "Codex 供应商模型缓存（models_cache.json）", "models": [{"slug": "gpt-5.4", "label": "GPT-5.4", "hidden": true}]}}
-    },
-    {
-      "request": {"op": "channel.models", "data": {"channel_id": "antigravity"}},
-      "response": {"ok": false, "error": {"code": "timeout", "message": "模型查询超时。"}}
+      "request": {
+        "op": "project.read",
+        "data": {
+          "project_id": "project-1"
+        }
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "project": {
+            "id": "project-1",
+            "name": "十二月结算",
+            "directory": "/workspace/结算"
+          },
+          "channels": [],
+          "employees": [],
+          "teams": [],
+          "tasks": [],
+          "cases": [
+            {
+              "id": "case-one",
+              "title": "本月核对",
+              "manager_id": "employee-b",
+              "employee_ids": [],
+              "binding": {
+                "kind": "team",
+                "employee_id": "employee-b"
+              },
+              "state": "discussing"
+            }
+          ]
+        }
+      }
     }
   ]
 }

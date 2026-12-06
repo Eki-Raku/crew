@@ -204,7 +204,8 @@ func TestQuotaClaudeVerifiedRouteKeepsPassiveReadingOnWebFailure(t *testing.T) {
 		ExecutablePath: exe, ResolvedPath: resolved, ExecutableVersion: "fixture-1", Fingerprint: hash([]byte("offline fixture")), VerifiedModel: "fixture-model", Revision: 1}
 	f.exec(`INSERT INTO channels(id,app_id,kind,credential_ref,enabled,models,verified_at) VALUES(?,'claude','subscription',?,1,'null','')`, channel, profile)
 	f.exec("INSERT INTO channel_bindings VALUES(?,?,?)", channel, b.Revision, asJSON(t, b))
-	f.exec("UPDATE employees SET channel_id=? WHERE id=?", channel, f.employee)
+	f.exec("INSERT INTO positions(id,project_id,level,name) VALUES('legacy-quota-position',?,'executor','额度夹具')", f.project)
+	f.exec("UPDATE employees SET channel_id=?,position_id='legacy-quota-position' WHERE id=?", channel, f.employee)
 	targets, err := f.store.QuotaTargets(f.ctx, resolver)
 	if err != nil {
 		t.Fatal(err)

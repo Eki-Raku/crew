@@ -88,12 +88,12 @@ else:
 `
 
 type mvpFixture struct {
-	t                            *testing.T
-	ctx                          context.Context
-	s                            *domain.Store
-	base, machine, worker, space string
-	program                      map[string]string
-	project, alpha, beta, lead   string
+	t                                                   *testing.T
+	ctx                                                 context.Context
+	s                                                   *domain.Store
+	base, machine, worker, space                        string
+	program                                             map[string]string
+	project, alpha, beta, lead, team, executionPosition string
 }
 
 type mvpObject = map[string]any
@@ -174,17 +174,21 @@ func (f *mvpFixture) declare() {
 		f.t.Fatal(p)
 	}
 	f.project = mvpID(f.call("project.create", "project", mvpObject{"name": "白鹭", "directory": f.space}, ""), "project_id")
-	position := mvpID(f.op("position.create", "position", mvpObject{"name": "自建审查岗"}, ""), "position_id")
+	fixtureMVPChannels(f.t, f.machine)
+	f.executionPosition = mvpID(f.call("position.create", "position", mvpObject{"name": "自建审查岗", "group": "execution"}, ""), "position_id")
+	managerPosition := mvpID(f.call("position.create", "manager-position", mvpObject{"name": "管理岗", "group": "management"}, ""), "position_id")
+	f.team = mvpID(f.call("team.create", "team", mvpObject{"name": "白鹭团队"}, ""), "team_id")
 	for i, employee := range []struct {
-		id, name, provider, model, effort, group string
-		dest                                     *string
+		id, name, provider, model, effort, position string
+		dest                                        *string
 	}{
-		{"lead", "项目经理", "codex", "fixture-manager", "low", "management", &f.lead},
-		{"alpha", "权限甲", "codex", "fixture-alpha", "medium", "execution", &f.alpha},
-		{"beta", "隐私乙", "antigravity", "fixture-beta", "low", "execution", &f.beta},
+		{"lead", "项目经理", "codex", "fixture-manager", "low", managerPosition, &f.lead},
+		{"alpha", "权限甲", "codex", "fixture-alpha", "medium", f.executionPosition, &f.alpha},
+		{"beta", "隐私乙", "antigravity", "fixture-beta", "low", f.executionPosition, &f.beta},
 	} {
-		*employee.dest = mvpID(f.op("employee.save", employee.id, mvpObject{"position_id": position, "group": employee.group, "name": employee.name,
+		*employee.dest = mvpID(f.call("employee.save", employee.id, mvpObject{"position_id": employee.position, "name": employee.name,
 			"channel_id": employee.provider, "model": employee.model, "effort": employee.effort, "instructions": fmt.Sprintf("duties-%d", i)}, ""), "employee_id")
+		f.call("team.member.set", employee.id+"-on-team", mvpObject{"team_id": f.team, "employee_id": *employee.dest}, "")
 	}
 }
 
@@ -303,16 +307,16 @@ func (f *mvpFixture) review(task string, run mvpObject, id, outcome, note, code 
 
 func TestMVPOfflineFixedGoal(t *testing.T) {
 	f := newMVPFixture(t)
-	task := mvpID(f.op("task.create", "fixed", mvpObject{"title": "固定任务", "objective": "整理本地说明", "acceptance": []string{"给出说明"}}, ""), "task_id")
+	task := mvpID(f.op("task.create", "fixed", mvpObject{"title": "固定任务", "employee_id": f.alpha, "objective": "整理本地说明", "acceptance": []string{"给出说明"}}, ""), "task_id")
 	dispatch := mvpObject{"task_id": task, "employee_id": f.alpha}
 
 	codex := f.program["codex"]
 	delete(f.program, "codex")
 	f.op("task.dispatch", "missing-cli", dispatch, "cli_unavailable")
 	f.program["codex"] = codex
-	f.op("channel.enable", "disable", mvpObject{"channel_id": "codex", "enabled": false}, "")
+	f.call("channel.enable", "disable", mvpObject{"channel_id": "codex", "enabled": false}, "")
 	f.op("task.dispatch", "disabled", dispatch, "channel_disabled")
-	f.op("channel.enable", "enable", mvpObject{"channel_id": "codex", "enabled": true}, "")
+	f.call("channel.enable", "enable", mvpObject{"channel_id": "codex", "enabled": true}, "")
 	if err := os.Rename(f.space, f.space+"移动"); err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +324,7 @@ func TestMVPOfflineFixedGoal(t *testing.T) {
 	if err := os.Rename(f.space+"移动", f.space); err != nil {
 		t.Fatal(err)
 	}
-	f.op("task.dispatch", "unknown-employee", mvpObject{"task_id": task, "employee_id": "unknown"}, "employee_unavailable")
+	f.op("task.dispatch", "unknown-employee", mvpObject{"task_id": task, "employee_id": "unknown"}, "invalid_request")
 	if got := f.task(task); got["state"] != "queued" || len(got["executions"].([]any)) != 0 {
 		t.Fatalf("failed preflight changed task: %+v", got)
 	}
@@ -354,9 +358,12 @@ func TestMVPOfflineFixedGoal(t *testing.T) {
 		!sameJSONForMVPTest(firstReturned, mvpLatest(got)) || !sameJSONForMVPTest(returned, got["review"]) {
 		t.Fatal(got)
 	}
-	f.op("task.dispatch", "handoff", mvpObject{"task_id": task, "employee_id": f.beta}, "")
+	f.op("task.dispatch", "wrong-rework-employee", mvpObject{"task_id": task, "employee_id": f.beta}, "invalid_request")
+	f.call("employee.save", "alpha-antigravity", mvpObject{"employee_id": f.alpha, "position_id": f.executionPosition, "name": "权限甲",
+		"channel_id": "antigravity", "model": "fixture-beta", "effort": "low"}, "")
+	f.op("task.dispatch", "handoff", dispatch, "")
 	revised := f.completed(task)
-	if revised["employee_id"] != f.beta || revised["channel_id"] != "antigravity" ||
+	if revised["employee_id"] != f.alpha || revised["channel_id"] != "antigravity" ||
 		revised["session_id"] == run["session_id"] || revised["id"] == first {
 		t.Fatalf("handoff changed original identity or used wrong assignee: %+v", revised)
 	}
@@ -369,6 +376,8 @@ func TestMVPOfflineFixedGoal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.base, "fixed-third"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	f.call("employee.save", "alpha-codex", mvpObject{"employee_id": f.alpha, "position_id": f.executionPosition, "name": "权限甲",
+		"channel_id": "codex", "model": "fixture-alpha", "effort": "medium"}, "")
 	f.op("task.dispatch", "third-handoff", dispatch, "")
 	third := f.completed(task)
 	f.review(task, third, "accepted", "accepted", "", "")
@@ -426,10 +435,10 @@ func requireMVPStampedReview(t *testing.T, run mvpObject, outcome, note string) 
 
 func TestMVPRecoveryPreservesReturnedAndFailedRunsAndContinues(t *testing.T) {
 	f := newMVPFixture(t)
-	create := func(key string) string {
-		return mvpID(f.op("task.create", key, mvpObject{"title": key, "objective": "核对本地说明", "acceptance": []string{"给出说明"}}, ""), "task_id")
+	create := func(key, employee string) string {
+		return mvpID(f.op("task.create", key, mvpObject{"title": key, "employee_id": employee, "objective": "核对本地说明", "acceptance": []string{"给出说明"}}, ""), "task_id")
 	}
-	oldTask := create("old-task")
+	oldTask := create("old-task", f.alpha)
 	request := mvpObject{"task_id": oldTask, "employee_id": f.alpha}
 	f.op("task.dispatch", "original", request, "")
 	original := f.completed(oldTask)
@@ -470,7 +479,7 @@ func TestMVPRecoveryPreservesReturnedAndFailedRunsAndContinues(t *testing.T) {
 	}
 
 	// Leave one new execution reserved as if the desktop closed before staging.
-	other := create("other-task")
+	other := create("other-task", f.beta)
 	data, err := json.Marshal(mvpObject{"project_id": f.project, "task_id": other, "employee_id": f.beta})
 	if err != nil {
 		t.Fatal(err)
@@ -509,8 +518,8 @@ func TestMVPOfflineManagerDispatch(t *testing.T) {
 	}
 	brief := mvpObject{"name": "安全审计任务书.md", "markdown": "# 白鹭\n交付格式待确认\n仅防御性代码审查"}
 	create := func(id string, employees []string) string {
-		return mvpID(f.op("case.create", id, mvpObject{"title": "安全审计", "manager_id": f.lead,
-			"employee_ids": employees, "brief": brief}, ""), "case_id")
+		return mvpID(f.op("case.create", id, mvpObject{"title": "安全审计", "team_id": f.team, "manager_id": f.lead,
+			"employee_ids": append([]string{}, employees...), "brief": brief}, ""), "case_id")
 	}
 	read := func(c string) mvpObject { return f.op("case.read", "", mvpObject{"case_id": c}, "") }
 	message := func(c, id, action, text, code string) {
@@ -522,7 +531,7 @@ func TestMVPOfflineManagerDispatch(t *testing.T) {
 		})
 	}
 	caseID := create("first-case", nil)
-	message(caseID, "no-worker", "discuss", "", "employee_unavailable")
+	message(caseID, "no-worker", "dispatch", "", "employee_unavailable")
 	f.op("case.roster", "roster", mvpObject{"case_id": caseID, "employee_ids": []string{f.alpha, f.beta}}, "")
 	message(caseID, "clarify", "discuss", "", "")
 	first := waitCase(caseID, "discussing", 1)
@@ -553,7 +562,7 @@ func TestMVPOfflineManagerDispatch(t *testing.T) {
 	if err := os.WriteFile(holdWork, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	f.op("channel.enable", "disable-agy", mvpObject{"channel_id": "antigravity", "enabled": false}, "")
+	f.call("channel.enable", "disable-agy", mvpObject{"channel_id": "antigravity", "enabled": false}, "")
 	args := mvpObject{"case_id": caseID, "version": plan["version"]}
 	sent := f.op("case.dispatch", "send-partial", args, "")["assignments"].([]any)
 	if sent[1].(mvpObject)["error"].(mvpObject)["code"] != "channel_disabled" {
@@ -588,7 +597,7 @@ func TestMVPOfflineManagerDispatch(t *testing.T) {
 	if err := os.Remove(holdWork); err != nil {
 		t.Fatal(err)
 	}
-	f.op("channel.enable", "enable-agy", mvpObject{"channel_id": "antigravity", "enabled": true}, "")
+	f.call("channel.enable", "enable-agy", mvpObject{"channel_id": "antigravity", "enabled": true}, "")
 	sent = f.op("case.dispatch", "send-rest", args, "")["assignments"].([]any)
 	f.op("case.dispatch", "send-again", args, "")
 	waitCase(caseID, "dispatched", 3)
@@ -691,4 +700,41 @@ func sameJSONForMVPTest(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
+}
+
+func TestMVPSoloCaseUsesTheBoundExecutionEmployee(t *testing.T) {
+	f := newMVPFixture(t)
+	// The fixture's worker expects the material chosen during planning.
+	if err := os.WriteFile(filepath.Join(f.space, "权限甲.md"), []byte("# 权限入册"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	caseID := mvpID(f.op("case.create", "solo-case", mvpObject{"title": "单人任务", "employee_id": f.alpha,
+		"brief": mvpObject{"name": "solo.md", "markdown": "# 单人工作任务"}}, ""), "case_id")
+	f.op("case.message", "solo-plan-turn", mvpObject{"case_id": caseID, "action": "dispatch", "text": "请给出三列表格。"}, "")
+	read := func() mvpObject { return f.op("case.read", "", mvpObject{"case_id": caseID}, "") }
+	c := f.wait("solo plan", read, func(view mvpObject) bool { return view["state"] == "ready_to_dispatch" })
+	binding := c["binding"].(mvpObject)
+	plan := c["plan"].(mvpObject)
+	assignments := plan["assignments"].([]any)
+	if binding["kind"] != "employee" || binding["employee_id"] != f.alpha ||
+		c["manager_id"] != f.alpha || len(c["employee_ids"].([]any)) != 0 || len(assignments) != 1 {
+		t.Fatalf("solo binding or plan: %+v", c)
+	}
+	assignment := assignments[0].(mvpObject)
+	if assignment["employee_id"] != f.alpha {
+		t.Fatalf("plan assigned another employee: %+v", assignment)
+	}
+	f.op("case.dispatch", "solo-self-dispatch", mvpObject{"case_id": caseID, "version": plan["version"]}, "")
+	taskID := mvpID(assignment, "task_id")
+	run := f.completed(taskID)
+	if run["employee_id"] != f.alpha || f.task(taskID)["binding"].(mvpObject)["employee_id"] != f.alpha {
+		t.Fatalf("solo execution changed binding: %+v", run)
+	}
+	f.review(taskID, run, "solo-accepted", "accepted", "", "")
+	overview := f.call("master.overview.read", "", mvpObject{}, "")
+	solo := overview["solo"].(mvpObject)["tasks"].(mvpObject)
+	if solo["total"] != float64(1) || solo["done"] != float64(1) {
+		t.Fatalf("solo overview: %+v", overview)
+	}
+	f.hostsExited()
 }

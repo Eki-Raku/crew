@@ -91,7 +91,7 @@ func (s *Store) write(ctx context.Context, tx *sql.Tx, r request, probe ChannelP
 		if err := decode(r.Data, &a); err != nil {
 			return "", err
 		}
-		res, err := tx.ExecContext(ctx, "UPDATE employees SET archived=? WHERE id=?", a.Archived, a.ID)
+		res, err := tx.ExecContext(ctx, "UPDATE employees SET archived=? WHERE id=? AND position_id IN (SELECT id FROM positions WHERE level<>'global')", a.Archived, a.ID)
 		if err != nil {
 			return "", err
 		}
@@ -179,9 +179,8 @@ func createEmployee(ctx context.Context, tx *sql.Tx, r request) (string, error) 
 	if system != (a.ProjectID == "") || a.Config.Revision != 1 || a.Confirmation.Kind != "user" {
 		return "", invalid("Initial employee requires its proper scope, configuration revision 1 and user confirmation.")
 	}
-	if system {
-		a.Group = managementGroup
-	} else if !validEmployeeGroup(a.Group) {
+	// Legacy hire callers still send the group field. The position determines the stored group.
+	if !system && !validEmployeeGroup(a.Group) {
 		return "", invalid(employeeGroupError)
 	}
 	var enabled bool
@@ -196,8 +195,8 @@ func createEmployee(ctx context.Context, tx *sql.Tx, r request) (string, error) 
 		return "", err
 	}
 	if system {
-		_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name,default_group)
-			VALUES(?,NULL,NULL,'controller',?,NULL)`, a.PositionID, "controller")
+		_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name,grp)
+			VALUES(?,NULL,NULL,'controller',?,'management')`, a.PositionID, "controller")
 	} else {
 		var project sql.NullString
 		err = tx.QueryRowContext(ctx, "SELECT project_id FROM positions WHERE id=?", a.PositionID).Scan(&project)
@@ -219,8 +218,8 @@ func createEmployee(ctx context.Context, tx *sql.Tx, r request) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO employees(id,name,position_id,grp,channel_id,config,hiring_source) VALUES (?,?,?,?,?,?,?)`,
-		a.ID, a.Name, a.PositionID, a.Group, a.Config.ChannelID, string(configJSON), string(origin))
+	_, err = tx.ExecContext(ctx, `INSERT INTO employees(id,name,position_id,channel_id,config,hiring_source) VALUES (?,?,?,?,?,?)`,
+		a.ID, a.Name, a.PositionID, a.Config.ChannelID, string(configJSON), string(origin))
 	return a.ID, err
 }
 
@@ -262,14 +261,17 @@ func (s *Store) createProject(ctx context.Context, tx *sql.Tx, a projectArgs) er
 		if err != nil {
 			return err
 		}
-		group, err := requestedGroup(p.DefaultGroup, defaultGroupError)
+		group, err := requestedGroup(p.Group, positionGroupError)
 		if err != nil {
 			return err
 		}
 		if group == "" {
 			group = executionGroup
+			if p.Level == "coordinator" {
+				group = managementGroup
+			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name,prompt,default_group) VALUES(?,?,?,?,?,?,?)`,
+		_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name,prompt,grp) VALUES(?,?,?,?,?,?,?)`,
 			p.ID, a.ID, p.ParentID, p.Level, p.Name, prompt, group)
 		if err != nil {
 			return err

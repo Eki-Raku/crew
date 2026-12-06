@@ -19,7 +19,7 @@ var monitorV9Fixture string
 
 var newControlTables = []string{
 	"machine_quota_samples", "machine_quota_hourly", "machine_channel_sample_state", "machine_collector_settings",
-	"mvp_archived_projects", "mvp_archived_positions",
+	"mvp_archived_projects", "teams", "team_roles", "team_members",
 }
 
 func monitorDBPath(machine string) string {
@@ -132,12 +132,33 @@ func monitorTableState(t *testing.T, db *sql.DB) map[string][][]any {
 			columns = "project_id,seq,event_id,body"
 		case "positions":
 			columns = "rowid,id,project_id,parent_id,level,name"
+		case "mvp_tasks":
+			columns = "project_id,id,title,objective,acceptance"
+		case "mvp_cases":
+			columns = "project_id,id,title,manager_id,roster,brief,plan"
 		case "employees":
 			columns = "id,name,position_id,channel_id,config,hiring_source,archived"
 		}
-		out[name] = monitorRows(t, db, "SELECT "+columns+" FROM "+sqliteIdentifier(name)+" ORDER BY rowid")
+		out[name] = monitorRows(t, db, "SELECT "+columns+" FROM "+sqliteIdentifier(name)+monitorLegacyRows(name)+" ORDER BY rowid")
 	}
 	return out
+}
+
+func monitorSeedRows(table string) int {
+	switch table {
+	case "teams":
+		return 1
+	case "team_roles":
+		return 7
+	}
+	return 0
+}
+
+func monitorLegacyRows(table string) string {
+	if table == "positions" {
+		return " WHERE level<>'global'"
+	}
+	return ""
 }
 
 func sqliteIdentifier(name string) string {
@@ -429,8 +450,8 @@ func TestMonitorMigrationCompletesPriorBranchV10(t *testing.T) {
 	}
 	delete(state, "local_request_usage")
 	for _, table := range newControlTables {
-		if rows, found := state[table]; !found || len(rows) != 0 {
-			t.Fatalf("new table %s missing or populated: %v", table, rows)
+		if rows, found := state[table]; !found || len(rows) != monitorSeedRows(table) {
+			t.Fatalf("new table %s has unexpected rows: %v", table, rows)
 		}
 		delete(state, table)
 	}
@@ -478,8 +499,8 @@ func TestMachineQuotaMigrationFromV12Copy(t *testing.T) {
 	monitorIntegrity(t, upgraded.db, schemaVersion)
 	after := monitorTableState(t, upgraded.db)
 	for _, table := range newControlTables {
-		if rows, found := after[table]; !found || len(rows) != 0 {
-			t.Fatalf("new table %s missing or populated: %v", table, rows)
+		if rows, found := after[table]; !found || len(rows) != monitorSeedRows(table) {
+			t.Fatalf("new table %s has unexpected rows: %v", table, rows)
 		}
 		delete(after, table)
 	}

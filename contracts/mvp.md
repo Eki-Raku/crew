@@ -1,4 +1,4 @@
-# Crew Mac MVP 前端桥契约 v1
+# Crew MVP 前端桥契约 · SQLite v16
 
 使用 `window.go.main.Desktop.PickProjectDirectory(): Promise<string>` 和 `window.go.main.Desktop.CallMVP(request: string): Promise<string>`。前者复用系统目录选择框，取消返回 `""`。后者是薄桥，沿用 Go domain/projectrun 持久化、执行和产物，前端无需构造旧三层组织或旧 `crew.v1` 信封。无需调用 `ReadSetupDraft`、`ScanApplications` 或验证接口解锁保存。Go 方法已接入，验收结果请看交付回执。
 
@@ -6,20 +6,26 @@
 
 | `op` | `data` | 成功 `data` |
 |---|---|---|
-| `workspace.read` | `{include_archived?}` | `{projects: Project[]}`，默认只列出未归档项目，空工作区返回 `{"projects":[]}` |
-| `workspace.employees.read` | `{enabled?, query?, project_id?, channel_id?, position_id?, group?, models?, limit?, page_cursor?}` | `EmployeePage`，按项目 ID、员工 ID 升序 |
-| `project.create` | `{name, directory}`，必须为可访问的绝对目录，支持中文及空格 | `{project_id}` |
-| `project.update` | `{project_id, name?, directory?}`，至少提供一项更改 | `{project_id}` |
-| `project.archive` | `{project_id, archived}`，`true` 归档，`false` 恢复 | `{project_id, archived}` |
-| `project.read` | `{project_id, include_archived?}` | `{project, channels: Channel[], positions: Position[], employees: Employee[], tasks: Task[], cases: Case[]}`，默认不列出归档岗位，空数组返回 `[]` |
-| `position.create` | `{project_id, name, prompt?, default_group?}` | `{position_id}` |
-| `position.update` | `{project_id, position_id, name?, prompt?, default_group?}`，至少提供一项更改 | `{position_id}` |
-| `position.archive` | `{project_id, position_id, archived}`，`true` 归档，`false` 恢复 | `{position_id, archived}` |
-| `employee.save` | `{project_id, employee_id?, position_id, group, name, channel_id, model?, effort?, instructions?, enabled?}`。新建省略 `employee_id`，更新传完整配置，可变更岗位和分组，`enabled` 默认 `true` | `{employee_id}` |
-| `channel.enable` | `{project_id, channel_id, enabled}` | `{channel_id}` |
-| `channel.models` | `{channel_id, refresh?}`，使用公开渠道 ID | `ChannelModelCatalog`，供员工编辑器显示模型候选 |
-| `task.create` | `{project_id, title, objective, acceptance: string[]}`，至少一条非空验收条件 | `{task_id}` |
-| `task.dispatch` | `{project_id, task_id, employee_id}`；用于首次派发及同任务接续，绑定所选员工及当前独立配置 | `{execution_id}`，表示已记录派发请求；显示真实启动或交付须等待 `project.read` |
+| `workspace.read` | `{include_archived?}` | `{projects, positions, employees, teams, channels, onboarding}` |
+| `workspace.employees.read` | `{enabled?, query?, team_id?, channel_id?, position_id?, group?, models?, limit?, page_cursor?}` | `EmployeePage`，按员工 ID 升序 |
+| `master.overview.read` | `{}` | `MasterOverview`，只读本机跨团队总览 |
+| `project.create` | `{name, directory}`，目录须是可访问的绝对路径 | `{project_id}` |
+| `project.update` | `{project_id, name?, directory?}`，至少提供一项变更 | `{project_id}` |
+| `project.archive` | `{project_id, archived}` | `{project_id, archived}` |
+| `project.read` | `{project_id, include_archived?}` | `{project, channels: Channel[], employees: Employee[], teams: Team[], tasks: Task[], cases: CaseSummary[]}` |
+| `position.create` | `{name, group, prompt?}` | `{position_id}` |
+| `position.update` | `{position_id, name?, prompt?, group?}`，至少提供一项变更 | `{position_id}` |
+| `position.archive` | `{position_id, archived}` | `{position_id, archived}` |
+| `employee.save` | `{employee_id?, position_id, name, channel_id, model?, effort?, instructions?, enabled?}` | `{employee_id}` |
+| `team.create` | `{name, description?, roles?: {position_id}[]}` | `{team_id}` |
+| `team.update` | `{team_id, name?, description?, roles?: {position_id}[]}`，至少提供一项变更 | `{team_id}` |
+| `team.archive` | `{team_id, archived}` | `{team_id, archived}` |
+| `team.member.set` | `{team_id, employee_id}` | `{team_id, employee_id}` |
+| `team.member.remove` | `{team_id, employee_id}` | `{team_id, employee_id}` |
+| `channel.enable` | `{channel_id, enabled}`，切换已连接的全局订阅渠道 | `{channel_id}` |
+| `channel.models` | `{channel_id, refresh?}`，使用公开工具 ID | `ChannelModelCatalog` |
+| `task.create` | `{project_id, title, objective, acceptance: string[], employee_id}`，旧固定目标入口，须有至少一条非空验收条件 | `{task_id}` |
+| `task.dispatch` | `{project_id, task_id, employee_id}`，首次派单或已启动分工的接续 | `{execution_id}`，真实启动或交付通过 `project.read` 回读 |
 | `artifact.read` | `{project_id, task_id, execution_id, artifact_id}` | `{text, artifact}` |
 | `task.review` | `{project_id, task_id, execution_id, artifact_id, version, outcome, note?}`；`outcome` 为 `accepted` 或 `returned`，退回须填原因 | `{task_id}` |
 | `task.events.read` | `{project_id, from, to, tz?, limit?, page_cursor?}` | `TaskEventPage`，按项目事件序号升序 |
@@ -34,9 +40,16 @@
 type Project = { id: string; name: string; directory: string; archived?: true };
 type Channel = { id: string; name: string; provider: 'codex' | 'antigravity'; enabled: boolean;
   quota?: {status: string; remaining?: string; sampled_at?: string; source?: string} };
-type EmployeeGroup = 'management' | 'execution';
-type Position = { id: string; name: string; prompt: string; default_group: EmployeeGroup; archived?: true };
-type Employee = { id: string; position_id: string; group: EmployeeGroup; name: string; channel_id: string; model: string; effort: string; instructions: string; enabled: boolean };
+type PositionGroup = 'management' | 'execution';
+type Position = { id: string; name: string; prompt: string; group: PositionGroup; archived: boolean };
+type Employee = { id: string; position_id: string; position_name: string; name: string; channel_id: string;
+  model: string; effort: string; instructions: string; enabled: boolean };
+type Team = { id: string; name: string; description: string; archived: boolean;
+  roles: {position_id: string; group: PositionGroup}[];
+  members: {employee_id: string; group: PositionGroup}[] };
+type Onboarding = { channels_enabled: number; employees: number; teams_with_members: number };
+type CaseBinding = {kind: 'team'; team_id: string} | {kind: 'employee'; employee_id: string};
+type TaskBinding = {kind: 'team'; team_id: string; case_id: string} | {kind: 'employee'; employee_id: string};
 type Artifact = { id: string; version: string };
 type Claim = { state: 'pending' | 'claimed' | 'failed'; case_id: string; task_id: string; employee_id: string;
   plan_version: number; context_digest: string;
@@ -44,28 +57,25 @@ type Claim = { state: 'pending' | 'claimed' | 'failed'; case_id: string; task_id
 type ExecutionReview = { outcome: 'accepted' | 'returned'; note: string; execution_id: string };
 type Execution = { id: string; employee_id: string; channel_id: string; state: string; session_id?: string;
   model?: string; effort?: string; artifact?: Artifact; error?: string; claim?: Claim; review?: ExecutionReview };
-type Task = { id: string; title: string; objective: string; acceptance: string[]; state: string; executions: Execution[]; case_id?: string; case_title?: string; case_version?: number; review?: ExecutionReview };
+type Task = { id: string; binding: TaskBinding; title: string; objective: string; acceptance: string[]; state: string; executions: Execution[]; case_id?: string; case_title?: string; case_version?: number; review?: ExecutionReview };
 ```
 
-`session_id` 为该执行的实际原生会话标识。`artifact` 仅来自已注册的实际产物。`executions` 按创建时间排序，接续生成新执行并保留原 `task_id`、目标、验收要求、既有交付和退回记录；切员工或渠道可产生新的 `session_id`。
+`session_id` 为该执行的实际原生会话标识。`artifact` 仅来自已注册的实际产物。`executions` 按创建时间排序，接续生成新执行并保留原 `task_id`、目标、验收要求、既有交付和退回记录；每次接续使用新登记的执行与原生会话。
 
-### 项目、岗位和员工
+### 项目、岗位、员工和团队
 
-- 保存名称时去掉首尾空白，结果须非空。项目名称在 MVP 项目间唯一，岗位名称在项目内唯一，归档记录仍保留其名称。启用员工的新建、改名和恢复检查项目内的启用员工名称。名称按大小写精确匹配，无单独的长度上限。已有重名记录可保留原名称。
-- 团队只有管理组 `management` 和执行组 `execution`。每次 `employee.save` 都须显式提交 `group` 并选择同项目岗位。缺少 `group` 返回 `invalid_request`「请选择所属分组。」其他值返回「所属分组只能是 管理组 或 执行组。」
-- 岗位是项目内的标签。新建岗位时，`default_group` 缺省为 `execution`。客户端可用它预填员工分组。更新建议分组只影响后续预填。传入其他值（包括 `null`）返回 `invalid_request`「默认分组只能是 管理组 或 执行组。」
-- `prompt` 是岗位提示词，默认空字符串，保存时去首尾空白，结果最多 8000 个 Unicode 码点。员工 `instructions` 保存自己的专属工作说明。派工时先取岗位提示词，两个字段都有内容时以空行连接，只有一项时直接使用该项。
-- `position.update` 仅更新请求提供的字段，设置 `prompt:""` 可清空岗位提示词。员工启用或执行进行中均可更新。提示词从下一次派工起使用，已派工的执行沿用派工时的快照。归档和恢复保留岗位配置。
-- SQLite v15 原地迁移 v14，旧岗位 `coordination` 映射为 `management`，`execution` 保持原值。迁移时用该映射回填岗位的建议分组和员工分组，岗位提示词初始化为空。工作区总控岗位在团队范围之外。
-- 项目目录可为普通目录或 Git 工作树。后端保存解析符号链接后的可访问绝对目录，并拒绝重复目录。实际更换目录时，项目须无进行中或等待对账的执行。新执行与旧任务重试使用当前目录，既有执行保留各自登记的目录。
-- 项目归档同样要求没有进行中或等待对账的执行。通过 `workspace.read {include_archived:true}` 查找待恢复项目，通过项目 ID 可继续读取详情和历史。归档项目恢复后可再启动任务和经理执行。岗位剩余启用员工时，归档失败并返回人数。移岗或停用后可归档，通过 `project.read {project_id,include_archived:true}` 找回岗位。读响应只在归档对象上附 `archived:true`。员工及执行历史仍保留其原有归属。
-- 新项目默认启用本机订阅渠道 `codex` 和 `antigravity`，岗位和员工由用户创建。员工只能使用所属项目中的岗位和订阅渠道。传 `enabled:false` 停用员工，若该员工仍有进行中或等待对账的执行则报冲突。停用时可以保留员工已绑定的停用渠道，已停用员工也可以保留其已归档的岗位。恢复员工前须确保渠道与岗位可用。`project.read.employees` 仍返回停用员工和他们的 `position_id`，可结合归档岗位视图显示。全局员工目录沿用原筛选语义。
-- 员工保存保留 `model`、`effort` 字符串。去掉首尾空白后以 `-` 开头的值无效，空串或省略使用渠道默认值。保存无需验证候选、登录或运行 CLI。派发时才检查员工、渠道、CLI 和目录。
-- 写入成功后保存同事务回执。相同操作和数据用相同 `request_id` 重试时返回原成功回执。相同 ID 搭配不同操作或数据返回 `conflict`。失败写入回滚，修正数据后使用新请求 ID。
+- 保存名称时去掉首尾空白。项目名在 MVP 项目之间唯一，岗位名、团队名分别在各自的未归档记录中唯一。多个员工可以担任同一个岗位，姓名可以相同，身份按 ID 区分。
+- 岗位的 `group` 必填，取值为 `management`（管理组）或 `execution`（执行组）。员工和团队岗位、团队成员的分组都从岗位即时推导。更新岗位分组或将员工调到另一分组时，若涉及未完成团队任务的经理或执行名单则返回 `conflict`。同组移岗不受此限制。
+- 岗位提示词默认空字符串，去首尾空白后最多 8000 个 Unicode 码点。员工工作说明与岗位提示词均有内容时，按「岗位提示词、空行、工作说明」拼接。已派工记录使用当时的快照。
+- `employee.save` 更新时提交完整配置。省略 `enabled` 时，新员工默认启用，更新保留当前状态。保存员工须选未归档岗位和已连接的本机订阅渠道。只有停用员工且保留其原渠道时，才可保留已停用的渠道。员工在任何项目仍有进行中或待对账的执行时不能停用。岗位上仍有启用员工时不能归档。空模型或强度使用渠道默认值，首尾去空白后以 `-` 开头的模型或强度无效。
+- `team.update.roles` 提供时替换全部岗位槽位，`[]` 清空。每个槽位须引用不重复的未归档岗位。团队可以配置模板之外的员工，也可在多个团队配置同一员工。未完成团队任务会阻止团队归档，并阻止移除该任务的经理或执行名单成员。
+- 首次启动预置敏捷岗位和团队模板，由用户先连接渠道再自行创建员工与填充团队。连接可使用已有 `CallOrganization` 的 `crew.v1 channel.connect`，当前 MVP 员工渠道支持默认本机订阅 Codex 和 Antigravity。保存岗位、团队与员工时不会调用渠道验证。模型候选使用渠道的 `provider`，员工保存使用渠道实际 `id`。
+- `workspace.read` 默认列出未归档的项目、岗位及团队。传 `include_archived:true` 可查归档项。员工列表含停用员工。引导字段统计启用的全局渠道、全部全局员工及至少有一名成员的未归档团队。项目旧额度渠道记录不计入引导。
+- 项目登记只需要名称和目录，绑定发生在任务上。目录保存时解析符号链接并拒绝重复目录。归档或换目录前，项目须无进行中或待对账的执行。已登记项目均可按 ID 读取，`project.read.include_archived` 保留兼容，历史引用始终可读。回读返回任务所引用的员工和团队以及被引用团队的成员。项目视图继续显示项目额度渠道，员工工作配置和引导使用全局渠道。执行入口使用任务项目原有的用量和额度路由，启动前检查其已钉住的员工全局渠道。
+- 写入成功后在同一事务保存回执。相同操作和数据使用相同 `request_id` 返回原回执，同一 ID 配不同操作或数据返回 `conflict`。失败请求回滚，不写成功回执。
+- 本机 v15 → v16 迁移清空旧组织和执行投影，保留项目登记、项目事件日志、机器设置、渠道与绑定、用量历史和检查点、额度样本与设置。工作台重新登记员工和组队。版本化 `crew.v1` 的旧控制器继续服务历史入口，MVP 总览直接读取本机组织与任务。
 
-编辑器可用 `channel.models` 读取所选渠道的候选及其已知强度，保留模型和强度的自由输入。`channel.inspect {project_id,channel_id,model}` 仍可查询已配置模型的说明。旧桥的 `ClaudeModelCandidates` 和验证渠道所得候选适用于旧渠道设置流程。`ScanApplications` 提供本机安装检测。
-
-组织操作的错误码为 `invalid_request`（参数或名称无效）、`not_found`（记录不存在或不属于指定项目）、`conflict`（重名、目录占用、归档限制、执行未结清或请求号冲突）、`directory_unavailable`（工作目录无效或不可访问）、`channel_disabled`（订阅渠道停用）。组织请求和响应样例见 [MVP 组织示例](examples/mvp-organization.json)，由 [MVP 组织 schema](mvp-organization.schema.json) 校验。
+组织读写示例由 [MVP 组织 schema](mvp-organization.schema.json) 校验。桌面通道模型详情仍可通过 `channel.inspect` 查询。
 
 ### 渠道模型候选
 
@@ -145,35 +155,49 @@ type TaskEventPage = {
 
 参数无效返回 `invalid_request`，项目不存在返回 `not_found`，游标无效或与查询不匹配返回 `cursor_invalid`。Go 测试生成的请求、成功响应和错误样例位于 [`testdata/mvp-monitor`](testdata/mvp-monitor/)。
 
-## 跨项目员工目录
+## 全局员工目录
 
-`workspace.employees.read` 在同一个 SQLite 只读事务中查询所有 MVP 项目的员工，可省略 `request_id`。员工以 `id` 标识，同名员工分别返回。工作区控制岗位没有 MVP 项目归属，其员工不进入目录。员工行的 `enabled` 只反映该员工的启用状态，停用渠道不会改变员工的启用状态。`channel_id` 是项目快照中的渠道标识，`channel_key` 是员工绑定的实际渠道记录 ID。
+`workspace.employees.read` 使用一个 SQLite 只读事务。员工停用和渠道停用分别记录。目录的 `channel_id` 与兼容字段 `channel_key` 均为实际渠道 ID。
 
-所有筛选条件均可省略。`enabled` 默认 `true`，传 `false` 只查停用员工，传 `null` 查询全部员工。`query` 是姓名子串，去首尾空白后做不区分大小写的匹配。`project_id`、`channel_id`、`position_id` 按 ID 精确匹配，`group` 对员工所属分组精确匹配，只接受 `management` 或 `execution`。所有已提供的筛选条件取交集。`models` 是 `(string | null)[]`，数组内取并集，`null` 匹配未知模型，省略数组表示不限模型，空数组匹配零行。
+`enabled` 默认 `true`，`false` 只查停用员工，`null` 查全部。姓名 `query` 去空白后大小写无关。按 `team_id`、`channel_id`、`position_id` 精确匹配，`group` 须搭配 `team_id` 并按该团队内员工岗位分组筛选。各筛选取交集。模型筛选在数组内取并集，`null` 匹配未知模型，`[]` 无匹配。
 
 ```ts
 type EmployeePage = {
-  generated_at: string;
-  revision: string;
-  total: number;
-  employees: Array<{
+  generated_at: string; revision: string; total: number; next_page_cursor: string | null;
+  employees: {
     id: string; name: string; enabled: boolean;
-    project_id: string; project_name: string;
     channel_id: string; channel_key: string; channel_name: string;
-    position_id: string; position_name: string; group: EmployeeGroup;
-    model: string | null;
-    quota: {status: 'unknown'};
+    position_id: string; position_name: string;
+    teams: {team_id: string; team_name: string; group: PositionGroup}[];
+    model: string | null; quota: {status: 'unknown'};
     activity_state: null; last_activity_at: null;
-  }>;
-  next_page_cursor: string | null;
+  }[];
 };
 ```
 
-`generated_at` 为 UTC 的 RFC 3339 时间。`group` 取员工自己的所属分组。岗位 ID 和名称取自员工当前绑定的岗位，含已归档岗位。空配置模型返回 `null`。当前员工额度统一返回 `{"status":"unknown"}`，活动状态和最后活动时间均返回 `null`。
+成员所属团队（含归档）按团队 ID 排序。目录先筛选再按员工 ID 分页，`limit` 可为 1 到 200，默认为 100。续页保持相同筛选并原样传回 `next_page_cursor`。`revision` 覆盖整个可读目录（含员工团队分组），不含生成时间。目录变化或游标无效返回 `cursor_invalid`，所选团队不存在返回 `not_found`。
 
-`limit` 为 1 至 200 的整数，默认 100。先筛选，再按 `project_id` 和员工 `id` 升序分页。`total` 为筛选后的总数，无匹配时 `employees` 为 `[]`。`revision` 是完整目录内容的稳定摘要，不含生成时间。续页保留相同筛选并原样回传 `next_page_cursor`，其值为 `null` 时已读完。目录变化、游标无效或与当前筛选不符时返回 `cursor_invalid`，客户端从首页重新读取。宿主重启后也从首页读取。
+## 主控总览
 
-参数无效返回 `invalid_request`，指定的项目未登记时返回 `not_found`。Go 测试生成的请求、成功响应和错误样例位于 [`testdata/mvp-monitor`](testdata/mvp-monitor/)。
+`master.overview.read {}` 使用一个只读事务，每台机器一个汇总视图。
+
+```ts
+type Counts = {total: number; active: number; waiting_review: number; done: number};
+type ProjectRef = {id: string; name: string};
+type GroupCounts = {members: number; enabled: number};
+type MasterOverview = {
+  generated_at: string;
+  teams: {id: string; name: string; archived?: true; management: GroupCounts;
+    execution: GroupCounts; roles_unfilled: string[]; tasks: Counts; projects: ProjectRef[]}[];
+  solo: {tasks: Counts};
+  projects: (ProjectRef & {tasks: Counts})[];
+};
+```
+
+按团队和项目归集，归档团队与项目仍可汇总。一份任务书只计一次。单人任务书和有绑定员工的旧固定目标任务计入 `solo`，任务书产生的分工及沟通轮次不另加到总数。团队各组人数从成员当前岗位取得，`enabled` 仅统计启用员工；团队没有启用员工担任某岗位时，该槽位列为 `roles_unfilled`。团队项目列表按实际绑定去重。
+
+任务书在讨论、沟通执行中为 `active`。已有方案时按现有分工状态归集：任一分工待派发、执行中、等待输入或额度、停止请求中、执行失败或停止、已退回或仅退出未有交付，计为 `active`。无上述分工且有待签收交付时计为 `waiting_review`。全部分工已签收时计为 `done`。旧固定目标任务用同样的执行状态分类。没有可归类状态时跳过，`total` 等于三类之和；归档及成员变更只以全部签收为任务书完成。
+
 
 ## 请求用量历史
 
@@ -225,19 +249,20 @@ Claude 的 `claude-result` 来源来自已绑定业务执行的 `result`。优�
 
 | `op` | `data` | 成功 `data` |
 |---|---|---|
-| `case.create` | `{project_id, title, manager_id, employee_ids, brief: {name, markdown}}`；允许先留空并保存任务书；执行员工身份唯一，经理可来自任意自建岗位并与执行员工分开 | `{case_id}`，保存原始任务书并停在讨论状态 |
-| `case.roster` | `{project_id, case_id, employee_ids}`；在讨论状态下补选或修改执行员工 | `{case_id}` |
+| `case.create` | 团队 `{project_id, title, brief, team_id, manager_id, employee_ids?}`，单人 `{project_id, title, brief, employee_id}`。 `brief = {name, markdown}` | `{case_id}`，保存原始任务书并停在讨论状态 |
+| `case.roster` | `{project_id, case_id, employee_ids}`；仅团队任务书在讨论状态下补选或修改执行员工 | `{case_id}` |
 | `case.read` | `{project_id, case_id}` | `Case`，窗口重开及讨论期间轮询 |
-| `case.message` | `{project_id, case_id, text, action:"discuss" | "dispatch"}`。第一轮可传空 `text`，经理读取已保存任务书。显式请求结束讨论时使用 `"dispatch"`；普通消息使用 `"discuss"` | `{case_id, execution_id}`；执行由指定经理的实际配置启动 |
+| `case.message` | `{project_id, case_id, text?, action}`，action 取 `discuss` 或 `dispatch`。第一轮可传空 `text`，对话员工读取已保存任务书。显式请求结束讨论时使用 `"dispatch"`；普通消息使用 `"discuss"` | `{case_id, execution_id}`；按对话员工的实际配置启动 |
 | `case.dispatch` | `{project_id, case_id, version}`。派发当前经理方案；相同方案版本、员工组合唯一，重复提交复用原执行，未入队的分工可修复配置后另发请求 | `{case_id, assignments: [{employee_id, task_id, execution_id?, error?:{code,message}}]}` |
 
-`project.read` 增加 `cases: {id,title,state}[]`，普通项目返回空数组。讨论期间的信息及已经派发的上下文通过 `case.read` 回读。
+`project.read.cases` 返回任务书摘要 `{id,title,state,manager_id,employee_ids,binding,team_id?,team_name?}`。两个团队字段仅团队任务书提供。单人任务书将绑定员工记录在 `manager_id`，`employee_ids` 固定为 `[]`；该员工无论岗位分组都直接与用户沟通，且方案只可派给本人。团队任务书仅与本队管理组中的指定经理对话，方案必须覆盖本队中选定且不重复的执行组名单。`case.dispatch` 在产生任何执行前复核所有绑定。
 
 ```ts
 type Case = {
   id: string; title: string; manager_id: string; employee_ids: string[];
+  binding: CaseBinding; team_id?: string; team_name?: string;
   brief: {name: string; markdown: string};
-  state: 'discussing' | 'manager_running' | 'ready_to_dispatch' | 'dispatched';
+  state: 'discussing' | 'manager_running' | 'ready_to_dispatch' | 'dispatched' | 'unknown';
   turns: {id: string; text: string; action: 'discuss' | 'dispatch'; execution: Execution;
     reply?: string; questions?: string[]; error?: string}[];
   plan?: {version: number; trigger: 'requirements_clear' | 'user_instruction';
@@ -252,7 +277,7 @@ type Case = {
 
 显式结束沟通时，若经理仍发现关键资料不足，会返回澄清问题并恢复 discussing，保留本轮 action 和真实执行。经理完成版分工生成为不可变快照，使用同一 case_id + version + employee_id 去重。收到派单后，任一员工的失败不影响其他合格员工启动。
 
-一位执行员工也可沟通并派发。尚未选执行员工时任务书仍可保存和回读，发起经理沟通返回 employee_unavailable。补选用 case.roster。经理方案的首次派单走 case.dispatch；已开始过的分工可通过固定目标重新指派。
+团队任务书可以先空名单开始讨论，显式要求派单前须通过 `case.roster` 填充执行名单。首次派发走 `case.dispatch`。团队分工的返工只可交给原执行名单中当前仍属执行组的员工。单人任务书分工和旧固定目标任务的返工只可交给绑定员工。
 
 ## 右栏系统能力
 

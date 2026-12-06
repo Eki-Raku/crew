@@ -24,6 +24,7 @@ func TestMVPTaskEventsReconcilesLocalJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	fixtureMVPChannels(t, machine)
 
 	fixtureExecutable := filepath.Join(t.TempDir(), "fixture-cli")
 	if err := os.WriteFile(fixtureExecutable, nil, 0700); err != nil {
@@ -48,13 +49,13 @@ func TestMVPTaskEventsReconcilesLocalJournal(t *testing.T) {
 		return reply.Data.(map[string]any)
 	}
 	project := setup("project.create", "history-project", map[string]any{"name": "历史", "directory": t.TempDir()})["project_id"].(string)
-	position := setup("position.create", "history-position", map[string]any{"project_id": project, "name": "执行岗"})["position_id"]
+	position := setup("position.create", "history-position", map[string]any{"group": "execution", "name": "执行岗"})["position_id"]
 	at := time.Date(2026, 12, 5, 5, 6, 7, 0, time.UTC)
 	writeJournal := func(name string, events []execution.Event) string {
 		t.Helper()
-		employee := setup("employee.save", "employee-"+name, map[string]any{"project_id": project, "name": name, "position_id": position, "group": "execution",
+		employee := setup("employee.save", "employee-"+name, map[string]any{"name": name, "position_id": position,
 			"channel_id": "codex"})["employee_id"]
-		task := setup("task.create", "task-"+name, map[string]any{"project_id": project, "title": name, "objective": name,
+		task := setup("task.create", "task-"+name, map[string]any{"project_id": project, "title": name, "employee_id": employee, "objective": name,
 			"acceptance": []string{"交付回执"}})["task_id"]
 		run := setup("task.dispatch", "dispatch-"+name, map[string]any{"project_id": project, "task_id": task, "employee_id": employee})["execution_id"].(string)
 		dir := filepath.Join(rootFor(machine, project), run)
@@ -156,5 +157,19 @@ func TestMVPTaskEventsReconcilesLocalJournal(t *testing.T) {
 		if occurred.String != tc.occurred || basis.String != tc.basis || offset.String != tc.offset || recorded == "" {
 			t.Fatalf("unexpected provenance for %s: %v %v %v %q", tc.run, occurred, basis, offset, recorded)
 		}
+	}
+}
+
+func fixtureMVPChannels(t *testing.T, machine string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(machine, "crew-v1", "control.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO channels(id,app_id,kind,credential_ref,enabled,models,verified_at)
+		VALUES ('codex','codex','subscription','os-profile:codex-default',1,'null',''),
+		       ('antigravity','antigravity','subscription','os-profile:antigravity-default',1,'null','')`); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -123,8 +123,9 @@ func (s *Store) reserveWithBinding(ctx context.Context, tx *sql.Tx, r request, q
 	}
 	var c config
 	var binding ChannelBinding
+	var employeeChannel string
 	if local != nil {
-		c, err = mvpEmployeeConfig(ctx, tx, p, a.Employee)
+		c, employeeChannel, err = mvpExecutionConfig(ctx, tx, p, a.Employee)
 		binding = *local
 		if err == nil && (binding.ChannelID != c.ChannelID || binding.AppID != c.Harness) {
 			err = conflict("Employee channel changed.")
@@ -201,6 +202,7 @@ func (s *Store) reserveWithBinding(ctx context.Context, tx *sql.Tx, r request, q
 	}
 	run := execution{ID: a.Run, Project: p, Task: t.ID, Step: a.Step, Attempt: attempt, Employee: a.Employee, Config: c, ChannelRevision: binding.Revision, Objective: t.Objective, Cycle: t.Cycle, Stage: t.Stage, Workspace: t.Workspace.ID, State: "reserved", Previous: a.Previous}
 	run.LocalSubscription = binding.LocalSubscription
+	run.EmployeeChannel = employeeChannel
 	intent, _ := json.Marshal(d)
 	body, _ := json.Marshal(run)
 	_, err = tx.ExecContext(ctx, "INSERT INTO executions(id,project_id,task_id,step_id,step_revision,employee_id,attempt,state,effective_revision,intent,body) VALUES(?,?,?,?,?,?,?,?,?,?,?)", a.Run, p, t.ID, st.ID, st.Revision, a.Employee, attempt, "reserved", t.Objective.Revision, string(intent), string(body))

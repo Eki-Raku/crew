@@ -1,0 +1,61 @@
+{
+  "ok": true,
+  "data": {
+    "generated_at": "2026-12-06T12:00:00Z",
+    "projects": [
+      {
+        "id": "mvp-project-244210e48437b6556980a70249a99369934a352429034cef9d7bd253b3bf2c01",
+        "name": "测试项目",
+        "tasks": {
+          "total": 3,
+          "active": 1,
+          "waiting_review": 1,
+          "done": 1
+        }
+      }
+    ],
+    "solo": {
+      "tasks": {
+        "total": 2,
+        "active": 1,
+        "waiting_review": 1,
+        "done": 0
+      }
+    },
+    "teams": [
+      {
+        "id": "mvp-team-agile",
+        "name": "敏捷软件开发团队",
+        "archived": true,
+        "management": {
+          "members": 1,
+          "enabled": 1
+        },
+        "execution": {
+          "members": 0,
+          "enabled": 0
+        },
+        "roles_unfilled": [
+          "产品负责人",
+          "前端开发",
+          "后端开发",
+          "架构师",
+          "测试工程师",
+          "运维工程师（DevOps）"
+        ],
+        "tasks": {
+          "total": 1,
+          "active": 0,
+          "waiting_review": 0,
+          "done": 1
+        },
+        "projects": [
+          {
+            "id": "mvp-project-244210e48437b6556980a70249a99369934a352429034cef9d7bd253b3bf2c01",
+            "name": "测试项目"
+          }
+        ]
+      }
+    ]
+  }
+}

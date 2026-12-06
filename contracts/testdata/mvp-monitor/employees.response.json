@@ -2,21 +2,25 @@
   "ok": true,
   "data": {
     "generated_at": "2026-12-05T02:01:00Z",
-    "revision": "85aa39149f8ce53c3c6f75509f6ffb09b75e3d2f952ed59cb1b32aebfe70ccaa",
+    "revision": "aa877a987f38f8ccb7845110ab091ddbebf75115a67661356a3ae2d3b0cae3e7",
     "total": 1,
     "employees": [
       {
         "id": "mvp-employee-be7aac53720b136d398a5f2c7a793f9602518b5ca98ce73ec96db6c20354860d",
         "name": "Alice 林",
         "enabled": true,
-        "project_id": "mvp-project-d83506750d1b4891d402b5791be82e1698503545cc30462153f53f6434d255b0",
-        "project_name": "复核项目",
         "channel_id": "antigravity",
-        "channel_key": "mvp-project-d83506750d1b4891d402b5791be82e1698503545cc30462153f53f6434d255b0:antigravity",
+        "channel_key": "antigravity",
         "channel_name": "Antigravity 订阅",
         "position_id": "mvp-position-9d296251f2a620206f05efb1cb89dc2e1c79d5d85ee541b9419d3613bb0727c8",
         "position_name": "复查",
-        "group": "execution",
+        "teams": [
+          {
+            "team_id": "mvp-team-82e17c24752f3c139dd831d140f57fcbe513dfa8010ba695de06ee9440cea550",
+            "team_name": "复核团队",
+            "group": "execution"
+          }
+        ],
         "model": null,
         "quota": {
           "status": "unknown"
