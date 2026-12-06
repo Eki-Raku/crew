@@ -45,13 +45,17 @@ func (d *Desktop) CallMVP(raw string) (string, error) {
 		out, err := json.Marshal(reply)
 		return string(out), err
 	}
-	if req.Op == "channel.inspect" || req.Op == "channel.refresh" {
+	switch req.Op {
+	case "channel.inspect", "channel.refresh", "channel.models":
 		var reply domain.MVPReply
 		var err error
-		if req.Op == "channel.refresh" {
+		switch req.Op {
+		case "channel.refresh":
 			reply, err = d.mvpRefreshChannels(req)
-		} else {
+		case "channel.inspect":
 			reply, err = d.mvpChannelDetails(req)
+		case "channel.models":
+			reply = d.mvpChannelModels(req)
 		}
 		if err != nil {
 			return "", err

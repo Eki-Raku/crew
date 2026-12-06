@@ -33,6 +33,15 @@
     {
       "if": {"properties": {"request": {"properties": {"op": {"const": "employee.save"}}}}},
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/EmployeeReceipt"}}}}}
+    },
+    {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "channel.models"}}}}},
+      "then": {
+        "properties": {"response": {"properties": {
+          "data": {"$ref": "#/$defs/ChannelModelCatalog"},
+          "error": {"properties": {"code": {"const": "invalid_request"}}}
+        }}}
+      }
     }
   ],
   "$defs": {
@@ -42,11 +51,11 @@
       "additionalProperties": false,
       "required": ["op", "data"],
       "properties": {
-        "op": {"enum": ["workspace.read", "project.read", "project.create", "project.update", "project.archive", "position.create", "position.update", "position.archive", "employee.save"]},
+        "op": {"enum": ["workspace.read", "project.read", "project.create", "project.update", "project.archive", "position.create", "position.update", "position.archive", "employee.save", "channel.models"]},
         "request_id": {"type": "string", "pattern": "\\S", "maxLength": 128},
         "data": {"type": "object"}
       },
-      "if": {"properties": {"op": {"enum": ["workspace.read", "project.read"]}}},
+      "if": {"properties": {"op": {"enum": ["workspace.read", "project.read", "channel.models"]}}},
       "else": {"required": ["request_id"]},
       "oneOf": [
         {"properties": {"op": {"const": "workspace.read"}, "data": {"$ref": "#/$defs/WorkspaceQuery"}}},
@@ -57,7 +66,8 @@
         {"properties": {"op": {"const": "position.create"}, "data": {"$ref": "#/$defs/PositionCreate"}}},
         {"properties": {"op": {"const": "position.update"}, "data": {"$ref": "#/$defs/PositionUpdate"}}},
         {"properties": {"op": {"const": "position.archive"}, "data": {"$ref": "#/$defs/PositionArchive"}}},
-        {"properties": {"op": {"const": "employee.save"}, "data": {"$ref": "#/$defs/EmployeeSave"}}}
+        {"properties": {"op": {"const": "employee.save"}, "data": {"$ref": "#/$defs/EmployeeSave"}}},
+        {"properties": {"op": {"const": "channel.models"}, "data": {"$ref": "#/$defs/ChannelModelsQuery"}}}
       ]
     },
     "WorkspaceQuery": {
@@ -113,6 +123,43 @@
         "effort": {"type": "string"},
         "instructions": {"type": "string"},
         "enabled": {"type": "boolean"}
+      }
+    },
+    "ChannelModelsQuery": {
+      "required": ["channel_id"],
+      "properties": {
+        "channel_id": {"type": "string", "pattern": "\\S"},
+        "refresh": {"type": "boolean"},
+        "project_id": {}
+      }
+    },
+    "ChannelModelCatalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel_id", "status", "source_label", "models"],
+      "properties": {
+        "channel_id": {"type": "string", "pattern": "\\S"},
+        "status": {"enum": ["known", "unavailable"]},
+        "reason": {"enum": ["no_cache", "invalid_cache", "cli_missing", "timeout", "command_failed", "parse_failed", "unsupported"]},
+        "source_label": {"$ref": "#/$defs/ID"},
+        "fetched_at": {"$ref": "#/$defs/ID"},
+        "models": {"type": "array", "items": {"$ref": "#/$defs/ChannelModelCandidate"}}
+      },
+      "if": {"properties": {"status": {"const": "unavailable"}}},
+      "then": {"required": ["reason"], "properties": {"models": {"maxItems": 0}, "fetched_at": false}},
+      "else": {"properties": {"reason": false}}
+    },
+    "ChannelModelCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "label"],
+      "properties": {
+        "slug": {"$ref": "#/$defs/ID"},
+        "label": {"$ref": "#/$defs/ID"},
+        "description": {"type": "string"},
+        "efforts": {"type": "array", "items": {"$ref": "#/$defs/ID"}},
+        "default_effort": {"$ref": "#/$defs/ID"},
+        "hidden": {"const": false}
       }
     },
     "Response": {

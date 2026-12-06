@@ -107,6 +107,35 @@
     {
       "request": {"op": "position.archive", "request_id": "org-20", "data": {"project_id": "project-1", "position_id": "position-1", "archived": false}},
       "response": {"ok": true, "data": {"position_id": "position-1", "archived": false}}
+    },
+    {
+      "request": {"op": "channel.models", "data": {"channel_id": "codex"}},
+      "response": {"ok": true, "data": {
+        "channel_id": "codex", "status": "known", "source_label": "Codex 供应商模型缓存（models_cache.json）",
+        "fetched_at": "2026-12-06T09:30:45Z",
+        "models": [{"slug": "gpt-5.4", "label": "GPT-5.4", "description": "模型缓存中的说明", "efforts": ["low", "medium", "high"], "default_effort": "medium"}]
+      }}
+    },
+    {
+      "request": {"op": "channel.models", "data": {"channel_id": "antigravity", "project_id": "unregistered", "refresh": true}},
+      "response": {"ok": true, "data": {
+        "channel_id": "antigravity", "status": "known", "source_label": "Antigravity CLI（agy models）",
+        "fetched_at": "2026-12-06T09:32:45Z",
+        "models": [{"slug": "gemini-4-hydrogen-medium", "label": "Gemini 4 Hydrogen (Medium)", "efforts": ["medium"]},
+                   {"slug": "gemini-pro-orchestrator-neon", "label": "Orchestrator (Neon)"}]
+      }}
+    },
+    {
+      "request": {"op": "channel.models", "data": {"channel_id": "codex"}},
+      "response": {"ok": true, "data": {"channel_id": "codex", "status": "unavailable", "reason": "no_cache", "source_label": "Codex 供应商模型缓存（models_cache.json）", "models": []}}
+    },
+    {
+      "request": {"op": "channel.models", "data": {"channel_id": "antigravity"}},
+      "response": {"ok": true, "data": {"channel_id": "antigravity", "status": "unavailable", "reason": "timeout", "source_label": "Antigravity CLI（agy models）", "models": []}}
+    },
+    {
+      "request": {"op": "channel.models", "data": {"channel_id": "claude"}},
+      "response": {"ok": true, "data": {"channel_id": "claude", "status": "unavailable", "reason": "unsupported", "source_label": "无模型候选来源", "models": []}}
     }
   ],
   "invalid_requests": [
@@ -116,6 +145,24 @@
     {"op": "project.archive", "request_id": "bad-02", "data": {"project_id": "project-1", "archived": null}},
     {"op": "position.update", "data": {"project_id": "project-1", "position_id": "position-1", "name": "工程"}},
     {"op": "position.archive", "request_id": "bad-03", "data": {"project_id": "project-1", "position_id": "position-1"}},
-    {"op": "employee.save", "request_id": "bad-04", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "project-2:codex"}}
+    {"op": "employee.save", "request_id": "bad-04", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "project-2:codex"}},
+    {"op": "channel.models", "data": {}},
+    {"op": "channel.models", "data": {"channel_id": 123}},
+    {"op": "channel.models", "data": {"channel_id": "codex", "refresh": "true"}},
+    {"op": "channel.models", "data": {"channel_id": "antigravity", "refresh": null}}
+  ],
+  "invalid_exchanges": [
+    {
+      "request": {"op": "channel.models", "data": {"channel_id": "antigravity"}},
+      "response": {"ok": true, "data": {"channel_id": "antigravity", "status": "unavailable", "reason": "timeout", "source_label": "Antigravity CLI（agy models）", "models": null}}
+    },
+    {
+      "request": {"op": "channel.models", "data": {"channel_id": "codex"}},
+      "response": {"ok": true, "data": {"channel_id": "codex", "status": "known", "source_label": "Codex 供应商模型缓存（models_cache.json）", "models": [{"slug": "gpt-5.4", "label": "GPT-5.4", "hidden": true}]}}
+    },
+    {
+      "request": {"op": "channel.models", "data": {"channel_id": "antigravity"}},
+      "response": {"ok": false, "error": {"code": "timeout", "message": "模型查询超时。"}}
+    }
   ]
 }

@@ -442,12 +442,17 @@ def verify_mvp_organization(formats):
     for exchange in fixtures["exchanges"]:
         validator.validate(exchange)
         request, response = exchange["request"], exchange["response"]
+        if response["ok"] and request["op"] == "channel.models":
+            require(response["data"]["channel_id"] == request["data"]["channel_id"],
+                    "Model catalog channel differs from its request")
         if response["ok"] and "request_id" in request:
             receipt = response["data"]
             for key in receipt.keys() & request["data"].keys():
                 require(receipt[key] == request["data"][key], f"Incorrect {key} in {request['op']} receipt")
     for request in fixtures["invalid_requests"]:
         require(not request_validator.is_valid(request), f"Accepted invalid {request['op']} request")
+    for exchange in fixtures["invalid_exchanges"]:
+        require(not validator.is_valid(exchange), f"Accepted invalid {exchange['request']['op']} exchange")
 
 
 def main():

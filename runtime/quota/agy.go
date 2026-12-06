@@ -141,19 +141,10 @@ func (f CLICredentials) ReadAntigravityUsage(ctx context.Context, runner Command
 			return nil, "", AuthExpired
 		}
 	}
-	args := []string{"--print", "/usage", "--output-format", "json"}
-	if root, override := f.agyRoot(); override {
-		args = append([]string{"--gemini_dir=" + root}, args...)
-	}
-	env := quotaEnv(f.Home, "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY",
-		"AGY_ADC_AUTH", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "GOOGLE_APPLICATION_CREDENTIALS")
-	env = append(env, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
-	if runtime.GOOS == "windows" {
-		env = append(env, "NoDefaultCurrentDirectoryInExePath=1", "PATH=")
-	}
+	command := f.agyCommand(program, "--print", "/usage", "--output-format", "json")
 	ctx, cancel := context.WithTimeout(ctx, agyTimeout)
 	defer cancel()
-	raw, err := runner.Run(ctx, Command{Program: program, Dir: neutralDir(f.Home), Env: env, Args: args, Capture: true})
+	raw, err := runner.Run(ctx, command)
 	if ctx.Err() != nil || err != nil {
 		clear(raw)
 		var exit interface{ ExitCode() int }
@@ -163,6 +154,24 @@ func (f CLICredentials) ReadAntigravityUsage(ctx context.Context, runner Command
 		return nil, account, RequestFailed
 	}
 	return raw, account, ""
+}
+
+// AntigravityModelsCommand prepares the CLI query without reading credentials.
+func AntigravityModelsCommand(home, program string) Command {
+	return CLIHomeCredentials(home).agyCommand(program, "models")
+}
+
+func (f CLICredentials) agyCommand(program string, args ...string) Command {
+	if root, override := f.agyRoot(); override {
+		args = append([]string{"--gemini_dir=" + root}, args...)
+	}
+	env := quotaEnv(f.Home, "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY",
+		"AGY_ADC_AUTH", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "GOOGLE_APPLICATION_CREDENTIALS")
+	env = append(env, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+	if runtime.GOOS == "windows" {
+		env = append(env, "NoDefaultCurrentDirectoryInExePath=1", "PATH=")
+	}
+	return Command{Program: program, Dir: neutralDir(f.Home), Env: env, Args: args, Capture: true}
 }
 
 func (f Fallbacks) antigravity(ctx context.Context, program string, at time.Time, skipKeychain bool) readResult {

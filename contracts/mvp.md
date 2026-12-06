@@ -17,6 +17,7 @@
 | `position.archive` | `{project_id, position_id, archived}`，`true` 归档，`false` 恢复 | `{position_id, archived}` |
 | `employee.save` | `{project_id, employee_id?, position_id, name, channel_id, model?, effort?, instructions?, enabled?}`。新建省略 `employee_id`，更新传完整配置，变更 `position_id` 可移岗，`enabled` 默认 `true` | `{employee_id}` |
 | `channel.enable` | `{project_id, channel_id, enabled}` | `{channel_id}` |
+| `channel.models` | `{channel_id, refresh?}`，使用公开渠道 ID | `ChannelModelCatalog`，供员工编辑器显示模型候选 |
 | `task.create` | `{project_id, title, objective, acceptance: string[]}`，至少一条非空验收条件 | `{task_id}` |
 | `task.dispatch` | `{project_id, task_id, employee_id}`；用于首次派发及同任务接续，绑定所选员工及当前独立配置 | `{execution_id}`，表示已记录派发请求；显示真实启动或交付须等待 `project.read` |
 | `artifact.read` | `{project_id, task_id, execution_id, artifact_id}` | `{text, artifact}` |
@@ -56,9 +57,31 @@ type Task = { id: string; title: string; objective: string; acceptance: string[]
 - 员工保存保留 `model`、`effort` 字符串。去掉首尾空白后以 `-` 开头的值无效，空串或省略使用渠道默认值。保存无需验证候选、登录或运行 CLI。派发时才检查员工、渠道、CLI 和目录。
 - 写入成功后保存同事务回执。相同操作和数据用相同 `request_id` 重试时返回原成功回执。相同 ID 搭配不同操作或数据返回 `conflict`。失败写入回滚，修正数据后使用新请求 ID。
 
-编辑器可从 `project.read` 取已配置模型与渠道，再用 `channel.inspect {project_id,channel_id,model}` 查某个模型的说明。当前 MVP 桥没有完整候选或按模型返回的强度目录，模型输入应允许自由填写，强度可展示渠道默认及界面提供的建议。旧桥的 `ClaudeModelCandidates` 和验证渠道所得候选适用于旧渠道设置流程。`ScanApplications` 提供本机安装检测。
+编辑器可用 `channel.models` 读取所选渠道的候选及其已知强度，保留模型和强度的自由输入。`channel.inspect {project_id,channel_id,model}` 仍可查询已配置模型的说明。旧桥的 `ClaudeModelCandidates` 和验证渠道所得候选适用于旧渠道设置流程。`ScanApplications` 提供本机安装检测。
 
 组织操作的错误码为 `invalid_request`（参数或名称无效）、`not_found`（记录不存在或不属于指定项目）、`conflict`（重名、目录占用、归档限制、执行未结清或请求号冲突）、`directory_unavailable`（工作目录无效或不可访问）、`channel_disabled`（订阅渠道停用）。组织请求和响应样例见 [MVP 组织示例](examples/mvp-organization.json)，由 [MVP 组织 schema](mvp-organization.schema.json) 校验。
+
+### 渠道模型候选
+
+`channel.models` 在空工作区也可调用，无需 `request_id`，若携带 `project_id` 则忽略。`channel_id` 须为非空白字符串，公开渠道 ID 为 `codex`、`antigravity` 和 `claude`。`refresh` 如提供须为布尔值。参数格式无效时返回 `invalid_request`。
+
+```ts
+type ChannelModelCatalog = {
+  channel_id: string;
+  status: 'known' | 'unavailable';
+  reason?: 'no_cache' | 'invalid_cache' | 'cli_missing' | 'timeout' | 'command_failed' | 'parse_failed' | 'unsupported';
+  source_label: string;
+  fetched_at?: string;
+  models: Array<{
+    slug: string; label: string; description?: string;
+    efforts?: string[]; default_effort?: string; hidden?: false;
+  }>;
+};
+```
+
+- Codex 每次读取 `$CODEX_HOME/models_cache.json`，默认目录为 `~/.codex`。`fetched_at` 沿用缓存时间，候选仅含 `visibility: "list"`，按 `priority` 升序排列，同优先级保留文件顺序。名称取 `display_name`，缺省时用 `slug`。强度沿用缓存中的顺序及默认值。缺失或无法读取返回 `no_cache`，格式无效、超过 4 MiB 或文件类型不合格返回 `invalid_cache`。
+- Antigravity 通过 `agy models` 读取候选。保留 CLI 顺序和原始 slug，重复 slug 取首条有效记录。以 `-low`、`-medium`、`-high`、`-xhigh` 结尾的候选附上对应的单项 `efforts`。`fetched_at` 是 UTC RFC 3339 采样时间，`source_label` 为 `Antigravity CLI（agy models）`。采样限时 20 秒，进程内缓存 10 分钟，并发共用一次采样。`refresh:true` 可提前刷新，两次执行至少间隔 30 秒。找不到 CLI、超时、命令失败、输出没有有效候选时分别返回 `cli_missing`、`timeout`、`command_failed`、`parse_failed`。
+- `claude` 和其他渠道返回 `unsupported`。所有来源不可用的情况仍返回 `ok:true`，其中 `status: "unavailable"`、`reason` 和 `models: []` 供编辑器回退到自由输入。
 
 ### 任务执行与验收
 

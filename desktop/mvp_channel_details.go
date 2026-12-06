@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,7 +129,7 @@ func (d *Desktop) mvpProjectChannelDetails(project string, data any) {
 	}
 	channels, _ := view["channels"].([]map[string]any)
 	employees, _ := view["employees"].([]map[string]any)
-	models := readCodexModelCache(mvpCodexModelCachePath())
+	models := codexModelDescriptions(mvpCodexModelCachePath())
 	for _, channel := range channels {
 		provider, _ := channel["id"].(string)
 		if channel["id"] == "antigravity" {
@@ -184,42 +183,23 @@ func antigravityDocumentedModel(slug string) mvpModelInfo {
 }
 
 func codexCachedModel(path, slug string) mvpModelInfo {
-	if info, ok := readCodexModelCache(path)[slug]; ok {
+	if info, ok := codexModelDescriptions(path)[slug]; ok {
 		return info
 	}
 	return mvpModelInfo{Status: "unknown", Slug: slug}
 }
 
-func readCodexModelCache(path string) map[string]mvpModelInfo {
-	stat, err := os.Lstat(path)
-	if err != nil || !stat.Mode().IsRegular() || stat.Size() > 4<<20 {
-		return nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(stat, current) {
-		return nil
-	}
-	var snapshot struct {
-		Fetched string `json:"fetched_at"`
-		Models  []struct {
-			Slug string `json:"slug"`
-			Text string `json:"description"`
-		} `json:"models"`
-	}
-	if json.NewDecoder(io.LimitReader(f, 4<<20)).Decode(&snapshot) != nil {
+func codexModelDescriptions(path string) map[string]mvpModelInfo {
+	snapshot, reason := readCodexModelCache(path)
+	if reason != "" {
 		return nil
 	}
 	models := make(map[string]mvpModelInfo, len(snapshot.Models))
 	for _, item := range snapshot.Models {
-		text := strings.TrimSpace(item.Text)
+		text := strings.TrimSpace(item.Description)
 		if item.Slug != "" && text != "" {
 			models[item.Slug] = mvpModelInfo{Status: "known", Slug: item.Slug, Text: text,
-				Source: "Codex 供应商模型缓存（models_cache.json）", SampledAt: snapshot.Fetched}
+				Source: codexModelCacheSource, SampledAt: snapshot.FetchedAt}
 		}
 	}
 	return models
