@@ -2,7 +2,7 @@
   "ok": true,
   "data": {
     "generated_at": "2026-12-05T02:01:00Z",
-    "revision": "00bdb573d5b3f8c7087321fdfb6e6c8bdaf7b1110a806622c8693207cb5c7e0c",
+    "revision": "62e541f40888fb53142daa4711b540de97fd0181cd962ff6ad95904cf3158ac6",
     "total": 2,
     "employees": [
       {
@@ -16,6 +16,7 @@
         "channel_name": "Codex 订阅",
         "position_id": "mvp-position-01468c70082dc2f0b5e91844cfc649e2325fb9075cfae449b12e5057a0494210",
         "position_name": "审查",
+        "position_dimension": "execution",
         "model": "atlas",
         "quota": {
           "status": "unknown"
@@ -34,6 +35,7 @@
         "channel_name": "Antigravity 订阅",
         "position_id": "mvp-position-9d296251f2a620206f05efb1cb89dc2e1c79d5d85ee541b9419d3613bb0727c8",
         "position_name": "复查",
+        "position_dimension": "execution",
         "model": null,
         "quota": {
           "status": "unknown"

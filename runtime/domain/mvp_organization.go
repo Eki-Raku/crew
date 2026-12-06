@@ -116,16 +116,32 @@ func mvpCheckPositionName(ctx context.Context, tx *sql.Tx, project, position, na
 	return err
 }
 
-func mvpUpdatePosition(ctx context.Context, tx *sql.Tx, a mvpArgs) error {
-	name := strings.TrimSpace(a.Name)
+func mvpUpdatePosition(ctx context.Context, tx *sql.Tx, a mvpArgs, fields map[string]json.RawMessage) error {
+	_, rename := fields["name"]
+	dimension, err := requestedPositionDimension(fields["dimension"])
+	if err != nil {
+		return err
+	}
+	if !rename && dimension == "" {
+		return invalid("请提供岗位名称或岗位维度。")
+	}
 	old, _, err := mvpPositionByID(ctx, tx, a.Project, a.Position)
-	if err != nil || (name != "" && name == old) {
+	if err != nil {
 		return err
 	}
-	if err := mvpCheckPositionName(ctx, tx, a.Project, a.Position, name); err != nil {
-		return err
+	name := old
+	if rename {
+		name = strings.TrimSpace(a.Name)
+		if name == "" || name != old {
+			if err := mvpCheckPositionName(ctx, tx, a.Project, a.Position, name); err != nil {
+				return err
+			}
+		}
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE positions SET name=? WHERE id=?", name, a.Position)
+	if name == old && dimension == "" {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE positions SET name=?,dimension=coalesce(nullif(?,''),dimension) WHERE id=?", name, dimension, a.Position)
 	return err
 }
 

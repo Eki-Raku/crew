@@ -200,10 +200,10 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 			err = mvpArchiveProject(ctx, tx, p.ID, a.Archived)
 		case "position.create":
 			data = object{"position_id": id}
-			err = mvpCreatePosition(ctx, tx, a.Project, id, a.Name)
+			err = mvpCreatePosition(ctx, tx, a.Project, id, a.Name, fields["dimension"])
 		case "position.update":
 			data = object{"position_id": a.Position}
-			err = mvpUpdatePosition(ctx, tx, a)
+			err = mvpUpdatePosition(ctx, tx, a, fields)
 		case "position.archive":
 			data = object{"position_id": a.Position, "archived": a.Archived}
 			err = mvpArchivePosition(ctx, tx, a)
@@ -380,12 +380,20 @@ func (s *Store) mvpCreateProject(ctx context.Context, tx *sql.Tx, id string, a m
 	return nil
 }
 
-func mvpCreatePosition(ctx context.Context, tx *sql.Tx, project, id, name string) error {
+func mvpCreatePosition(ctx context.Context, tx *sql.Tx, project, id, name string, rawDimension json.RawMessage) error {
+	dimension, err := requestedPositionDimension(rawDimension)
+	if err != nil {
+		return err
+	}
 	name = strings.TrimSpace(name)
 	if err := mvpCheckPositionName(ctx, tx, project, id, name); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, "INSERT INTO positions VALUES(?,?,NULL,'executor',?)", id, project, name)
+	if dimension == "" {
+		dimension = defaultPositionDimension(name, false)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name,dimension)
+		VALUES(?,?,NULL,'executor',?,?)`, id, project, name, dimension)
 	return err
 }
 

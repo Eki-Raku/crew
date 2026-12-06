@@ -18,6 +18,14 @@
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ProjectView"}}}}}
     },
     {
+      "if": {"properties": {"request": {"properties": {"op": {"const": "workspace.employees.read"}}}}},
+      "then": {"properties": {"response": {"properties": {
+        "data": {"$ref": "#/$defs/EmployeePage"},
+        "error": {"properties": {"code": {"enum": ["invalid_request", "not_found", "cursor_invalid"]}}}
+      }}}},
+      "else": {"properties": {"response": {"properties": {"error": {"properties": {"code": {"not": {"const": "cursor_invalid"}}}}}}}}
+    },
+    {
       "if": {"properties": {"request": {"properties": {"op": {"enum": ["project.create", "project.update", "project.archive"]}}}}},
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ProjectReceipt"}}}}}
     },
@@ -46,19 +54,21 @@
   ],
   "$defs": {
     "ID": {"type": "string", "minLength": 1},
+    "PositionDimension": {"enum": ["coordination", "execution"]},
     "Request": {
       "type": "object",
       "additionalProperties": false,
       "required": ["op", "data"],
       "properties": {
-        "op": {"enum": ["workspace.read", "project.read", "project.create", "project.update", "project.archive", "position.create", "position.update", "position.archive", "employee.save", "channel.models"]},
+        "op": {"enum": ["workspace.read", "workspace.employees.read", "project.read", "project.create", "project.update", "project.archive", "position.create", "position.update", "position.archive", "employee.save", "channel.models"]},
         "request_id": {"type": "string", "pattern": "\\S", "maxLength": 128},
         "data": {"type": "object"}
       },
-      "if": {"properties": {"op": {"enum": ["workspace.read", "project.read", "channel.models"]}}},
+      "if": {"properties": {"op": {"enum": ["workspace.read", "workspace.employees.read", "project.read", "channel.models"]}}},
       "else": {"required": ["request_id"]},
       "oneOf": [
         {"properties": {"op": {"const": "workspace.read"}, "data": {"$ref": "#/$defs/WorkspaceQuery"}}},
+        {"properties": {"op": {"const": "workspace.employees.read"}, "data": {"$ref": "#/$defs/EmployeePageQuery"}}},
         {"properties": {"op": {"const": "project.read"}, "data": {"$ref": "#/$defs/ProjectQuery"}}},
         {"properties": {"op": {"const": "project.create"}, "data": {"$ref": "#/$defs/ProjectCreate"}}},
         {"properties": {"op": {"const": "project.update"}, "data": {"$ref": "#/$defs/ProjectUpdate"}}},
@@ -98,12 +108,13 @@
     "PositionCreate": {
       "additionalProperties": false,
       "required": ["project_id", "name"],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}}
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "dimension": {"$ref": "#/$defs/PositionDimension"}}
     },
     "PositionUpdate": {
       "additionalProperties": false,
-      "required": ["project_id", "position_id", "name"],
-      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}}
+      "required": ["project_id", "position_id"],
+      "anyOf": [{"required": ["name"]}, {"required": ["dimension"]}],
+      "properties": {"project_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "dimension": {"$ref": "#/$defs/PositionDimension"}}
     },
     "PositionArchive": {
       "additionalProperties": false,
@@ -174,7 +185,7 @@
           "additionalProperties": false,
           "required": ["code", "message"],
           "properties": {
-            "code": {"enum": ["invalid_request", "not_found", "conflict", "directory_unavailable", "channel_disabled"]},
+            "code": {"enum": ["invalid_request", "not_found", "conflict", "directory_unavailable", "channel_disabled", "cursor_invalid"]},
             "message": {"type": "string", "minLength": 1}
           }
         }
@@ -226,8 +237,44 @@
     "Position": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name"],
-      "properties": {"id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "archived": {"const": true}}
+      "required": ["id", "name", "dimension"],
+      "properties": {"id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "dimension": {"$ref": "#/$defs/PositionDimension"}, "archived": {"const": true}}
+    },
+    "EmployeePageQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": ["boolean", "null"]},
+        "query": {"type": "string"},
+        "project_id": {"$ref": "#/$defs/ID"}, "channel_id": {"$ref": "#/$defs/ID"}, "position_id": {"$ref": "#/$defs/ID"},
+        "models": {"type": "array", "items": {"type": ["string", "null"]}},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+        "page_cursor": {"$ref": "#/$defs/ID"}
+      }
+    },
+    "EmployeePage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generated_at", "revision", "total", "employees", "next_page_cursor"],
+      "properties": {
+        "generated_at": {"type": "string", "format": "date-time"}, "revision": {"$ref": "#/$defs/ID"},
+        "total": {"type": "integer", "minimum": 0},
+        "employees": {"type": "array", "items": {"$ref": "#/$defs/EmployeeRow"}},
+        "next_page_cursor": {"type": ["string", "null"]}
+      }
+    },
+    "EmployeeRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "enabled", "project_id", "project_name", "channel_id", "channel_key", "channel_name", "position_id", "position_name", "position_dimension", "model", "quota", "activity_state", "last_activity_at"],
+      "properties": {
+        "id": {"$ref": "#/$defs/ID"}, "name": {"type": "string"}, "enabled": {"type": "boolean"},
+        "project_id": {"$ref": "#/$defs/ID"}, "project_name": {"type": "string"},
+        "channel_id": {"$ref": "#/$defs/ID"}, "channel_key": {"$ref": "#/$defs/ID"}, "channel_name": {"type": "string"},
+        "position_id": {"$ref": "#/$defs/ID"}, "position_name": {"type": "string"}, "position_dimension": {"$ref": "#/$defs/PositionDimension"},
+        "model": {"type": ["string", "null"]},
+        "quota": {"type": "object", "required": ["status"], "properties": {"status": {"const": "unknown"}}, "additionalProperties": false},
+        "activity_state": {"type": "null"}, "last_activity_at": {"type": "null"}
+      }
     },
     "Employee": {
       "type": "object",

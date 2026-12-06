@@ -126,9 +126,12 @@ func monitorTableState(t *testing.T, db *sql.DB) map[string][][]any {
 	for _, row := range monitorRows(t, db, monitorTables) {
 		name := row[0].(string)
 		columns := "*"
-		if name == "events" {
-			// Compare original journal columns across the additive migration.
+		// Compare the original columns across additive migrations.
+		switch name {
+		case "events":
 			columns = "project_id,seq,event_id,body"
+		case "positions":
+			columns = "rowid,id,project_id,parent_id,level,name"
 		}
 		out[name] = monitorRows(t, db, "SELECT "+columns+" FROM "+sqliteIdentifier(name)+" ORDER BY rowid")
 	}
@@ -470,7 +473,7 @@ func TestMachineQuotaMigrationFromV12Copy(t *testing.T) {
 		t.Fatal(err)
 	}
 	upgraded := monitorOpen(t, dir)
-	monitorIntegrity(t, upgraded.db, 13)
+	monitorIntegrity(t, upgraded.db, schemaVersion)
 	after := monitorTableState(t, upgraded.db)
 	for _, table := range newControlTables {
 		if rows, found := after[table]; !found || len(rows) != 0 {

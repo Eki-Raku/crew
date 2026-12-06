@@ -191,7 +191,8 @@ func createEmployee(ctx context.Context, tx *sql.Tx, r request) (string, error) 
 		return "", err
 	}
 	if system {
-		_, err = tx.ExecContext(ctx, "INSERT INTO positions VALUES(?,NULL,NULL,'controller',?)", a.PositionID, "controller")
+		_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name)
+			VALUES(?,NULL,NULL,'controller',?)`, a.PositionID, "controller")
 	} else {
 		var project sql.NullString
 		err = tx.QueryRowContext(ctx, "SELECT project_id FROM positions WHERE id=?", a.PositionID).Scan(&project)
@@ -252,7 +253,8 @@ func (s *Store) createProject(ctx context.Context, tx *sql.Tx, a projectArgs) er
 		return err
 	}
 	for _, p := range a.Positions {
-		_, err = tx.ExecContext(ctx, "INSERT INTO positions VALUES(?,?,?,?,?)", p.ID, a.ID, p.ParentID, p.Level, p.Name)
+		_, err = tx.ExecContext(ctx, `INSERT INTO positions(id,project_id,parent_id,level,name,dimension) VALUES(?,?,?,?,?,?)`,
+			p.ID, a.ID, p.ParentID, p.Level, p.Name, defaultPositionDimension(p.Name, p.Level == "coordinator"))
 		if err != nil {
 			return err
 		}

@@ -48,12 +48,24 @@
       "response": {"ok": true, "data": {"position_id": "position-1"}}
     },
     {
+      "request": {"op": "position.create", "request_id": "org-09-explicit", "data": {"project_id": "project-1", "name": "审查", "dimension": "execution"}},
+      "response": {"ok": true, "data": {"position_id": "position-2"}}
+    },
+    {
       "request": {"op": "position.create", "request_id": "org-10", "data": {"project_id": "project-1", "name": " 开发 "}},
       "response": {"ok": false, "error": {"code": "conflict", "message": "此项目已有同名岗位。"}}
     },
     {
       "request": {"op": "position.update", "request_id": "org-11", "data": {"project_id": "project-1", "position_id": "position-1", "name": " 工程 "}},
       "response": {"ok": true, "data": {"position_id": "position-1"}}
+    },
+    {
+      "request": {"op": "position.update", "request_id": "org-11-dimension", "data": {"project_id": "project-1", "position_id": "position-1", "dimension": "coordination"}},
+      "response": {"ok": true, "data": {"position_id": "position-1"}}
+    },
+    {
+      "request": {"op": "position.update", "request_id": "org-11-both", "data": {"project_id": "project-1", "position_id": "position-2", "name": " 审查 ", "dimension": "execution"}},
+      "response": {"ok": true, "data": {"position_id": "position-2"}}
     },
     {
       "request": {"op": "position.update", "request_id": "org-12", "data": {"project_id": "project-1", "position_id": "position-1", "name": " "}},
@@ -94,7 +106,7 @@
         "data": {
           "project": {"id": "project-1", "name": "新工作台", "directory": "/work/新工作台"},
           "channels": [{"id": "codex", "provider": "codex", "name": "Codex 订阅", "enabled": true}, {"id": "antigravity", "provider": "antigravity", "name": "Antigravity 订阅", "enabled": false}],
-          "positions": [{"id": "position-1", "name": "工程", "archived": true}, {"id": "position-2", "name": "审查"}],
+          "positions": [{"id": "position-1", "name": "工程", "dimension": "coordination", "archived": true}, {"id": "position-2", "name": "审查", "dimension": "execution"}],
           "employees": [{"id": "employee-1", "position_id": "position-2", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort", "instructions": "", "enabled": true}, {"id": "employee-2", "position_id": "position-1", "name": "小陈", "channel_id": "codex", "model": "", "effort": "", "instructions": "", "enabled": false}],
           "tasks": [], "cases": []
         }
@@ -143,7 +155,10 @@
     {"op": "project.read", "data": {"project_id": "project-1", "include_archived": null}},
     {"op": "project.update", "request_id": "bad-01", "data": {"project_id": "project-1"}},
     {"op": "project.archive", "request_id": "bad-02", "data": {"project_id": "project-1", "archived": null}},
+    {"op": "position.create", "request_id": "bad-dimension", "data": {"project_id": "project-1", "name": "开发", "dimension": "management"}},
     {"op": "position.update", "data": {"project_id": "project-1", "position_id": "position-1", "name": "工程"}},
+    {"op": "position.update", "request_id": "bad-empty-update", "data": {"project_id": "project-1", "position_id": "position-1"}},
+    {"op": "position.update", "request_id": "bad-null-dimension", "data": {"project_id": "project-1", "position_id": "position-1", "dimension": null}},
     {"op": "position.archive", "request_id": "bad-03", "data": {"project_id": "project-1", "position_id": "position-1"}},
     {"op": "employee.save", "request_id": "bad-04", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "project-2:codex"}},
     {"op": "channel.models", "data": {}},

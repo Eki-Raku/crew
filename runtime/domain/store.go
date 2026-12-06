@@ -35,7 +35,7 @@ var monitorSQL string
 var machineQuotaDDL string
 
 const applicationID = 0x43525731 // CRW1
-const schemaVersion = 13
+const schemaVersion = 14
 const contractVersion = "crew.v1"
 
 type ChannelProbeRequest struct {
@@ -189,6 +189,11 @@ func initializeControl(tx *sql.Tx) error {
 	}
 	if err := initializeLocalUsage(tx); err != nil {
 		return err
+	}
+	if version < 14 {
+		if err := migratePositionDimensions(tx); err != nil {
+			return err
+		}
 	}
 	_, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
 	return err

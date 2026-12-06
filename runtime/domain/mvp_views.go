@@ -121,13 +121,13 @@ func mvpReadProject(ctx context.Context, tx *sql.Tx, id string, includeArchived 
 	if err != nil {
 		return nil, err
 	}
-	positions, err := records(ctx, tx, `SELECT p.id,p.name,a.position_id IS NOT NULL FROM positions p
+	positions, err := records(ctx, tx, `SELECT p.id,p.name,p.dimension,a.position_id IS NOT NULL FROM positions p
 		LEFT JOIN mvp_archived_positions a ON a.position_id=p.id
 		WHERE p.project_id=? AND (? OR a.position_id IS NULL) ORDER BY p.rowid`, func(row *sql.Rows) (object, error) {
-		var id, name string
+		var id, name, dimension string
 		var archived bool
-		err := row.Scan(&id, &name, &archived)
-		view := object{"id": id, "name": name}
+		err := row.Scan(&id, &name, &dimension, &archived)
+		view := object{"id": id, "name": name, "dimension": dimension}
 		if archived {
 			view["archived"] = true
 		}

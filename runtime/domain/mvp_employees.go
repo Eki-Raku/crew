@@ -35,20 +35,21 @@ type mvpEmployeeQuota struct {
 }
 
 type mvpEmployeeRow struct {
-	ID             string           `json:"id"`
-	Name           string           `json:"name"`
-	Enabled        bool             `json:"enabled"`
-	Project        string           `json:"project_id"`
-	ProjectName    string           `json:"project_name"`
-	Channel        string           `json:"channel_id"`
-	ChannelKey     string           `json:"channel_key"`
-	ChannelName    string           `json:"channel_name"`
-	Position       string           `json:"position_id"`
-	PositionName   string           `json:"position_name"`
-	Model          *string          `json:"model"`
-	Quota          mvpEmployeeQuota `json:"quota"`
-	ActivityState  *string          `json:"activity_state"`
-	LastActivityAt *string          `json:"last_activity_at"`
+	ID                string           `json:"id"`
+	Name              string           `json:"name"`
+	Enabled           bool             `json:"enabled"`
+	Project           string           `json:"project_id"`
+	ProjectName       string           `json:"project_name"`
+	Channel           string           `json:"channel_id"`
+	ChannelKey        string           `json:"channel_key"`
+	ChannelName       string           `json:"channel_name"`
+	Position          string           `json:"position_id"`
+	PositionName      string           `json:"position_name"`
+	PositionDimension string           `json:"position_dimension"`
+	Model             *string          `json:"model"`
+	Quota             mvpEmployeeQuota `json:"quota"`
+	ActivityState     *string          `json:"activity_state"`
+	LastActivityAt    *string          `json:"last_activity_at"`
 }
 
 type mvpEmployeePage struct {
@@ -147,7 +148,7 @@ func (s *Store) mvpReadEmployees(ctx context.Context, tx *sql.Tx, raw json.RawMe
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.name,NOT e.archived,p.id,p.name,c.app_id,c.id,
-		pos.id,pos.name,NULLIF(json_extract(e.config,'$.model'),'')
+		pos.id,pos.name,pos.dimension,NULLIF(json_extract(e.config,'$.model'),'')
 		FROM mvp_projects m JOIN projects p ON p.id=m.project_id
 		JOIN positions pos ON pos.project_id=p.id
 		JOIN employees e ON e.position_id=pos.id
@@ -164,7 +165,7 @@ func (s *Store) mvpReadEmployees(ctx context.Context, tx *sql.Tx, raw json.RawMe
 	for rows.Next() {
 		row := mvpEmployeeRow{Quota: mvpEmployeeQuota{Status: "unknown"}}
 		if err := rows.Scan(&row.ID, &row.Name, &row.Enabled, &row.Project, &row.ProjectName,
-			&row.Channel, &row.ChannelKey, &row.Position, &row.PositionName, &row.Model); err != nil {
+			&row.Channel, &row.ChannelKey, &row.Position, &row.PositionName, &row.PositionDimension, &row.Model); err != nil {
 			return mvpEmployeePage{}, err
 		}
 		row.ChannelName = mvpChannelName(row.Channel)

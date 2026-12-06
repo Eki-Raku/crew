@@ -453,6 +453,19 @@ def verify_mvp_organization(formats):
         require(not request_validator.is_valid(request), f"Accepted invalid {request['op']} request")
     for exchange in fixtures["invalid_exchanges"]:
         require(not validator.is_valid(exchange), f"Accepted invalid {exchange['request']['op']} exchange")
+    monitor = ROOT / "testdata" / "mvp-monitor"
+    directory = {key: json.loads((monitor / f"employees.{key}.json").read_text())
+                 for key in ("request", "response")}
+    validator.validate(directory)
+    validator.validate(json.loads((monitor / "employees.error.json").read_text()))
+    for invalid_dimension in (None, "management"):
+        bad = deepcopy(directory)
+        row = bad["response"]["data"]["employees"][0]
+        if invalid_dimension is None:
+            del row["position_dimension"]
+        else:
+            row["position_dimension"] = invalid_dimension
+        require(not validator.is_valid(bad), "Accepted employee row without a valid position dimension")
 
 
 def main():

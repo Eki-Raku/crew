@@ -36,7 +36,8 @@ func newEmployeeDirectoryFixture(t *testing.T) *employeeDirectoryFixture {
 
 	// Workspace control positions have no project. Their employees may still
 	// use a registered channel, so the position join must determine membership.
-	if _, err := f.store.db.Exec(`INSERT INTO positions VALUES('directory-control',NULL,NULL,'controller','控制岗')`); err != nil {
+	if _, err := f.store.db.Exec(`INSERT INTO positions(id,project_id,parent_id,level,name)
+		VALUES('directory-control',NULL,NULL,'controller','控制岗')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.db.Exec(`INSERT INTO employees(id,name,position_id,channel_id,config,hiring_source)
@@ -99,10 +100,10 @@ func TestMVPEmployeesProjectAndChannelIdentity(t *testing.T) {
 	want := map[string]mvpEmployeeRow{
 		f.firstEmployee: {ID: f.firstEmployee, Name: "Alice 林", Enabled: true, Project: f.firstProject, ProjectName: "审计项目",
 			Channel: "codex", ChannelKey: mvpChannel(f.firstProject, "codex"), ChannelName: "Codex 订阅", Position: f.firstPosition,
-			PositionName: "审查", Model: &model, Quota: quota},
+			PositionName: "审查", PositionDimension: "execution", Model: &model, Quota: quota},
 		f.secondEmployee: {ID: f.secondEmployee, Name: "Alice 林", Enabled: true, Project: f.secondProject, ProjectName: "复核项目",
 			Channel: "antigravity", ChannelKey: mvpChannel(f.secondProject, "antigravity"), ChannelName: "Antigravity 订阅",
-			Position: f.secondPosition, PositionName: "复查", Quota: quota},
+			Position: f.secondPosition, PositionName: "复查", PositionDimension: "execution", Quota: quota},
 	}
 	for _, row := range page.Employees {
 		if string(asJSON(t, row)) != string(asJSON(t, want[row.ID])) {

@@ -235,9 +235,10 @@ func TestMVPOrganizationExecutionConflictsAndRelocatedRetry(t *testing.T) {
 		f.reject("employee.save", employee, "conflict", "员工仍有执行进行中或等待对账，暂不能停用。")
 	}
 	f.call("project.update", "rename-while-active", object{"project_id": project, "name": "新名称"}, nil)
+	f.call("position.update", "dimension-while-active", object{"project_id": project, "position_id": position, "dimension": "coordination"}, nil)
 	if got := f.project(project, false); got["project"].(mvpProject).Directory != original.WorkspaceRoot ||
-		got["employees"].([]object)[0]["enabled"] != true {
-		t.Fatalf("rejected operation mutated project or employees: %v", got)
+		got["employees"].([]object)[0]["enabled"] != true || got["positions"].([]object)[0]["dimension"] != "coordination" {
+		t.Fatalf("active project, employee or position changed unexpectedly: %v", got)
 	}
 	if _, err := f.store.db.Exec("UPDATE executions SET state='reserved' WHERE id=?", run); err != nil {
 		t.Fatal(err)
