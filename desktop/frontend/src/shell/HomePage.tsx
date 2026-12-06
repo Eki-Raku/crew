@@ -38,6 +38,7 @@ interface HomePageProps {
   onSelectEmployee?: (employeeId: string) => void
   onSelectChannel?: (channelId: string) => void
   onNavigate?: (page: 'employees' | 'team' | 'projects' | 'usage' | 'settings') => void
+  onGoChannels?: () => void
   onCreateProject?: () => void
   onCreateEmployee?: () => void
   onboarding?: OnboardingStatus | null
@@ -62,6 +63,7 @@ export function HomePage({
   onPending,
   now = new Date(),
   onNavigate,
+  onGoChannels,
   onCreateProject,
   onCreateEmployee,
   onboarding,
@@ -168,7 +170,7 @@ export function HomePage({
           <OnboardingBanner
             onboarding={onboarding}
             vacantCount={vacantCount}
-            onGoChannels={() => onNavigate?.('settings')}
+            onGoChannels={() => (onGoChannels ? onGoChannels() : onNavigate?.('settings'))}
             onCreateEmployee={() => onCreateEmployee?.()}
             onGoTeam={() => onNavigate?.('team')}
           />
@@ -262,7 +264,7 @@ export function HomePage({
         <OnboardingBanner
           onboarding={onboarding}
           vacantCount={vacantCount}
-          onGoChannels={() => onNavigate?.('settings')}
+          onGoChannels={() => (onGoChannels ? onGoChannels() : onNavigate?.('settings'))}
           onCreateEmployee={() => onCreateEmployee?.()}
           onGoTeam={() => onNavigate?.('team')}
         />

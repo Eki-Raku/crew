@@ -71,7 +71,7 @@
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/TeamMemberCommand"}}}}}
     },
     {
-      "if": {"properties": {"request": {"properties": {"op": {"const": "channel.enable"}}}}},
+      "if": {"properties": {"request": {"properties": {"op": {"enum": ["channel.add", "channel.enable"]}}}}},
       "then": {"properties": {"response": {"properties": {"data": {"$ref": "#/$defs/ChannelReceipt"}}}}}
     },
     {
@@ -137,6 +137,7 @@
             "team.archive",
             "team.member.set",
             "team.member.remove",
+            "channel.add",
             "channel.enable",
             "channel.models",
             "case.create",
@@ -183,6 +184,7 @@
         {"properties": {"op": {"const": "team.archive"}, "data": {"$ref": "#/$defs/TeamArchive"}}},
         {"properties": {"op": {"const": "team.member.set"}, "data": {"$ref": "#/$defs/TeamMemberCommand"}}},
         {"properties": {"op": {"const": "team.member.remove"}, "data": {"$ref": "#/$defs/TeamMemberCommand"}}},
+        {"properties": {"op": {"const": "channel.add"}, "data": {"$ref": "#/$defs/ChannelAdd"}}},
         {"properties": {"op": {"const": "channel.enable"}, "data": {"$ref": "#/$defs/ChannelEnable"}}},
         {"properties": {"op": {"const": "channel.models"}, "data": {"$ref": "#/$defs/ChannelModelsQuery"}}},
         {"properties": {"op": {"const": "case.create"}, "data": {"$ref": "#/$defs/CaseCreate"}}},
@@ -345,9 +347,10 @@
         "employees": {"type": "array", "items": {"$ref": "#/$defs/Employee"}},
         "teams": {"type": "array", "items": {"$ref": "#/$defs/Team"}},
         "channels": {"type": "array", "items": {"$ref": "#/$defs/Channel"}},
+        "channel_catalog": {"$ref": "#/$defs/ChannelCatalog"},
         "onboarding": {"$ref": "#/$defs/Onboarding"}
       },
-      "required": ["projects", "positions", "employees", "teams", "channels", "onboarding"]
+      "required": ["projects", "positions", "employees", "teams", "channels", "channel_catalog", "onboarding"]
     },
     "ProjectView": {
       "type": "object",
@@ -529,6 +532,13 @@
       },
       "required": ["id", "name", "description", "archived", "roles", "members"]
     },
+    "SubscriptionApp": {"enum": ["codex", "antigravity"]},
+    "ChannelAdd": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"app_id": {"$ref": "#/$defs/SubscriptionApp"}},
+      "required": ["app_id"]
+    },
     "ChannelEnable": {
       "type": "object",
       "additionalProperties": false,
@@ -546,7 +556,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "#/$defs/ID"},
-        "provider": {"enum": ["codex", "antigravity"]},
+        "provider": {"$ref": "#/$defs/SubscriptionApp"},
         "name": {"type": "string"},
         "enabled": {"type": "boolean"},
         "quota": {"type": "object"},
@@ -555,6 +565,30 @@
         "model_catalog": {"type": "array", "items": {"type": "object"}}
       },
       "required": ["id", "provider", "name", "enabled", "quota"]
+    },
+    "ChannelCatalog": {
+      "type": "array",
+      "minItems": 2,
+      "prefixItems": [
+        {"$ref": "#/$defs/ChannelCatalogEntry", "properties": {"app_id": {"const": "codex"}}},
+        {"$ref": "#/$defs/ChannelCatalogEntry", "properties": {"app_id": {"const": "antigravity"}}}
+      ],
+      "items": false
+    },
+    "ChannelCatalogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app_id": {"$ref": "#/$defs/SubscriptionApp"},
+        "name": {"type": "string"},
+        "connected": {"type": "boolean"},
+        "enabled": {"type": ["boolean", "null"]},
+        "cli_found": {"type": "boolean"}
+      },
+      "required": ["app_id", "name", "connected", "enabled", "cli_found"],
+      "if": {"properties": {"connected": {"const": true}}},
+      "then": {"properties": {"enabled": {"type": "boolean"}}},
+      "else": {"properties": {"enabled": {"type": "null"}}}
     },
     "Onboarding": {
       "type": "object",

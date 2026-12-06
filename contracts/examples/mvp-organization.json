@@ -35,6 +35,21 @@
     },
     {
       "request": {
+        "op": "channel.add",
+        "data": {
+          "app_id": "codex"
+        },
+        "request_id": "channel.add-fixture"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "channel_id": "codex"
+        }
+      }
+    },
+    {
+      "request": {
         "op": "employee.save",
         "data": {
           "name": "小陈",
@@ -294,6 +309,22 @@
               }
             }
           ],
+          "channel_catalog": [
+            {
+              "app_id": "codex",
+              "name": "Codex 订阅",
+              "connected": true,
+              "enabled": true,
+              "cli_found": true
+            },
+            {
+              "app_id": "antigravity",
+              "name": "Antigravity 订阅",
+              "connected": false,
+              "enabled": null,
+              "cli_found": false
+            }
+          ],
           "onboarding": {
             "channels_enabled": 1,
             "employees": 1,
@@ -487,6 +518,32 @@
     }
   ],
   "invalid_requests": [
+    {
+      "op": "channel.add",
+      "data": {
+        "app_id": "claude"
+      },
+      "request_id": "channel.add-unsupported"
+    },
+    {
+      "op": "channel.add",
+      "data": {
+        "app_id": "codex",
+        "credential_ref": "example"
+      },
+      "request_id": "channel.add-extra-field"
+    },
+    {
+      "op": "channel.add",
+      "data": {},
+      "request_id": "channel.add-missing-app"
+    },
+    {
+      "op": "channel.add",
+      "data": {
+        "app_id": "codex"
+      }
+    },
     {
       "op": "position.create",
       "data": {

@@ -20,6 +20,7 @@ import type {
   ProjectArchiveInput,
   ProjectSnapshot,
   ProjectUpdateInput,
+  ProviderKind,
   QuotaHistoryResult,
   QuotaStatusResult,
   Task,
@@ -125,6 +126,10 @@ export interface MVPOperationClient {
   archiveTeam(input: TeamArchiveInput, requestId?: string): Promise<{ team_id: string; archived: boolean }>
   setTeamMember(input: TeamMemberInput, requestId?: string): Promise<{ team_id: string; employee_id: string }>
   removeTeamMember(input: TeamMemberInput, requestId?: string): Promise<{ team_id: string; employee_id: string }>
+  addChannel(
+    appId: ProviderKind,
+    requestId?: string,
+  ): Promise<{ channel_id: string }>
   enableChannel(
     channelId: string,
     enabled: boolean,
@@ -497,6 +502,14 @@ export function createMVPClient(
 
     removeTeamMember(input, requestId = newRequestId()) {
       return call<{ team_id: string; employee_id: string }>('team.member.remove', { ...input }, requestId)
+    },
+
+    addChannel(appId, requestId = newRequestId()) {
+      return call<{ channel_id: string }>(
+        'channel.add',
+        { app_id: appId },
+        requestId,
+      )
     },
 
     enableChannel(channelId, enabled, requestId = newRequestId()) {

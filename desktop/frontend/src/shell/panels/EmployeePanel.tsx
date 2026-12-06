@@ -86,6 +86,7 @@ export interface EmployeePanelProps {
   client?: MVPOperationClient
   returnFocusRef?: React.RefObject<HTMLElement | null>
   onEditPosition?: (positionId: string) => void
+  onGoChannels?: () => void
   onRefreshWorkspace: () => Promise<void>
   onAfterWrite: (savedEmployeeId?: string) => Promise<void>
 }
@@ -119,6 +120,7 @@ export function EmployeePanel({
   client,
   returnFocusRef,
   onEditPosition,
+  onGoChannels,
   onRefreshWorkspace,
   onAfterWrite,
 }: EmployeePanelProps) {
@@ -901,6 +903,27 @@ export function EmployeePanel({
                 onChange={handleChannelChange}
               />
             </FormField>
+
+            {channels.length === 0 && (
+              <div className="cw-shell__channel-disabled-hint">
+                <IconAlertCircle size={14} className="cw-shell__channel-disabled-icon" />
+                <span className="cw-shell__channel-disabled-text">
+                  暂无可用订阅渠道，请先前往设置连接并启用
+                </span>
+                {onGoChannels && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      onOpenChange(false)
+                      onGoChannels()
+                    }}
+                  >
+                    去绑定渠道
+                  </Button>
+                )}
+              </div>
+            )}
 
             {selectedChannel && !selectedChannel.enabled && (
               <div className="cw-shell__channel-disabled-hint">

@@ -6,7 +6,7 @@
 
 | `op` | `data` | 成功 `data` |
 |---|---|---|
-| `workspace.read` | `{include_archived?}` | `{projects, positions, employees, teams, channels, onboarding}` |
+| `workspace.read` | `{include_archived?}` | `Workspace` |
 | `workspace.employees.read` | `{enabled?, query?, team_id?, channel_id?, position_id?, group?, models?, limit?, page_cursor?}` | `EmployeePage`，按员工 ID 升序 |
 | `master.overview.read` | `{}` | `MasterOverview`，只读本机跨团队总览 |
 | `project.create` | `{name, directory}`，目录须是可访问的绝对路径 | `{project_id}` |
@@ -22,6 +22,7 @@
 | `team.archive` | `{team_id, archived}` | `{team_id, archived}` |
 | `team.member.set` | `{team_id, employee_id}` | `{team_id, employee_id}` |
 | `team.member.remove` | `{team_id, employee_id}` | `{team_id, employee_id}` |
+| `channel.add` | `{app_id: 'codex' \| 'antigravity'}`，登记并启用全局订阅渠道 | `{channel_id}` |
 | `channel.enable` | `{channel_id, enabled}`，切换已连接的全局订阅渠道 | `{channel_id}` |
 | `channel.models` | `{channel_id, refresh?}`，使用公开工具 ID | `ChannelModelCatalog` |
 | `task.create` | `{project_id, title, objective, acceptance: string[], employee_id}`，旧固定目标入口，须有至少一条非空验收条件 | `{task_id}` |
@@ -40,6 +41,8 @@
 type Project = { id: string; name: string; directory: string; archived?: true };
 type Channel = { id: string; name: string; provider: 'codex' | 'antigravity'; enabled: boolean;
   quota?: {status: string; remaining?: string; sampled_at?: string; source?: string} };
+type ChannelCatalogEntry = { app_id: 'codex' | 'antigravity'; name: string; connected: boolean;
+  enabled: boolean | null; cli_found: boolean };
 type PositionGroup = 'management' | 'execution';
 type Position = { id: string; name: string; prompt: string; group: PositionGroup; archived: boolean };
 type Employee = { id: string; position_id: string; position_name: string; name: string; channel_id: string;
@@ -48,6 +51,8 @@ type Team = { id: string; name: string; description: string; archived: boolean;
   roles: {position_id: string; group: PositionGroup}[];
   members: {employee_id: string; group: PositionGroup}[] };
 type Onboarding = { channels_enabled: number; employees: number; teams_with_members: number };
+type Workspace = { projects: Project[]; positions: Position[]; employees: Employee[]; teams: Team[];
+  channels: Channel[]; channel_catalog: ChannelCatalogEntry[]; onboarding: Onboarding };
 type CaseBinding = {kind: 'team'; team_id: string} | {kind: 'employee'; employee_id: string};
 type TaskBinding = {kind: 'team'; team_id: string; case_id: string} | {kind: 'employee'; employee_id: string};
 type Artifact = { id: string; version: string };
@@ -69,13 +74,19 @@ type Task = { id: string; binding: TaskBinding; title: string; objective: string
 - 岗位提示词默认空字符串，去首尾空白后最多 8000 个 Unicode 码点。员工工作说明与岗位提示词均有内容时，按「岗位提示词、空行、工作说明」拼接。已派工记录使用当时的快照。
 - `employee.save` 更新时提交完整配置。省略 `enabled` 时，新员工默认启用，更新保留当前状态。保存员工须选未归档岗位和已连接的本机订阅渠道。只有停用员工且保留其原渠道时，才可保留已停用的渠道。员工在任何项目仍有进行中或待对账的执行时不能停用。岗位上仍有启用员工时不能归档。空模型或强度使用渠道默认值，首尾去空白后以 `-` 开头的模型或强度无效。
 - `team.update.roles` 提供时替换全部岗位槽位，`[]` 清空。每个槽位须引用不重复的未归档岗位。团队可以配置模板之外的员工，也可在多个团队配置同一员工。未完成团队任务会阻止团队归档，并阻止移除该任务的经理或执行名单成员。
-- 首次启动预置敏捷岗位和团队模板，由用户先连接渠道再自行创建员工与填充团队。连接可使用已有 `CallOrganization` 的 `crew.v1 channel.connect`，当前 MVP 员工渠道支持默认本机订阅 Codex 和 Antigravity。保存岗位、团队与员工时不会调用渠道验证。模型候选使用渠道的 `provider`，员工保存使用渠道实际 `id`。
+- 首次启动预置敏捷岗位和团队模板，由用户先用 `channel.add` 登记渠道，再创建员工与填充团队。保存岗位、团队与员工时不会调用渠道验证。模型候选使用渠道的 `provider`，员工保存使用渠道实际 `id`。
 - `workspace.read` 默认列出未归档的项目、岗位及团队。传 `include_archived:true` 可查归档项。员工列表含停用员工。引导字段统计启用的全局渠道、全部全局员工及至少有一名成员的未归档团队。项目旧额度渠道记录不计入引导。
 - 项目登记只需要名称和目录，绑定发生在任务上。目录保存时解析符号链接并拒绝重复目录。归档或换目录前，项目须无进行中或待对账的执行。已登记项目均可按 ID 读取，`project.read.include_archived` 保留兼容，历史引用始终可读。回读返回任务所引用的员工和团队以及被引用团队的成员。项目视图继续显示项目额度渠道，员工工作配置和引导使用全局渠道。执行入口使用任务项目原有的用量和额度路由，启动前检查其已钉住的员工全局渠道。
 - 写入成功后在同一事务保存回执。相同操作和数据使用相同 `request_id` 返回原回执，同一 ID 配不同操作或数据返回 `conflict`。失败请求回滚，不写成功回执。
 - 本机 v15 → v16 迁移清空旧组织和执行投影，保留项目登记、项目事件日志、机器设置、渠道与绑定、用量历史和检查点、额度样本与设置。工作台重新登记员工和组队。版本化 `crew.v1` 的旧控制器继续服务历史入口，MVP 总览直接读取本机组织与任务。
 
 组织读写示例由 [MVP 组织 schema](mvp-organization.schema.json) 校验。桌面通道模型详情仍可通过 `channel.inspect` 查询。
+
+### 绑定全局渠道
+
+`channel.add` 只接受 `codex` 和 `antigravity`，其他 `app_id` 返回带中文消息的 `invalid_request`。新渠道以 `app_id` 为 ID，登记对应的 `os-profile:<app_id>-default` 引用并启用。已登记的同一渠道只更新启用状态。如果 ID 已被其他渠道占用，返回 `conflict`。登记过程只保存本机登录引用，无需读取凭据、运行 CLI 或访问网络。
+
+`workspace.read.data.channel_catalog` 依次返回 Codex 和 Antigravity。`connected` 表示对应的默认全局订阅已登记。已登记时 `enabled` 为当前的布尔状态，尚未登记时为 `null`。`cli_found` 只反映 `exec.LookPath` 能否找到可执行的 `codex` 或 `agy`，可用于显示安装提示。即使 CLI 尚未找到，也可以登记渠道和保存员工。
 
 ### 渠道模型候选
 

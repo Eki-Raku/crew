@@ -18,11 +18,11 @@ func mvpValidateFields(op string, fields map[string]json.RawMessage) error {
 		"employee.save":    {"employee_id", "position_id", "name", "channel_id", "model", "effort", "instructions", "enabled"},
 		"team.create":      {"name", "description", "roles"}, "team.update": {"team_id", "name", "description", "roles"},
 		"team.archive": {"team_id", "archived"}, "team.member.set": {"team_id", "employee_id"}, "team.member.remove": {"team_id", "employee_id"},
-		"channel.enable": {"channel_id", "enabled"},
-		"task.create":    {"project_id", "title", "objective", "acceptance", "employee_id"},
-		"task.dispatch":  {"project_id", "task_id", "employee_id"},
-		"case.create":    {"project_id", "title", "brief", "team_id", "employee_id", "manager_id", "employee_ids"},
-		"case.roster":    {"project_id", "case_id", "employee_ids"}, "case.read": {"project_id", "case_id"},
+		"channel.add": {"app_id"}, "channel.enable": {"channel_id", "enabled"},
+		"task.create":   {"project_id", "title", "objective", "acceptance", "employee_id"},
+		"task.dispatch": {"project_id", "task_id", "employee_id"},
+		"case.create":   {"project_id", "title", "brief", "team_id", "employee_id", "manager_id", "employee_ids"},
+		"case.roster":   {"project_id", "case_id", "employee_ids"}, "case.read": {"project_id", "case_id"},
 		"case.message": {"project_id", "case_id", "text", "action"}, "case.dispatch": {"project_id", "case_id", "version"},
 	}[op]
 	if !validate {
@@ -124,6 +124,24 @@ func mvpArchivePosition(ctx context.Context, tx *sql.Tx, a mvpArgs) error {
 const mvpGlobalChannel = `c.kind='subscription' AND c.app_id IN ('codex','antigravity')
 	AND c.credential_ref='os-profile:'||c.app_id||'-default'
 	AND NOT EXISTS(SELECT 1 FROM mvp_projects mp WHERE c.id=mp.project_id||':'||c.app_id)`
+
+func mvpAddChannel(ctx context.Context, tx *sql.Tx, app string) error {
+	if app != "codex" && app != "antigravity" {
+		return invalid("请选择 Codex 或 Antigravity 订阅渠道。")
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO channels AS c (id,app_id,kind,credential_ref,enabled,models,verified_at)
+		VALUES(?,?,'subscription',?,1,'null','')
+		ON CONFLICT(id) DO UPDATE SET enabled=1 WHERE c.app_id=excluded.app_id AND `+mvpGlobalChannel,
+		app, app, "os-profile:"+app+"-default")
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return reject("conflict", "此渠道编号已被其他渠道占用。")
+	}
+	return err
+}
 
 func mvpEnableChannel(ctx context.Context, tx *sql.Tx, a mvpArgs) error {
 	if a.Enabled == nil {

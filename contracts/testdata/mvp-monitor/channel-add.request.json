@@ -1,0 +1,7 @@
+{
+  "op": "channel.add",
+  "request_id": "add-codex",
+  "data": {
+    "app_id": "codex"
+  }
+}

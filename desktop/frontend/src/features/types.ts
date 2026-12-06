@@ -339,12 +339,21 @@ export interface ProjectSnapshot {
   cases: CaseSummary[]
 }
 
+export interface ChannelCatalogItem {
+  app_id: ProviderKind
+  name: string
+  connected: boolean
+  enabled: boolean | null
+  cli_found: boolean
+}
+
 export interface WorkspaceSnapshot {
   projects: Project[]
   positions: Position[]
   employees: Employee[]
   teams: Team[]
   channels: Channel[]
+  channel_catalog?: ChannelCatalogItem[]
   onboarding: OnboardingStatus
 }
 

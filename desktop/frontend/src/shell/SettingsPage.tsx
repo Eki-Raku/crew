@@ -1,12 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, ChannelIcon, channelShortName, EmptyState, resolveChannelMarkKind, SettingsGroup, Switch } from '@/ui'
-import type { MachineQuotaTool, QuotaStatusResult } from '@/features/types'
+import type {
+  ChannelCatalogItem,
+  MachineQuotaTool,
+  ProviderKind,
+  QuotaStatusResult,
+} from '@/features/types'
 import { physicalChannelId, resolveChannelSampleSummary } from '@/features/quota'
 import type { SnapChannel } from '@/frame/chrome'
+
+const SUBSCRIPTION_APPS: ProviderKind[] = ['codex', 'antigravity']
+
+function formatCliMissingHint(appId: ProviderKind): string {
+  return appId === 'codex'
+    ? '本机未找到 codex 命令，请先安装并登录 Codex CLI'
+    : '本机未找到 agy 命令，请先安装并登录 Antigravity'
+}
 
 export interface SettingsPageProps {
   projectId?: string
   channels: SnapChannel[]
+  channelCatalog?: ChannelCatalogItem[]
+  onAddChannel?: (appId: ProviderKind) => Promise<void>
+  onEnableChannel?: (channelId: string, enabled: boolean) => Promise<void>
+  focusChannelsSignal?: number
   quotaByChannel: Record<string, QuotaStatusResult | null>
   onUpdateQuotaSettings: (channelId: string, webReadEnabled: boolean) => Promise<QuotaStatusResult>
   onRefreshQuota: (channelId: string) => Promise<QuotaStatusResult | null>
@@ -18,6 +35,10 @@ export interface SettingsPageProps {
 export function SettingsPage({
   projectId,
   channels,
+  channelCatalog,
+  onAddChannel,
+  onEnableChannel,
+  focusChannelsSignal,
   quotaByChannel,
   onUpdateQuotaSettings,
   onRefreshQuota,
@@ -29,7 +50,18 @@ export function SettingsPage({
   const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({})
   const [cooldowns, setCooldowns] = useState<Record<string, boolean>>({})
   const [refreshing, setRefreshing] = useState<Record<string, boolean>>({})
+  const [connectingChannel, setConnectingChannel] = useState<Record<string, boolean>>({})
+  const [enablingChannel, setEnablingChannel] = useState<Record<string, boolean>>({})
   const timersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  const channelsSectionRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (!focusChannelsSignal) return
+    const el = channelsSectionRef.current
+    if (!el) return
+    el.scrollIntoView?.({ block: 'start' })
+    el.focus?.({ preventScroll: true })
+  }, [focusChannelsSignal])
 
   useEffect(() => {
     return () => {
@@ -151,6 +183,44 @@ export function SettingsPage({
     }
   }
 
+  const handleAddChannel = async (appId: ProviderKind) => {
+    if (!onAddChannel) return
+    const stateKey = `catalog:${appId}`
+    setConnectingChannel((prev) => ({ ...prev, [appId]: true }))
+    setInlineErrors((prev) => {
+      const copy = { ...prev }
+      delete copy[stateKey]
+      return copy
+    })
+    try {
+      await onAddChannel(appId)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '连接失败'
+      setInlineErrors((prev) => ({ ...prev, [stateKey]: message }))
+    } finally {
+      setConnectingChannel((prev) => ({ ...prev, [appId]: false }))
+    }
+  }
+
+  const handleToggleChannelEnabled = async (appId: ProviderKind, nextEnabled: boolean) => {
+    if (!onEnableChannel) return
+    const stateKey = `catalog:${appId}`
+    setEnablingChannel((prev) => ({ ...prev, [appId]: true }))
+    setInlineErrors((prev) => {
+      const copy = { ...prev }
+      delete copy[stateKey]
+      return copy
+    })
+    try {
+      await onEnableChannel(appId, nextEnabled)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '更新失败'
+      setInlineErrors((prev) => ({ ...prev, [stateKey]: message }))
+    } finally {
+      setEnablingChannel((prev) => ({ ...prev, [appId]: false }))
+    }
+  }
+
   const hasMachineSection = Boolean(machineQuotaTools && machineQuotaTools.length > 0)
   const detectedMachineTools = (machineQuotaTools ?? []).filter((t) => t.detected)
   const undetectedMachineTools = (machineQuotaTools ?? []).filter((t) => !t.detected)
@@ -159,6 +229,77 @@ export function SettingsPage({
     <div className="cw-shell__page-content">
       <div className="cw-shell__list-container">
         <h1 className="cw-shell__page-title">设置</h1>
+        <section
+          ref={channelsSectionRef}
+          id="settings-channels"
+          tabIndex={-1}
+          aria-label="订阅渠道"
+          className="cw-shell__settings-section-anchor"
+        >
+          <SettingsGroup title="订阅渠道">
+            {SUBSCRIPTION_APPS.map((appId) => {
+              const item = channelCatalog?.find((c) => c.app_id === appId)
+              const displayName = item?.name || channelShortName({ id: appId, provider: appId })
+              const statusText = !item
+                ? '未知'
+                : !item.connected
+                  ? '未连接'
+                  : item.enabled === true
+                    ? '已启用'
+                    : item.enabled === false
+                      ? '已停用'
+                      : '未知'
+              const cliMissing = item ? item.cli_found === false : false
+              const stateKey = `catalog:${appId}`
+              const inlineError = inlineErrors[stateKey]
+
+              return (
+                <div
+                  key={appId}
+                  className="cw-shell__settings-quota-row"
+                  data-testid={`channel-catalog-row-${appId}`}
+                >
+                  <div className="cw-shell__settings-quota-main">
+                    <div className="cw-shell__settings-quota-channel" title={displayName} aria-label={displayName}>
+                      <ChannelIcon id={appId} provider={appId} size={14} />
+                      <strong>{displayName}</strong>
+                      <span className="cw-shell__settings-channel-status">{statusText}</span>
+                    </div>
+                    {cliMissing && (
+                      <div className="cw-shell__quota-muted-note">
+                        {formatCliMissingHint(appId)}
+                      </div>
+                    )}
+                    {inlineError && (
+                      <div className="cw-shell__quota-inline-error" role="alert">
+                        {inlineError}
+                      </div>
+                    )}
+                  </div>
+                  <div className="cw-shell__settings-quota-controls">
+                    {item && !item.connected ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={Boolean(connectingChannel[appId])}
+                        onClick={() => void handleAddChannel(appId)}
+                      >
+                        连接
+                      </Button>
+                    ) : item && item.connected && item.enabled !== null && item.enabled !== undefined ? (
+                      <Switch
+                        checked={item.enabled}
+                        disabled={Boolean(enablingChannel[appId])}
+                        onChange={(next) => void handleToggleChannelEnabled(appId, next)}
+                        aria-label={`${displayName} 启用`}
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              )
+            })}
+          </SettingsGroup>
+        </section>
         {hasMachineSection && (
           <SettingsGroup title="本机工具额度采集">
             {detectedMachineTools.map((tool) => {

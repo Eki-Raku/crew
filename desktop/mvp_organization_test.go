@@ -1,9 +1,7 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -11,6 +9,8 @@ import (
 )
 
 func TestDesktopMVPOrganizationRouting(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
 	t.Setenv("CREW_DESKTOP_DATA_DIR", t.TempDir())
 	d := &Desktop{ctx: t.Context()}
 	defer d.shutdown(t.Context())
@@ -36,14 +36,18 @@ func TestDesktopMVPOrganizationRouting(t *testing.T) {
 		return reply.Data.(fields)
 	}
 	project := call("project.create", "create-project", fields{"name": "桥接项目", "directory": t.TempDir()})["project_id"]
-	db, err := sql.Open("sqlite", filepath.Join(d.org.root, "crew-v1", "control.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
+	workspace := call("workspace.read", "", fields{})
+	if len(workspace["channels"].([]any)) != 0 || workspace["onboarding"].(fields)["channels_enabled"] != float64(0) {
+		t.Fatalf("fresh workspace: %v", workspace)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`INSERT INTO channels(id,app_id,kind,credential_ref,enabled,models,verified_at)
-		VALUES('codex','codex','subscription','os-profile:codex-default',1,'null','')`); err != nil {
-		t.Fatal(err)
+	if got := call("channel.add", "add-codex", fields{"app_id": "codex"}); !reflect.DeepEqual(got, fields{"channel_id": "codex"}) {
+		t.Fatal(got)
+	}
+	workspace = call("workspace.read", "", fields{})
+	if got := workspace["channel_catalog"].([]any); len(got) != 2 || !reflect.DeepEqual(got[0], fields{
+		"app_id": "codex", "name": "Codex 订阅", "connected": true, "enabled": true, "cli_found": false,
+	}) || workspace["onboarding"].(fields)["channels_enabled"] != float64(1) {
+		t.Fatalf("workspace after channel.add: %v", workspace)
 	}
 	position := call("position.create", "create-position", fields{"group": "execution", "name": "开发"})["position_id"]
 	employee := call("employee.save", "create-disabled-employee", fields{"position_id": position,
@@ -74,7 +78,7 @@ func TestDesktopMVPOrganizationRouting(t *testing.T) {
 		got[0].(fields)["name"] != "桥接新名称" || got[0].(fields)["archived"] != true {
 		t.Fatal(got)
 	}
-	workspace := call("workspace.read", "", fields{"include_archived": true})
+	workspace = call("workspace.read", "", fields{"include_archived": true})
 	for _, row := range workspace["positions"].([]any) {
 		p := row.(fields)
 		if p["id"] == position && (p["name"] != "工程" || p["group"] != "management" ||

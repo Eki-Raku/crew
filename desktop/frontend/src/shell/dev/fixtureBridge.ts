@@ -3,6 +3,7 @@ import type {
   BriefPickResult,
   CaseDispatchAssignmentResult,
   Channel,
+  ChannelCatalogItem,
   ChannelModelCandidate,
   ChannelModelsResult,
   Employee,
@@ -15,6 +16,7 @@ import type {
   Position,
   PositionGroup,
   Project,
+  ProviderKind,
   QuotaReading,
   QuotaStatusResult,
   Task,
@@ -104,15 +106,16 @@ export interface FixtureState {
   machineQuotaTools?: MachineQuotaTool[]
   /** 仅用于预览/测试的渠道模型候选夹具；真实环境由宿主 channel.models 提供 */
   channelModelsByChannel?: Record<string, ChannelModelsResult>
+  /** 仅用于测试/预览的订阅渠道目录夹具 */
+  channelCatalog?: ChannelCatalogItem[]
+  cliFoundByApp?: Partial<Record<ProviderKind, boolean>>
+  omitChannelCatalog?: boolean
 }
 
 export function createFirstRunFixture(seed?: Partial<FixtureState>) {
   return createFixtureBridge({
     projects: [],
-    channels: [
-      { id: 'codex', name: 'Codex 订阅', provider: 'codex', enabled: false },
-      { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity', enabled: false },
-    ],
+    channels: [],
     positions: PRESET_AGILE_POSITIONS.map((p) => ({ ...p })),
     employees: [],
     teams: [createPresetAgileTeam()],
@@ -335,6 +338,22 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
         case 'workspace.read': {
           const includeArchived = Boolean(d.include_archived)
           const visibleTeams = state.teams.filter((t) => includeArchived || !t.archived).map(enrichTeam)
+          const catalogApps: Array<{ app_id: ProviderKind; name: string }> = [
+            { app_id: 'codex', name: 'Codex' },
+            { app_id: 'antigravity', name: 'Antigravity' },
+          ]
+          const channelCatalog: ChannelCatalogItem[] =
+            state.channelCatalog ??
+            catalogApps.map(({ app_id, name }) => {
+              const ch = state.channels.find((c) => c.id === app_id || c.provider === app_id)
+              return {
+                app_id,
+                name,
+                connected: Boolean(ch),
+                enabled: ch ? ch.enabled : null,
+                cli_found: state.cliFoundByApp?.[app_id] ?? true,
+              }
+            })
           return ok({
             projects: state.projects.filter((p) => includeArchived || !p.archived),
             positions: state.positions.filter((p) => includeArchived || !p.archived),
@@ -344,6 +363,7 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
             })),
             teams: visibleTeams,
             channels: state.channels,
+            ...(state.omitChannelCatalog ? {} : { channel_catalog: channelCatalog }),
             onboarding: {
               channels_enabled: state.channels.filter((c) => c.enabled).length,
               employees: state.employees.length,
@@ -677,10 +697,55 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           return ok({ team_id: tid, employee_id: eid })
         }
 
+        case 'channel.add': {
+          const appId = String(d.app_id ?? '') as ProviderKind
+          if (appId !== 'codex' && appId !== 'antigravity') {
+            return fail('invalid_request', '不支持的订阅渠道。')
+          }
+          const catalogEntry = state.channelCatalog?.find((c) => c.app_id === appId)
+          const cliFound = catalogEntry ? catalogEntry.cli_found : (state.cliFoundByApp?.[appId] ?? true)
+          if (!cliFound) {
+            return fail(
+              'cli_missing',
+              appId === 'codex'
+                ? '本机未找到 codex 命令，请先安装并登录 Codex CLI'
+                : '本机未找到 agy 命令，请先安装并登录 Antigravity',
+            )
+          }
+          const existing = state.channels.find((c) => c.id === appId || c.provider === appId)
+          if (existing) {
+            state.channels = state.channels.map((c) =>
+              c.id === existing.id ? { ...c, enabled: true } : c,
+            )
+          } else {
+            state.channels = [
+              ...state.channels,
+              {
+                id: appId,
+                name: appId === 'codex' ? 'Codex 订阅' : 'Antigravity 订阅',
+                provider: appId,
+                enabled: true,
+                models: appId === 'codex' ? ['gpt-5.4'] : ['gemini-2.5-pro'],
+              },
+            ]
+          }
+          if (state.channelCatalog) {
+            state.channelCatalog = state.channelCatalog.map((c) =>
+              c.app_id === appId ? { ...c, connected: true, enabled: true } : c,
+            )
+          }
+          return ok({ channel_id: existing?.id ?? appId })
+        }
+
         case 'channel.enable': {
           const cid = String(d.channel_id)
           const enabled = Boolean(d.enabled)
           state.channels = state.channels.map((c) => (c.id === cid ? { ...c, enabled } : c))
+          if (state.channelCatalog) {
+            state.channelCatalog = state.channelCatalog.map((c) =>
+              c.app_id === cid && c.connected ? { ...c, enabled } : c,
+            )
+          }
           if (d.project_id && state.channelsByProject?.[String(d.project_id)]) {
             const pid = String(d.project_id)
             state.channelsByProject[pid] = state.channelsByProject[pid].map((c) =>

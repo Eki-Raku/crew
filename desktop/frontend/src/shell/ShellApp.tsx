@@ -13,6 +13,7 @@ import { usageRange } from '@/features/usageRange'
 import { physicalChannelId } from '@/features/quota'
 import type {
   Channel,
+  ChannelCatalogItem,
   Employee,
   EmployeePage,
   MachineQuotaTool,
@@ -22,6 +23,7 @@ import type {
   PositionGroup,
   Project,
   ProjectSnapshot,
+  ProviderKind,
   QuotaHistoryResult,
   QuotaStatusResult,
   TaskEventPage,
@@ -167,6 +169,8 @@ export function ShellApp() {
   const [globalEmployees, setGlobalEmployees] = useState<Employee[]>([])
   const [globalTeams, setGlobalTeams] = useState<Team[]>([])
   const [globalChannels, setGlobalChannels] = useState<Channel[]>([])
+  const [channelCatalog, setChannelCatalog] = useState<ChannelCatalogItem[] | undefined>(undefined)
+  const [focusChannelsSignal, setFocusChannelsSignal] = useState(0)
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null)
   const [masterOverview, setMasterOverview] = useState<MasterOverview | null>(null)
   const [masterError, setMasterError] = useState('')
@@ -211,6 +215,7 @@ export function ShellApp() {
     setGlobalEmployees(workspace.employees ?? [])
     setGlobalTeams(workspace.teams ?? [])
     setGlobalChannels(workspace.channels ?? [])
+    setChannelCatalog(workspace.channel_catalog)
     setOnboarding(workspace.onboarding ?? null)
     const target = workspace.projects.find(p => p.id === activeReqProject) ?? workspace.projects[0]
     if (!target) {
@@ -637,6 +642,27 @@ export function ShellApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agenda.total, activePage])
 
+  const goToSettingsChannels = useCallback(() => {
+    navigate('settings')
+    setFocusChannelsSignal((n) => n + 1)
+  }, [navigate])
+
+  const handleAddChannel = useCallback(async (appId: ProviderKind) => {
+    if (!client) {
+      throw new Error('未连接桌面宿主')
+    }
+    await client.addChannel(appId)
+    await afterWrite()
+  }, [client, afterWrite])
+
+  const handleEnableChannel = useCallback(async (channelId: string, enabled: boolean) => {
+    if (!client) {
+      throw new Error('未连接桌面宿主')
+    }
+    await client.enableChannel(channelId, enabled)
+    await afterWrite()
+  }, [client, afterWrite])
+
   const handleSelectTask = useCallback(
     (taskId: string) => {
       const newSelection: Selection = { kind: 'task', id: taskId }
@@ -1049,6 +1075,7 @@ export function ShellApp() {
             onSelectEmployee={handleSelectEmployee}
             onSelectChannel={handleSelectChannel}
             onNavigate={(page) => navigate(page)}
+            onGoChannels={goToSettingsChannels}
             onCreateProject={openCreateProject}
             onCreateEmployee={() => openCreateEmployee()}
             canWrite={canWrite}
@@ -1112,7 +1139,7 @@ export function ShellApp() {
               onCreateEmployee={() => openCreateEmployee()}
               onEditEmployee={(id) => openEditEmployee(id)}
               onToggleEmployeeEnabled={(id, nextEnabled) => void handleToggleEmployeeEnabled(id, Boolean(nextEnabled))}
-              onGoChannels={() => navigate('settings')}
+              onGoChannels={goToSettingsChannels}
               onGoTeam={() => navigate('team')}
               canWrite={canWrite}
             />
@@ -1176,7 +1203,7 @@ export function ShellApp() {
               onRemoveMember={(tid, eid) => void handleRemoveTeamMember(tid, eid)}
               onCreateEmployeeForRole={(posId, tid) => openCreateEmployee(posId, [tid])}
               onEditEmployee={(id) => openEditEmployee(id)}
-              onGoChannels={() => navigate('settings')}
+              onGoChannels={goToSettingsChannels}
               onCreateEmployee={() => openCreateEmployee()}
             />
           )
@@ -1208,6 +1235,10 @@ export function ShellApp() {
           <SettingsPage
             projectId={project?.id}
             channels={globalChannels.length > 0 ? globalChannels : (project?.channels ?? [])}
+            channelCatalog={channelCatalog}
+            onAddChannel={handleAddChannel}
+            onEnableChannel={handleEnableChannel}
+            focusChannelsSignal={focusChannelsSignal}
             quotaByChannel={quotaByChannel}
             onUpdateQuotaSettings={handleUpdateQuotaSettings}
             onRefreshQuota={handleRefreshQuota}
@@ -1319,6 +1350,7 @@ export function ShellApp() {
         initialTeamIds={employeePanel.initialTeamIds}
         client={client}
         onEditPosition={(posId) => openEditPosition(posId)}
+        onGoChannels={goToSettingsChannels}
         onRefreshWorkspace={async () => {
           await afterWrite()
         }}

@@ -69,7 +69,7 @@ type mvpTask struct {
 	CaseVersion int            `json:"case_version,omitempty"`
 }
 
-func mvpWorkspace(ctx context.Context, tx *sql.Tx, includeArchived bool) (object, error) {
+func mvpWorkspace(ctx context.Context, tx *sql.Tx, includeArchived bool, lookPath func(string) (string, error)) (object, error) {
 	rows, err := records(ctx, tx, `SELECT p.id,p.name,m.directory,a.project_id IS NOT NULL FROM mvp_projects m
 		JOIN projects p ON p.id=m.project_id LEFT JOIN mvp_archived_projects a ON a.project_id=p.id
 		WHERE (? OR a.project_id IS NULL) ORDER BY m.rowid`, func(row *sql.Rows) (object, error) {
@@ -89,6 +89,7 @@ func mvpWorkspace(ctx context.Context, tx *sql.Tx, includeArchived bool) (object
 		return nil, err
 	}
 	view["projects"] = rows
+	view["channel_catalog"] = mvpChannelCatalog(view["channels"].([]object), lookPath)
 	return view, nil
 }
 
@@ -126,6 +127,24 @@ func mvpChannelName(provider string) string {
 	default:
 		return provider
 	}
+}
+
+func mvpChannelCatalog(channels []object, lookPath func(string) (string, error)) []object {
+	enabled := make(map[string]any, len(channels))
+	for _, channel := range channels {
+		if channel["id"] == channel["provider"] {
+			enabled[channel["id"].(string)] = channel["enabled"]
+		}
+	}
+	providers := [...]struct{ app, cli string }{{"codex", "codex"}, {"antigravity", "agy"}}
+	catalog := make([]object, 0, len(providers))
+	for _, provider := range providers {
+		state, connected := enabled[provider.app]
+		_, err := lookPath(provider.cli)
+		catalog = append(catalog, object{"app_id": provider.app, "name": mvpChannelName(provider.app),
+			"connected": connected, "enabled": state, "cli_found": err == nil})
+	}
+	return catalog
 }
 
 func mvpProjectChannels(ctx context.Context, tx *sql.Tx, project string) ([]object, error) {

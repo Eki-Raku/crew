@@ -1,0 +1,129 @@
+{
+  "ok": true,
+  "data": {
+    "channel_catalog": [
+      {
+        "app_id": "codex",
+        "cli_found": true,
+        "connected": true,
+        "enabled": true,
+        "name": "Codex 订阅"
+      },
+      {
+        "app_id": "antigravity",
+        "cli_found": false,
+        "connected": false,
+        "enabled": null,
+        "name": "Antigravity 订阅"
+      }
+    ],
+    "channels": [
+      {
+        "enabled": true,
+        "id": "codex",
+        "name": "Codex 订阅",
+        "provider": "codex",
+        "quota": {
+          "status": "unknown"
+        }
+      }
+    ],
+    "employees": [],
+    "onboarding": {
+      "channels_enabled": 1,
+      "employees": 0,
+      "teams_with_members": 0
+    },
+    "positions": [
+      {
+        "archived": false,
+        "group": "management",
+        "id": "mvp-position-agile-po",
+        "name": "产品负责人",
+        "prompt": "维护产品目标和待办列表，按用户价值与依赖明确优先级。把需求写成团队可验证的验收条件，并组织验收、记录结论。将产品取舍同步给项目经理和执行成员，遇到超出授权的范围变更先征求用户决定。"
+      },
+      {
+        "archived": false,
+        "group": "management",
+        "id": "mvp-position-agile-scrum",
+        "name": "项目经理（Scrum Master）",
+        "prompt": "将任务拆成可交付、可验收的分工，排出依赖并派给团队内的执行成员。跟踪进度和阻塞，促成跨岗位协作并向用户同步风险。组织签收和复盘，涉及产品优先级或范围调整时与产品负责人对齐。"
+      },
+      {
+        "archived": false,
+        "group": "execution",
+        "id": "mvp-position-agile-architect",
+        "name": "架构师",
+        "prompt": "梳理系统边界、接口和关键依赖，交付可落地的设计与取舍记录。验证高风险假设，明确兼容性、迁移和验证要求。与前后端及测试成员核对接口，向管理组反馈超出授权的架构决策。"
+      },
+      {
+        "archived": false,
+        "group": "execution",
+        "id": "mvp-position-agile-frontend",
+        "name": "前端开发",
+        "prompt": "按用户流程和现有设计规范实现界面与交互。交付可运行的改动，并验证关键视口、可访问性和错误状态。与后端核对数据契约，向测试成员说明覆盖路径和已知限制。"
+      },
+      {
+        "archived": false,
+        "group": "execution",
+        "id": "mvp-position-agile-backend",
+        "name": "后端开发",
+        "prompt": "按确认的接口与数据边界实现服务逻辑，处理校验、失败和重复请求。交付可运行的改动、必要的迁移及验证结果。与前端核对契约，向测试和运维成员说明数据影响及验证条件。"
+      },
+      {
+        "archived": false,
+        "group": "execution",
+        "id": "mvp-position-agile-tester",
+        "name": "测试工程师",
+        "prompt": "把验收条件转成可复现的测试场景，覆盖关键流程和回归风险。报告实际结果、失败证据和未覆盖范围。与开发成员核对复现条件和修复结果，把验收风险交给管理组。"
+      },
+      {
+        "archived": false,
+        "group": "execution",
+        "id": "mvp-position-agile-devops",
+        "name": "运维工程师（DevOps）",
+        "prompt": "维护构建、发布与运行环境，按授权核对配置和部署依赖。交付发布验证、监测结果及可执行的回退说明。与开发和测试成员确认版本及环境，需改变生产状态时交管理组确认授权。"
+      }
+    ],
+    "projects": [],
+    "teams": [
+      {
+        "archived": false,
+        "description": "围绕产品目标，以短迭代共同完成设计、开发、验证和交付。",
+        "id": "mvp-team-agile",
+        "members": [],
+        "name": "敏捷软件开发团队",
+        "roles": [
+          {
+            "group": "execution",
+            "position_id": "mvp-position-agile-architect"
+          },
+          {
+            "group": "execution",
+            "position_id": "mvp-position-agile-backend"
+          },
+          {
+            "group": "execution",
+            "position_id": "mvp-position-agile-devops"
+          },
+          {
+            "group": "execution",
+            "position_id": "mvp-position-agile-frontend"
+          },
+          {
+            "group": "management",
+            "position_id": "mvp-position-agile-po"
+          },
+          {
+            "group": "management",
+            "position_id": "mvp-position-agile-scrum"
+          },
+          {
+            "group": "execution",
+            "position_id": "mvp-position-agile-tester"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -58,6 +58,7 @@ type mvpArgs struct {
 	Position        string            `json:"position_id"`
 	Employee        string            `json:"employee_id"`
 	Channel         string            `json:"channel_id"`
+	App             string            `json:"app_id"`
 	Task            string            `json:"task_id"`
 	Run             string            `json:"execution_id"`
 	Artifact        string            `json:"artifact_id"`
@@ -115,6 +116,10 @@ func mvpCheckFields(fields map[string]json.RawMessage, allowed ...string) error 
 }
 
 func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutable) (MVPReply, error) {
+	return s.callMVP(ctx, req, resolve, exec.LookPath)
+}
+
+func (s *Store) callMVP(ctx context.Context, req MVPRequest, resolve MVPExecutable, lookPath func(string) (string, error)) (MVPReply, error) {
 	var fields map[string]json.RawMessage
 	var a mvpArgs
 	var caseArgs mvpCaseArgs
@@ -172,7 +177,7 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 	id := orgMVPID(req.Op, req.ID)
 	switch req.Op {
 	case "workspace.read":
-		data, err = mvpWorkspace(ctx, tx, a.IncludeArchived)
+		data, err = mvpWorkspace(ctx, tx, a.IncludeArchived, lookPath)
 	case "project.read":
 		data, err = mvpReadProject(ctx, tx, a.Project)
 	case mvpTaskEventsOp:
@@ -223,6 +228,9 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 	case "team.member.set", "team.member.remove":
 		data = object{"team_id": a.Team, "employee_id": a.Employee}
 		err = mvpSetTeamMember(ctx, tx, a, req.Op == "team.member.remove")
+	case "channel.add":
+		data = object{"channel_id": a.App}
+		err = mvpAddChannel(ctx, tx, a.App)
 	case "channel.enable":
 		data = object{"channel_id": a.Channel}
 		err = mvpEnableChannel(ctx, tx, a)

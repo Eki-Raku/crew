@@ -439,12 +439,28 @@ def verify_mvp_organization(formats):
     validator = Draft202012Validator(schema, format_checker=formats)
     request_validator = validator.evolve(schema={"$ref": "#/$defs/Request"})
     fixtures = json.loads((ROOT / "examples" / "mvp-organization.json").read_text())
-    for exchange in fixtures["exchanges"]:
+    monitor = ROOT / "testdata" / "mvp-monitor"
+    add_channel = {key: json.loads((monitor / f"channel-add.{key}.json").read_text())
+                   for key in ("request", "response")}
+    workspace = {"request": {"op": "workspace.read", "data": {}},
+                 "response": json.loads((monitor / "workspace-channels.response.json").read_text())}
+    for exchange in [*fixtures["exchanges"], add_channel, workspace]:
         validator.validate(exchange)
         request, response = exchange["request"], exchange["response"]
         if response["ok"] and request["op"] == "channel.models":
             require(response["data"]["channel_id"] == request["data"]["channel_id"],
                     "Model catalog channel differs from its request")
+        if response["ok"] and request["op"] == "channel.add":
+            require(response["data"]["channel_id"] == request["data"]["app_id"],
+                    "Added channel ID differs from its app ID")
+        if response["ok"] and request["op"] == "workspace.read":
+            data = response["data"]
+            channels = {row["id"]: row["enabled"] for row in data["channels"] if row["id"] == row["provider"]}
+            for entry in data["channel_catalog"]:
+                require(entry["enabled"] == channels.get(entry["app_id"]),
+                        "Channel catalog state differs from its default workspace channel")
+            require(data["onboarding"]["channels_enabled"] == sum(row["enabled"] for row in data["channels"]),
+                    "Onboarding count differs from enabled workspace channels")
         if response["ok"] and "request_id" in request:
             receipt = response["data"]
             for key in receipt.keys() & request["data"].keys():
@@ -458,7 +474,9 @@ def verify_mvp_organization(formats):
     require(not request_validator.is_valid(position), "Accepted a position prompt above the trimmed length limit")
     for exchange in fixtures["invalid_exchanges"]:
         require(not validator.is_valid(exchange), f"Accepted invalid {exchange['request']['op']} exchange")
-    monitor = ROOT / "testdata" / "mvp-monitor"
+    bad_workspace = deepcopy(workspace)
+    bad_workspace["response"]["data"]["channel_catalog"][1]["enabled"] = False
+    require(not validator.is_valid(bad_workspace), "Accepted an enabled flag for an unconnected channel")
     directory = {key: json.loads((monitor / f"employees.{key}.json").read_text())
                  for key in ("request", "response")}
     validator.validate(directory)
