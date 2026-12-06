@@ -438,16 +438,14 @@ func (s *Store) RecordMVPManagerResult(ctx context.Context, project, run, versio
 		}
 		result := parseManagerResult(text, c)
 		if result.Ready {
-			p, err := mvpProjectByID(ctx, tx, project)
-			if err != nil {
-				return err
-			}
-			directoryErr := checkMVPDirectory(p.Directory)
+			// The manager listed files from this turn's workspace. The
+			// project directory may have changed after the execution exited.
+			directoryErr := checkMVPDirectory(t.Workspace.Root)
 			for i := range result.Assignments {
 				a := &result.Assignments[i]
 				err = directoryErr
 				if err == nil {
-					a.Sources, err = mvpAssignmentSources(p.Directory, a.InputFiles)
+					a.Sources, err = mvpAssignmentSources(t.Workspace.Root, a.InputFiles)
 				}
 				if err != nil {
 					result.Ready = false

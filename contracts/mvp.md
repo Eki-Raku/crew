@@ -6,12 +6,16 @@
 
 | `op` | `data` | 成功 `data` |
 |---|---|---|
-| `workspace.read` | `{}` | `{projects: Project[]}`，空工作区返回 `{"projects":[]}` |
+| `workspace.read` | `{include_archived?}` | `{projects: Project[]}`，默认只列出未归档项目，空工作区返回 `{"projects":[]}` |
 | `workspace.employees.read` | `{enabled?, query?, project_id?, channel_id?, position_id?, models?, limit?, page_cursor?}` | `EmployeePage`，按项目 ID、员工 ID 升序 |
 | `project.create` | `{name, directory}`，必须为可访问的绝对目录，支持中文及空格 | `{project_id}` |
-| `project.read` | `{project_id}` | `{project, channels: Channel[], positions: Position[], employees: Employee[], tasks: Task[]}`，空数组返回 `[]` |
+| `project.update` | `{project_id, name?, directory?}`，至少提供一项更改 | `{project_id}` |
+| `project.archive` | `{project_id, archived}`，`true` 归档，`false` 恢复 | `{project_id, archived}` |
+| `project.read` | `{project_id, include_archived?}` | `{project, channels: Channel[], positions: Position[], employees: Employee[], tasks: Task[], cases: Case[]}`，默认不列出归档岗位，空数组返回 `[]` |
 | `position.create` | `{project_id, name}` | `{position_id}` |
-| `employee.save` | `{project_id, employee_id?, position_id, name, channel_id, model?, effort?, instructions?, enabled?}`；新建省略 `employee_id`，更新传完整配置；空模型或强度使用渠道默认；`enabled` 默认 `true` | `{employee_id}` |
+| `position.update` | `{project_id, position_id, name}` | `{position_id}` |
+| `position.archive` | `{project_id, position_id, archived}`，`true` 归档，`false` 恢复 | `{position_id, archived}` |
+| `employee.save` | `{project_id, employee_id?, position_id, name, channel_id, model?, effort?, instructions?, enabled?}`。新建省略 `employee_id`，更新传完整配置，变更 `position_id` 可移岗，`enabled` 默认 `true` | `{employee_id}` |
 | `channel.enable` | `{project_id, channel_id, enabled}` | `{channel_id}` |
 | `task.create` | `{project_id, title, objective, acceptance: string[]}`，至少一条非空验收条件 | `{task_id}` |
 | `task.dispatch` | `{project_id, task_id, employee_id}`；用于首次派发及同任务接续，绑定所选员工及当前独立配置 | `{execution_id}`，表示已记录派发请求；显示真实启动或交付须等待 `project.read` |
@@ -26,10 +30,10 @@
 | `quota.settings.update` | `{channel_id, web_read_enabled, project_id?}` | 额度状态及更新后的网页读取开关 |
 
 ```ts
-type Project = { id: string; name: string; directory: string };
+type Project = { id: string; name: string; directory: string; archived?: true };
 type Channel = { id: string; name: string; provider: 'codex' | 'antigravity'; enabled: boolean;
   quota?: {status: string; remaining?: string; sampled_at?: string; source?: string} };
-type Position = { id: string; name: string };
+type Position = { id: string; name: string; archived?: true };
 type Employee = { id: string; position_id: string; name: string; channel_id: string; model: string; effort: string; instructions: string; enabled: boolean };
 type Artifact = { id: string; version: string };
 type Claim = { state: 'pending' | 'claimed' | 'failed'; case_id: string; task_id: string; employee_id: string;
@@ -41,7 +45,22 @@ type Execution = { id: string; employee_id: string; channel_id: string; state: s
 type Task = { id: string; title: string; objective: string; acceptance: string[]; state: string; executions: Execution[]; case_id?: string; case_title?: string; case_version?: number; review?: ExecutionReview };
 ```
 
-每个项目默认提供本机订阅渠道 `codex`、`antigravity`。保存员工无需已登录、CLI 安装或验证模型。派发检查所选员工、相应渠道、CLI 和工作目录。`session_id` 为该执行的实际原生会话标识。`artifact` 仅来自已注册的实际产物。`executions` 按创建时间排序，接续生成新执行并保留原 `task_id`、目标、验收要求、既有交付和退回记录；切员工或渠道可产生新的 `session_id`。
+`session_id` 为该执行的实际原生会话标识。`artifact` 仅来自已注册的实际产物。`executions` 按创建时间排序，接续生成新执行并保留原 `task_id`、目标、验收要求、既有交付和退回记录；切员工或渠道可产生新的 `session_id`。
+
+### 项目、岗位和员工
+
+- 保存名称时去掉首尾空白，结果须非空。项目名称在 MVP 项目间唯一，岗位名称在项目内唯一，归档记录仍保留其名称。启用员工的新建、改名和恢复检查项目内的启用员工名称。名称按大小写精确匹配，无单独的长度上限。已有重名记录可保留原名称。
+- 项目目录可为普通目录或 Git 工作树。后端保存解析符号链接后的可访问绝对目录，并拒绝重复目录。实际更换目录时，项目须无进行中或等待对账的执行。新执行与旧任务重试使用当前目录，既有执行保留各自登记的目录。
+- 项目归档同样要求没有进行中或等待对账的执行。通过 `workspace.read {include_archived:true}` 查找待恢复项目，通过项目 ID 可继续读取详情和历史。归档项目恢复后可再启动任务和经理执行。岗位剩余启用员工时，归档失败并返回人数。移岗或停用后可归档，通过 `project.read {project_id,include_archived:true}` 找回岗位。读响应只在归档对象上附 `archived:true`。员工及执行历史仍保留其原有归属。
+- 新项目默认启用本机订阅渠道 `codex` 和 `antigravity`，岗位和员工由用户创建。员工只能使用所属项目中的岗位和订阅渠道。传 `enabled:false` 停用员工，若该员工仍有进行中或等待对账的执行则报冲突。停用时可以保留员工已绑定的停用渠道，已停用员工也可以保留其已归档的岗位。恢复员工前须确保渠道与岗位可用。`project.read.employees` 仍返回停用员工和他们的 `position_id`，可结合归档岗位视图显示。全局员工目录沿用原筛选语义。
+- 员工保存保留 `model`、`effort` 字符串。去掉首尾空白后以 `-` 开头的值无效，空串或省略使用渠道默认值。保存无需验证候选、登录或运行 CLI。派发时才检查员工、渠道、CLI 和目录。
+- 写入成功后保存同事务回执。相同操作和数据用相同 `request_id` 重试时返回原成功回执。相同 ID 搭配不同操作或数据返回 `conflict`。失败写入回滚，修正数据后使用新请求 ID。
+
+编辑器可从 `project.read` 取已配置模型与渠道，再用 `channel.inspect {project_id,channel_id,model}` 查某个模型的说明。当前 MVP 桥没有完整候选或按模型返回的强度目录，模型输入应允许自由填写，强度可展示渠道默认及界面提供的建议。旧桥的 `ClaudeModelCandidates` 和验证渠道所得候选适用于旧渠道设置流程。`ScanApplications` 提供本机安装检测。
+
+组织操作的错误码为 `invalid_request`（参数或名称无效）、`not_found`（记录不存在或不属于指定项目）、`conflict`（重名、目录占用、归档限制、执行未结清或请求号冲突）、`directory_unavailable`（工作目录无效或不可访问）、`channel_disabled`（订阅渠道停用）。组织请求和响应样例见 [MVP 组织示例](examples/mvp-organization.json)，由 [MVP 组织 schema](mvp-organization.schema.json) 校验。
+
+### 任务执行与验收
 
 `project.read` 的每条执行可携带 `review`，其中 `execution_id` 等于该执行的 `id`，`outcome` 与 `note` 保留原签收或退回结论。轨迹按 `executions` 的顺序读取各自的 `review`，产物版本沿用同一执行的 `artifact.version`。无历史验收记录时省略执行级 `review`，验收记录未保存专用时间字段。`task.review` 仍汇总最后一条已有验收结论的执行，后续执行待验收时可以继续指向前一条。
 

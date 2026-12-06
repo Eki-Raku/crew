@@ -12,6 +12,7 @@ type mvpProject struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Directory string `json:"directory"`
+	Archived  bool   `json:"archived,omitempty"`
 }
 
 type mvpArtifact struct {
@@ -56,20 +57,26 @@ type mvpTask struct {
 	CaseVersion int            `json:"case_version,omitempty"`
 }
 
-func mvpWorkspace(ctx context.Context, tx *sql.Tx) (object, error) {
-	rows, err := records(ctx, tx, `SELECT p.id,p.name,m.directory FROM mvp_projects m
-		JOIN projects p ON p.id=m.project_id ORDER BY m.rowid`, func(row *sql.Rows) (object, error) {
+func mvpWorkspace(ctx context.Context, tx *sql.Tx, includeArchived bool) (object, error) {
+	rows, err := records(ctx, tx, `SELECT p.id,p.name,m.directory,a.project_id IS NOT NULL FROM mvp_projects m
+		JOIN projects p ON p.id=m.project_id LEFT JOIN mvp_archived_projects a ON a.project_id=p.id
+		WHERE (? OR a.project_id IS NULL) ORDER BY m.rowid`, func(row *sql.Rows) (object, error) {
 		var p mvpProject
-		err := row.Scan(&p.ID, &p.Name, &p.Directory)
-		return object{"id": p.ID, "name": p.Name, "directory": p.Directory}, err
-	})
+		err := row.Scan(&p.ID, &p.Name, &p.Directory, &p.Archived)
+		view := object{"id": p.ID, "name": p.Name, "directory": p.Directory}
+		if p.Archived {
+			view["archived"] = true
+		}
+		return view, err
+	}, includeArchived)
 	return object{"projects": rows}, err
 }
 
 func mvpProjectByID(ctx context.Context, tx *sql.Tx, id string) (mvpProject, error) {
 	var p mvpProject
-	err := tx.QueryRowContext(ctx, `SELECT p.id,p.name,m.directory FROM mvp_projects m
-		JOIN projects p ON p.id=m.project_id WHERE p.id=?`, id).Scan(&p.ID, &p.Name, &p.Directory)
+	err := tx.QueryRowContext(ctx, `SELECT p.id,p.name,m.directory,a.project_id IS NOT NULL FROM mvp_projects m
+		JOIN projects p ON p.id=m.project_id LEFT JOIN mvp_archived_projects a ON a.project_id=p.id
+		WHERE p.id=?`, id).Scan(&p.ID, &p.Name, &p.Directory, &p.Archived)
 	return p, noRows(err, "project")
 }
 
@@ -99,7 +106,7 @@ func mvpChannelName(provider string) string {
 	}
 }
 
-func mvpReadProject(ctx context.Context, tx *sql.Tx, id string) (object, error) {
+func mvpReadProject(ctx context.Context, tx *sql.Tx, id string, includeArchived bool) (object, error) {
 	p, err := mvpProjectByID(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -114,11 +121,18 @@ func mvpReadProject(ctx context.Context, tx *sql.Tx, id string) (object, error) 
 	if err != nil {
 		return nil, err
 	}
-	positions, err := records(ctx, tx, "SELECT id,name FROM positions WHERE project_id=? ORDER BY rowid", func(row *sql.Rows) (object, error) {
+	positions, err := records(ctx, tx, `SELECT p.id,p.name,a.position_id IS NOT NULL FROM positions p
+		LEFT JOIN mvp_archived_positions a ON a.position_id=p.id
+		WHERE p.project_id=? AND (? OR a.position_id IS NULL) ORDER BY p.rowid`, func(row *sql.Rows) (object, error) {
 		var id, name string
-		err := row.Scan(&id, &name)
-		return object{"id": id, "name": name}, err
-	}, id)
+		var archived bool
+		err := row.Scan(&id, &name, &archived)
+		view := object{"id": id, "name": name}
+		if archived {
+			view["archived"] = true
+		}
+		return view, err
+	}, id, includeArchived)
 	if err != nil {
 		return nil, err
 	}

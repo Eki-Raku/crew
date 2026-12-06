@@ -432,6 +432,24 @@ def verify_mvp_quota(formats):
                     "Quota sample is from a different channel")
 
 
+def verify_mvp_organization(formats):
+    schema = json.loads((ROOT / "mvp-organization.schema.json").read_text())
+    Draft202012Validator.check_schema(schema)
+    verify_ref(schema, schema)
+    validator = Draft202012Validator(schema, format_checker=formats)
+    request_validator = validator.evolve(schema={"$ref": "#/$defs/Request"})
+    fixtures = json.loads((ROOT / "examples" / "mvp-organization.json").read_text())
+    for exchange in fixtures["exchanges"]:
+        validator.validate(exchange)
+        request, response = exchange["request"], exchange["response"]
+        if response["ok"] and "request_id" in request:
+            receipt = response["data"]
+            for key in receipt.keys() & request["data"].keys():
+                require(receipt[key] == request["data"][key], f"Incorrect {key} in {request['op']} receipt")
+    for request in fixtures["invalid_requests"]:
+        require(not request_validator.is_valid(request), f"Accepted invalid {request['op']} request")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discovery-stdin", action="store_true", help="also validate a native Scan result from stdin")
@@ -449,6 +467,7 @@ def main():
 
     validator = Draft202012Validator(schema, format_checker=formats)
     verify_mvp_quota(formats)
+    verify_mvp_organization(formats)
     scan_validator = validator.evolve(schema={"$ref": "#/$defs/ApplicationList"})
     discovery = json.loads((ROOT / "examples/discovery.json").read_text())
     scan_validator.validate(discovery)
@@ -569,7 +588,7 @@ def main():
     if args.discovery_stdin:
         scan_validator.validate(json.load(sys.stdin))
         print("Native discovery array: valid")
-    print("crew.v1 and MVP quota: schema, local references, examples and rejection checks passed")
+    print("crew.v1 and MVP quota/organization: schema, local references, examples and rejection checks passed")
 
 
 if __name__ == "__main__":

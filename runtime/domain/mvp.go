@@ -52,25 +52,27 @@ func MVPFailure(code, message string) MVPReply {
 }
 
 type mvpArgs struct {
-	Project    string   `json:"project_id"`
-	Directory  string   `json:"directory"`
-	Position   string   `json:"position_id"`
-	Employee   string   `json:"employee_id"`
-	Channel    string   `json:"channel_id"`
-	Task       string   `json:"task_id"`
-	Run        string   `json:"execution_id"`
-	Artifact   string   `json:"artifact_id"`
-	Version    string   `json:"version"`
-	Name       string   `json:"name"`
-	Model      string   `json:"model"`
-	Effort     string   `json:"effort"`
-	Duty       string   `json:"instructions"`
-	Enabled    *bool    `json:"enabled"`
-	Title      string   `json:"title"`
-	Objective  string   `json:"objective"`
-	Acceptance []string `json:"acceptance"`
-	Outcome    string   `json:"outcome"`
-	Note       string   `json:"note"`
+	Project         string   `json:"project_id"`
+	Directory       string   `json:"directory"`
+	Position        string   `json:"position_id"`
+	Employee        string   `json:"employee_id"`
+	Channel         string   `json:"channel_id"`
+	Task            string   `json:"task_id"`
+	Run             string   `json:"execution_id"`
+	Artifact        string   `json:"artifact_id"`
+	Version         string   `json:"version"`
+	Name            string   `json:"name"`
+	Model           string   `json:"model"`
+	Effort          string   `json:"effort"`
+	Duty            string   `json:"instructions"`
+	Enabled         *bool    `json:"enabled"`
+	Archived        *bool    `json:"archived"`
+	IncludeArchived bool     `json:"include_archived"`
+	Title           string   `json:"title"`
+	Objective       string   `json:"objective"`
+	Acceptance      []string `json:"acceptance"`
+	Outcome         string   `json:"outcome"`
+	Note            string   `json:"note"`
 }
 
 // MVPExecutable resolves only the selected CLI. It must not check login, query
@@ -113,6 +115,9 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 	} else if json.Unmarshal(req.Data, &a) != nil {
 		return MVPFailure("invalid_request", "工作台操作参数格式无效。"), nil
 	}
+	if (req.Op == "workspace.read" || req.Op == "project.read") && string(fields["include_archived"]) == "null" {
+		return MVPFailure("invalid_request", "工作台操作参数格式无效。"), nil
+	}
 	read := req.Op == "workspace.read" || req.Op == "project.read" || req.Op == "case.read" ||
 		req.Op == mvpTaskEventsOp || req.Op == mvpEmployeesOp || req.Op == mvpUsageHistoryOp || req.Op == MVPQuotaHistoryOp
 	if !read && (strings.TrimSpace(req.ID) == "" || len(req.ID) > 128) {
@@ -150,9 +155,9 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 	id := orgMVPID(req.Op, req.ID)
 	switch req.Op {
 	case "workspace.read":
-		data, err = mvpWorkspace(ctx, tx)
+		data, err = mvpWorkspace(ctx, tx, a.IncludeArchived)
 	case "project.read":
-		data, err = mvpReadProject(ctx, tx, a.Project)
+		data, err = mvpReadProject(ctx, tx, a.Project, a.IncludeArchived)
 	case mvpTaskEventsOp:
 		data, err = s.mvpReadTaskEvents(ctx, tx, req.Data, fields)
 	case mvpEmployeesOp:
@@ -181,9 +186,27 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 			return mvpReply(lookupErr)
 		}
 		switch req.Op {
+		case "task.dispatch", "case.message", "case.dispatch":
+			if p.Archived {
+				return MVPFailure("conflict", "项目已归档，请恢复项目后再启动执行。"), nil
+			}
+		}
+		switch req.Op {
+		case "project.update":
+			data = object{"project_id": p.ID}
+			err = mvpUpdateProject(ctx, tx, p, a, fields)
+		case "project.archive":
+			data = object{"project_id": p.ID, "archived": a.Archived}
+			err = mvpArchiveProject(ctx, tx, p.ID, a.Archived)
 		case "position.create":
 			data = object{"position_id": id}
 			err = mvpCreatePosition(ctx, tx, a.Project, id, a.Name)
+		case "position.update":
+			data = object{"position_id": a.Position}
+			err = mvpUpdatePosition(ctx, tx, a)
+		case "position.archive":
+			data = object{"position_id": a.Position, "archived": a.Archived}
+			err = mvpArchivePosition(ctx, tx, a)
 		case "employee.save":
 			if a.Employee != "" {
 				id = a.Employee
@@ -327,8 +350,8 @@ func (s *Store) MVPProjectDirectory(ctx context.Context, project string) (string
 
 func (s *Store) mvpCreateProject(ctx context.Context, tx *sql.Tx, id string, a mvpArgs) error {
 	name := strings.TrimSpace(a.Name)
-	if name == "" {
-		return invalid("请输入项目名称。")
+	if err := mvpCheckProjectName(ctx, tx, id, name); err != nil {
+		return err
 	}
 	dir, err := mvpDirectory(a.Directory)
 	if err != nil {
@@ -358,8 +381,9 @@ func (s *Store) mvpCreateProject(ctx context.Context, tx *sql.Tx, id string, a m
 }
 
 func mvpCreatePosition(ctx context.Context, tx *sql.Tx, project, id, name string) error {
-	if name = strings.TrimSpace(name); name == "" {
-		return invalid("请输入岗位名称。")
+	name = strings.TrimSpace(name)
+	if err := mvpCheckPositionName(ctx, tx, project, id, name); err != nil {
+		return err
 	}
 	_, err := tx.ExecContext(ctx, "INSERT INTO positions VALUES(?,?,NULL,'executor',?)", id, project, name)
 	return err
@@ -374,34 +398,61 @@ func mvpSaveEmployee(ctx context.Context, tx *sql.Tx, id string, a mvpArgs, key 
 	if name == "" || a.Position == "" {
 		return invalid("请输入员工名称并选择岗位。")
 	}
-	model, effort := strings.TrimSpace(a.Model), strings.TrimSpace(a.Effort)
-	if strings.HasPrefix(model, "-") || strings.HasPrefix(effort, "-") {
+	if strings.HasPrefix(strings.TrimSpace(a.Model), "-") || strings.HasPrefix(strings.TrimSpace(a.Effort), "-") {
 		return invalid("模型或推理强度格式无效。")
 	}
-	var position string
-	err = tx.QueryRowContext(ctx, "SELECT id FROM positions WHERE id=? AND project_id=?", a.Position, a.Project).Scan(&position)
+	_, positionArchived, err := mvpPositionByID(ctx, tx, a.Project, a.Position)
 	if err != nil {
-		return noRows(err, "position")
+		return err
 	}
 	channel := mvpChannel(a.Project, provider)
-	c := config{Revision: 1, Model: model, Harness: provider, ChannelID: channel, Duty: a.Duty, Effort: effort}
+	var channelEnabled bool
+	if err = tx.QueryRowContext(ctx, "SELECT enabled FROM channels WHERE id=? AND app_id=?", channel, provider).Scan(&channelEnabled); err != nil {
+		return noRows(err, "channel")
+	}
+	c := config{Revision: 1, Model: a.Model, Harness: provider, ChannelID: channel, Duty: a.Duty, Effort: a.Effort}
 	archived := a.Enabled != nil && !*a.Enabled
+	var oldPosition, oldChannel, oldName string
+	var wasArchived bool
 	if a.Employee != "" {
 		var previous int
-		if err = tx.QueryRowContext(ctx, `SELECT json_extract(e.config,'$.revision') FROM employees e
-			JOIN positions p ON p.id=e.position_id WHERE e.id=? AND p.project_id=?`, id, a.Project).Scan(&previous); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT json_extract(e.config,'$.revision'),e.position_id,e.channel_id,e.name,e.archived
+			FROM employees e JOIN positions p ON p.id=e.position_id WHERE e.id=? AND p.project_id=?`,
+			id, a.Project).Scan(&previous, &oldPosition, &oldChannel, &oldName, &wasArchived); err != nil {
 			return noRows(err, "employee")
 		}
 		c.Revision = previous + 1
+	}
+	if positionArchived && (!archived || a.Position != oldPosition) {
+		return reject("conflict", "所选岗位已归档，请恢复岗位或选择其他岗位。")
+	}
+	if !channelEnabled && (!archived || channel != oldChannel) {
+		return reject("channel_disabled", "所选订阅渠道已停用，请先启用或选择其他渠道。")
+	}
+	if archived && a.Employee != "" && !wasArchived {
+		if err = mvpRequireIdle(ctx, tx, a.Project, id, "员工仍有执行进行中或等待对账，暂不能停用。"); err != nil {
+			return err
+		}
+	}
+	if !archived && (name != oldName || wasArchived) {
+		var duplicate bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM employees e JOIN positions p ON p.id=e.position_id
+			WHERE p.project_id=? AND e.id<>? AND e.name=? AND NOT e.archived)`, a.Project, id, name).Scan(&duplicate)
+		if err != nil {
+			return err
+		}
+		if duplicate {
+			return reject("conflict", "此项目已有同名的启用员工。")
+		}
 	}
 	body, _ := json.Marshal(c)
 	if a.Employee == "" {
 		origin, _ := json.Marshal(source{"user", key})
 		_, err = tx.ExecContext(ctx, `INSERT INTO employees(id,name,position_id,channel_id,config,hiring_source,archived)
-			VALUES(?,?,?,?,?,?,?)`, id, name, position, channel, string(body), string(origin), archived)
+			VALUES(?,?,?,?,?,?,?)`, id, name, a.Position, channel, string(body), string(origin), archived)
 	} else {
 		_, err = tx.ExecContext(ctx, "UPDATE employees SET name=?,position_id=?,channel_id=?,config=?,archived=? WHERE id=?",
-			name, position, channel, string(body), archived, id)
+			name, a.Position, channel, string(body), archived, id)
 	}
 	if err != nil {
 		return err
@@ -550,6 +601,14 @@ func (s *Store) mvpDispatch(ctx context.Context, tx *sql.Tx, p mvpProject, id, k
 		previous = &old.ID
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	// New attempts use the current project directory. Earlier execution
+	// intents keep the workspace in which they were reserved.
+	if t.Workspace.Root != p.Directory {
+		t.Workspace.Root = p.Directory
+		if err = saveTask(ctx, tx, t); err != nil {
+			return err
+		}
 	}
 	r := request{ID: key, Op: "mvp.task.dispatch"}
 	r.Data, _ = json.Marshal(dispatchArgs{p.ID, id, t.ID, versionRef{work.ID, work.Revision}, a.Employee, c.Revision, t.Objective, previous})

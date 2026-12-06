@@ -1,0 +1,121 @@
+{
+  "exchanges": [
+    {
+      "request": {"op": "project.create", "request_id": "org-01", "data": {"name": "工作台", "directory": "/work/中文 项目"}},
+      "response": {"ok": true, "data": {"project_id": "project-1"}}
+    },
+    {
+      "request": {"op": "project.create", "request_id": "org-02", "data": {"name": " 工作台 ", "directory": "/work/另一目录"}},
+      "response": {"ok": false, "error": {"code": "conflict", "message": "已有同名项目。"}}
+    },
+    {
+      "request": {"op": "project.update", "request_id": "org-03", "data": {"project_id": "project-1", "name": " 新工作台 ", "directory": "/work/新工作台"}},
+      "response": {"ok": true, "data": {"project_id": "project-1"}}
+    },
+    {
+      "request": {"op": "project.update", "request_id": "org-04", "data": {"project_id": "project-1", "directory": "/work/变更目录"}},
+      "response": {"ok": false, "error": {"code": "conflict", "message": "项目仍有执行进行中或等待对账，暂不能更改工作目录。"}}
+    },
+    {
+      "request": {"op": "project.update", "request_id": "org-05", "data": {"project_id": "project-1", "directory": "relative"}},
+      "response": {"ok": false, "error": {"code": "directory_unavailable", "message": "工作目录不可访问，请检查目录是否仍在原位置以及访问权限。"}}
+    },
+    {
+      "request": {"op": "project.archive", "request_id": "org-06", "data": {"project_id": "project-1", "archived": true}},
+      "response": {"ok": false, "error": {"code": "conflict", "message": "项目仍有执行进行中或等待对账，暂不能归档或恢复。"}}
+    },
+    {
+      "request": {"op": "project.archive", "request_id": "org-07", "data": {"project_id": "project-1", "archived": true}},
+      "response": {"ok": true, "data": {"project_id": "project-1", "archived": true}}
+    },
+    {
+      "request": {"op": "workspace.read", "data": {}},
+      "response": {"ok": true, "data": {"projects": []}}
+    },
+    {
+      "request": {"op": "workspace.read", "data": {"include_archived": true}},
+      "response": {
+        "ok": true,
+        "data": {"projects": [{"id": "project-1", "name": "新工作台", "directory": "/work/新工作台", "archived": true}]}
+      }
+    },
+    {
+      "request": {"op": "project.archive", "request_id": "org-08", "data": {"project_id": "project-1", "archived": false}},
+      "response": {"ok": true, "data": {"project_id": "project-1", "archived": false}}
+    },
+    {
+      "request": {"op": "position.create", "request_id": "org-09", "data": {"project_id": "project-1", "name": "开发"}},
+      "response": {"ok": true, "data": {"position_id": "position-1"}}
+    },
+    {
+      "request": {"op": "position.create", "request_id": "org-10", "data": {"project_id": "project-1", "name": " 开发 "}},
+      "response": {"ok": false, "error": {"code": "conflict", "message": "此项目已有同名岗位。"}}
+    },
+    {
+      "request": {"op": "position.update", "request_id": "org-11", "data": {"project_id": "project-1", "position_id": "position-1", "name": " 工程 "}},
+      "response": {"ok": true, "data": {"position_id": "position-1"}}
+    },
+    {
+      "request": {"op": "position.update", "request_id": "org-12", "data": {"project_id": "project-1", "position_id": "position-1", "name": " "}},
+      "response": {"ok": false, "error": {"code": "invalid_request", "message": "请输入岗位名称。"}}
+    },
+    {
+      "request": {"op": "position.archive", "request_id": "org-13", "data": {"project_id": "project-1", "position_id": "position-1", "archived": true}},
+      "response": {"ok": false, "error": {"code": "conflict", "message": "此岗位仍有 2 名启用员工，请先移岗或停用。"}}
+    },
+    {
+      "request": {"op": "employee.save", "request_id": "org-14", "data": {"project_id": "project-1", "employee_id": "employee-1", "position_id": "position-2", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort"}},
+      "response": {"ok": true, "data": {"employee_id": "employee-1"}}
+    },
+    {
+      "request": {"op": "employee.save", "request_id": "org-15", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "codex"}},
+      "response": {"ok": false, "error": {"code": "conflict", "message": "此项目已有同名的启用员工。"}}
+    },
+    {
+      "request": {"op": "employee.save", "request_id": "org-16", "data": {"project_id": "project-1", "employee_id": "employee-1", "position_id": "position-2", "name": "小林", "channel_id": "antigravity"}},
+      "response": {"ok": false, "error": {"code": "channel_disabled", "message": "所选订阅渠道已停用，请先启用或选择其他渠道。"}}
+    },
+    {
+      "request": {"op": "employee.save", "request_id": "org-17", "data": {"project_id": "project-1", "employee_id": "employee-2", "position_id": "position-1", "name": "小陈", "channel_id": "codex", "enabled": false}},
+      "response": {"ok": false, "error": {"code": "conflict", "message": "员工仍有执行进行中或等待对账，暂不能停用。"}}
+    },
+    {
+      "request": {"op": "employee.save", "request_id": "org-18", "data": {"project_id": "project-1", "employee_id": "employee-2", "position_id": "position-1", "name": "小陈", "channel_id": "codex", "enabled": false}},
+      "response": {"ok": true, "data": {"employee_id": "employee-2"}}
+    },
+    {
+      "request": {"op": "position.archive", "request_id": "org-19", "data": {"project_id": "project-1", "position_id": "position-1", "archived": true}},
+      "response": {"ok": true, "data": {"position_id": "position-1", "archived": true}}
+    },
+    {
+      "request": {"op": "project.read", "data": {"project_id": "project-1", "include_archived": true}},
+      "response": {
+        "ok": true,
+        "data": {
+          "project": {"id": "project-1", "name": "新工作台", "directory": "/work/新工作台"},
+          "channels": [{"id": "codex", "provider": "codex", "name": "Codex 订阅", "enabled": true}, {"id": "antigravity", "provider": "antigravity", "name": "Antigravity 订阅", "enabled": false}],
+          "positions": [{"id": "position-1", "name": "工程", "archived": true}, {"id": "position-2", "name": "审查"}],
+          "employees": [{"id": "employee-1", "position_id": "position-2", "name": "小林", "channel_id": "codex", "model": "custom-model", "effort": "custom-effort", "instructions": "", "enabled": true}, {"id": "employee-2", "position_id": "position-1", "name": "小陈", "channel_id": "codex", "model": "", "effort": "", "instructions": "", "enabled": false}],
+          "tasks": [], "cases": []
+        }
+      }
+    },
+    {
+      "request": {"op": "project.read", "data": {"project_id": "unknown"}},
+      "response": {"ok": false, "error": {"code": "not_found", "message": "找不到所选项目或记录。"}}
+    },
+    {
+      "request": {"op": "position.archive", "request_id": "org-20", "data": {"project_id": "project-1", "position_id": "position-1", "archived": false}},
+      "response": {"ok": true, "data": {"position_id": "position-1", "archived": false}}
+    }
+  ],
+  "invalid_requests": [
+    {"op": "workspace.read", "data": {"include_archived": "yes"}},
+    {"op": "project.read", "data": {"project_id": "project-1", "include_archived": null}},
+    {"op": "project.update", "request_id": "bad-01", "data": {"project_id": "project-1"}},
+    {"op": "project.archive", "request_id": "bad-02", "data": {"project_id": "project-1", "archived": null}},
+    {"op": "position.update", "data": {"project_id": "project-1", "position_id": "position-1", "name": "工程"}},
+    {"op": "position.archive", "request_id": "bad-03", "data": {"project_id": "project-1", "position_id": "position-1"}},
+    {"op": "employee.save", "request_id": "bad-04", "data": {"project_id": "project-1", "position_id": "position-2", "name": "小林", "channel_id": "project-2:codex"}}
+  ]
+}

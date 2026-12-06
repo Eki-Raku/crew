@@ -171,6 +171,9 @@ func initializeControl(tx *sql.Tx) error {
 			}
 		}
 	}
+	if _, err := tx.Exec(mvpArchiveSchema); err != nil {
+		return err
+	}
 	for _, statement := range []string{monitorSQL, taskEventIndexSQL, resourceHistoryIndexSQL, quotaProjectionSQL, machineQuotaDDL, machineQuotaIndexSQL} {
 		if _, err := tx.Exec(statement); err != nil {
 			return err
@@ -202,6 +205,8 @@ func initializedControl(tx *sql.Tx) (int, bool, error) {
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='codex_run_usage_spans') AND
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='claude_usage_receipts') AND
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_request_usage') AND
+		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN (
+			'mvp_archived_projects','mvp_archived_positions'))=2 AND
 		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN (
 			'machine_quota_samples','machine_quota_hourly','machine_channel_sample_state','machine_collector_settings'))=4`).Scan(&ready)
 	return version, ready, err

@@ -17,7 +17,10 @@ import (
 //go:embed testdata/control-v9.sql
 var monitorV9Fixture string
 
-var machineQuotaTables = []string{"machine_quota_samples", "machine_quota_hourly", "machine_channel_sample_state", "machine_collector_settings"}
+var newControlTables = []string{
+	"machine_quota_samples", "machine_quota_hourly", "machine_channel_sample_state", "machine_collector_settings",
+	"mvp_archived_projects", "mvp_archived_positions",
+}
 
 func monitorDBPath(machine string) string {
 	return filepath.Join(machine, "crew-v1", "control.sqlite3")
@@ -420,7 +423,7 @@ func TestMonitorMigrationCompletesPriorBranchV10(t *testing.T) {
 		t.Fatalf("local usage table missing or populated: %v", local)
 	}
 	delete(state, "local_request_usage")
-	for _, table := range machineQuotaTables {
+	for _, table := range newControlTables {
 		if rows, found := state[table]; !found || len(rows) != 0 {
 			t.Fatalf("new table %s missing or populated: %v", table, rows)
 		}
@@ -469,7 +472,7 @@ func TestMachineQuotaMigrationFromV12Copy(t *testing.T) {
 	upgraded := monitorOpen(t, dir)
 	monitorIntegrity(t, upgraded.db, 13)
 	after := monitorTableState(t, upgraded.db)
-	for _, table := range machineQuotaTables {
+	for _, table := range newControlTables {
 		if rows, found := after[table]; !found || len(rows) != 0 {
 			t.Fatalf("new table %s missing or populated: %v", table, rows)
 		}
