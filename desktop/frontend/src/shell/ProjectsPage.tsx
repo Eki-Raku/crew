@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityTime, DataTable, EmptyState, Menu, Panel } from '@/ui'
+import { ActivityTime, DataTable, EmptyState, formatCompactCount, Menu, Panel } from '@/ui'
 import type { MVPOperationClient } from '@/features/bridge'
 import type { ProjectSnapshot } from '@/features/types'
 import type { SnapProject, SnapTask } from '@/frame/chrome'
@@ -71,7 +71,7 @@ export function ProjectsPage({
   function table(title: string, items: WorkRow[]) {
     if (!items.length) return null
     return (
-      <Panel key={title} className="cw-shell__group-block" title={title} headerAction={items.length}>
+      <Panel key={title} className="cw-shell__group-block" title={title} headerAction={formatCompactCount(items.length)}>
         <DataTable
           items={items}
           aria-label={title}

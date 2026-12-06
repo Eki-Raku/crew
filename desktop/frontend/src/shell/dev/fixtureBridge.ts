@@ -5,6 +5,7 @@ import type {
   Channel,
   Employee,
   MVPDesktopBridge,
+  MachineQuotaTool,
   Position,
   Project,
   QuotaReading,
@@ -27,6 +28,7 @@ interface FixtureState {
   tokenHistory?: TokenUsageHistory
   quotaStatusByChannel?: Record<string, QuotaStatusResult>
   quotaHistoryByChannel?: Record<string, QuotaReading[]>
+  machineQuotaTools?: MachineQuotaTool[]
 }
 
 export function createFixtureBridge(seed?: Partial<FixtureState>): {
@@ -441,6 +443,34 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           return fail('invalid_request', `未知操作：${req.op}`)
         }
 
+        case 'quota.machine.read': {
+          if (state.machineQuotaTools) {
+            return ok({ tools: state.machineQuotaTools })
+          }
+          const tools: MachineQuotaTool[] = (['codex', 'claude', 'antigravity'] as const).map((cid) => {
+            const existing = state.quotaStatusByChannel?.[cid]
+            if (existing) {
+              return {
+                channel_id: cid,
+                detected: true,
+                detection: cid === 'claude' ? 'credential_file' : 'cli',
+                settings: existing.settings,
+                readings: existing.readings,
+                channel_sample_state: existing.channel_sample_state,
+              }
+            }
+            return {
+              channel_id: cid,
+              detected: false,
+              detection: 'none',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [],
+            }
+          })
+          return ok({ tools })
+        }
+
         case 'quota.status.read': {
           const cid = String(d.channel_id)
           const existing = state.quotaStatusByChannel?.[cid]
@@ -455,6 +485,17 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
 
         case 'quota.refresh': {
           const cid = String(d.channel_id)
+          const machineTool = !d.project_id
+            ? state.machineQuotaTools?.find((t) => t.channel_id === cid)
+            : undefined
+          if (machineTool) {
+            return ok({
+              channel_id: machineTool.channel_id,
+              settings: machineTool.settings,
+              readings: machineTool.readings,
+              channel_sample_state: machineTool.channel_sample_state,
+            } satisfies QuotaStatusResult)
+          }
           const existing = state.quotaStatusByChannel?.[cid] ?? {
             channel_id: cid,
             settings: { web_read_enabled: true, disabled_reason: null },
@@ -467,6 +508,27 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
         case 'quota.settings.update': {
           const cid = String(d.channel_id)
           const enabled = Boolean(d.web_read_enabled)
+          if (!d.project_id && state.machineQuotaTools) {
+            const idx = state.machineQuotaTools.findIndex((t) => t.channel_id === cid)
+            if (idx >= 0) {
+              const prevTool = state.machineQuotaTools[idx]
+              const nextSettings = {
+                web_read_enabled: enabled,
+                disabled_reason:
+                  enabled && prevTool.settings.disabled_reason === 'tos_blocked'
+                    ? null
+                    : prevTool.settings.disabled_reason ?? null,
+              }
+              const updatedTool: MachineQuotaTool = { ...prevTool, settings: nextSettings }
+              state.machineQuotaTools[idx] = updatedTool
+              return ok({
+                channel_id: updatedTool.channel_id,
+                settings: updatedTool.settings,
+                readings: updatedTool.readings,
+                channel_sample_state: updatedTool.channel_sample_state,
+              } satisfies QuotaStatusResult)
+            }
+          }
           state.quotaStatusByChannel = state.quotaStatusByChannel ?? {}
           const prev = state.quotaStatusByChannel[cid] ?? {
             channel_id: cid,

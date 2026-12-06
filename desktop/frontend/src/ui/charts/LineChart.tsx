@@ -1,5 +1,6 @@
 import { useMeasuredWidth } from './useMeasuredWidth'
 import { estimateTextWidth } from './fitCenterLabel'
+import { formatCompactCount } from '@/lib/format'
 /** 折线图 / 迷你折线图（Sparkline）— 点数 < 2 → 空状态 */
 
 export interface LineChartDataPoint {
@@ -36,6 +37,8 @@ export interface LineChartProps {
   color?: string
   /** 空状态文案 */
   emptyLabel?: string
+  /** 纵轴数值格式化（默认百分比；传 formatCompactCount 等可用于数量轴） */
+  formatValue?: (n: number) => string
   className?: string
 }
 
@@ -51,6 +54,7 @@ export function LineChart({
   showYAxis = false,
   color = 'var(--cw-accent)',
   emptyLabel = '数据不足',
+  formatValue,
   className,
 }: LineChartProps) {
   const [measureRef, measured] = useMeasuredWidth<HTMLDivElement>()
@@ -76,7 +80,10 @@ export function LineChart({
   const yTickAxisGap = 6
   const yTickOuterMargin = 6
   const yTickLabels = showYAxis
-    ? Array.from({ length: 5 }, (_, i) => `${Math.round(yMax - (yRange / 4) * i)}%`)
+    ? Array.from({ length: 5 }, (_, i) => {
+        const val = yMax - (yRange / 4) * i
+        return formatValue ? formatValue(val) : `${Math.round(val)}%`
+      })
     : []
   const maxYTickWidth = yTickLabels.length > 0
     ? Math.max(...yTickLabels.map((label) => estimateTextWidth(label, yTickFontSize)))
@@ -117,9 +124,9 @@ export function LineChart({
       padding.top + plotHeight - ((yVal - yMin) / yRange) * plotHeight
 
     return (
-      <div ref={measureRef} className={`ui-line-chart ${className ?? ''}`.trim()} role="img" aria-label={`折线图，${totalSeriesPoints} 个数据点`}>
+      <div ref={measureRef} className={`ui-line-chart ${className ?? ''}`.trim()} role="img" aria-label={`折线图，${formatCompactCount(totalSeriesPoints)} 个数据点`}>
         <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
-          <title>{`折线图：${totalSeriesPoints} 个数据点`}</title>
+          <title>{`折线图：${formatCompactCount(totalSeriesPoints)} 个数据点`}</title>
           {gridLines}
           {yAxisLabels}
           {series.map((s, sIdx) => (
@@ -155,9 +162,9 @@ export function LineChart({
   const pathD = `M ${points.replace(/,/g, ' ').replace(/ /g, ' L ')}`
 
   return (
-    <div ref={measureRef} className={`ui-line-chart ${className ?? ''}`.trim()} role="img" aria-label={`折线图，${data.length} 个数据点`}>
+    <div ref={measureRef} className={`ui-line-chart ${className ?? ''}`.trim()} role="img" aria-label={`折线图，${formatCompactCount(data.length)} 个数据点`}>
       <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
-        <title>{`折线图：${data.length} 个数据点，最小值 ${yMin}，最大值 ${yMax}`}</title>
+        <title>{`折线图：${formatCompactCount(data.length)} 个数据点，最小值 ${formatValue ? formatValue(yMin) : formatCompactCount(yMin)}，最大值 ${formatValue ? formatValue(yMax) : formatCompactCount(yMax)}`}</title>
         {gridLines}
         {yAxisLabels}
         <path d={pathD} fill="none" stroke={color} strokeWidth="2" />

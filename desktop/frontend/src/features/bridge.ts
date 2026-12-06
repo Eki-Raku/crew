@@ -10,6 +10,7 @@ import type {
   MVPDesktopBridge,
   MVPErrorCode,
   MVPResponse,
+  MachineQuotaResult,
   Project,
   ProjectSnapshot,
   QuotaHistoryResult,
@@ -76,15 +77,16 @@ export interface MVPOperationClient {
   readEmployees(): Promise<EmployeePage | null>
   readTaskEvents(projectId: string, range: { from: string; to: string; tz: string }): Promise<TaskEventPage | null>
   readUsageHistory(range: { from: string; to: string; tz: string }): Promise<TokenUsageHistory | null>
+  readMachineQuota(): Promise<MachineQuotaResult | null>
   readQuotaStatus(projectId: string, channelId: string): Promise<QuotaStatusResult | null>
-  refreshQuota(projectId: string, channelId: string): Promise<QuotaStatusResult | null>
+  refreshQuota(projectId: string | undefined, channelId: string): Promise<QuotaStatusResult | null>
   updateQuotaSettings(
-    projectId: string,
+    projectId: string | undefined,
     channelId: string,
     webReadEnabled: boolean,
   ): Promise<QuotaStatusResult>
   readQuotaHistory(
-    projectId: string,
+    projectId: string | undefined,
     channelId: string,
     range: { from: string; to: string },
   ): Promise<QuotaHistoryResult | null>
@@ -315,6 +317,21 @@ export function createMVPClient(
       }
     },
 
+    async readMachineQuota() {
+      try {
+        return await call<MachineQuotaResult>('quota.machine.read', {})
+      } catch (error) {
+        if (
+          error instanceof MVPBridgeError &&
+          (error.code === 'invalid_request' ||
+            /unknown[_ ](?:op|operation)|未知操作|不支持的操作/i.test(error.message + ' ' + error.code))
+        ) {
+          return null
+        }
+        throw error
+      }
+    },
+
     async readQuotaStatus(projectId, channelId) {
       try {
         return await call<QuotaStatusResult>('quota.status.read', {
@@ -335,10 +352,10 @@ export function createMVPClient(
 
     async refreshQuota(projectId, channelId) {
       try {
-        return await call<QuotaStatusResult>('quota.refresh', {
-          project_id: projectId,
-          channel_id: channelId,
-        })
+        const payload = projectId
+          ? { project_id: projectId, channel_id: channelId }
+          : { channel_id: channelId }
+        return await call<QuotaStatusResult>('quota.refresh', payload)
       } catch (error) {
         if (
           error instanceof MVPBridgeError &&
@@ -352,21 +369,18 @@ export function createMVPClient(
     },
 
     updateQuotaSettings(projectId, channelId, webReadEnabled) {
-      return call<QuotaStatusResult>('quota.settings.update', {
-        project_id: projectId,
-        channel_id: channelId,
-        web_read_enabled: webReadEnabled,
-      })
+      const payload = projectId
+        ? { project_id: projectId, channel_id: channelId, web_read_enabled: webReadEnabled }
+        : { channel_id: channelId, web_read_enabled: webReadEnabled }
+      return call<QuotaStatusResult>('quota.settings.update', payload)
     },
 
     async readQuotaHistory(projectId, channelId, range) {
       try {
-        return await call<QuotaHistoryResult>('quota.history.read', {
-          project_id: projectId,
-          channel_id: channelId,
-          from: range.from,
-          to: range.to,
-        })
+        const payload = projectId
+          ? { project_id: projectId, channel_id: channelId, from: range.from, to: range.to }
+          : { channel_id: channelId, from: range.from, to: range.to }
+        return await call<QuotaHistoryResult>('quota.history.read', payload)
       } catch (error) {
         if (
           error instanceof MVPBridgeError &&

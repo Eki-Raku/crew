@@ -1,17 +1,16 @@
 import { useState } from 'react'
-import { BarChart, ChannelIcon, channelShortName, ChartLegend, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
+import { BarChart, ChannelIcon, channelShortName, ChartLegend, formatCompactCount, QuotaBar, StatCard, Panel, DataTable, StatusSquare, ActivityTime, EmptyState } from '@/ui'
 import { UsageOverview } from '@/ui/usage/UsageOverview'
-import type { QuotaStatusResult, TaskEventPage, TokenUsageHistory } from '@/features/types'
-import {
-  formatQuotaResetShort,
-  physicalChannelId,
-  quotaSourceLabel,
-  quotaStaleMinutes,
-  quotaWindowLabel,
-  selectLowestQuotaReading,
-} from '@/features/quota'
+import type {
+  MachineQuotaTool,
+  QuotaHistoryResult,
+  QuotaStatusResult,
+  TaskEventPage,
+  TokenUsageHistory,
+} from '@/features/types'
+import { evaluateMachineQuotaAlerts } from '@/features/quotaAlerts'
 import type { SnapProject } from '@/frame/chrome'
-import { eventLegend, quotaRow, snapshotWeeklyEvents, weeklyEvents } from './dashboardData'
+import { eventLegend, snapshotWeeklyEvents, weeklyEvents } from './dashboardData'
 import { latestOf, executionAt, employeeOf } from '@/frame/overview'
 import type { Selection } from './ShellApp'
 import { deskAgenda, workRows } from './deskData'
@@ -25,6 +24,8 @@ interface HomePageProps {
   tokenHistory: TokenUsageHistory | null
   tokenPreview?: boolean
   quotaByChannel?: Record<string, QuotaStatusResult | null>
+  machineQuotaTools?: MachineQuotaTool[]
+  machineQuotaHistoryByChannel?: Record<string, QuotaHistoryResult | null>
   now?: Date
   project?: SnapProject
   selection: Selection
@@ -44,7 +45,8 @@ export function HomePage({
   selection,
   tokenHistory,
   tokenPreview,
-  quotaByChannel,
+  machineQuotaTools,
+  machineQuotaHistoryByChannel,
   eventPage,
   eventReadFailed,
   onSelectTask,
@@ -91,52 +93,20 @@ export function HomePage({
       channels.find((c) => c.id === emp.channelId)?.enabled !== false &&
       ['running', 'done', 'idle', 'waiting'].includes(deriveEmployeeStatus(emp, project).status),
   )
-  const healthValue = employees.length ? `${available.length} / ${employees.length}` : '未知'
+  const healthValue = employees.length ? `${formatCompactCount(available.length)} / ${formatCompactCount(employees.length)}` : '未知'
   const healthSubtitle = employees.length ? '可用 / 总数' : '未配置员工'
-  const quotas = channels.map((channel) => {
-    const liveStatus =
-      quotaByChannel?.[channel.id] ??
-      quotaByChannel?.[physicalChannelId(project.id, channel.id)]
-    if (liveStatus !== undefined) {
-      const lowest = liveStatus ? selectLowestQuotaReading(liveStatus.readings) : null
-      if (!lowest) {
-        return {
-          channel,
-          status: 'unsampled' as const,
-          window: null,
-          description: '未采样',
-          sampledAt: null as string | null,
-          source: null as string | null,
-        }
-      }
-      const pct = Math.max(0, Math.min(100, Math.round(lowest.remaining_fraction * 100)))
-      const windowLabel = quotaWindowLabel(lowest.window, lowest.label)
-      const reset = formatQuotaResetShort(lowest.reset_time) ?? undefined
-      return {
-        channel,
-        status: 'measured' as const,
-        window: { label: windowLabel, pct, reset },
-        description: `${windowLabel} 剩余 ${pct}%${reset ? `（重置 ${reset}）` : ''}`,
-        sampledAt: lowest.sampled_at,
-        source: lowest.source,
-      }
-    }
-    const row = quotaRow(channel, now)
-    return {
-      ...row,
-      sampledAt: channel.quota?.sampled_at ?? null,
-      source: channel.quota?.source ?? null,
-    }
-  })
-  const low = quotas.filter(row => row.window && row.window.pct <= 40).length
-  const unsampled = quotas.filter(row => row.status === 'unsampled').length
+  const alertSummary = evaluateMachineQuotaAlerts(
+    machineQuotaTools ?? [],
+    machineQuotaHistoryByChannel ?? {},
+    now,
+  )
   const hasTokenData = !!tokenHistory && tokenHistory.buckets.length > 0
   // Keep the chart on the fetched calendar window if a refresh fails across midnight.
   const historyDay = eventPage ? new Date(Date.parse(eventPage.coverage.to) - 1) : now
   const weekly = eventPage ? weeklyEvents(eventPage.events, historyDay, eventPage.tz, eventPage.coverage.status)
     : eventReadFailed ? { data: [], activity: [] } : snapshotWeeklyEvents(project.tasks, now)
   const unknownHistory = eventReadFailed || (eventPage && eventPage.coverage.status !== 'complete')
-  const pendingSubtitle = `待回复 ${stats.reply} · 待派发 ${stats.dispatch} · 失败 ${stats.failed} · 待签收 ${stats.review}`
+  const pendingSubtitle = `待回复 ${formatCompactCount(stats.reply)} · 待派发 ${formatCompactCount(stats.dispatch)} · 失败 ${formatCompactCount(stats.failed)} · 待签收 ${formatCompactCount(stats.review)}`
 
   // 进行中的任务
   const runningTasks = project.tasks.filter(
@@ -169,15 +139,15 @@ export function HomePage({
         <div className="cw-shell__home-summary">
           <div className="cw-shell__home-stats-grid">
             <div className="cw-shell__pending-stat" title={pendingSubtitle}>
-              <StatCard label="待办" value={stats.pending} subtitle={pendingSubtitle}
+              <StatCard label="待办" value={formatCompactCount(stats.pending)} subtitle={pendingSubtitle}
                 onClick={agenda.next ? () => openPending(agenda.next) : undefined} />
             </div>
             <StatCard label="智能体健康" value={healthValue} subtitle={healthSubtitle}
               onClick={() => onNavigate?.('employees')} />
-            <StatCard label="任务总数" value={stats.totalTasks}
-              subtitle={`完成 ${stats.completed} · 失败 ${stats.failedTasks}`}
+            <StatCard label="任务总数" value={formatCompactCount(stats.totalTasks)}
+              subtitle={`完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`}
               onClick={() => onNavigate?.('projects')} />
-            <StatCard label="待签收" value={stats.review}
+            <StatCard label="待签收" value={formatCompactCount(stats.review)}
               subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
           </div>
           <section aria-label="token 消耗" className="cw-shell__token-card">
@@ -202,7 +172,7 @@ export function HomePage({
               {confirmedBadge && <span role="status" className="cw-shell__handled-badge">{confirmedBadge}</span>}
               {agenda.total > 6 && (
                 <button type="button" className="cw-shell__home-panel-link"
-                  onClick={() => onNavigate?.('projects')}>查看全部 {agenda.total} 件</button>
+                  onClick={() => onNavigate?.('projects')}>查看全部 {formatCompactCount(agenda.total)} 件</button>
               )}
             </>}>
             {pendingItems.length === 0 ? (
@@ -272,36 +242,49 @@ export function HomePage({
             )}
           </Panel>
 
-          <Panel title="额度预警" className="cw-shell__home-panel-span-5"
-            headerAction={<span>渠道 {stats.channelCount} · 低额度 {low} · 未采样 {unsampled}</span>}>
-            {quotas.length === 0 && <div className="cw-shell__home-empty-panel">未配置渠道</div>}
-            {quotas.map(({ channel, window, description, status, sampledAt, source }) => {
-              const staleMinutes = status === 'measured' ? quotaStaleMinutes(sampledAt, now) : null
-              return (
-                <div key={channel.id} className="cw-shell__quota-row" title={description}>
-                  <QuotaBar
-                    label={channelShortName(channel)}
-                    labelTitle={channel.name}
-                    labelIcon={<ChannelIcon id={channel.id} provider={channel.provider} size={14} />}
-                    value={window ? window.pct / 100 : null}
-                    emptyLabel={description}
-                    showPercentage
-                    threshold={{ warning: 0.4, danger: 0.2 }}
-                  />
-                  <small>
-                    {window && `${window.label} · 重置 ${window.reset ?? '未知'} · `}
-                    {source && source !== 'web' && (
-                      <span className="cw-shell__quota-source">{quotaSourceLabel(source) ?? source} · </span>
-                    )}
-                    {status === 'unsampled'
-                      ? '采样时间 未知'
-                      : staleMinutes !== null
-                        ? `采样于 ${staleMinutes} 分钟前`
-                        : <>采样时间 <ActivityTime value={sampledAt ?? null} /></>}
-                  </small>
-                </div>
-              )
-            })}
+          <Panel
+            title="额度预警"
+            className="cw-shell__home-panel-span-5"
+            headerAction={
+              alertSummary.alerts.length > 0 ? (
+                <span>预警 {formatCompactCount(alertSummary.alerts.length)}</span>
+              ) : undefined
+            }
+          >
+            {alertSummary.alerts.length === 0 ? (
+              <div className="cw-shell__home-empty-panel">
+                <div>暂无预警</div>
+                <small className="cw-shell__quota-alert-summary">{alertSummary.emptySummary}</small>
+              </div>
+            ) : (
+              alertSummary.alerts.map((alert) => {
+                const pct = Math.max(0, Math.min(100, Math.round((alert.remainingPct ?? 0) * 10) / 10))
+                const shortName = channelShortName({ id: alert.channelId, provider: alert.channelId })
+                const label = `${shortName} · ${alert.windowLabel}`
+                return (
+                  <div
+                    key={`${alert.channelId}:${alert.windowKey}`}
+                    className="cw-shell__quota-row"
+                    title={alert.detailText ?? label}
+                  >
+                    <QuotaBar
+                      label={label}
+                      labelTitle={label}
+                      labelIcon={<ChannelIcon id={alert.channelId} provider={alert.channelId} size={14} />}
+                      value={pct / 100}
+                      showPercentage
+                      threshold={{ warning: 0.4, danger: 0.1 }}
+                    />
+                    <div className="cw-shell__quota-alert-meta">
+                      <small>{alert.detailText}</small>
+                      {alert.alsoLow && (
+                        <span className="cw-shell__quota-low-badge">低额度</span>
+                      )}
+                    </div>
+                  </div>
+                )
+              })
+            )}
           </Panel>
 
           <Panel title="进行中的任务" className="cw-shell__home-panel-span-7">
@@ -341,13 +324,13 @@ export function HomePage({
           <section aria-label="近 7 天任务事件" className="cw-shell__home-panel-span-5">
             <Panel title="近 7 天任务事件" headerAction={<div className="cw-shell__chart-readings">
               {eventReadFailed && <small>{eventPage ? '刷新失败，显示上次事件记录' : '任务事件历史读取失败'}</small>}
-              {!!eventPage?.coverage.undated_results && <small>另有 {eventPage.coverage.undated_results} 条结果缺时间</small>}
-              <button type="button" onClick={() => onNavigate?.('projects')}>当前进行中 {stats.running}</button>
+              {!!eventPage?.coverage.undated_results && <small>另有 {formatCompactCount(eventPage.coverage.undated_results)} 条结果缺时间</small>}
+              <button type="button" onClick={() => onNavigate?.('projects')}>当前进行中 {formatCompactCount(stats.running)}</button>
               <button type="button" onClick={() => {
                 const failed = agenda.groups.find(g => g.kind === 'failed')?.items[0]
                 if (failed) openPending(failed)
                 else onNavigate?.('projects')
-              }}>当前失败 {stats.failedTasks}</button>
+              }}>当前失败 {formatCompactCount(stats.failedTasks)}</button>
             </div>}>
               <div className="cw-shell__event-chart">
                 <BarChart

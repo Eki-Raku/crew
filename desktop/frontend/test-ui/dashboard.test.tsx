@@ -29,9 +29,8 @@ describe('首页监控与员工筛选', () => {
     expect(screen.queryByRole('table', { name: '智能体健康' })).toBeNull()
     expect(screen.queryByText('近 7 天没有执行记录')).toBeNull()
     expect(container.querySelector('.cw-shell__activity-row time')).toHaveAttribute('datetime', '2026-12-04T11:59:12.9905Z')
-    const rows = Array.from(container.querySelectorAll('.cw-shell__quota-row'))
-    expect(rows.map(row => row.querySelector('.ui-progress-bar__label')?.textContent)).toEqual(project.channels.map(c => channelShortName(c)))
-    rows.forEach(row => expect(row).toHaveTextContent('未采样采样时间 未知'))
+    expect(container).toHaveTextContent('暂无预警')
+    expect(container).toHaveTextContent('样本不足，未推算')
     const footer = container.querySelector('.cw-shell__foot')!
     project.channels.forEach(c => expect(footer).toHaveTextContent(channelShortName(c) + ' 未采样'))
     expect(footer.querySelector('.ui-progress-bar')).toBeNull()

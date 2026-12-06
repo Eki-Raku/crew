@@ -1,6 +1,7 @@
 // Adapted from CC Switch (MIT, (c) 2025 Jason Young): usage.ts, usageTable.ts, format.ts
 
 import type { TokenUsageBucket, TokenUsageHistory } from './types'
+import { formatCompactCount } from '@/lib/format'
 import { channelShortName, resolveChannelMarkKind } from '../ui/icons'
 
 export interface UsageChannel {
@@ -454,42 +455,8 @@ export function notes(
   return lines
 }
 
-const COMPACT_TOKEN_UNITS: Array<[number, string]> = [
-  [1e9, 'B'],
-  [1e6, 'M'],
-  [1e3, 'K']
-]
-
-/** 紧凑数字格式（>=1e9 用 B，>=1e6 用 M，>=1e3 用 K，其余原样；最多 3 位有效数字，0 显示 0，未知显示 —） */
-export function formatTokensCompact(value: number | null | undefined, _locale?: string): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) {
-    return '—'
-  }
-  if (value === 0) {
-    return '0'
-  }
-  const sign = value < 0 ? '-' : ''
-  const abs = Math.abs(value)
-
-  for (let i = 0; i < COMPACT_TOKEN_UNITS.length; i++) {
-    const [size, suffix] = COMPACT_TOKEN_UNITS[i]
-    if (abs >= size) {
-      const scaled = Number((abs / size).toPrecision(3))
-      if (scaled >= 1000 && i > 0) {
-        const [nextSize, nextSuffix] = COMPACT_TOKEN_UNITS[i - 1]
-        const nextScaled = Number((abs / nextSize).toPrecision(3))
-        return `${sign}${nextScaled}${nextSuffix}`
-      }
-      return `${sign}${scaled}${suffix}`
-    }
-  }
-
-  const rounded = Number(abs.toPrecision(3))
-  if (rounded >= 1000) {
-    return `${sign}1K`
-  }
-  return `${sign}${rounded}`
-}
+/** 紧凑数字格式别名（唯一实现见 `@/lib/format` 的 `formatCompactCount`） */
+export const formatTokensCompact = formatCompactCount
 
 /** 命中率百分比：98.6%；四舍五入到 100.0 的写成 100% */
 export function formatHitRatePercent(rate: number | null): string {

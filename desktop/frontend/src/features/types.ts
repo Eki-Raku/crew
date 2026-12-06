@@ -83,6 +83,19 @@ export interface QuotaStatusResult {
   channel_sample_state: QuotaSampleState[]
 }
 
+export interface MachineQuotaTool {
+  channel_id: string
+  detected: boolean
+  detection: 'cli' | 'credential_file' | 'none' | string
+  settings: QuotaSettings
+  readings: QuotaReading[]
+  channel_sample_state: QuotaSampleState[]
+}
+
+export interface MachineQuotaResult {
+  tools: MachineQuotaTool[]
+}
+
 export interface QuotaHistoryResult {
   channel_id: string
   readings: QuotaReading[]

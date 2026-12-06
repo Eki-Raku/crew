@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { ChannelIcon, channelShortName, ChartLegend, LineChart, Panel } from '@/ui'
 import { UsageOverview } from '@/ui/usage/UsageOverview'
 import { buildQuotaHistorySeries } from '@/features/quota'
-import type { QuotaHistoryResult, TokenUsageHistory } from '@/features/types'
+import type { MachineQuotaTool, QuotaHistoryResult, TokenUsageHistory } from '@/features/types'
 
 interface UsagePageProps {
   history: TokenUsageHistory | null
   channels: Array<{ id: string; name: string; provider?: string }>
+  machineQuotaTools?: MachineQuotaTool[]
   quotaHistoryByChannel?: Record<string, QuotaHistoryResult | null>
   selectedQuotaChannelId?: string
   onSelectQuotaChannel?: (channelId: string) => void
@@ -16,13 +17,21 @@ interface UsagePageProps {
 export function UsagePage({
   history,
   channels,
+  machineQuotaTools,
   quotaHistoryByChannel,
   selectedQuotaChannelId,
   onSelectQuotaChannel,
   preview,
 }: UsagePageProps) {
-  const [internalChannelId, setInternalChannelId] = useState<string>(channels[0]?.id ?? '')
-  const activeChannelId = selectedQuotaChannelId ?? (channels.some((c) => c.id === internalChannelId) ? internalChannelId : channels[0]?.id ?? '')
+  const quotaChannels = machineQuotaTools && machineQuotaTools.length > 0
+    ? machineQuotaTools.map((t) => ({
+        id: t.channel_id,
+        name: channelShortName({ id: t.channel_id, provider: t.channel_id }),
+        provider: t.channel_id,
+      }))
+    : channels
+  const [internalChannelId, setInternalChannelId] = useState<string>(quotaChannels[0]?.id ?? '')
+  const activeChannelId = selectedQuotaChannelId ?? (quotaChannels.some((c) => c.id === internalChannelId) ? internalChannelId : quotaChannels[0]?.id ?? '')
   const handleSelectChannel = (id: string) => {
     setInternalChannelId(id)
     onSelectQuotaChannel?.(id)
@@ -48,9 +57,9 @@ export function UsagePage({
           title="额度"
           className="cw-shell__usage-quota-panel"
           headerAction={
-            channels.length > 0 ? (
+            quotaChannels.length > 0 ? (
               <div className="ui-usage-overview__channels" role="group" aria-label="额度历史渠道选择">
-                {channels.map((ch) => (
+                {quotaChannels.map((ch) => (
                   <button
                     key={ch.id}
                     type="button"

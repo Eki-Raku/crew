@@ -187,12 +187,13 @@ describe('新外壳', () => {
     const pageText = dashboard?.textContent || ''
     expect(pageText).toContain('待办')
     expect(pageText).toContain('智能体健康')
-    expect(pageText).toContain('额度预警渠道 2 · 低额度 0 · 未采样 2')
+    expect(pageText).toContain('额度预警')
+    expect(pageText).toContain('暂无预警')
     expect(pageText).toContain('进行中的任务')
     // 统计不是块标题，是数字卡片或面板内容
   })
 
-  it('低额度块在全未采样时出现那句话', async () => {
+  it('低额度块在无样本时显示暂无预警与样本不足说明', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
@@ -202,9 +203,9 @@ describe('新外壳', () => {
     await waitFor(() => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
-    // 快照里 2 个渠道都未采样
     const dashboard = document.querySelector('.cw-shell__home-dashboard')
-    expect(dashboard).toHaveTextContent(/未采样/)
+    expect(dashboard).toHaveTextContent('暂无预警')
+    expect(dashboard).toHaveTextContent('样本不足，未推算')
   })
 
   it('员工页列出快照里 3 名员工', async () => {
@@ -259,8 +260,8 @@ describe('新外壳', () => {
     expect(dashboard).toBeInTheDocument()
 
     const homeText = dashboard?.textContent || ''
-    // 根据快照数据，渠道都未采样，应显示提示
-    expect(homeText).toContain('低额度 0 · 未采样 2')
+    expect(homeText).toContain('暂无预警')
+    expect(homeText).toContain('样本不足，未推算')
   })
 
   it('无 [style*="border-left"] 类的左线', () => {

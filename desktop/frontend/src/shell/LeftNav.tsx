@@ -1,6 +1,6 @@
 /** 新外壳 — 左栏导航组件（0.4.0：核心 4 项 + 置顶 + 更多）*/
 import { FileText, Users, Package, IconMoreHorizontal } from '@/ui/icons'
-import { Menu } from '@/ui'
+import { formatCompactCount, Menu } from '@/ui'
 import type { MenuItem } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
 import { usePins } from './pins'
@@ -147,7 +147,7 @@ function NavRow({ icon: Icon, label, count, active, onClick }: NavRowProps) {
     >
       <Icon size={16} />
       <span className="cw-shell__nav-label">{label}</span>
-      {count !== undefined && <span className="cw-shell__nav-count">{count}</span>}
+      {count !== undefined && <span className="cw-shell__nav-count">{formatCompactCount(count)}</span>}
     </button>
   )
 }

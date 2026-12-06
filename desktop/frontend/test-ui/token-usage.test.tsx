@@ -68,13 +68,20 @@ describe('本机全部 token 消耗与用量页', () => {
     expect(card.getByTitle('27,500')).toBeInTheDocument()
     expect(card.getByTitle('8,000')).toBeInTheDocument()
     expect(card.getByTitle('20,000')).toBeInTheDocument()
-    notes.forEach((line) => expect(card.getByText(line)).toBeVisible())
+    notes.forEach((line) => expect(card.queryByText(line)).toBeNull())
+    const realHelp = card.getByRole('button', { name: '真实消耗 tokens帮助' })
+    const hitHelp = card.getByRole('button', { name: '缓存命中率帮助' })
+    notes.forEach((line) => {
+      expect(realHelp.getAttribute('title')).toContain(line)
+      expect(hitHelp.getAttribute('title')).toContain(line)
+    })
     expect(card.queryByText('含估算')).toBeNull()
 
     // 点击「查看明细」跳转到「用量」页
     await user.click(card.getByRole('button', { name: '查看明细' }))
     expect(screen.getByRole('heading', { name: '用量', level: 1 })).toBeVisible()
     expect(screen.getByText('本机全部用量')).toBeVisible()
+    notes.forEach((line) => expect(screen.getByText(line)).toBeVisible())
 
     // 渠道与模型 Tabs 与精确表格单元格
     const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))

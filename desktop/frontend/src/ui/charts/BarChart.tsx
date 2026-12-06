@@ -1,5 +1,6 @@
 import { useMeasuredWidth } from './useMeasuredWidth'
 import { estimateTextWidth } from './fitCenterLabel'
+import { formatCompactCount } from '@/lib/format'
 /** 柱状图 — 单系列、分组、堆叠三种；空数据 → 空状态；自动防标签溢出 */
 
 export interface BarChartDataPoint {
@@ -42,6 +43,7 @@ export function BarChart({
   seriesLabels,
   className,
 }: BarChartProps) {
+  const valueFormatter = formatValue ?? formatCompactCount
   const [measureRef, measured] = useMeasuredWidth<HTMLDivElement>()
   if (data.length === 0) {
     return (
@@ -75,9 +77,7 @@ export function BarChart({
   const yTickValues = showGrid
     ? Array.from({ length: 5 }, (_, i) => yMax - (yMax / 4) * i)
     : []
-  const yTickLabels = yTickValues.map((value) =>
-    formatValue ? formatValue(value) : Number.isInteger(value) ? String(value) : value.toFixed(1)
-  )
+  const yTickLabels = yTickValues.map((value) => valueFormatter(value))
   const maxYTickWidth = yTickLabels.length > 0
     ? Math.max(...yTickLabels.map((label) => estimateTextWidth(label, yTickFontSize)))
     : 0
@@ -122,7 +122,7 @@ export function BarChart({
       return (
         <g key={i}>
           <rect x={x} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-            <title>{`${d.label}: ${(formatValue ?? String)(d.value)}`}</title>
+            <title>{`${d.label}: ${valueFormatter(d.value)}`}</title>
           </rect>
           {showLabel && (
             <text x={x + barWidth / 2} y={padding.top + plotHeight + 16} textAnchor="middle" fontSize="11" fill="var(--cw-text-2)">
@@ -153,7 +153,7 @@ export function BarChart({
             const barColor = Array.isArray(colors) ? colors[j] : colors[0]
             return (
               <rect key={j} x={x} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-                <title>{d.tooltip ?? `${d.label} - ${seriesLabels?.[j] ?? `系列 ${j + 1}`}: ${(formatValue ?? String)(v)}`}</title>
+                <title>{d.tooltip ?? `${d.label} - ${seriesLabels?.[j] ?? `系列 ${j + 1}`}: ${valueFormatter(v)}`}</title>
               </rect>
             )
           })}
@@ -181,7 +181,7 @@ export function BarChart({
           const barColor = Array.isArray(colors) ? colors[j] : colors[0]
           return (
             <rect key={j} x={bx} y={y} width={barWidth} height={barHeight} fill={barColor} rx="2">
-              <title>{`${d.label} - ${seriesLabels?.[j] ?? `系列 ${j + 1}`}: ${(formatValue ?? String)(v)}`}</title>
+              <title>{`${d.label} - ${seriesLabels?.[j] ?? `系列 ${j + 1}`}: ${valueFormatter(v)}`}</title>
             </rect>
           )
         })}
@@ -201,8 +201,8 @@ export function BarChart({
 
   return (
     <div ref={measureRef} className={`ui-bar-chart ${className ?? ''}`.trim()} role="img" aria-label={formatValue
-        ? `柱状图，${data.length} 个数据点。 ${data.map(d => `${d.label}: ${[d.value].flat().map(formatValue).join('、')}`).join('。 ')}`
-        : `柱状图，${data.length} 个数据点`}>
+        ? `柱状图，${formatCompactCount(data.length)} 个数据点。 ${data.map(d => `${d.label}: ${[d.value].flat().map((v) => valueFormatter(v)).join('、')}`).join('。 ')}`
+        : `柱状图，${formatCompactCount(data.length)} 个数据点`}>
       <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
         <title>{`柱状图：${data.length} 个分类`}</title>
         {gridLines}

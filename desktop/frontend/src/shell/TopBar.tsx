@@ -1,6 +1,6 @@
 /** 新外壳 — 顶栏组件 */
 import { useRef, useState } from 'react'
-import { IconButton, Menu } from '@/ui'
+import { formatCompactCount, IconButton, Menu } from '@/ui'
 import { ChevronLeft, ChevronRight, IconCheck, IconChevronDown, PanelLeft, PanelRight } from '@/ui/icons'
 import type { AgendaItem, AgendaKind, SnapProject } from '@/frame/chrome'
 import { HandlingPopover } from './HandlingPopover'
@@ -97,7 +97,7 @@ export function TopBar({
         gap: '4px',
       }}
     >
-      待办 {pendingCount}
+      待办 {formatCompactCount(pendingCount)}
       <ChevronRight size={14} style={{ transform: 'rotate(90deg)' }} />
     </button>
   )
@@ -144,7 +144,7 @@ export function TopBar({
           gap: '4px',
         }}
       >
-        待办 {pendingCount}
+        待办 {formatCompactCount(pendingCount)}
         <ChevronRight size={14} style={{ transform: 'rotate(90deg)' }} />
       </button>
     )

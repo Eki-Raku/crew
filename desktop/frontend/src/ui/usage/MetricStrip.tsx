@@ -94,7 +94,7 @@ function SubMetric({ label, value, title, muted, help }: SubMetricProps) {
 /** 指标条 — 4 个主指标 + 可展开的 4 个子指标 */
 export interface MetricStripProps {
   /** 真实消耗 tokens */
-  realTokens: { value: string; exact?: string }
+  realTokens: { value: string; exact?: string; help?: { title: string; body: string } }
   /** 请求数 */
   requests: { value: string; exact?: string }
   /** 缓存命中率 */
@@ -135,7 +135,7 @@ export function MetricStrip({
       <div className={`ui-metric-strip__row ${compact ? 'ui-metric-strip__row--compact' : ''}`.trim()}>
         <MetricCell
           label="真实消耗"
-          help={{ title: '真实消耗 tokens', body: '新增输入 + 输出 + 缓存写入 + 缓存命中' }}
+          help={realTokens.help ?? { title: '真实消耗 tokens', body: '新增输入 + 输出 + 缓存写入 + 缓存命中' }}
           value={realTokens.value}
           title={realTokens.exact}
           selected={selected === 'realTokens'}

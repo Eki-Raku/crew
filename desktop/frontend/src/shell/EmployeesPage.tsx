@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityTime, ChannelIcon, channelShortName, EmptyState, FilterChips, GroupBySelect, GroupedList, SearchInput, StatusBadge, StatusSquare, Toolbar } from '@/ui'
+import { ActivityTime, ChannelIcon, channelShortName, EmptyState, FilterChips, formatCompactCount, GroupBySelect, GroupedList, SearchInput, StatusBadge, StatusSquare, Toolbar } from '@/ui'
 import { channelQuotaText, type SnapProject } from '@/frame/chrome'
 import type { EmployeePage, QuotaStatusResult } from '@/features/types'
 import { lowestPctFromStatus, physicalChannelId } from '@/features/quota'
@@ -72,7 +72,7 @@ export function EmployeesPage({ project, directory, quotaByChannel, preview, onS
         <GroupBySelect value={group} options={directory ? groupOptions.map(opt => opt.value === 'position' ? { ...opt, label: '按岗位' } : opt) : groupOptions} onChange={setGroup} />
         <SearchInput value={query} onChange={setQuery} placeholder="按名字搜索" />
         <FilterChips chips={chips} selected={models} onChange={setModels} />
-      </>} actions={<span>{filtered.length} / {directory?.total ?? people.length}</span>} />
+      </>} actions={<span>{formatCompactCount(filtered.length)} / {formatCompactCount(directory?.total ?? people.length)}</span>} />
       <GroupedList itemKey={person => person.id} groups={Array.from(groups, ([label, entry]) => ({
         key: label,
         label,

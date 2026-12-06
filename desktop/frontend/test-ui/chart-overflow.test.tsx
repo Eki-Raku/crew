@@ -37,10 +37,10 @@ describe('fitCenterLabel：中心文字始终在内圈内切正方形里', () =>
   })
 
   it('大数会缩写', () => {
-    expect(abbreviateLabel('12345')).toBe('12.3k')
-    expect(abbreviateLabel('1234567')).toBe('1.2M')
+    expect(abbreviateLabel('12345')).toBe('12.3K')
+    expect(abbreviateLabel('1234567')).toBe('1.23M')
     expect(abbreviateLabel('99.9%')).toBe('100%')
-    expect(fitCenterLabel({ size: 72, strokeWidth: 8, value: '1234567' }).text).toBe('1.2M')
+    expect(fitCenterLabel({ size: 72, strokeWidth: 8, value: '1234567' }).text).toBe('1.23M')
   })
 })
 
@@ -134,17 +134,17 @@ describe('BarChart 窄宽度时横轴标签不重叠', () => {
   }
 })
 
-it('按可选格式显示纵轴和柱提示，默认保留原始数值', () => {
+it('默认按统一紧凑格式显示纵轴和柱提示，支持传入自定义 formatValue 覆盖', () => {
   const data = [{ label: '今日', value: 400000 }]
   const chart = (formatValue?: (value: number) => string) =>
     <UiProvider><BarChart data={data} formatValue={formatValue} /></UiProvider>
   const { container, rerender } = render(chart())
   const ticks = () => Array.from(container.querySelectorAll('text[text-anchor="end"]'), tick => tick.textContent)
+  expect(ticks()).toEqual(['400K', '300K', '200K', '100K', '0'])
+  expect(container.querySelector('rect title')?.textContent).toBe('今日: 400K')
+  rerender(chart(String))
   expect(ticks()).toEqual(['400000', '300000', '200000', '100000', '0'])
   expect(container.querySelector('rect title')?.textContent).toBe('今日: 400000')
-  rerender(chart(value => abbreviateLabel(String(value))))
-  expect(ticks()).toEqual(['400k', '300k', '200k', '100k', '0'])
-  expect(container.querySelector('rect title')?.textContent).toBe('今日: 400k')
 })
 
 describe('BarChart / LineChart 纵轴刻度左侧留白防裁切', () => {

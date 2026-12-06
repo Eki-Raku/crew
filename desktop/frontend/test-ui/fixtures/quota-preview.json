@@ -1,4 +1,93 @@
 {
+  "machineTools": [
+    {
+      "channel_id": "codex",
+      "detected": true,
+      "detection": "cli",
+      "settings": { "web_read_enabled": true, "disabled_reason": null },
+      "readings": [
+        {
+          "channel_id": "codex",
+          "source": "web",
+          "window": "five_hour",
+          "label": "five_hour",
+          "remaining_fraction": 0.72,
+          "sampled_at": "2026-12-05T15:50:00Z",
+          "reset_time": "2026-12-05T18:00:00Z"
+        },
+        {
+          "channel_id": "codex",
+          "source": "web",
+          "window": "seven_day",
+          "label": "seven_day",
+          "remaining_fraction": 0.85,
+          "sampled_at": "2026-12-05T15:50:00Z",
+          "reset_time": "2026-12-10T00:00:00Z"
+        }
+      ],
+      "channel_sample_state": [
+        {
+          "source": "web",
+          "latest_attempt_at": "2026-12-05T15:50:00Z",
+          "last_success_at": "2026-12-05T15:50:00Z",
+          "last_error_code": null,
+          "last_error_at": null
+        }
+      ]
+    },
+    {
+      "channel_id": "claude",
+      "detected": true,
+      "detection": "credential_file",
+      "settings": { "web_read_enabled": true, "disabled_reason": null },
+      "readings": [
+        {
+          "channel_id": "claude",
+          "source": "web",
+          "window": "five_hour",
+          "label": "five_hour",
+          "remaining_fraction": 0.58,
+          "sampled_at": "2026-12-05T15:48:00Z",
+          "reset_time": "2026-12-05T19:00:00Z"
+        }
+      ],
+      "channel_sample_state": [
+        {
+          "source": "web",
+          "latest_attempt_at": "2026-12-05T15:48:00Z",
+          "last_success_at": "2026-12-05T15:48:00Z",
+          "last_error_code": null,
+          "last_error_at": null
+        }
+      ]
+    },
+    {
+      "channel_id": "antigravity",
+      "detected": true,
+      "detection": "cli",
+      "settings": { "web_read_enabled": true, "disabled_reason": null },
+      "readings": [
+        {
+          "channel_id": "antigravity",
+          "source": "agy-usage",
+          "window": "agy_gemini_five_hour",
+          "label": "agy_gemini_five_hour",
+          "remaining_fraction": 0.34,
+          "sampled_at": "2026-12-05T15:45:00Z",
+          "reset_time": "2026-12-05T17:30:00Z"
+        }
+      ],
+      "channel_sample_state": [
+        {
+          "source": "agy-usage",
+          "latest_attempt_at": "2026-12-05T15:45:00Z",
+          "last_success_at": "2026-12-05T15:45:00Z",
+          "last_error_code": null,
+          "last_error_at": null
+        }
+      ]
+    }
+  ],
   "statusByChannel": {
     "codex": {
       "channel_id": "codex",

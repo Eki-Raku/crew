@@ -87,55 +87,51 @@ describe('C. Quota bridge, Home panel, and History curve breaks', () => {
   it('Home quota panel selects lowest window, shows stale label (>30 min), source badge, and 未采样', () => {
     const project = snapshot.projects[0]
     const now = new Date('2026-12-05T16:00:00Z')
-    const quotaByChannel: Record<string, QuotaStatusResult | null> = {
-      codex: {
-        channel_id: `${project.id}:codex`,
-        settings: { web_read_enabled: true, disabled_reason: null },
-        readings: [
-          {
-            channel_id: `${project.id}:codex`,
-            source: 'cli',
-            window: 'seven_day',
-            label: 'seven_day',
-            remaining_fraction: 0.85,
-            sampled_at: '2026-12-05T15:15:00Z',
-            reset_time: '2026-12-10T00:00:00Z',
-          },
-          {
-            channel_id: `${project.id}:codex`,
-            source: 'cli',
-            window: 'five_hour',
-            label: 'five_hour',
-            remaining_fraction: 0.25,
-            sampled_at: '2026-12-05T15:15:00Z', // 45 mins ago -> stale
-            reset_time: null,
-          },
-        ],
-        channel_sample_state: [],
-      },
-      antigravity: {
-        channel_id: `${project.id}:antigravity`,
-        settings: { web_read_enabled: true, disabled_reason: null },
-        readings: [],
-        channel_sample_state: [],
-      },
-    }
 
     const { container } = render(
       <UiProvider>
-        <HomePage project={project} tokenHistory={null} quotaByChannel={quotaByChannel} selection={null} now={now} />
+        <HomePage
+          project={project}
+          tokenHistory={null}
+          machineQuotaTools={[
+            {
+              channel_id: 'codex',
+              detected: true,
+              detection: 'cli',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [
+                {
+                  channel_id: 'codex',
+                  source: 'cli',
+                  window: 'five_hour',
+                  label: 'five_hour',
+                  remaining_fraction: 0.08,
+                  sampled_at: '2026-12-05T15:15:00Z',
+                  reset_time: null,
+                },
+              ],
+              channel_sample_state: [],
+            },
+            {
+              channel_id: 'antigravity',
+              detected: false,
+              detection: 'none',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [],
+              channel_sample_state: [],
+            },
+          ]}
+          selection={null}
+          now={now}
+        />
       </UiProvider>,
     )
 
     const rows = Array.from(container.querySelectorAll('.cw-shell__quota-row'))
-    expect(rows.length).toBe(2)
-    expect(rows[0].querySelector('.ui-progress-bar__label')?.textContent).toBe('Codex')
-    expect(rows[0].querySelector('.ui-progress-bar__value')?.textContent).toBe('25%')
-    expect(rows[0].textContent).toContain('5 小时 · 重置 未知 · cli · 采样于 45 分钟前')
-
-    expect(rows[1].querySelector('.ui-progress-bar__label')?.textContent).toBe('Antigravity')
-    expect(rows[1].querySelector('.ui-progress-bar__empty-label')?.textContent).toBe('未采样')
-    expect(rows[1].textContent).toContain('采样时间 未知')
+    expect(rows.length).toBe(1)
+    expect(rows[0].querySelector('.ui-progress-bar__label')?.textContent).toBe('Codex · 5 小时')
+    expect(rows[0].querySelector('.ui-progress-bar__value')?.textContent).toBe('8%')
+    expect(rows[0].textContent).toContain('剩余 ≤ 10%')
   })
 
   it('buildQuotaHistorySeries breaks lines on reset_time change, >=20 point jump, and >2h gap', () => {
@@ -634,9 +630,10 @@ describe('E. Machine-wide usage channel union, provider merging, distinct colors
     const legendItems = Array.from(container.querySelectorAll('.ui-chart-legend__item'), (el) => el.textContent)
     expect(legendItems).toEqual(['Codex', 'Claude', 'Antigravity'])
 
-    // Total realTokens = 10,000 + 50,000 = 60,000 (60K), requests = 1,130
+    // Total realTokens = 10,000 + 50,000 = 60,000 (60K), requests = 1,130 (1.13K)
     expect(screen.getByRole('button', { name: '真实消耗 60K' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '请求数 1,130' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '请求数 1.13K' })).toBeVisible()
+    expect(screen.getByText('1.13K').getAttribute('title')).toBe('1,130')
 
     // Stacked bar tooltip includes Codex + Claude + Antigravity summing to 60K
     const rectTitles = Array.from(container.querySelectorAll('.ui-usage-overview__chart rect title'), (el) => el.textContent)
@@ -646,7 +643,7 @@ describe('E. Machine-wide usage channel union, provider merging, distinct colors
     // Channel table includes Claude row
     const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))
     const rowsText = channelTable.getAllByRole('row').slice(1).map((r) => r.textContent)
-    expect(rowsText.some((t) => t?.includes('Claude') && t.includes('1,120') && t.includes('50K'))).toBe(true)
+    expect(rowsText.some((t) => t?.includes('Claude') && t.includes('1.12K') && t.includes('50K'))).toBe(true)
   })
 
   it('merges <project>:<app> and public channel id for the same provider without duplicate chips/legend/rows', () => {
@@ -795,38 +792,72 @@ describe('E. Machine-wide usage channel union, provider merging, distinct colors
     // HomePage 额度预警 & FootBar show mapped Antigravity window label and claude-usage source label
     const project = snapshot.projects[0]
     const now = new Date('2026-12-05T10:10:00Z')
-    const quotaByChannel: Record<string, QuotaStatusResult | null> = {
-      codex: {
-        channel_id: `${project.id}:codex`,
-        settings: { web_read_enabled: true, disabled_reason: null },
-        readings: [
-          {
-            channel_id: `${project.id}:codex`,
-            source: 'claude-usage',
-            window: 'five_hour',
-            label: 'Five Hours',
-            remaining_fraction: 0.55,
-            sampled_at: '2026-12-05T10:05:00Z',
-            reset_time: null,
-          },
-        ],
-        channel_sample_state: [],
-      },
-      antigravity: {
-        channel_id: `${project.id}:antigravity`,
-        settings: { web_read_enabled: true, disabled_reason: null },
-        readings,
-        channel_sample_state: [],
-      },
-    }
 
     const { container } = render(
       <UiProvider>
-        <HomePage project={project} tokenHistory={null} quotaByChannel={quotaByChannel} selection={null} now={now} />
+        <HomePage
+          project={project}
+          tokenHistory={null}
+          machineQuotaTools={[
+            {
+              channel_id: 'codex',
+              detected: true,
+              detection: 'web',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [
+                {
+                  channel_id: 'codex',
+                  source: 'web',
+                  window: 'five_hour',
+                  label: 'Five Hours',
+                  remaining_fraction: 0.55,
+                  sampled_at: '2026-12-05T10:05:00Z',
+                  reset_time: null,
+                },
+              ],
+              channel_sample_state: [],
+            },
+            {
+              channel_id: 'antigravity',
+              detected: true,
+              detection: 'cli',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: readings.map((r, i) => (i === 0 ? { ...r, remaining_fraction: 0.05 } : r)),
+              channel_sample_state: [],
+            },
+          ]}
+          selection={null}
+          now={now}
+        />
         <FootBar
-          channels={project.channels}
-          projectId={project.id}
-          quotaByChannel={quotaByChannel}
+          machineQuotaTools={[
+            {
+              channel_id: 'codex',
+              detected: true,
+              detection: 'web',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [
+                {
+                  channel_id: 'codex',
+                  source: 'claude-usage',
+                  window: 'five_hour',
+                  label: 'Five Hours',
+                  remaining_fraction: 0.55,
+                  sampled_at: '2026-12-05T10:05:00Z',
+                  reset_time: null,
+                },
+              ],
+              channel_sample_state: [],
+            },
+            {
+              channel_id: 'antigravity',
+              detected: true,
+              detection: 'cli',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings,
+              channel_sample_state: [],
+            },
+          ]}
           now={now}
           readings={[{ id: 'quota', short: '', title: '额度', details: [], tone: 'neutral' }]}
         />
@@ -834,8 +865,9 @@ describe('E. Machine-wide usage channel union, provider merging, distinct colors
     )
 
     const quotaRows = Array.from(container.querySelectorAll('.cw-shell__quota-row'), (el) => el.textContent)
-    expect(quotaRows[0]).toContain('claude /usage 缓存')
-    expect(quotaRows[1]).toContain('Gemini · 5 小时')
-    expect(quotaRows[1]).toContain('agy --print /usage')
+    expect(quotaRows.length).toBe(1)
+    expect(quotaRows[0]).toContain('Antigravity · Claude/GPT · 7 天')
+    expect(container.querySelector('.cw-shell__foot')?.textContent).toContain('Codex 55%')
+    expect(container.querySelector('.cw-shell__foot')?.textContent).toContain('Antigravity 40%')
   })
 })

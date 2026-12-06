@@ -13,6 +13,7 @@ import { usageRange } from '@/features/usageRange'
 import { physicalChannelId } from '@/features/quota'
 import type {
   EmployeePage,
+  MachineQuotaTool,
   ProjectSnapshot,
   QuotaHistoryResult,
   QuotaStatusResult,
@@ -72,6 +73,7 @@ export function ShellApp() {
   const initialPage: Page = requestedPage && DEV_PAGES.has(requestedPage as Page) ? (requestedPage as Page) : 'home'
   const [tokenFixture, setTokenFixture] = useState<TokenUsageHistory | null>(null)
   const [quotaPreviewFixture, setQuotaPreviewFixture] = useState<{
+    machineTools?: MachineQuotaTool[]
     statusByChannel: Record<string, QuotaStatusResult>
     historyByChannel: Record<string, QuotaHistoryResult>
   } | null>(null)
@@ -84,6 +86,7 @@ export function ShellApp() {
       })
       void import('../../test-ui/fixtures/quota-preview.json').then(({ default: quotaData }) => {
         if (active) setQuotaPreviewFixture(quotaData as {
+          machineTools?: MachineQuotaTool[]
           statusByChannel: Record<string, QuotaStatusResult>
           historyByChannel: Record<string, QuotaHistoryResult>
         })
@@ -126,7 +129,8 @@ export function ShellApp() {
   const [eventReadFailed, setEventReadFailed] = useState(false)
   const [realTokenHistory, setRealTokenHistory] = useState<TokenUsageHistory | null>(null)
   const [realQuotaByChannel, setRealQuotaByChannel] = useState<Record<string, QuotaStatusResult | null>>({})
-  const [realQuotaHistoryByChannel, setRealQuotaHistoryByChannel] = useState<Record<string, QuotaHistoryResult | null>>({})
+  const [realMachineQuotaTools, setRealMachineQuotaTools] = useState<MachineQuotaTool[]>([])
+  const [realMachineQuotaHistoryByChannel, setRealMachineQuotaHistoryByChannel] = useState<Record<string, QuotaHistoryResult | null>>({})
   const [selectedQuotaChannelId, setSelectedQuotaChannelId] = useState<string | undefined>(undefined)
   const [raw, setRaw] = useState<ProjectSnapshot>()
   const [navCollapsed, setNavCollapsed] = useState(false)
@@ -307,28 +311,113 @@ export function ShellApp() {
     }
   }, [activePage, fetchQuotaStatuses])
 
-  const activeQuotaChannelId = selectedQuotaChannelId ?? project?.channels[0]?.id
+  const machineQuotaInFlight = useRef(false)
+  const machineQuotaSequence = useRef(0)
+  const machineHistoryMetaRef = useRef<Record<string, { fetchedAt: number; fingerprint: string }>>({})
+
+  const refreshMachineHistories = useCallback(async (tools: MachineQuotaTool[], forceChannelId?: string) => {
+    if (isSnapshot || previewTokens || !client) return
+    const nowMs = Date.now()
+    const to = new Date(nowMs)
+    const from = new Date(nowMs - 7 * 24 * 60 * 60 * 1000)
+
+    const candidates = tools.filter((t) => {
+      if (forceChannelId && t.channel_id === forceChannelId) return true
+      if (!t.detected || t.readings.length === 0) return false
+      const fp = t.readings
+        .map((r) => `${r.window}:${r.sampled_at}:${r.remaining_fraction}`)
+        .join('|')
+      const prev = machineHistoryMetaRef.current[t.channel_id]
+      if (!prev) return true
+      if (prev.fingerprint !== fp) return true
+      return nowMs - prev.fetchedAt >= 60 * 1000
+    })
+
+    if (candidates.length === 0) return
+
+    await Promise.all(
+      candidates.map(async (tool) => {
+        const fp = tool.readings
+          .map((r) => `${r.window}:${r.sampled_at}:${r.remaining_fraction}`)
+          .join('|')
+        machineHistoryMetaRef.current[tool.channel_id] = { fetchedAt: nowMs, fingerprint: fp }
+        try {
+          const res = await client.readQuotaHistory(undefined, tool.channel_id, {
+            from: from.toISOString(),
+            to: to.toISOString(),
+          })
+          setRealMachineQuotaHistoryByChannel((prev) => ({ ...prev, [tool.channel_id]: res }))
+        } catch {
+          // 历史读取失败：保留上次或维持未推算，不报错、不造数
+        }
+      }),
+    )
+  }, [client, isSnapshot, previewTokens])
+
+  const fetchMachineQuota = useCallback(async () => {
+    if (isSnapshot || previewTokens || !client) return
+    if (machineQuotaInFlight.current) return
+    machineQuotaInFlight.current = true
+    const seq = ++machineQuotaSequence.current
+    try {
+      const res = await client.readMachineQuota()
+      if (seq !== machineQuotaSequence.current) return
+      if (res?.tools) {
+        setRealMachineQuotaTools(res.tools)
+        void refreshMachineHistories(res.tools)
+      }
+    } catch {
+      // 忽略单次采集失败
+    } finally {
+      if (seq === machineQuotaSequence.current) {
+        machineQuotaInFlight.current = false
+      }
+    }
+  }, [client, isSnapshot, previewTokens, refreshMachineHistories])
+
+  useEffect(() => {
+    if (isSnapshot || previewTokens || !client) return
+    void fetchMachineQuota()
+    const intervalMs = activePage === 'home' ? 5 * 1000 : 60 * 1000
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchMachineQuota()
+      }
+    }, intervalMs)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchMachineQuota()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      machineQuotaSequence.current++
+      machineQuotaInFlight.current = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [client, isSnapshot, previewTokens, activePage, fetchMachineQuota])
+
+  const activeQuotaChannelId = selectedQuotaChannelId ?? realMachineQuotaTools[0]?.channel_id ?? project?.channels[0]?.id
   const quotaHistorySeq = useRef(0)
   useEffect(() => {
-    if (activePage !== 'usage' || isSnapshot || previewTokens || !client || !project || !activeQuotaChannelId) return
+    if (activePage !== 'usage' || isSnapshot || previewTokens || !client || !activeQuotaChannelId) return
     const seq = ++quotaHistorySeq.current
-    const physId = physicalChannelId(project.id, activeQuotaChannelId)
     const to = new Date()
     const from = new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000)
-    void client.readQuotaHistory(project.id, physId, {
+    void client.readQuotaHistory(undefined, activeQuotaChannelId, {
       from: from.toISOString(),
       to: to.toISOString(),
     }).then((res) => {
       if (seq !== quotaHistorySeq.current) return
-      setRealQuotaHistoryByChannel((prev) => ({
+      setRealMachineQuotaHistoryByChannel((prev) => ({
         ...prev,
         [activeQuotaChannelId]: res,
-        [physId]: res,
       }))
     }).catch(() => {
       // 保留上次有效历史
     })
-  }, [activePage, isSnapshot, previewTokens, client, project, activeQuotaChannelId])
+  }, [activePage, isSnapshot, previewTokens, client, activeQuotaChannelId])
 
   const handleUpdateQuotaSettings = useCallback(async (channelId: string, webReadEnabled: boolean) => {
     if (!client || !project) {
@@ -347,6 +436,46 @@ export function ShellApp() {
     }
     return updated
   }, [client, project])
+
+  const handleUpdateMachineQuotaSettings = useCallback(async (channelId: string, webReadEnabled: boolean) => {
+    if (!client) {
+      throw new Error('未连接桌面宿主')
+    }
+    const updated = await client.updateQuotaSettings(undefined, channelId, webReadEnabled)
+    setRealMachineQuotaTools((prev) =>
+      prev.map((t) =>
+        t.channel_id === channelId
+          ? {
+              ...t,
+              settings: updated.settings,
+              readings: updated.readings,
+              channel_sample_state: updated.channel_sample_state,
+            }
+          : t,
+      ),
+    )
+    return updated
+  }, [client])
+
+  const handleRefreshMachineQuota = useCallback(async (channelId: string) => {
+    if (!client) return null
+    const updated = await client.refreshQuota(undefined, channelId)
+    if (updated) {
+      setRealMachineQuotaTools((prev) =>
+        prev.map((t) =>
+          t.channel_id === channelId
+            ? {
+                ...t,
+                settings: updated.settings,
+                readings: updated.readings,
+                channel_sample_state: updated.channel_sample_state,
+              }
+            : t,
+        ),
+      )
+    }
+    return updated
+  }, [client])
   useEffect(() => {
     let reading = false
     let active = true
@@ -422,7 +551,13 @@ export function ShellApp() {
     : realQuotaByChannel
   const quotaHistoryByChannel = isPreviewTokens && quotaPreviewFixture
     ? quotaPreviewFixture.historyByChannel
-    : realQuotaHistoryByChannel
+    : {}
+  const machineQuotaTools = isPreviewTokens && quotaPreviewFixture?.machineTools
+    ? quotaPreviewFixture.machineTools
+    : realMachineQuotaTools
+  const machineQuotaHistoryByChannel = isPreviewTokens && quotaPreviewFixture
+    ? quotaPreviewFixture.historyByChannel
+    : realMachineQuotaHistoryByChannel
   const effectiveDirectory = import.meta.env.DEV && previewEmployees ? employeesFixture : directory
   const employeesPreview = import.meta.env.DEV && previewEmployees && effectiveDirectory !== null
   const referenceTime = sync.kind === 'snapshot' ? new Date(sync.at) : new Date()
@@ -631,7 +766,7 @@ export function ShellApp() {
             </div>
           </div>
         ) : activePage === 'home' ? (
-          <HomePage tokenHistory={tokenHistory} tokenPreview={isPreviewTokens} quotaByChannel={quotaByChannel} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
+          <HomePage tokenHistory={tokenHistory} tokenPreview={isPreviewTokens} quotaByChannel={quotaByChannel} machineQuotaTools={machineQuotaTools} machineQuotaHistoryByChannel={machineQuotaHistoryByChannel} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
             project={project}
             selection={selection}
             onPending={(kind, id) => openDesk(rows.find(row => row.kind === kind && row.id === id))}
@@ -648,7 +783,8 @@ export function ShellApp() {
           <UsagePage
             history={tokenHistory}
             channels={project.channels}
-            quotaHistoryByChannel={quotaHistoryByChannel}
+            machineQuotaTools={machineQuotaTools}
+            quotaHistoryByChannel={machineQuotaTools.length > 0 ? machineQuotaHistoryByChannel : quotaHistoryByChannel}
             selectedQuotaChannelId={activeQuotaChannelId}
             onSelectQuotaChannel={setSelectedQuotaChannelId}
             preview={isPreviewTokens}
@@ -689,6 +825,9 @@ export function ShellApp() {
             quotaByChannel={quotaByChannel}
             onUpdateQuotaSettings={handleUpdateQuotaSettings}
             onRefreshQuota={handleRefreshQuota}
+            machineQuotaTools={machineQuotaTools}
+            onUpdateMachineQuotaSettings={handleUpdateMachineQuotaSettings}
+            onRefreshMachineQuota={handleRefreshMachineQuota}
           />
         ) : (
           <>
@@ -739,7 +878,7 @@ export function ShellApp() {
       )}
 
       {/* 脚栏 */}
-      <FootBar channels={project?.channels} projectId={project?.id} quotaByChannel={quotaByChannel} now={referenceTime} readings={footerReadings} extraData={{
+      <FootBar channels={project?.channels} projectId={project?.id} quotaByChannel={quotaByChannel} machineQuotaTools={machineQuotaTools} now={referenceTime} readings={footerReadings} extraData={{
         runningCount: project || empty ? runningCount : undefined,
         pendingCount,
         source: dataSource,

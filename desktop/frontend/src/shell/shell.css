@@ -1504,3 +1504,24 @@
   font-size: 12px;
   color: var(--cw-text-3);
 }
+
+.cw-shell__quota-alert-summary {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--cw-text-3);
+}
+
+.cw-shell__quota-alert-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cw-shell__quota-low-badge {
+  font-size: 11px;
+  color: var(--cw-status-failed);
+  font-weight: 500;
+  flex-shrink: 0;
+}

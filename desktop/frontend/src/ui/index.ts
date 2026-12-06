@@ -114,6 +114,9 @@ export type { ChartLegendProps, ChartLegendItem } from './charts/ChartLegend'
 export { ChartPanel } from './charts/ChartPanel'
 export type { ChartPanelProps } from './charts/ChartPanel'
 
+// Formatting
+export { formatCompactCount } from '@/lib/format'
+
 // Toolbar Components (0.7.0)
 export { Toolbar } from './toolbar/Toolbar'
 export type { ToolbarProps } from './toolbar/Toolbar'

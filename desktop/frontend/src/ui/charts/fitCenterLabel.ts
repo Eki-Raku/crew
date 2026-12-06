@@ -1,4 +1,5 @@
 /** 环形图中心文字适配（DESIGN §15A）— 保证中心文字始终收在内圈里 */
+import { formatCompactCount } from '@/lib/format'
 
 export interface FitCenterLabelInput {
   size: number
@@ -51,16 +52,13 @@ export function estimateTextWidth(text: string, fontSize: number): number {
   return w
 }
 
-/** 数字缩写：12345 → 12.3k，1234567 → 1.2M；百分比保留整数 */
+/** 数字缩写：走共享 formatCompactCount（12345 → 12.3K，1234567 → 1.23M）；百分比保留整数 */
 export function abbreviateLabel(text: string): string {
   const pct = text.match(/^(\d+(?:\.\d+)?)%$/)
   if (pct) return `${Math.round(parseFloat(pct[1]))}%`
-  const num = text.replace(/,/g, '').match(/^(\d+(?:\.\d+)?)$/)
-  if (num) {
-    const n = parseFloat(num[1])
-    if (n >= 1e9) return `${(n / 1e9).toFixed(1).replace(/\.0$/, '')}B`
-    if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`
-    if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}k`
+  const cleaned = text.replace(/,/g, '')
+  if (/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
+    return formatCompactCount(parseFloat(cleaned))
   }
   return text
 }

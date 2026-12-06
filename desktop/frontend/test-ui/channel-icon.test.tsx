@@ -124,16 +124,59 @@ describe('ChannelIcon integration in UsageOverview, HomePage, and FootBar', () =
 
     const { container: homeContainer } = render(
       <UiProvider>
-        <HomePage tokenHistory={null} now={now} project={project} selection={null} />
+        <HomePage
+          tokenHistory={null}
+          now={now}
+          project={project}
+          selection={null}
+          machineQuotaTools={[
+            {
+              channel_id: 'codex',
+              detected: true,
+              detection: 'cli',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [
+                {
+                  channel_id: 'codex',
+                  source: 'web',
+                  window: 'five_hour',
+                  label: 'five_hour',
+                  remaining_fraction: 0.08,
+                  sampled_at: '2026-12-05T15:55:00Z',
+                  reset_time: '2026-12-05T18:00:00Z',
+                },
+              ],
+              channel_sample_state: [],
+            },
+            {
+              channel_id: 'antigravity',
+              detected: true,
+              detection: 'cli',
+              settings: { web_read_enabled: true, disabled_reason: null },
+              readings: [
+                {
+                  channel_id: 'antigravity',
+                  source: 'agy-usage',
+                  window: 'agy_gemini_five_hour',
+                  label: 'agy_gemini_five_hour',
+                  remaining_fraction: 0.05,
+                  sampled_at: '2026-12-05T15:55:00Z',
+                  reset_time: '2026-12-05T18:00:00Z',
+                },
+              ],
+              channel_sample_state: [],
+            },
+          ]}
+        />
       </UiProvider>
     )
 
     const quotaLabels = Array.from(homeContainer.querySelectorAll('.ui-progress-bar__label'))
-    expect(quotaLabels.map((el) => el.textContent)).toEqual(['Codex', 'Antigravity'])
-    expect(quotaLabels.map((el) => el.getAttribute('title'))).toEqual(['Codex 订阅', 'Antigravity 订阅'])
+    expect(quotaLabels.map((el) => el.textContent)).toEqual(['Antigravity · Gemini · 5 小时', 'Codex · 5 小时'])
+    expect(quotaLabels.map((el) => el.getAttribute('title'))).toEqual(['Antigravity · Gemini · 5 小时', 'Codex · 5 小时'])
     expect(quotaLabels.map((el) => el.querySelector('[data-channel-icon]')?.getAttribute('data-channel-icon'))).toEqual([
-      'codex',
       'antigravity',
+      'codex',
     ])
 
     const { container: footContainer } = render(

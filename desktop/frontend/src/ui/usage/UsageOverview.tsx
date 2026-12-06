@@ -1,6 +1,6 @@
 // Adapted from CC Switch (MIT, (c) 2025 Jason Young): UsageHero.tsx, UsageTrendChart.tsx
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef, useEffect } from 'react'
 import type { TokenUsageHistory } from '../../features/types'
 import {
   summarize,
@@ -19,6 +19,7 @@ import { DataTable } from '../DataTable'
 import { SegmentedControl } from '../SegmentedControl'
 import { Tabs } from '../Tabs'
 import { ChannelIcon, channelShortName, resolveChannelMarkKind } from '../icons'
+import { useMeasuredWidth } from '../charts/useMeasuredWidth'
 
 type UsageMetric = 'realTokens' | 'requests' | 'hitRate'
 
@@ -149,6 +150,49 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
 
   // 注释
   const noteLines = useMemo(() => notes(normalizedHistory, mergedChannels), [normalizedHistory, mergedChannels])
+  const noteSuffix = noteLines.length > 0 ? `（${noteLines.join('；')}）` : ''
+  const realTokensHelp = useMemo(
+    () => ({ title: '真实消耗 tokens', body: `新增输入 + 输出 + 缓存写入 + 缓存命中${noteSuffix}` }),
+    [noteSuffix]
+  )
+  const hitRateHelp = useMemo(
+    () => ({ title: '缓存命中率', body: `缓存命中 ÷ (新增输入 + 缓存写入 + 缓存命中)${noteSuffix}` }),
+    [noteSuffix]
+  )
+
+  const [channelsRef, channelsWidth] = useMeasuredWidth<HTMLDivElement>(0)
+  const measuredFullWidthRef = useRef(0)
+  useEffect(() => {
+    measuredFullWidthRef.current = 0
+  }, [orderedChannels])
+
+  const estimatedChannelsFullWidth = useMemo(() => {
+    if (orderedChannels.length === 0) return 0
+    let total = (orderedChannels.length - 1) * 6
+    for (const ch of orderedChannels) {
+      const label = channelShortName(ch)
+      let textWidth = 0
+      for (const c of label) {
+        textWidth += c.charCodeAt(0) > 0xff ? 12 : 7.5
+      }
+      total += Math.ceil(14 + 4 + textWidth + 22)
+    }
+    return total
+  }, [orderedChannels])
+
+  if (
+    variant === 'card' &&
+    channelsRef.current &&
+    channelsRef.current.scrollWidth > 0 &&
+    channelsRef.current.scrollWidth <= estimatedChannelsFullWidth * 1.5
+  ) {
+    measuredFullWidthRef.current = Math.max(measuredFullWidthRef.current, channelsRef.current.scrollWidth)
+  }
+
+  const iconOnlyChips =
+    variant === 'card' &&
+    channelsWidth > 0 &&
+    Math.max(estimatedChannelsFullWidth, measuredFullWidthRef.current) > channelsWidth
 
   // 格式化
   const tokens = (value: number) => formatTokensCompact(value, locale)
@@ -220,7 +264,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
           value={range}
           onChange={(v) => setRange(v as 'today' | '7d')}
         />
-        <div className="ui-usage-overview__channels">
+        <div ref={channelsRef} className="ui-usage-overview__channels">
           {orderedChannels.map((ch) => {
             const shortLabel = channelShortName(ch)
             return (
@@ -229,11 +273,12 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                 type="button"
                 title={ch.name}
                 aria-label={ch.name}
-                className={`ui-usage-overview__channel-chip ${selectedChannels.has(ch.id) ? 'ui-usage-overview__channel-chip--selected' : ''}`.trim()}
+                data-icon-only={iconOnlyChips ? 'true' : undefined}
+                className={`ui-usage-overview__channel-chip ${iconOnlyChips ? 'ui-usage-overview__channel-chip--icon-only' : ''} ${selectedChannels.has(ch.id) ? 'ui-usage-overview__channel-chip--selected' : ''}`.trim()}
                 onClick={() => handleChannelToggle(ch.id)}
               >
                 <ChannelIcon id={ch.id} provider={ch.provider} size={14} />
-                <span>{shortLabel}</span>
+                {!iconOnlyChips && <span>{shortLabel}</span>}
               </button>
             )
           })}
@@ -242,10 +287,15 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
 
       {/* 指标条 */}
       <MetricStrip
-        realTokens={{ value: placeholder ?? tokens(summary.realTokens), exact: placeholder ? undefined : exact(summary.realTokens) }}
-        requests={{ value: placeholder ?? exact(summary.requests), exact: placeholder ? undefined : exact(summary.requests) }}
+        realTokens={{
+          value: placeholder ?? tokens(summary.realTokens),
+          exact: placeholder ? undefined : exact(summary.realTokens),
+          help: realTokensHelp,
+        }}
+        requests={{ value: placeholder ?? tokens(summary.requests), exact: placeholder ? undefined : exact(summary.requests) }}
         hitRate={{
-          value: hasNoIncluded ? '—' : formatHitRatePercent(summary.hitRate)
+          value: hasNoIncluded ? '—' : formatHitRatePercent(summary.hitRate),
+          help: hitRateHelp,
         }}
         freshInput={{ value: placeholder ?? tokens(summary.fresh_input), exact: placeholder ? undefined : exact(summary.fresh_input) }}
         output={{ value: placeholder ?? tokens(summary.output), exact: placeholder ? undefined : exact(summary.output) }}
@@ -268,20 +318,29 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
         seriesLabels={visibleChannels.map((ch) => channelShortName(ch))}
         className="ui-usage-overview__chart"
       />
-      {visibleChannels.length > 0 && (
-        <ChartLegend
-          className="ui-usage-overview__legend"
-          items={visibleChannels.map((ch, idx) => ({
-            label: channelShortName(ch),
-            title: ch.name,
-            color: channelColorMap.get(ch.id) ?? channelChartColor(ch, idx),
-            icon: <ChannelIcon id={ch.id} provider={ch.provider} size={14} />,
-          }))}
-        />
+      {(visibleChannels.length > 0 || (variant === 'card' && onOpenDetails)) && (
+        <div className="ui-usage-overview__legend-row">
+          {visibleChannels.length > 0 && (
+            <ChartLegend
+              className="ui-usage-overview__legend"
+              items={visibleChannels.map((ch, idx) => ({
+                label: channelShortName(ch),
+                title: ch.name,
+                color: channelColorMap.get(ch.id) ?? channelChartColor(ch, idx),
+                icon: <ChannelIcon id={ch.id} provider={ch.provider} size={14} />,
+              }))}
+            />
+          )}
+          {variant === 'card' && onOpenDetails && (
+            <button type="button" className="ui-usage-overview__details-link" onClick={onOpenDetails}>
+              查看明细
+            </button>
+          )}
+        </div>
       )}
 
-      {/* 注释 */}
-      {noteLines.length > 0 && (
+      {/* 注释（仅 page 变体保留完整说明；card 变体已并入 ? tooltip） */}
+      {variant === 'page' && noteLines.length > 0 && (
         <div className="ui-usage-overview__notes">
           {noteLines.map((line, i) => (
             <span key={i} className="ui-usage-overview__note">
@@ -326,7 +385,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                         provider: ch?.provider,
                         fullName,
                         name: shortName,
-                        requests: empty ? '—' : exact(r.requests),
+                        requests: empty ? '—' : tokens(r.requests),
                         tokens: empty ? '—' : tokens(r.realTokens),
                         hitRate: empty || r.hitRate === null ? '—' : formatHitRatePercent(r.hitRate)
                       }
@@ -352,7 +411,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                       return {
                         id: r.model,
                         name: r.model,
-                        requests: empty ? '—' : exact(r.requests),
+                        requests: empty ? '—' : tokens(r.requests),
                         tokens: empty ? '—' : tokens(r.realTokens),
                         hitRate: empty || r.hitRate === null ? '—' : formatHitRatePercent(r.hitRate)
                       }
@@ -366,13 +425,6 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
             defaultValue="channel"
           />
         </div>
-      )}
-
-      {/* card 变体：查看明细链接 */}
-      {variant === 'card' && onOpenDetails && (
-        <button type="button" className="ui-usage-overview__details-link" onClick={onOpenDetails}>
-          查看明细
-        </button>
       )}
     </div>
   )

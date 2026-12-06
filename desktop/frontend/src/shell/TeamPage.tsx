@@ -1,4 +1,4 @@
-import { Button, ChannelIcon, channelShortName, DataTable, EmptyState, Panel, SettingsGroup, SettingsRow, StatusBadge, StatusSquare } from '@/ui'
+import { Button, ChannelIcon, channelShortName, DataTable, EmptyState, formatCompactCount, Panel, SettingsGroup, SettingsRow, StatusBadge, StatusSquare } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
 import { deriveEmployeeStatus } from './employeeStatus'
 import { type WorkRow, unassigned } from './deskData'
@@ -12,7 +12,7 @@ export function TeamPage({ project, rows = [], onDesk, onSelectEmployee }: {
   const pending = rows.filter(row => row.pending)
   function entry(id: string) {
     return <span className="cw-shell__desk-entry"><Button size="sm" variant="secondary" onClick={() => onDesk?.(id)}>
-      待办 {pending.filter(row => row.owner === id).length}</Button></span>
+      待办 {formatCompactCount(pending.filter(row => row.owner === id).length)}</Button></span>
   }
   return <div className="cw-shell__page-content"><div className="cw-shell__list-container">
     <h1 className="cw-shell__page-title">团队</h1>
@@ -22,7 +22,7 @@ export function TeamPage({ project, rows = [], onDesk, onSelectEmployee }: {
       const visible = members.filter(e => e.enabled)
       const management = members.some(e => managers.has(e.id)) || /项目经理|协调员/.test(position.name)
       return <section key={position.id} className="cw-shell__position">
-        <SettingsGroup title={position.name + ' · ' + visible.length + ' 人'}>{visible.map(person => {
+        <SettingsGroup title={position.name + ' · ' + formatCompactCount(visible.length) + ' 人'}>{visible.map(person => {
           const { status } = deriveEmployeeStatus(person, project)
           const channel = project.channels.find(c => c.id === person.channelId)
           const channelFullName = channel?.name ?? '未知渠道'
