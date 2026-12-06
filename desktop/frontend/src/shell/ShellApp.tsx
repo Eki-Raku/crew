@@ -34,12 +34,12 @@ import { ProjectsPage } from './ProjectsPage'
 import { UsagePage } from './UsagePage'
 import { SettingsPage } from './SettingsPage'
 import { Inspector } from './Inspector'
-import { Button, Dialog, EmptyState, formatCompactCount, useToast } from '@/ui'
+import { Button, Dialog, EmptyState, useToast } from '@/ui'
 import { IconAlertCircle } from '@/ui/icons'
 import { useShortcuts } from './useShortcuts'
 import { ProjectPanel } from './panels/ProjectPanel'
 import { EmployeePanel } from './panels/EmployeePanel'
-import { PositionPanel } from './panels/PositionPanel'
+import { PositionPanel, getArchivePositionSummary } from './panels/PositionPanel'
 import { MovePositionPanel } from './panels/MovePositionPanel'
 import './shell.css'
 import snapshotData from '@/frame/snapshot.json'
@@ -1211,68 +1211,57 @@ export function ShellApp() {
         />
       )}
 
-      {archivePositionDialog.position && (
-        <Dialog
-          open={archivePositionDialog.open}
-          onOpenChange={(open) =>
-            setArchivePositionDialog((prev) => ({ ...prev, open }))
-          }
-          stacked
-          dismissDisabled={archivePositionDialog.archiving}
-          initialFocusRef={cancelArchivePositionRef}
-          title={`归档岗位「${archivePositionDialog.position.name}」`}
-          footer={
-            <>
-              <Button
-                ref={cancelArchivePositionRef}
-                variant="secondary"
-                disabled={archivePositionDialog.archiving}
-                onClick={() =>
-                  setArchivePositionDialog({ open: false, archiving: false, error: null })
-                }
-              >
-                取消
-              </Button>
-              <Button
-                variant="danger"
-                loading={archivePositionDialog.archiving}
-                disabled={
-                  (raw?.employees.filter(
-                    (e) => e.position_id === archivePositionDialog.position?.id,
-                  ).length ?? 0) > 0
-                }
-                onClick={() => void handleConfirmArchivePosition()}
-              >
-                归档岗位
-              </Button>
-            </>
-          }
-        >
-          <div className="cw-shell__confirm-body">
-            {(() => {
-              const memberCount =
-                raw?.employees.filter(
-                  (e) => e.position_id === archivePositionDialog.position?.id,
-                ).length ?? 0
-              return memberCount > 0 ? (
-                <p className="ui-dialog__body-text">
-                  该岗位下仍有 {formatCompactCount(memberCount)} 位员工，请先在编辑岗位面板中将员工移至其他岗位后再归档。
-                </p>
-              ) : (
-                <p className="ui-dialog__body-text">
-                  归档后该岗位将从团队列表隐藏，历史执行记录保留。
-                </p>
-              )
-            })()}
-            {archivePositionDialog.error && (
-              <div className="cw-shell__panel-form-error" role="alert">
-                <IconAlertCircle size={14} />
-                <span>{archivePositionDialog.error}</span>
-              </div>
-            )}
-          </div>
-        </Dialog>
-      )}
+      {archivePositionDialog.position && (() => {
+        const archiveSummary = getArchivePositionSummary(
+          raw?.employees.filter(
+            (e) => e.position_id === archivePositionDialog.position?.id,
+          ) ?? [],
+        )
+        return (
+          <Dialog
+            open={archivePositionDialog.open}
+            onOpenChange={(open) =>
+              setArchivePositionDialog((prev) => ({ ...prev, open }))
+            }
+            stacked
+            dismissDisabled={archivePositionDialog.archiving}
+            initialFocusRef={cancelArchivePositionRef}
+            title={`归档岗位「${archivePositionDialog.position.name}」`}
+            footer={
+              <>
+                <Button
+                  ref={cancelArchivePositionRef}
+                  variant="secondary"
+                  disabled={archivePositionDialog.archiving}
+                  onClick={() =>
+                    setArchivePositionDialog({ open: false, archiving: false, error: null })
+                  }
+                >
+                  取消
+                </Button>
+                <Button
+                  variant="danger"
+                  loading={archivePositionDialog.archiving}
+                  disabled={archiveSummary.blocked}
+                  onClick={() => void handleConfirmArchivePosition()}
+                >
+                  归档岗位
+                </Button>
+              </>
+            }
+          >
+            <div className="cw-shell__confirm-body">
+              <p className="ui-dialog__body-text">{archiveSummary.message}</p>
+              {archivePositionDialog.error && (
+                <div className="cw-shell__panel-form-error" role="alert">
+                  <IconAlertCircle size={14} />
+                  <span>{archivePositionDialog.error}</span>
+                </div>
+              )}
+            </div>
+          </Dialog>
+        )
+      })()}
     </div>
   )
 }

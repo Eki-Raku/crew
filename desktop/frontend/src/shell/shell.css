@@ -1749,3 +1749,38 @@
   line-height: 1.4;
   color: var(--cw-status-waiting);
 }
+
+.cw-shell__employee-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cw-shell__disabled-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--cw-border);
+  background: var(--cw-fill-hover);
+  color: var(--cw-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.cw-shell__employee-row-wrap[data-disabled="true"] .cw-shell__employee-icon-item,
+.cw-shell__employee-row-wrap[data-disabled="true"] .cw-shell__employee-icon-name,
+.cw-shell__member-row[data-disabled="true"],
+.cw-shell__member-row[data-disabled="true"] strong,
+.cw-shell__panel-member-row[data-disabled="true"] .cw-shell__panel-member-name {
+  color: var(--cw-text-2);
+}
+
+.cw-shell__employee-row-wrap[data-disabled="true"] .cw-shell__employee-icon-meta,
+.cw-shell__employee-row-wrap[data-disabled="true"] .cw-shell__employee-icon-item small,
+.cw-shell__member-row[data-disabled="true"] .cw-shell__member-meta {
+  color: var(--cw-text-3);
+}

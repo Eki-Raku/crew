@@ -18,6 +18,18 @@ import {
 } from '@/ui'
 import { IconAlertCircle, IconChevronDown } from '@/ui/icons'
 
+export function getArchivePositionSummary(members: readonly { enabled: boolean }[]) {
+  const enabledCount = members.filter((e) => e.enabled).length
+  const disabledCount = members.length - enabledCount
+  const blocked = enabledCount > 0
+  const message = blocked
+    ? `该岗位下仍有 ${formatCompactCount(enabledCount)} 位启用中的员工，请先移岗或停用。`
+    : disabledCount > 0
+      ? `归档后该岗位将从团队列表隐藏，历史执行记录保留。岗位内 ${formatCompactCount(disabledCount)} 位已停用员工会随岗位一并隐藏。`
+      : '归档后该岗位将从团队列表隐藏，历史执行记录保留。'
+  return { enabledCount, disabledCount, blocked, message }
+}
+
 export interface PositionPanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -192,8 +204,14 @@ export function PositionPanel({
     }
   }
 
+  const archiveSummary = useMemo(() => getArchivePositionSummary(members), [members])
+  const sortedMembers = useMemo(
+    () => [...members].sort((a, b) => Number(!a.enabled) - Number(!b.enabled)),
+    [members],
+  )
+
   const handleConfirmArchive = async () => {
-    if (!client || !position || archiving || members.length > 0) return
+    if (!client || !position || archiving || archiveSummary.blocked) return
     if (!archiveRequestIdRef.current) {
       archiveRequestIdRef.current = newRequestId()
     }
@@ -296,11 +314,11 @@ export function PositionPanel({
                 <div className="cw-shell__panel-muted-line">该岗位暂无员工</div>
               ) : (
                 <div className="cw-shell__panel-member-list">
-                  {members.map((emp) => {
+                  {sortedMembers.map((emp) => {
                     const ch = channels.find((c) => c.id === emp.channel_id)
                     const chShort = ch ? channelShortName(ch) : '未知渠道'
                     return (
-                      <div key={emp.id} className="cw-shell__panel-member-row">
+                      <div key={emp.id} className="cw-shell__panel-member-row" data-disabled={!emp.enabled || undefined}>
                         <div className="cw-shell__panel-member-info">
                           <StatusSquare
                             employeeId={emp.id}
@@ -309,6 +327,7 @@ export function PositionPanel({
                             size={16}
                           />
                           <span className="cw-shell__panel-member-name">{emp.name}</span>
+                          {!emp.enabled && <span className="cw-shell__disabled-badge">已停用</span>}
                           <span className="cw-shell__panel-member-meta" title={ch?.name ?? chShort}>
                             {ch && <ChannelIcon id={ch.id} provider={ch.provider} size={14} />}
                             <span>{chShort}</span>
@@ -379,7 +398,7 @@ export function PositionPanel({
               <Button
                 variant="danger"
                 loading={archiving}
-                disabled={members.length > 0}
+                disabled={archiveSummary.blocked}
                 onClick={() => void handleConfirmArchive()}
               >
                 归档岗位
@@ -388,15 +407,7 @@ export function PositionPanel({
           }
         >
           <div className="cw-shell__confirm-body">
-            {members.length > 0 ? (
-              <p className="ui-dialog__body-text">
-                该岗位下仍有 {formatCompactCount(members.length)} 位员工，请先在编辑岗位面板中将员工移至其他岗位后再归档。
-              </p>
-            ) : (
-              <p className="ui-dialog__body-text">
-                归档后该岗位将从团队列表隐藏，历史执行记录保留。
-              </p>
-            )}
+            <p className="ui-dialog__body-text">{archiveSummary.message}</p>
             {archiveError && (
               <div className="cw-shell__panel-form-error" role="alert">
                 <IconAlertCircle size={14} />

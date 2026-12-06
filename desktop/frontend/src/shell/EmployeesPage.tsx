@@ -56,7 +56,7 @@ export function EmployeesPage({
       channelId: person.channel_id, channelName: channelFullName, channelShort, channelProvider,
       positionName: person.position_name, modelLabel: person.model ?? '未知模型', snapshot: undefined,
     }
-  }) : (project?.employees ?? []).filter(person => person.enabled).map(person => {
+  }) : (project?.employees ?? []).map(person => {
     const channel = project?.channels.find(c => c.id === person.channelId)
     const channelFullName = channel?.name || '未知'
     const channelProvider = channel?.provider
@@ -70,6 +70,7 @@ export function EmployeesPage({
       modelLabel: person.model || '未知', snapshot: person,
     }
   })
+  people.sort((a, b) => Number(!a.enabled) - Number(!b.enabled))
   const chips = [...new Set(people.map(person => person.modelLabel))].map(id => ({ id, label: id }))
   const filtered = people.filter(person => person.name.toLowerCase().includes(query.trim().toLowerCase())
     && (!models.size || models.has(person.modelLabel)))
@@ -164,11 +165,15 @@ export function EmployeesPage({
             quotaByChannel?.[person.channelId] ??
             (person.projectId ? quotaByChannel?.[physicalChannelId(person.projectId, person.channelId)] : undefined)
           const livePct = lowestPctFromStatus(liveQuota)
-          return <div className="cw-shell__employee-row-wrap">
+          return <div className="cw-shell__employee-row-wrap" data-disabled={!person.enabled || undefined}>
             <button className="cw-shell__employee-icon-item" aria-pressed={person.id === selectedId}
               onClick={() => onSelectEmployee?.(person.id, person.projectId)}>
               {activity && <StatusSquare employeeId={person.id} employeeName={person.name} status={activity.status} size={16} />}
-              <span className="cw-shell__employee-icon-info"><strong className="cw-shell__employee-icon-name">{person.name}</strong>
+              <span className="cw-shell__employee-icon-info">
+                <span className="cw-shell__employee-name-row">
+                  <strong className="cw-shell__employee-icon-name">{person.name}</strong>
+                  {!person.enabled && <span className="cw-shell__disabled-badge">已停用</span>}
+                </span>
                 <span className="cw-shell__employee-icon-meta" title={person.channelName}>
                   {person.positionName}
                   {' · '}
@@ -183,20 +188,22 @@ export function EmployeesPage({
               <StatusBadge status={activity.status} /></>}
               {directory && <><small>{livePct !== null ? `额度 ${livePct}%` : '额度未知'}</small>{channel?.enabled === false && <small>渠道已停用</small>}</>}
             </button>
-            {onEditEmployee && (
+            {(onEditEmployee || onToggleEmployeeEnabled) && (
               <div className="cw-shell__employee-row-actions" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!canWrite}
-                  title={!canWrite ? '只读预览模式，无法修改' : undefined}
-                  onClick={() => {
-                    onSelectEmployee?.(person.id, person.projectId)
-                    onEditEmployee(person.id, person.projectId)
-                  }}
-                >
-                  编辑
-                </Button>
+                {onEditEmployee && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!canWrite}
+                    title={!canWrite ? '只读预览模式，无法修改' : undefined}
+                    onClick={() => {
+                      onSelectEmployee?.(person.id, person.projectId)
+                      onEditEmployee(person.id, person.projectId)
+                    }}
+                  >
+                    编辑
+                  </Button>
+                )}
                 <Menu
                   align="end"
                   trigger={
@@ -210,14 +217,16 @@ export function EmployeesPage({
                     </button>
                   }
                   items={[
-                    {
-                      id: 'edit',
-                      label: '编辑',
-                      onSelect: () => {
-                        onSelectEmployee?.(person.id, person.projectId)
-                        onEditEmployee(person.id, person.projectId)
-                      },
-                    },
+                    ...(onEditEmployee
+                      ? [{
+                          id: 'edit',
+                          label: '编辑',
+                          onSelect: () => {
+                            onSelectEmployee?.(person.id, person.projectId)
+                            onEditEmployee(person.id, person.projectId)
+                          },
+                        }]
+                      : []),
                     ...(onToggleEmployeeEnabled
                       ? [{
                           id: 'toggle',

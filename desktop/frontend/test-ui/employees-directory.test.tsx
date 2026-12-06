@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import request from '../../../contracts/testdata/mvp-monitor/employees.request.json'
@@ -132,4 +132,46 @@ it('首次读取失败回退到当前项目员工', async () => {
   expect(await screen.findByText('员工目录读取失败')).toBeVisible()
   expect(screen.getAllByText('Alice 林')).toHaveLength(1)
   expect(screen.getByText('1 / 1')).toBeVisible()
+})
+
+it('项目员工页列出已停用员工（排在启用员工后、带已停用标签）、计入总数并支持菜单启用', async () => {
+  const user = userEvent.setup()
+  const onToggle = vi.fn()
+  const onEdit = vi.fn()
+  render(
+    <UiProvider>
+      <EmployeesPage
+        project={{
+          id: 'p1',
+          name: '演示项目',
+          tasks: [],
+          cases: [],
+          channels: [{ id: 'ch-1', name: 'Codex', provider: 'codex', enabled: true }],
+          positions: [{ id: 'pos-1', name: '工程师' }],
+          employees: [
+            { id: 'emp-off', name: '陈默', positionId: 'pos-1', channelId: 'ch-1', enabled: false, model: 'gpt-5.4' },
+            { id: 'emp-on', name: '林岚', positionId: 'pos-1', channelId: 'ch-1', enabled: true, model: 'gpt-5.4' },
+          ],
+        }}
+        onEditEmployee={onEdit}
+        onToggleEmployeeEnabled={onToggle}
+      />
+    </UiProvider>,
+  )
+
+  expect(screen.getByText('2 / 2')).toBeVisible()
+
+  const rows = Array.from(document.querySelectorAll('.cw-shell__employee-row-wrap'))
+  expect(rows).toHaveLength(2)
+  expect(rows[0]).toHaveTextContent('林岚')
+  expect(rows[0]).not.toHaveAttribute('data-disabled')
+  expect(rows[1]).toHaveTextContent('陈默')
+  expect(rows[1]).toHaveAttribute('data-disabled', 'true')
+  expect(within(rows[1] as HTMLElement).getByText('已停用')).toBeInTheDocument()
+
+  // 行菜单「启用」触发启用回调
+  const menuBtn = screen.getByRole('button', { name: '陈默 操作' })
+  fireEvent.pointerDown(menuBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+  await user.click(await screen.findByRole('menuitem', { name: '启用' }))
+  expect(onToggle).toHaveBeenCalledWith('emp-off', 'p1', true)
 })

@@ -103,7 +103,12 @@ export function TeamPage({
       <>
         {positions.map(position => {
           const members = employees.filter(e => e.positionId === position.id)
-          const visible = members.filter(e => e.enabled)
+          const sortedMembers = [...members].sort((a, b) => Number(!a.enabled) - Number(!b.enabled))
+          const enabledCount = members.filter(e => e.enabled).length
+          const disabledCount = members.length - enabledCount
+          const groupTitle = disabledCount > 0
+            ? `${position.name} · ${formatCompactCount(enabledCount)} 人 · ${formatCompactCount(disabledCount)} 已停用`
+            : `${position.name} · ${formatCompactCount(enabledCount)} 人`
           const management = members.some(e => managers.has(e.id)) || /项目经理|协调员/.test(position.name)
           const positionMenu =
             onEditPosition || onArchivePosition || onCreateEmployeeInPosition ? (
@@ -135,7 +140,7 @@ export function TeamPage({
 
           return <section key={position.id} className="cw-shell__position">
             <SettingsGroup
-              title={position.name + ' · ' + formatCompactCount(visible.length) + ' 人'}
+              title={groupTitle}
               headerAction={
                 management || positionMenu ? (
                   <>
@@ -145,7 +150,7 @@ export function TeamPage({
                 ) : undefined
               }
             >
-              {visible.length === 0 ? (
+              {sortedMembers.length === 0 ? (
                 <div className="cw-shell__position-empty">
                   <span>该岗位暂无员工</span>
                   {onCreateEmployeeInPosition && (
@@ -160,15 +165,15 @@ export function TeamPage({
                   )}
                 </div>
               ) : (
-                visible.map(person => {
+                sortedMembers.map(person => {
                   const { status } = deriveEmployeeStatus(person, project)
                   const channel = project.channels.find(c => c.id === person.channelId)
                   const channelFullName = channel?.name ?? '未知渠道'
                   return <SettingsRow key={person.id} label="" className="cw-shell__member">
-                    <div className="cw-shell__member-row">
+                    <div className="cw-shell__member-row" data-disabled={!person.enabled || undefined}>
                       <button onClick={() => onSelectEmployee?.(person.id)}>
                         <StatusSquare employeeId={person.id} employeeName={person.name} status={status} size={16} />
-                        <strong>{person.name}</strong>{managers.has(person.id) && <span className="cw-shell__role-badge">项目经理</span>}
+                        <strong>{person.name}</strong>{managers.has(person.id) && <span className="cw-shell__role-badge">项目经理</span>}{!person.enabled && <span className="cw-shell__disabled-badge">已停用</span>}
                         <span className="cw-shell__member-status"><StatusBadge status={status} /></span>
                         <span className="cw-shell__member-meta">
                           <span className="cw-shell__channel-inline" title={channelFullName}>

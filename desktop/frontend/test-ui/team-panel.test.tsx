@@ -145,7 +145,7 @@ describe('团队（岗位）新建、编辑、归档与移岗（§18.5.3 / §18.
     await user.click(await screen.findByRole('menuitem', { name: '归档岗位' }))
 
     const warnDialog = await screen.findByRole('dialog', { name: '归档岗位「前端组」' })
-    expect(within(warnDialog).getByText(/该岗位下仍有 1 位员工/)).toBeInTheDocument()
+    expect(within(warnDialog).getByText(/该岗位下仍有 1 位启用中的员工，请先移岗或停用/)).toBeInTheDocument()
     expect(within(warnDialog).getByRole('button', { name: '归档岗位' })).toBeDisabled()
     await user.click(within(warnDialog).getByRole('button', { name: '取消' }))
 
@@ -188,6 +188,147 @@ describe('团队（岗位）新建、编辑、归档与移岗（§18.5.3 / §18.
 
     await waitFor(() => expect(screen.queryByText('前端组 · 0 人')).not.toBeInTheDocument())
     expect(screen.getAllByRole('status').at(-1)).toHaveTextContent('已归档岗位「前端组」')
+  })
+
+  it('团队页列出已停用员工（排在启用员工后、带已停用标签）、支持行菜单启用与 Inspector 查看编辑', async () => {
+    const user = userEvent.setup()
+    const fixture = setupTeamApp({
+      projects: [{ id: 'p1', name: '演示项目', directory: '/Users/test/demo' }],
+      channelsByProject: { p1: [{ id: 'codex', name: 'Codex', provider: 'codex', enabled: true }] },
+      positionsByProject: { p1: [{ id: 'pos-a', name: '前端组' }] },
+      employeesByProject: {
+        p1: [
+          {
+            id: 'emp-disabled',
+            position_id: 'pos-a',
+            name: '陈默',
+            channel_id: 'codex',
+            model: 'gpt-5.4',
+            effort: 'high',
+            instructions: '已停用成员',
+            enabled: false,
+          },
+          {
+            id: 'emp-enabled',
+            position_id: 'pos-a',
+            name: '林岚',
+            channel_id: 'codex',
+            model: 'gpt-5.4',
+            effort: 'high',
+            instructions: '在岗成员',
+            enabled: true,
+          },
+        ],
+      },
+      tasksByProject: { p1: [] },
+      casesByProject: { p1: [] },
+    })
+
+    await user.click(await screen.findByRole('button', { name: /团队/ }))
+    expect(await screen.findByText('前端组 · 1 人 · 1 已停用')).toBeInTheDocument()
+
+    // 启用员工排在停用员工之前
+    const memberRows = Array.from(document.querySelectorAll('.cw-shell__member-row'))
+    expect(memberRows).toHaveLength(2)
+    expect(memberRows[0]).toHaveTextContent('林岚')
+    expect(memberRows[0]).not.toHaveAttribute('data-disabled')
+    expect(memberRows[1]).toHaveTextContent('陈默')
+    expect(memberRows[1]).toHaveAttribute('data-disabled', 'true')
+    expect(within(memberRows[1] as HTMLElement).getByText('已停用')).toBeInTheDocument()
+
+    // 点击停用员工，Inspector 显示「启用：否」并保留编辑入口
+    await user.click(within(memberRows[1] as HTMLElement).getByRole('button', { name: /陈默.*已停用/ }))
+    const inspector = within(document.querySelector('.cw-shell__inspector-empty') as HTMLElement)
+    expect(inspector.getByText('陈默')).toBeVisible()
+    expect(inspector.getByText('否')).toBeVisible()
+    expect(inspector.getByRole('button', { name: '编辑' })).toBeEnabled()
+
+    // 行菜单「启用」可恢复员工
+    const memberMenuBtn = screen.getByRole('button', { name: '陈默 成员操作' })
+    fireEvent.pointerDown(memberMenuBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    await user.click(await screen.findByRole('menuitem', { name: '启用' }))
+
+    expect(await screen.findByText('前端组 · 2 人')).toBeInTheDocument()
+    const enableCall = fixture.state.dispatchCalls.find((c) => c.op === 'employee.save')
+    expect(enableCall?.data).toMatchObject({ employee_id: 'emp-disabled', enabled: true })
+  })
+
+  it('归档岗位：有启用员工时拦截，仅剩停用员工时允许归档并提示隐藏', async () => {
+    const user = userEvent.setup()
+    setupTeamApp({
+      projects: [{ id: 'p1', name: '演示项目', directory: '/Users/test/demo' }],
+      channelsByProject: { p1: [{ id: 'codex', name: 'Codex', provider: 'codex', enabled: true }] },
+      positionsByProject: {
+        p1: [
+          { id: 'pos-mixed', name: '混合组' },
+          { id: 'pos-disabled-only', name: '待撤组' },
+        ],
+      },
+      employeesByProject: {
+        p1: [
+          {
+            id: 'emp-1',
+            position_id: 'pos-mixed',
+            name: '林岚',
+            channel_id: 'codex',
+            model: 'gpt-5.4',
+            effort: 'high',
+            instructions: '在岗',
+            enabled: true,
+          },
+          {
+            id: 'emp-2',
+            position_id: 'pos-mixed',
+            name: '陈默',
+            channel_id: 'codex',
+            model: 'gpt-5.4',
+            effort: 'high',
+            instructions: '停用',
+            enabled: false,
+          },
+          {
+            id: 'emp-3',
+            position_id: 'pos-disabled-only',
+            name: '周舟',
+            channel_id: 'codex',
+            model: 'gpt-5.4',
+            effort: 'high',
+            instructions: '停用',
+            enabled: false,
+          },
+        ],
+      },
+      tasksByProject: { p1: [] },
+      casesByProject: { p1: [] },
+    })
+
+    await user.click(await screen.findByRole('button', { name: /团队/ }))
+    expect(await screen.findByText('混合组 · 1 人 · 1 已停用')).toBeInTheDocument()
+    expect(screen.getByText('待撤组 · 0 人 · 1 已停用')).toBeInTheDocument()
+
+    // 混合组只统计启用员工（1 位），阻止归档
+    const mixedMenuBtn = screen.getByRole('button', { name: '混合组 岗位操作' })
+    fireEvent.pointerDown(mixedMenuBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    await user.click(await screen.findByRole('menuitem', { name: '归档岗位' }))
+
+    const blockedDialog = await screen.findByRole('dialog', { name: '归档岗位「混合组」' })
+    expect(within(blockedDialog).getByText(/该岗位下仍有 1 位启用中的员工，请先移岗或停用/)).toBeInTheDocument()
+    expect(within(blockedDialog).getByRole('button', { name: '归档岗位' })).toBeDisabled()
+    await user.click(within(blockedDialog).getByRole('button', { name: '取消' }))
+
+    // 仅剩停用员工的待撤组允许归档，并注明隐藏停用员工
+    const disabledOnlyMenuBtn = screen.getByRole('button', { name: '待撤组 岗位操作' })
+    fireEvent.pointerDown(disabledOnlyMenuBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    await user.click(await screen.findByRole('menuitem', { name: '归档岗位' }))
+
+    const allowedDialog = await screen.findByRole('dialog', { name: '归档岗位「待撤组」' })
+    expect(within(allowedDialog).getByText(/岗位内 1 位已停用员工会随岗位一并隐藏/)).toBeInTheDocument()
+    const confirmBtn = within(allowedDialog).getByRole('button', { name: '归档岗位' })
+    expect(confirmBtn).toBeEnabled()
+    await user.click(confirmBtn)
+
+    await waitFor(() => expect(screen.queryByText('待撤组 · 0 人 · 1 已停用')).not.toBeInTheDocument())
+    expect(screen.getAllByRole('status').at(-1)).toHaveTextContent('已归档岗位「待撤组」')
   })
 
   it('规范合规：新增 CSS 不含左侧装饰色条 border-left', () => {

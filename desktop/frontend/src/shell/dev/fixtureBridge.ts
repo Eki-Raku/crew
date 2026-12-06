@@ -168,11 +168,16 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           const list = state.positionsByProject[pid] ?? []
           if (!list.some((p) => p.id === posId)) return fail('not_found', '找不到所选岗位。')
           if (archived) {
-            const members = (state.employeesByProject[pid] ?? []).filter((e) => e.position_id === posId)
-            if (members.length > 0) {
-              return fail('conflict', `该岗位下仍有 ${members.length} 位员工，请先移至其他岗位后再归档。`)
+            const enabledMembers = (state.employeesByProject[pid] ?? []).filter(
+              (e) => e.position_id === posId && e.enabled,
+            )
+            if (enabledMembers.length > 0) {
+              return fail('conflict', `该岗位下仍有 ${enabledMembers.length} 位启用中的员工，请先移岗或停用。`)
             }
             state.positionsByProject[pid] = list.filter((p) => p.id !== posId)
+            state.employeesByProject[pid] = (state.employeesByProject[pid] ?? []).filter(
+              (e) => e.position_id !== posId,
+            )
           }
           return ok({ position_id: posId, archived })
         }
