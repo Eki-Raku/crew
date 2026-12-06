@@ -54,7 +54,7 @@ export function EmployeesPage({
     return {
       ...person, projectName: person.project_name, projectId: person.project_id,
       channelId: person.channel_id, channelName: channelFullName, channelShort, channelProvider,
-      positionName: person.position_name, modelLabel: person.model ?? '未知模型', snapshot: undefined,
+      positionName: person.position_name, modelLabel: person.model || '未知模型', snapshot: undefined,
     }
   }) : (project?.employees ?? []).map(person => {
     const channel = project?.channels.find(c => c.id === person.channelId)

@@ -181,7 +181,7 @@ export function TeamPage({
                             {channel ? channelShortName(channel) : '未知渠道'}
                           </span>
                           {' · '}
-                          {person.model ?? '未知模型'}
+                          {person.model || '未知模型'}
                         </span>
                       </button>
                       {(onEditEmployee || onMoveEmployee || onToggleEmployeeEnabled) && (
