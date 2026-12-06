@@ -13,7 +13,7 @@ import { OnboardingBanner } from './OnboardingBanner'
 import { evaluateMachineQuotaAlerts } from '@/features/quotaAlerts'
 import type { SnapProject } from '@/frame/chrome'
 import { eventLegend, snapshotWeeklyEvents, weeklyEvents } from './dashboardData'
-import { latestOf, executionAt, employeeOf } from '@/frame/overview'
+import { createdCases, homeWork } from './homeWork'
 import type { Selection } from './ShellApp'
 import { deskAgenda, workRows } from './deskData'
 import { deriveEmployeeStatus } from './employeeStatus'
@@ -39,8 +39,6 @@ interface HomePageProps {
   onSelectChannel?: (channelId: string) => void
   onNavigate?: (page: 'employees' | 'team' | 'projects' | 'usage' | 'settings') => void
   onGoChannels?: () => void
-  /** 当前项目的任务书（团队任务 / 单人任务）数量；与旧固定目标任务合计为任务总数。 */
-  caseCount?: number
   onCreateProject?: () => void
   onCreateEmployee?: () => void
   onboarding?: OnboardingStatus | null
@@ -66,7 +64,6 @@ export function HomePage({
   now = new Date(),
   onNavigate,
   onGoChannels,
-  caseCount = 0,
   onCreateProject,
   onCreateEmployee,
   onboarding,
@@ -207,6 +204,7 @@ export function HomePage({
   }
 
   const agenda = deskAgenda(project)
+  const work = homeWork(project)
   const employees = project.employees ?? []
 
   // 当前项目读数
@@ -216,10 +214,10 @@ export function HomePage({
     dispatch: agenda.groups.find((g) => g.kind === 'dispatch')?.items.length ?? 0,
     failed: agenda.groups.find((g) => g.kind === 'failed')?.items.length ?? 0,
     review: agenda.groups.find((g) => g.kind === 'review')?.items.length ?? 0,
-    totalTasks: project.tasks.length + caseCount,
-    running: project.tasks.filter((t) => t.state === 'starting' || t.state === 'running').length,
-    completed: project.tasks.filter((t) => t.state === 'accepted').length,
-    failedTasks: project.tasks.filter((t) => t.state === 'stopped' || t.state === 'failed').length,
+    totalTasks: work.total,
+    running: work.running,
+    completed: work.completed,
+    failedTasks: work.failed,
     channelCount: channels.length,
   }
 
@@ -233,15 +231,14 @@ export function HomePage({
   const healthSubtitle = employees.length ? '可用 / 总数' : '未配置员工'
   // Keep the chart on the fetched calendar window if a refresh fails across midnight.
   const historyDay = eventPage ? new Date(Date.parse(eventPage.coverage.to) - 1) : now
-  const weekly = eventPage ? weeklyEvents(eventPage.events, historyDay, eventPage.tz, eventPage.coverage.status)
-    : eventReadFailed ? { data: [], activity: [] } : snapshotWeeklyEvents(project.tasks, now)
+  const created = createdCases(project)
+  const weekly = eventPage ? weeklyEvents(eventPage.events, historyDay, eventPage.tz, eventPage.coverage.status, created)
+    : eventReadFailed ? { data: [], activity: [] } : snapshotWeeklyEvents(project.tasks, now, created)
   const unknownHistory = eventReadFailed || (eventPage && eventPage.coverage.status !== 'complete')
   const pendingSubtitle = `待回复 ${formatCompactCount(stats.reply)} · 待派发 ${formatCompactCount(stats.dispatch)} · 失败 ${formatCompactCount(stats.failed)} · 待签收 ${formatCompactCount(stats.review)}`
 
   // 进行中的任务
-  const runningTasks = project.tasks.filter(
-    (t) => t.state === 'starting' || t.state === 'running'
-  ).slice(0, 6)
+  const runningTasks = work.runningRows.slice(0, 6)
 
   // 等你处理（取前 6 条）
   const pendingItems = agenda.groups.flatMap((g) => g.items).slice(0, 6)
@@ -281,9 +278,7 @@ export function HomePage({
             <StatCard label="智能体健康" value={healthValue} subtitle={healthSubtitle}
               onClick={() => onNavigate?.('employees')} />
             <StatCard label="任务总数" value={formatCompactCount(stats.totalTasks)}
-              subtitle={caseCount > 0
-                ? `任务书 ${formatCompactCount(caseCount)} · 完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`
-                : `完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`}
+              subtitle={`进行中 ${formatCompactCount(stats.running)} · 完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`}
               onClick={() => onNavigate?.('projects')} />
             <StatCard label="待签收" value={formatCompactCount(stats.review)}
               subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
@@ -377,9 +372,8 @@ export function HomePage({
               <DataTable items={runningTasks}
                 columns={[
                   { header: '任务', render: (item) => item.title, width: '1fr' },
-                  { header: '执行员工', render: (item) => {
-                      const latest = latestOf(item)
-                      const employee = latest ? employeeOf(project, latest.employeeId) : undefined
+                  { header: '负责人', render: (item) => {
+                      const employee = item.owner
                       return employee ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <StatusSquare employeeId={employee.id} employeeName={employee.name}
@@ -388,15 +382,17 @@ export function HomePage({
                         </div>
                       ) : '未知'
                     }, width: '140px' },
-                  { header: '开始时间', render: (item) => {
-                      const latest = latestOf(item)
-                      const at = executionAt(latest)
-                      return at ? <ActivityTime value={at} /> : '未知'
-                    }, width: '100px', align: 'right' as const },
+                  { header: '开始时间', render: (item) =>
+                      item.at ? <ActivityTime value={item.at} /> : <span title="创建于记录时间之前">—</span>,
+                    width: '100px', align: 'right' as const },
                 ]}
-                getRowId={(item) => item.id}
-                selectedId={selection?.kind === 'task' ? selection.id : undefined}
+                getRowId={(item) => item.kind + ':' + item.id}
+                selectedId={selection?.kind === 'task' ? 'task:' + selection.id : undefined}
                 onRowClick={(item) => {
+                  if (item.kind === 'case') {
+                    onPending?.('case', item.id)
+                    return
+                  }
                   onSelectTask?.(item.id)
                   onNavigate?.('projects')
                 }}

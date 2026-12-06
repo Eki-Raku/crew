@@ -34,7 +34,7 @@ describe('本机全部 token 消耗与用量页', () => {
     expect(card.querySelector('svg, rect, [role="img"]')).toBeNull()
     const events = within(screen.getByRole('region', { name: '近 7 天任务事件' }))
     expect(events.getByRole('heading', { name: '近 7 天任务事件' })).toBeVisible()
-    expect(events.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['交付', '签收通过', '退回', '失败'])
+    expect(events.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['交付', '签收通过', '退回', '失败', '新建任务'])
   })
 
   it('无 preview 参数时不显示预览数据徽标', async () => {

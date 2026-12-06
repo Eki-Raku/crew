@@ -13,7 +13,10 @@ export const eventLegend = [
   { label: '签收通过', color: 'var(--cw-status-done)' },
   { label: '退回', color: 'var(--cw-status-waiting)' },
   { label: '失败', color: 'var(--cw-status-failed)' },
+  { label: '新建任务', color: 'var(--cw-status-running)' },
 ]
+const CREATED = 4
+export interface CreatedTask { title: string; at: string }
 
 const taipeiDay = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -54,10 +57,10 @@ export function eventRange(now: Date, tz = 'Asia/Taipei') {
 }
 
 export function weeklyEvents(events: TaskEvent[], now: Date, tz = 'Asia/Taipei',
-  coverage: TaskEventPage['coverage']['status'] = 'unknown') {
+  coverage: TaskEventPage['coverage']['status'] = 'unknown', created: CreatedTask[] = []) {
   const { formatter, days } = calendarDays(now, tz)
   const rows = days.slice(0, 7).map(day => ({
-    label: day.slice(5), value: [0, 0, 0, 0], color: eventLegend.map(item => item.color),
+    label: day.slice(5), value: eventLegend.map(() => 0), color: eventLegend.map(item => item.color),
   }))
   const series = { delivered: 0, review_passed: 1, returned: 2, failed: 3 }
   const activity = []
@@ -72,21 +75,29 @@ export function weeklyEvents(events: TaskEvent[], now: Date, tz = 'Asia/Taipei',
     }
     activity.push({ at: event.at, title: event.task_title, label })
   }
+  const end = now.getTime()
+  for (const item of created) {
+    const time = Date.parse(item.at)
+    const row = Number.isFinite(time) && time <= end ? rows[days.indexOf(formatter.format(time))] : undefined
+    if (!row) continue
+    row.value[CREATED]++
+    activity.push({ at: item.at, title: item.title, label: eventLegend[CREATED].label })
+  }
   activity.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
   // 覆盖不完整时，没有事件的日子不能画成 0：保留日期标签，但不画柱（空数组）
   const data = rows.map(row => coverage === 'complete' || row.value.some(Boolean) ? row : { ...row, value: [] as number[] })
   return { data, activity }
 }
 
-export function snapshotWeeklyEvents(tasks: SnapTask[], now: Date) {
+export function snapshotWeeklyEvents(tasks: SnapTask[], now: Date, created: CreatedTask[] = []) {
   const end = now.getTime()
   const days = calendarDays(now, 'Asia/Taipei').days.slice(0, 7)
   const data = days.map(day => ({
-    label: day.slice(5), value: [0, 0, 0, 0], color: eventLegend.map(item => item.color),
+    label: day.slice(5), value: eventLegend.map(() => 0), color: eventLegend.map(item => item.color),
   }))
   const activity: { title: string; label: string; at: string }[] = []
   let hasEvents = false
-  for (const task of tasks) {
+  for (const task of [...tasks, ...created.map(item => ({ title: item.title, created: item.at, executions: [] }))]) {
     function record(at: string | null | undefined, series: number) {
       if (!at) return
       const time = Date.parse(at)
@@ -98,6 +109,7 @@ export function snapshotWeeklyEvents(tasks: SnapTask[], now: Date) {
       data[day].value[series]++
       hasEvents = true
     }
+    if ('created' in task) record(task.created, CREATED)
     for (const execution of task.executions ?? []) {
       record(execution.claim?.at, execution.claim?.state === 'failed' ? 3 : -1)
       record(execution.delivery?.at, 0)

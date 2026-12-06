@@ -13,14 +13,14 @@ const now = new Date(page.generated_at)
 const range = eventRange(now)
 afterEach(() => { cleanup(); delete window.go; vi.useRealTimers() })
 
-it('按台北日界和事件发生时间统计四个系列', () => {
+it('按台北日界和事件发生时间统计各系列', () => {
   const events = page.events.map(event => event.type === 'returned' || event.type === 'failed'
     ? { ...event, at: '2026-12-04T15:59:59Z' } : event)
   expect(range).toEqual({ tz: 'Asia/Taipei', from: '2026-11-29T00:00:00+08:00', to: '2026-12-06T00:00:00+08:00' })
   const report = weeklyEvents(events, now, page.tz, 'complete')
   expect(report.data.map(({ label, value }) => [label, value])).toEqual([
-    ['11-29', [0, 0, 0, 0]], ['11-30', [0, 0, 0, 0]], ['12-01', [0, 0, 0, 0]],
-    ['12-02', [0, 0, 0, 0]], ['12-03', [0, 0, 0, 0]], ['12-04', [0, 0, 1, 1]], ['12-05', [2, 1, 0, 0]],
+    ['11-29', [0, 0, 0, 0, 0]], ['11-30', [0, 0, 0, 0, 0]], ['12-01', [0, 0, 0, 0, 0]],
+    ['12-02', [0, 0, 0, 0, 0]], ['12-03', [0, 0, 0, 0, 0]], ['12-04', [0, 0, 1, 1, 0]], ['12-05', [2, 1, 0, 0, 0]],
   ])
   expect(report.activity.filter(item => item.label === '领取')).toHaveLength(1)
   const partial = weeklyEvents(events, now, page.tz, 'partial').data
@@ -60,7 +60,7 @@ it('两页全部读完再展示，后续刷新翻页失败保留旧图和动态'
   expect(await screen.findByText('另有 1 条结果缺时间')).toBeVisible()
   const base = { ...range, project_id: project.id, limit: 500 }
   expect(requests.slice(0, 2)).toEqual([base, { ...base, page_cursor: 'next' }])
-  const expected = ['12-05 - 交付: 2', '12-05 - 签收通过: 1', '12-05 - 退回: 1', '12-05 - 失败: 1']
+  const expected = ['12-05 - 交付: 2', '12-05 - 签收通过: 1', '12-05 - 退回: 1', '12-05 - 失败: 1', '12-05 - 新建任务: 0']
   expect(bars()).toEqual(expected)
   expect(await screen.findByText('刷新失败，显示上次事件记录', {}, { timeout: 4000 })).toBeVisible()
   expect(bars()).toEqual(expected)

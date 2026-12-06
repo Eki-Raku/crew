@@ -215,9 +215,9 @@ describe('盲审修复回归测试', () => {
     expect(screen.queryByText('待你处理')).toBeNull()
     cleanup()
 
-    // LeftNav standalone check with baseProject (case-1 discussing + t-wait + t-fail + t-deliv + t-queue = 5)
+    // LeftNav standalone check with baseProject (case-1 discussing + case-empty 等你发起沟通 + t-wait + t-fail + t-deliv + t-queue = 6)
     render(<LeftNav activePage="home" onPageChange={() => {}} project={baseProject} />)
-    expect(screen.getByRole('button', { name: /项目空间/ }).textContent).toBe('项目空间5')
+    expect(screen.getByRole('button', { name: /项目空间/ }).textContent).toBe('项目空间6')
   })
 
   it('6. 近 7 天任务事件读数为「当前进行中 N」「当前失败 N」，空状态隐藏图例', () => {
@@ -226,7 +226,8 @@ describe('盲审修复回归测试', () => {
         <HomePage project={baseProject} selection={null} tokenHistory={null} eventReadFailed />
       </UiProvider>,
     )
-    expect(screen.getByRole('button', { name: '当前进行中 1' })).toBeInTheDocument()
+    // case-1（分工 t-run 在执行）与 case-empty（沟通中）都算进行中
+    expect(screen.getByRole('button', { name: '当前进行中 2' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '当前失败 1' })).toBeInTheDocument()
     expect(screen.getByText('任务事件未知')).toBeInTheDocument()
     expect(screen.queryByText('签收通过')).toBeNull()

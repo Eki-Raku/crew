@@ -1066,7 +1066,6 @@ export function ShellApp() {
         ) : activePage === 'home' ? (
           <HomePage tokenHistory={tokenHistory} tokenPreview={isPreviewTokens} quotaByChannel={quotaByChannel} machineQuotaTools={machineQuotaTools} machineQuotaHistoryByChannel={machineQuotaHistoryByChannel} now={referenceTime} eventPage={eventHistory ?? undefined} eventReadFailed={eventReadFailed}
             project={project}
-            caseCount={raw?.cases.length ?? 0}
             emptyProject={empty}
             selection={selection}
             onboarding={onboarding}

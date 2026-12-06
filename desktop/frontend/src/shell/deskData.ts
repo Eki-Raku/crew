@@ -26,15 +26,18 @@ export function deskAgenda(project?: SnapProject) {
   const agenda = buildAgenda(project)
   if (!project) return agenda
   const items = agenda.groups.flatMap(group => group.items)
-  function include(kind: AgendaKind, targetType: 'case' | 'task', object: { id: string; title: string }) {
+  function include(kind: AgendaKind, targetType: 'case' | 'task', object: { id: string; title: string },
+    extra: Pick<AgendaItem, 'meta' | 'at' | 'atLabel'> = {}) {
     const key = targetType + ':' + object.id
     if (!items.some(item => item.key === key))
-      items.push({ key, kind, targetType, targetId: object.id, title: object.title })
+      items.push({ key, kind, targetType, targetId: object.id, title: object.title, ...extra })
   }
   for (const task of project.tasks)
     if (['returned', 'stopped'].includes(task.state)) include('failed', 'task', task)
   for (const c of project.cases) {
-    if (c.state === 'discussing' && c.employeeIds?.length) include('reply', 'case', c)
+    // 团队或单人任务处于沟通中即在等你：新建未发起沟通的也算
+    if (c.state === 'discussing') include('reply', 'case', c, c.turns?.length === 0 && !c.lastTurn
+      ? { meta: '等你发起沟通', at: c.createdAt ?? undefined, atLabel: '创建于' } : {})
     if (c.state === 'dispatched' && c.assignmentTaskIds.some(id => project.tasks.find(t => t.id === id)?.state === 'queued'))
       include('dispatch', 'case', c)
   }

@@ -40,7 +40,7 @@ describe('首页监控与员工筛选', () => {
     const report = snapshotWeeklyEvents([{ id: 't', title: '任务', state: 'failed', latest: null,
       executions: [{ id: 'e', ordinal: 1, state: 'failed', claim: { state: 'failed', at: '2026-11-28T16:00:00Z' },
         delivery: { at: '2026-11-28T15:59:59Z' } }] }], new Date('2026-12-05T12:00:00Z'))
-    expect(report.data[0]).toMatchObject({ label: '11-29', value: [0, 0, 0, 1] })
+    expect(report.data[0]).toMatchObject({ label: '11-29', value: [0, 0, 0, 1, 0] })
     expect(report.activity).toHaveLength(1)
   })
 
