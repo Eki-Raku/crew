@@ -1917,6 +1917,9 @@
   padding: 0;
 }
 
+.cw-shell__position-lib-row .ui-settings-row__label { display: none; }
+.cw-shell__position-lib-row .ui-settings-row__control { width: 100%; justify-content: flex-start; }
+
 .cw-shell__position-lib-inner {
   display: flex;
   align-items: center;
