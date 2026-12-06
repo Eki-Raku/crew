@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 /** 新外壳 — 右栏 Inspector 组件（支持任务、任务书、员工、渠道）*/
 import { ActivityTime, Button, ChannelIcon, channelShortName, EmptyState, FactTable, InspectorSection, StatusSquare } from '@/ui'
 import type { FactTableRow, StatusType } from '@/ui'
@@ -8,7 +8,7 @@ import { channelQuota } from '@/frame/chrome'
 import type { Selection } from './ShellApp'
 import { CaseInspector } from './CaseInspector'
 import { deriveEmployeeStatus } from './employeeStatus'
-import { dimensionLabel } from './labels'
+import { groupLabel } from './labels'
 import type { Page } from './LeftNav'
 
 interface InspectorProps {
@@ -16,13 +16,14 @@ interface InspectorProps {
   selection: Selection
   onSelectTask?: (taskId: string) => void
   onEditEmployee?: (employeeId: string) => void
+  onEditPosition?: (positionId: string) => void
   canWrite?: boolean
   showEmployeeProject?: boolean
   activePage: Page
   inDesk?: boolean
 }
 
-export function Inspector({ project, selection, onSelectTask, onEditEmployee, canWrite = true, activePage, showEmployeeProject, inDesk }: InspectorProps) {
+export function Inspector({ project, selection, onSelectTask, onEditEmployee, onEditPosition, canWrite = true, activePage, showEmployeeProject, inDesk }: InspectorProps) {
   if (!project) {
     return (
       <div className="cw-shell__inspector-empty">
@@ -71,7 +72,7 @@ export function Inspector({ project, selection, onSelectTask, onEditEmployee, ca
         </div>
       )
     }
-    return <EmployeeInspector project={project} employee={employee} showProject={showEmployeeProject} onEditEmployee={onEditEmployee} canWrite={canWrite} />
+    return <EmployeeInspector project={project} employee={employee} showProject={showEmployeeProject} onEditEmployee={onEditEmployee} onEditPosition={onEditPosition} canWrite={canWrite} />
   }
 
   if (selection.kind === 'channel') {
@@ -125,7 +126,7 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   // 获取岗位和渠道·模型信息
   const positionObj = employee ? project.positions?.find((p) => p.id === employee.positionId) : undefined
   const position = positionObj
-    ? (positionObj.dimension ? `${positionObj.name} · ${dimensionLabel(positionObj.dimension)}` : positionObj.name)
+    ? (employee?.group ? `${positionObj.name} · ${groupLabel(employee.group)}` : positionObj.name)
     : undefined
   const channel = employee ? project.channels.find((c) => c.id === employee.channelId) : undefined
   const channelModelValue = renderChannelModel(channel, employee?.model)
@@ -305,7 +306,22 @@ function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask
   )
 }
 
-function EmployeeInspector({ project, employee, showProject, onEditEmployee, canWrite = true }: { project: SnapProject; employee: SnapEmployee; showProject?: boolean; onEditEmployee?: (employeeId: string) => void; canWrite?: boolean }) {
+function EmployeeInspector({
+  project,
+  employee,
+  showProject,
+  onEditEmployee,
+  onEditPosition,
+  canWrite = true,
+}: {
+  project: SnapProject
+  employee: SnapEmployee
+  showProject?: boolean
+  onEditEmployee?: (employeeId: string) => void
+  onEditPosition?: (positionId: string) => void
+  canWrite?: boolean
+}) {
+  const [promptExpanded, setPromptExpanded] = useState(false)
   const position = project.positions?.find((p) => p.id === employee.positionId)
   const channel = project.channels?.find((c) => c.id === employee.channelId)
 
@@ -329,18 +345,22 @@ function EmployeeInspector({ project, employee, showProject, onEditEmployee, can
 
   const facts: FactTableRow[] = [
     ...(showProject ? [{ label: '项目', value: project.name }] : []),
-    { label: '岗位', value: position?.name ?? '未知' },
-    { label: '维度', value: dimensionLabel(position?.dimension) },
+    { label: '分组', value: groupLabel(employee.group) },
+    {
+      label: '岗位',
+      value: position ? <span className="cw-shell__tag">{position.name}</span> : '未知',
+    },
     {
       label: '渠道·模型',
       value: renderChannelModel(channel, employee.model) ?? '未知',
     },
-    { label: '职责', value: employee.duty || '未知' },
     {
       label: '最近执行',
       value: latestAt ? <ActivityTime value={latestAt} /> : '未知',
     },
   ]
+
+  const promptText = position?.prompt?.trim() ?? ''
 
   return (
     <div className="cw-shell__inspector-empty">
@@ -367,6 +387,57 @@ function EmployeeInspector({ project, employee, showProject, onEditEmployee, can
       </div>
 
       <FactTable facts={facts} />
+
+      <InspectorSection
+        title="岗位提示词"
+        defaultOpen={true}
+        action={
+          position && onEditPosition ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!canWrite}
+              title={!canWrite ? '只读预览模式，无法修改' : undefined}
+              onClick={() => onEditPosition(position.id)}
+            >
+              编辑岗位
+            </Button>
+          ) : undefined
+        }
+      >
+        {promptText ? (
+          <div className="cw-shell__inspector-prompt">
+            <div
+              className={`cw-shell__inspector-prompt-body${promptExpanded ? ' cw-shell__inspector-prompt-body--expanded' : ''}`}
+              title={promptText}
+            >
+              {promptText}
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setPromptExpanded((prev) => !prev)}
+            >
+              {promptExpanded ? '收起' : '展开全文'}
+            </Button>
+          </div>
+        ) : (
+          <div className="cw-shell__inspector-turn-text">该岗位未填写岗位提示词</div>
+        )}
+      </InspectorSection>
+
+      <InspectorSection title="专属工作说明" defaultOpen={false}>
+        {employee.duty?.trim() ? (
+          <div className="cw-shell__inspector-prompt">
+            <div className="cw-shell__inspector-prompt-body cw-shell__inspector-prompt-body--expanded">
+              {employee.duty}
+            </div>
+            <div className="cw-shell__inspector-turn-text">补充在岗位提示词之后</div>
+          </div>
+        ) : (
+          <div className="cw-shell__inspector-turn-text">未填写</div>
+        )}
+      </InspectorSection>
     </div>
   )
 }

@@ -2,7 +2,31 @@ import { createFixtureBridge } from './fixtureBridge'
 import type { Task } from '@/features/types'
 
 export function createDemoBridge() {
-  const employee = { id: 'author', name: '林安', position_id: 'writer', channel_id: 'codex', model: 'demo', effort: '', instructions: '', enabled: true }
+  const employee = {
+    id: 'author',
+    name: '林安',
+    position_id: 'writer',
+    group: 'execution' as const,
+    channel_id: 'codex',
+    model: 'demo',
+    effort: '',
+    instructions: '',
+    enabled: true,
+  }
+  const manager = {
+    ...employee,
+    id: 'editor',
+    name: '周宁',
+    position_id: 'management',
+    group: 'management' as const,
+  }
+  const architect = {
+    ...employee,
+    id: 'architect-emp',
+    name: '陈实',
+    position_id: 'architect',
+    group: 'execution' as const,
+  }
   const execution = { id: 'delivery', employee_id: employee.id, channel_id: 'codex', state: 'delivered', artifact: { id: 'report', version: 'v1' } }
   const base = { objective: '核对项目说明', acceptance: ['列出核对结果'] }
   const tasks: Task[] = [
@@ -15,11 +39,27 @@ export function createDemoBridge() {
     channelsByProject: { demo: [{ id: 'codex', name: '演示渠道', enabled: true, provider: 'codex' }] },
     positionsByProject: {
       demo: [
-        { id: 'writer', name: '编辑', dimension: 'execution' },
-        { id: 'management', name: '项目经理', dimension: 'coordination' },
+        {
+          id: 'management',
+          name: '项目经理',
+          prompt: '负责需求澄清、范围收敛、任务拆解与交付验收',
+          default_group: 'management',
+        },
+        {
+          id: 'architect',
+          name: '架构师',
+          prompt: '负责系统边界、核心模块设计与接口契约评审',
+          default_group: 'execution',
+        },
+        {
+          id: 'writer',
+          name: '编辑',
+          prompt: '负责项目说明核对、文档修订与交付物整理',
+          default_group: 'execution',
+        },
       ],
     },
-    employeesByProject: { demo: [employee, { ...employee, id: 'editor', name: '周宁', position_id: 'management' }] },
+    employeesByProject: { demo: [employee, manager, architect] },
     tasksByProject: { demo: tasks },
     artifacts: { 'demo:review:delivery:report': '已核对项目说明，目标和验收条件齐全。' },
     casesByProject: { demo: [{

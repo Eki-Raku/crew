@@ -93,12 +93,13 @@ describe('Crew Workbench 业务全流程', () => {
           { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity', enabled: true },
         ],
       },
-      positionsByProject: { 'p-root': [{ id: 'pos1', name: '后端工程师', dimension: 'execution' }] },
+      positionsByProject: { 'p-root': [{ id: 'pos1', name: '后端工程师', prompt: '', default_group: 'execution' }] },
       employeesByProject: {
         'p-root': [
           {
             id: 'e1',
             position_id: 'pos1',
+            group: 'execution',
             name: '成员甲',
             channel_id: 'codex',
             model: '',
@@ -324,8 +325,8 @@ describe('Crew Workbench 业务全流程', () => {
       },
       positionsByProject: {
         [projectId]: [
-          { id: 'pos-mgr', name: '项目经理', dimension: 'coordination' },
-          { id: 'pos-sec', name: '安全审查', dimension: 'execution' },
+          { id: 'pos-mgr', name: '项目经理', prompt: '', default_group: 'management' },
+          { id: 'pos-sec', name: '安全审查', prompt: '', default_group: 'execution' },
         ],
       },
       employeesByProject: {
@@ -333,6 +334,7 @@ describe('Crew Workbench 业务全流程', () => {
           {
             id: 'emp-mgr',
             position_id: 'pos-mgr',
+            group: 'management',
             name: '经理老张',
             channel_id: 'codex',
             model: '',
@@ -343,6 +345,7 @@ describe('Crew Workbench 业务全流程', () => {
           {
             id: 'emp-a',
             position_id: 'pos-sec',
+            group: 'execution',
             name: '审查员A',
             channel_id: 'codex',
             model: '',
@@ -353,6 +356,7 @@ describe('Crew Workbench 业务全流程', () => {
           {
             id: 'emp-b',
             position_id: 'pos-sec',
+            group: 'execution',
             name: '审查员B',
             channel_id: 'antigravity',
             model: '',
@@ -604,13 +608,14 @@ describe('Crew Workbench 业务全流程', () => {
             },
           ],
         },
-        positionsByProject: { [projectId]: [{ id: 'p1', name: '安全审查', dimension: 'execution' }] },
+        positionsByProject: { [projectId]: [{ id: 'p1', name: '安全审查', prompt: '', default_group: 'execution' }] },
         employeesByProject: {
           [projectId]: [
             {
               id: 'e-mgr',
               position_id: 'p1',
-              name: '经理老林',
+              group: 'execution',
+            name: '经理老林',
               channel_id: 'codex',
               model: 'gpt-6.2-sol',
               effort: 'high',
@@ -620,7 +625,8 @@ describe('Crew Workbench 业务全流程', () => {
             {
               id: 'e1',
               position_id: 'p1',
-              name: '审查员甲',
+              group: 'execution',
+            name: '审查员甲',
               channel_id: 'codex',
               model: 'gpt-6.2-sol',
               effort: 'high',
@@ -799,8 +805,8 @@ describe('Crew Workbench 业务全流程', () => {
       },
       positionsByProject: {
         [projectId]: [
-          { id: 'pos-mgr', name: '项目经理', dimension: 'coordination' },
-          { id: 'pos-sec', name: '安全审查员', dimension: 'execution' },
+          { id: 'pos-mgr', name: '项目经理', prompt: '', default_group: 'management' },
+          { id: 'pos-sec', name: '安全审查员', prompt: '', default_group: 'execution' },
         ],
       },
       employeesByProject: {
@@ -808,6 +814,7 @@ describe('Crew Workbench 业务全流程', () => {
           {
             id: 'emp-mgr',
             position_id: 'pos-mgr',
+            group: 'management',
             name: '总控经理',
             channel_id: 'codex',
             model: 'gpt-6.2-sol',
@@ -818,6 +825,7 @@ describe('Crew Workbench 业务全流程', () => {
           {
             id: 'emp-alpha',
             position_id: 'pos-sec',
+            group: 'execution',
             name: '权限审查甲',
             channel_id: 'codex',
             model: 'gpt-6.2-sol',
@@ -828,6 +836,7 @@ describe('Crew Workbench 业务全流程', () => {
           {
             id: 'emp-beta',
             position_id: 'pos-sec',
+            group: 'execution',
             name: '隐私审查乙',
             channel_id: 'antigravity',
             model: 'gemini-4-neon-medium',
@@ -1285,15 +1294,15 @@ describe('Crew Workbench 业务全流程', () => {
       },
       positionsByProject: {
         [projectId]: [
-          { id: 'pos-mgr', name: '项目经理', dimension: 'coordination' },
-          { id: 'pos-sec', name: '安全审查', dimension: 'execution' },
+          { id: 'pos-mgr', name: '项目经理', prompt: '', default_group: 'management' },
+          { id: 'pos-sec', name: '安全审查', prompt: '', default_group: 'execution' },
         ],
       },
       employeesByProject: {
         [projectId]: [
-          { id: 'emp-mgr', position_id: 'pos-mgr', name: '总控经理', channel_id: 'codex', model: 'gpt-6.2-sol', effort: 'high', instructions: '澄清与拆分', enabled: true },
-          { id: 'emp-a', position_id: 'pos-sec', name: '审查甲', channel_id: 'codex', model: 'gpt-6.2-sol', effort: 'high', instructions: '权限审查', enabled: true },
-          { id: 'emp-b', position_id: 'pos-sec', name: '审查乙', channel_id: 'antigravity', model: 'gemini-4-neon-medium', effort: 'medium', instructions: '隐私审查', enabled: true },
+          { id: 'emp-mgr', position_id: 'pos-mgr', group: 'management', name: '总控经理', channel_id: 'codex', model: 'gpt-6.2-sol', effort: 'high', instructions: '澄清与拆分', enabled: true },
+          { id: 'emp-a', position_id: 'pos-sec', group: 'execution', name: '审查甲', channel_id: 'codex', model: 'gpt-6.2-sol', effort: 'high', instructions: '权限审查', enabled: true },
+          { id: 'emp-b', position_id: 'pos-sec', group: 'execution', name: '审查乙', channel_id: 'antigravity', model: 'gemini-4-neon-medium', effort: 'medium', instructions: '隐私审查', enabled: true },
         ],
       },
       tasksByProject: { [projectId]: tasks },
@@ -1450,11 +1459,11 @@ describe('Crew Workbench 业务全流程', () => {
       channelsByProject: {
         [projectId]: [{ id: 'codex', name: 'Codex 订阅', provider: 'codex', enabled: true }],
       },
-      positionsByProject: { [projectId]: [{ id: 'pos', name: '开发', dimension: 'execution' }] },
+      positionsByProject: { [projectId]: [{ id: 'pos', name: '开发', prompt: '', default_group: 'execution' }] },
       employeesByProject: {
         [projectId]: [
-          { id: 'e1', position_id: 'pos', name: '成员一', channel_id: 'codex', model: '', effort: '', instructions: '', enabled: true },
-          { id: 'e2', position_id: 'pos', name: '成员二', channel_id: 'codex', model: '', effort: '', instructions: '', enabled: true },
+          { id: 'e1', position_id: 'pos', group: 'execution', name: '成员一', channel_id: 'codex', model: '', effort: '', instructions: '', enabled: true },
+          { id: 'e2', position_id: 'pos', group: 'execution', name: '成员二', channel_id: 'codex', model: '', effort: '', instructions: '', enabled: true },
         ],
       },
       tasksByProject: {

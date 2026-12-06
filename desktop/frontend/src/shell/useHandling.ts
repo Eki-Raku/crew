@@ -3,7 +3,7 @@ import type { MVPOperationClient } from '@/features/bridge'
 import { newRequestId } from '@/features/bridge'
 import { canDispatchTask, canSubmitExecutionReview, resolveExecutionReview } from '@/features/state'
 import type { Execution, ProjectSnapshot } from '@/features/types'
-import type { SnapProject } from '@/frame/chrome'
+import type { SnapEmployee, SnapProject } from '@/frame/chrome'
 import type { Selection } from './ShellApp'
 
 export type HandlingAction = '签收' | '退回' | '查看产物' | '处理' | '派发' | '回复' | '开始沟通' | '结束沟通'
@@ -16,6 +16,20 @@ export interface UseHandlingOptions {
   snapshot: boolean
   refresh: () => Promise<void>
   onSuccess?: (action: HandlingAction) => void
+}
+
+export function splitWorkersByGroup(project: SnapProject, workers: readonly SnapEmployee[]) {
+  const formatLabel = (w: SnapEmployee) => {
+    const pos = project.positions?.find(p => p.id === w.positionId)
+    return pos ? `${w.name}（${pos.name}）` : w.name
+  }
+  const execution = workers
+    .filter(w => w.group !== 'management')
+    .map(w => ({ id: w.id, label: formatLabel(w) }))
+  const management = workers
+    .filter(w => w.group === 'management')
+    .map(w => ({ id: w.id, label: formatLabel(w) }))
+  return { execution, management }
 }
 
 export function useHandling({
@@ -32,9 +46,13 @@ export function useHandling({
   const source = raw?.tasks.find(t => t.id === task?.id)
   const run = source?.executions.at(-1)
   const artifact = run?.artifact
-  const workers = (project.employees ?? []).filter(
+  const rawWorkers = (project.employees ?? []).filter(
     e => e.enabled && project.channels.some(c => c.id === e.channelId && c.enabled),
   )
+  const workers = [
+    ...rawWorkers.filter(e => e.group !== 'management'),
+    ...rawWorkers.filter(e => e.group === 'management'),
+  ]
 
   const [action, setAction] = useState<HandlingAction>()
   const [draft, setDraft] = useState('')

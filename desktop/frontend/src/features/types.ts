@@ -147,18 +147,20 @@ export interface Channel {
   quota?: ChannelQuota
 }
 
-export type PositionDimension = 'coordination' | 'execution'
+export type EmployeeGroup = 'management' | 'execution'
 
 export interface Position {
   id: string
   name: string
-  dimension: PositionDimension
+  prompt: string
+  default_group: EmployeeGroup
   archived?: true
 }
 
 export interface Employee {
   id: string
   position_id: string
+  group: EmployeeGroup
   name: string
   channel_id: string
   model: string
@@ -385,11 +387,19 @@ export interface ProjectArchiveInput {
   archived: boolean
 }
 
+export interface PositionCreateInput {
+  project_id: string
+  name: string
+  prompt?: string
+  default_group?: EmployeeGroup
+}
+
 export interface PositionUpdateInput {
   project_id: string
   position_id: string
   name?: string
-  dimension?: PositionDimension
+  prompt?: string
+  default_group?: EmployeeGroup
 }
 
 export interface PositionArchiveInput {
@@ -402,6 +412,7 @@ export interface EmployeeSaveInput {
   project_id: string
   employee_id?: string
   position_id: string
+  group: EmployeeGroup
   name: string
   channel_id: string
   model?: string
@@ -491,7 +502,7 @@ export interface EmployeeDirectoryRow {
   channel_name: string
   position_id: string
   position_name: string
-  position_dimension: PositionDimension
+  group: EmployeeGroup
   model: string | null
   quota: { status: 'unknown' | string }
   activity_state: string | null

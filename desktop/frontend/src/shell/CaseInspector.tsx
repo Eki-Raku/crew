@@ -3,7 +3,7 @@ import { Fragment } from 'react'
 import { FactTable, InspectorSection, ActivityTime } from '@/ui'
 import type { FactTableRow } from '@/ui'
 import type { SnapProject, SnapCase } from '@/frame/chrome'
-import { caseStateLabel, dimensionLabel, taskStateLabel } from './labels'
+import { caseStateLabel, groupLabel, taskStateLabel } from './labels'
 
 interface CaseInspectorProps {
   project: SnapProject
@@ -15,7 +15,7 @@ export function CaseInspector({ project, caseItem, onSelectTask }: CaseInspector
   // 状态映射
   const statusLabel = caseStateLabel(caseItem.state)
 
-  // 项目经理名称与岗位维度
+  // 项目经理名称、岗位与所属分组
   const managerEmp = caseItem.managerId
     ? project.employees?.find((e) => e.id === caseItem.managerId)
     : undefined
@@ -24,8 +24,8 @@ export function CaseInspector({ project, caseItem, onSelectTask }: CaseInspector
     : undefined
   const managerText = managerEmp
     ? managerPos
-      ? `${managerEmp.name} · ${managerPos.name}（${dimensionLabel(managerPos.dimension)}）`
-      : managerEmp.name
+      ? `${managerEmp.name} · ${managerPos.name}（${groupLabel(managerEmp.group)}）`
+      : `${managerEmp.name}（${groupLabel(managerEmp.group)}）`
     : '未知'
   const manager = <span title={managerText}>{managerText}</span>
 

@@ -1,5 +1,5 @@
 /** Combobox 组合输入框（候选列表 + 自由手填，§18.8） */
-import { useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import * as RadixPopover from '@radix-ui/react-popover'
 import { IconCheck, IconChevronDown } from './icons'
 import './ui.css'
@@ -22,6 +22,12 @@ export interface ComboboxProps {
   placeholder?: string
   disabled?: boolean
   error?: boolean
+  hideValueSlug?: boolean
+  strictFilter?: boolean
+  selectedValue?: string
+  emptyContent?: ReactNode
+  footer?: ReactNode
+  onSelectOption?: (option: ComboboxOption) => void
   'aria-describedby'?: string
   'aria-invalid'?: boolean
   'aria-required'?: boolean
@@ -41,6 +47,12 @@ export function Combobox({
   placeholder,
   disabled = false,
   error = false,
+  hideValueSlug = false,
+  strictFilter = false,
+  selectedValue,
+  emptyContent,
+  footer,
+  onSelectOption,
   'aria-describedby': ariaDescribedby,
   'aria-invalid': ariaInvalid,
   'aria-required': ariaRequired,
@@ -60,7 +72,7 @@ export function Combobox({
     }
   }
 
-  const hasCandidates = options.length > 0 || loading
+  const hasCandidates = options.length > 0 || loading || Boolean(emptyContent) || Boolean(footer)
 
   const filtered = useMemo(() => {
     const needle = value.trim().toLowerCase()
@@ -69,11 +81,16 @@ export function Combobox({
       const label = (opt.label ?? opt.value).toLowerCase()
       return opt.value.toLowerCase().includes(needle) || label.includes(needle)
     })
+    if (strictFilter) return matched
     return matched.length > 0 ? matched : options
-  }, [options, value])
+  }, [options, value, strictFilter])
 
   const selectOption = (opt: ComboboxOption) => {
-    onChange(opt.value)
+    if (onSelectOption) {
+      onSelectOption(opt)
+    } else {
+      onChange(opt.value)
+    }
     setOpen(false)
     setActiveIndex(-1)
     inputRef.current?.focus()
@@ -184,11 +201,11 @@ export function Combobox({
             {loading ? (
               <div className="ui-combobox__status">{loadingText}</div>
             ) : filtered.length === 0 ? (
-              <div className="ui-combobox__status">{emptyHint || '暂无候选'}</div>
+              emptyContent ?? <div className="ui-combobox__status">{emptyHint || '暂无候选'}</div>
             ) : (
               <div role="listbox" className="ui-combobox__list">
                 {filtered.map((opt, idx) => {
-                  const isSelected = opt.value === value
+                  const isSelected = opt.value === (selectedValue ?? value)
                   const isActive = idx === activeIndex
                   return (
                     <div
@@ -212,7 +229,7 @@ export function Combobox({
                       <div className="ui-combobox__option-text">
                         <div className="ui-combobox__option-head">
                           <span className="ui-combobox__option-label">{opt.label ?? opt.value}</span>
-                          <code className="ui-combobox__option-slug">{opt.value}</code>
+                          {!hideValueSlug && <code className="ui-combobox__option-slug">{opt.value}</code>}
                         </div>
                         {opt.description && (
                           <div className="ui-combobox__option-desc" title={opt.description}>
@@ -225,6 +242,7 @@ export function Combobox({
                 })}
               </div>
             )}
+            {footer}
           </RadixPopover.Content>
         </RadixPopover.Portal>
       </RadixPopover.Root>

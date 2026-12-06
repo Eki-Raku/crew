@@ -11,24 +11,25 @@ export function WorkStatus({ row }: { row: WorkRow }) {
   return <span className="cw-shell__meta"><StatusBadge status={status} showLabel={false} />{row.label}</span>
 }
 
-export function ManagerDesk({ name, rows, selected, onSelect, onBack, orphan, snapshot }: {
-  name: string; rows: WorkRow[]; selected?: WorkRow; onSelect: (row: WorkRow | undefined) => void
+export function ManagerDesk({ name, positionName, rows, selected, onSelect, onBack, orphan, snapshot }: {
+  name: string; positionName?: string; rows: WorkRow[]; selected?: WorkRow; onSelect: (row: WorkRow | undefined) => void
   onBack?: () => void; orphan: boolean; snapshot: boolean
 }) {
   const [filter, setFilter] = useState<AgendaKind>()
   const pending = rows.filter(row => row.pending)
   const visible = rows.filter(row => row.pending ? !filter || row.pending === filter : row === selected)
-  const hasExecutionReason = rows.some(row => row.unassignedReason === 'execution_dimension')
-  const hasNoManagerReason = rows.some(row => row.unassignedReason !== 'execution_dimension')
+  const hasExecutionReason = rows.some(row => row.unassignedReason === 'execution_group')
+  const hasNoManagerReason = rows.some(row => row.unassignedReason !== 'execution_group')
   const orphanSubtitle = hasExecutionReason && !hasNoManagerReason
-    ? '负责人员所在岗位属于控制执行维度'
+    ? '负责成员当前属于执行组'
     : hasExecutionReason && hasNoManagerReason
-      ? '部分待办缺少负责的项目经理，或负责人员所在岗位属于控制执行维度'
-      : '数据里没有负责的项目经理'
+      ? '部分待办缺少负责的管理组成员，或负责成员当前属于执行组'
+      : '数据里没有负责的管理组成员'
   return <div className="cw-shell__page-content"><div className="cw-shell__list-container"><div className="cw-shell__desk-heading">
       {onBack && <button type="button" className="cw-shell__desk-back" onClick={onBack}>← 团队</button>}
       <h1 className="cw-shell__page-title">{name} · 办理</h1>
-      {!orphan && <span className="cw-shell__dimension-badge">管理协调</span>}
+      {!orphan && <span className="cw-shell__tag">管理组</span>}
+      {!orphan && positionName && <span className="cw-shell__tag">{positionName}</span>}
       {snapshot && <span className="cw-shell__meta cw-shell__desk-snapshot">只读快照</span>}
     </div>
     {orphan && <p className="cw-shell__desk-subtitle">{orphanSubtitle}</p>}

@@ -5,7 +5,7 @@ import './ui.css'
 
 export interface SettingsGroupProps {
   /** 分组标题 */
-  title: string
+  title?: string
   /** 分组标题行右侧操作 */
   headerAction?: ReactNode
   /** 分组内容（通常是多个 SettingsRow）*/
@@ -21,12 +21,12 @@ export function SettingsGroup({ title, headerAction, children, className }: Sett
     <div className={classes}>
       {headerAction ? (
         <div className="ui-settings-group__header">
-          <h3 className="ui-settings-group__title">{title}</h3>
+          {title && <h3 className="ui-settings-group__title">{title}</h3>}
           <div className="ui-settings-group__action">{headerAction}</div>
         </div>
-      ) : (
+      ) : title ? (
         <h3 className="ui-settings-group__title">{title}</h3>
-      )}
+      ) : null}
       <div className="ui-settings-group__body">{children}</div>
     </div>
   )

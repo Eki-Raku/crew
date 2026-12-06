@@ -7,10 +7,10 @@ import type {
   ChannelModelsResult,
   Employee,
   EmployeeDirectoryRow,
+  EmployeeGroup,
   MVPDesktopBridge,
   MachineQuotaTool,
   Position,
-  PositionDimension,
   Project,
   QuotaReading,
   QuotaStatusResult,
@@ -84,13 +84,13 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           return ok({ projects: state.projects })
 
         case 'workspace.employees.read': {
-          const dimFilter = d.dimension
+          const groupFilter = d.group
           if (
-            dimFilter !== undefined &&
-            dimFilter !== 'coordination' &&
-            dimFilter !== 'execution'
+            groupFilter !== undefined &&
+            groupFilter !== 'management' &&
+            groupFilter !== 'execution'
           ) {
-            return fail('invalid_request', '岗位维度只能是 管理协调 或 控制执行。')
+            return fail('invalid_request', '所属分组只能是 管理组 或 执行组。')
           }
           const rows: EmployeeDirectoryRow[] = []
           for (const proj of state.projects) {
@@ -98,13 +98,12 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
             const positions = state.positionsByProject[proj.id] ?? []
             const channels = state.channelsByProject[proj.id] ?? []
             for (const emp of state.employeesByProject[proj.id] ?? []) {
-              if (d.enabled !== undefined && emp.enabled !== Boolean(d.enabled)) continue
+              if (d.enabled !== undefined && d.enabled !== null && emp.enabled !== Boolean(d.enabled)) continue
               if (d.channel_id && emp.channel_id !== String(d.channel_id)) continue
               if (d.position_id && emp.position_id !== String(d.position_id)) continue
-              if (d.query && !emp.name.toLowerCase().includes(String(d.query).toLowerCase())) continue
+              if (groupFilter && emp.group !== groupFilter) continue
+              if (d.query && !emp.name.toLowerCase().includes(String(d.query).trim().toLowerCase())) continue
               const pos = positions.find((p) => p.id === emp.position_id)
-              const posDim: PositionDimension = pos?.dimension ?? 'execution'
-              if (dimFilter && posDim !== dimFilter) continue
               const ch = channels.find((c) => c.id === emp.channel_id)
               rows.push({
                 id: emp.id,
@@ -117,7 +116,7 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
                 channel_name: ch?.name ?? emp.channel_id,
                 position_id: emp.position_id,
                 position_name: pos?.name ?? '未知',
-                position_dimension: posDim,
+                group: emp.group,
                 model: emp.model || null,
                 quota: { status: 'unknown' },
                 activity_state: null,
@@ -181,10 +180,11 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           const pid = String(d.project_id)
           const project = state.projects.find((p) => p.id === pid)
           if (!project) return fail('not_found', '找不到所选项目。')
+          const includeArchived = Boolean(d.include_archived)
           return ok({
             project,
             channels: state.channelsByProject[pid] ?? [],
-            positions: state.positionsByProject[pid] ?? [],
+            positions: (state.positionsByProject[pid] ?? []).filter((p) => includeArchived || !p.archived),
             employees: state.employeesByProject[pid] ?? [],
             tasks: state.tasksByProject[pid] ?? [],
             cases: (state.casesByProject[pid] ?? []).map((c) => ({
@@ -197,22 +197,27 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
 
         case 'position.create': {
           const pid = String(d.project_id)
-          const rawName = String(d.name ?? '')
-          let dimension: PositionDimension
-          if (d.dimension !== undefined) {
-            if (d.dimension !== 'coordination' && d.dimension !== 'execution') {
-              return fail('invalid_request', '岗位维度只能是 管理协调 或 控制执行。')
+          const rawName = String(d.name ?? '').trim()
+          if (!rawName) return fail('invalid_request', '请输入岗位名称')
+          const list = state.positionsByProject[pid] ?? []
+          if (list.some((p) => !p.archived && p.name === rawName)) {
+            return fail('conflict', '当前项目已存在同名岗位')
+          }
+          let defaultGroup: EmployeeGroup = 'execution'
+          if (d.default_group !== undefined) {
+            if (d.default_group !== 'management' && d.default_group !== 'execution') {
+              return fail('invalid_request', '默认分组只能是 管理组 或 执行组。')
             }
-            dimension = d.dimension
-          } else {
-            const lower = rawName.trim().toLowerCase()
-            const coordKeywords = ['项目经理', '项目管理', 'pmo', '协调', '调度', '总控', '主控', '项目主管']
-            dimension = coordKeywords.some((kw) => lower.includes(kw)) ? 'coordination' : 'execution'
+            defaultGroup = d.default_group
+          }
+          const prompt = d.prompt !== undefined ? String(d.prompt).trim() : ''
+          if ([...prompt].length > 8000) {
+            return fail('invalid_request', '岗位提示词最多 8000 个字符')
           }
           const id = nextId('mvp-position')
           state.positionsByProject[pid] = [
-            ...(state.positionsByProject[pid] ?? []),
-            { id, name: rawName, dimension },
+            ...list,
+            { id, name: rawName, prompt, default_group: defaultGroup },
           ]
           return ok({ position_id: id })
         }
@@ -220,27 +225,34 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
         case 'position.update': {
           const pid = String(d.project_id)
           const posId = String(d.position_id)
-          if (d.name === undefined && d.dimension === undefined) {
-            return fail('invalid_request', '请至少提供岗位名称或维度。')
+          if (d.name === undefined && d.prompt === undefined && d.default_group === undefined) {
+            return fail('invalid_request', '请至少提供一项岗位更改。')
           }
           if (
-            d.dimension !== undefined &&
-            d.dimension !== 'coordination' &&
-            d.dimension !== 'execution'
+            d.default_group !== undefined &&
+            d.default_group !== 'management' &&
+            d.default_group !== 'execution'
           ) {
-            return fail('invalid_request', '岗位维度只能是 管理协调 或 控制执行。')
+            return fail('invalid_request', '默认分组只能是 管理组 或 执行组。')
           }
           const list = state.positionsByProject[pid] ?? []
           const existing = list.find((p) => p.id === posId)
           if (!existing) return fail('not_found', '找不到所选岗位。')
-          const nextName = d.name !== undefined ? String(d.name) : existing.name
-          const nextDimension: PositionDimension =
-            d.dimension !== undefined ? (d.dimension as PositionDimension) : existing.dimension
-          if (d.name !== undefined && list.some((p) => p.id !== posId && p.name === nextName)) {
+          const nextName = d.name !== undefined ? String(d.name).trim() : existing.name
+          if (!nextName) return fail('invalid_request', '请输入岗位名称')
+          const nextPrompt = d.prompt !== undefined ? String(d.prompt).trim() : existing.prompt
+          if ([...nextPrompt].length > 8000) {
+            return fail('invalid_request', '岗位提示词最多 8000 个字符')
+          }
+          const nextDefaultGroup: EmployeeGroup =
+            d.default_group !== undefined ? (d.default_group as EmployeeGroup) : existing.default_group
+          if (d.name !== undefined && list.some((p) => p.id !== posId && !p.archived && p.name === nextName)) {
             return fail('conflict', '当前项目已存在同名岗位')
           }
           state.positionsByProject[pid] = list.map((p) =>
-            p.id === posId ? { ...p, name: nextName, dimension: nextDimension } : p,
+            p.id === posId
+              ? { ...p, name: nextName, prompt: nextPrompt, default_group: nextDefaultGroup }
+              : p,
           )
           return ok({ position_id: posId })
         }
@@ -256,23 +268,40 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
               (e) => e.position_id === posId && e.enabled,
             )
             if (enabledMembers.length > 0) {
-              return fail('conflict', `该岗位下仍有 ${enabledMembers.length} 位启用中的员工，请先移岗或停用。`)
+              return fail('conflict', `该岗位仍关联 ${enabledMembers.length} 位启用中的员工，请先为这些员工更换岗位或停用后再归档。`)
             }
-            state.positionsByProject[pid] = list.filter((p) => p.id !== posId)
-            state.employeesByProject[pid] = (state.employeesByProject[pid] ?? []).filter(
-              (e) => e.position_id !== posId,
+            state.positionsByProject[pid] = list.map((p) =>
+              p.id === posId ? { ...p, archived: true } : p,
             )
+          } else {
+            state.positionsByProject[pid] = list.map((p) => {
+              if (p.id !== posId) return p
+              const { archived: _a, ...rest } = p
+              return rest
+            })
           }
           return ok({ position_id: posId, archived })
         }
 
         case 'employee.save': {
           const pid = String(d.project_id)
+          if (d.group === undefined || d.group === '') {
+            return fail('invalid_request', '请选择所属分组。')
+          }
+          if (d.group !== 'management' && d.group !== 'execution') {
+            return fail('invalid_request', '所属分组只能是 管理组 或 执行组。')
+          }
+          const posId = String(d.position_id ?? '')
+          const pos = (state.positionsByProject[pid] ?? []).find((p) => p.id === posId && !p.archived)
+          if (!pos) {
+            return fail('invalid_request', '请选择所属岗位。')
+          }
           const list = state.employeesByProject[pid] ?? []
           const existingId = d.employee_id ? String(d.employee_id) : ''
           const emp: Employee = {
             id: existingId || nextId('mvp-employee'),
-            position_id: String(d.position_id),
+            position_id: posId,
+            group: d.group,
             name: String(d.name),
             channel_id: String(d.channel_id),
             model: String(d.model ?? ''),

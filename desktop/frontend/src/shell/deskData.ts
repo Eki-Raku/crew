@@ -4,7 +4,7 @@ import { caseStateLabel, taskStateLabel } from './labels'
 
 export const unassigned = ''
 export const deskName = (project: SnapProject, id: string) =>
-  project.positions?.find(position => position.id === id)?.name ?? '未归属管理岗'
+  project.employees?.find(emp => emp.id === id)?.name ?? '未归属管理组'
 export const kindLabels: Record<AgendaKind, string> = {
   reply: '待回复', dispatch: '待派发', failed: '失败待处理', review: '待签收',
 }
@@ -20,7 +20,7 @@ export interface WorkRow {
   version?: string | null
   at?: string | null
   pending?: AgendaKind
-  unassignedReason?: 'no_manager' | 'execution_dimension'
+  unassignedReason?: 'no_manager' | 'execution_group'
 }
 export function deskAgenda(project?: SnapProject) {
   const agenda = buildAgenda(project)
@@ -46,13 +46,12 @@ export function workRows(project: SnapProject): WorkRow[] {
   const agenda = new Map(deskAgenda(project).groups.flatMap(group =>
     group.items.map(item => [item.key, item.kind] as const)))
   const employee = (id?: string) => project.employees?.find(person => person.id === id)
-  function ownerInfo(manager?: string): { owner: string; reason?: 'no_manager' | 'execution_dimension' } {
+  function ownerInfo(manager?: string): { owner: string; reason?: 'no_manager' | 'execution_group' } {
     if (!manager) return { owner: unassigned, reason: 'no_manager' }
-    const positionId = employee(manager)?.positionId
-    const pos = project.positions?.find(p => p.id === positionId)
-    if (!pos) return { owner: unassigned, reason: 'no_manager' }
-    if (pos.dimension === 'coordination') return { owner: pos.id }
-    return { owner: unassigned, reason: 'execution_dimension' }
+    const mgr = employee(manager)
+    if (!mgr) return { owner: unassigned, reason: 'no_manager' }
+    if (mgr.group === 'management') return { owner: mgr.id }
+    return { owner: unassigned, reason: 'execution_group' }
   }
   return [
     ...project.cases.map((c): WorkRow => {

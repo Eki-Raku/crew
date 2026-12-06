@@ -4,7 +4,7 @@ import type { ProjectSnapshot } from '@/features/types'
 import type { SnapProject } from '@/frame/chrome'
 import type { Selection } from './ShellApp'
 import { caseStateLabel, taskStateLabel } from './labels'
-import { useHandling, type HandlingAction } from './useHandling'
+import { splitWorkersByGroup, useHandling, type HandlingAction } from './useHandling'
 
 interface Props {
   project: SnapProject
@@ -141,18 +141,30 @@ export function ActionBar({ project, selection, raw, client, snapshot, refresh }
             </blockquote>
           ) : null
         })()}
-        {assigning && (
-          <label className="cw-shell__action-field">
-            执行员工
-            <select value={employee} onChange={e => setEmployee(e.target.value)}>
-              {workers.map(e => (
-                <option key={e.id} value={e.id}>
-                  {e.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        {assigning && (() => {
+          const { execution, management } = splitWorkersByGroup(project, workers)
+          return (
+            <label className="cw-shell__action-field">
+              执行员工
+              <select value={employee} onChange={e => setEmployee(e.target.value)}>
+                {execution.map(w => (
+                  <option key={w.id} value={w.id}>
+                    {w.label}
+                  </option>
+                ))}
+                {management.length > 0 && (
+                  <optgroup label="管理组">
+                    {management.map(w => (
+                      <option key={w.id} value={w.id}>
+                        {w.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </label>
+          )
+        })()}
         {written && (
           <label className="cw-shell__action-field">
             {action === '退回' ? '退回原因与返工要求（必填）' : '沟通内容'}

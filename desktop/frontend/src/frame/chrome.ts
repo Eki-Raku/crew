@@ -4,6 +4,8 @@
  */
 import { formatEventTime, formatEventTimeDetail, formatEventTimeRaw, sameMinute } from '@/app/time'
 
+export type SnapEmployeeGroup = 'management' | 'execution'
+
 const FRAME_WINDOW_LABELS: Record<string, string> = {
   five_hour: '5 小时',
   '5h': '5 小时',
@@ -122,6 +124,7 @@ export interface SnapEmployee {
   id: string
   name: string
   positionId: string
+  group?: SnapEmployeeGroup
   channelId: string
   model?: string | null
   duty?: string
@@ -167,7 +170,7 @@ export interface SnapProject {
   channels: SnapChannel[]
   /** 项目目录名（不含本机路径） */
   directory?: string
-  positions?: { id: string; name: string; dimension?: 'coordination' | 'execution' }[]
+  positions?: { id: string; name: string; prompt?: string; defaultGroup?: SnapEmployeeGroup; archived?: true }[]
   employees?: SnapEmployee[]
   materials?: SnapMaterial[]
 }

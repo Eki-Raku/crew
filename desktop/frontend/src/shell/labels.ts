@@ -1,17 +1,17 @@
-import type { PositionDimension } from '@/features/types'
+import type { EmployeeGroup } from '@/features/types'
 
-/** 岗位维度展示文案 */
-export function dimensionLabel(dimension?: PositionDimension | null): string {
-  if (dimension === 'coordination') return '管理协调'
-  if (dimension === 'execution') return '控制执行'
+/** 员工所属分组展示文案 */
+export function groupLabel(group?: EmployeeGroup | null): string {
+  if (group === 'management') return '管理组'
+  if (group === 'execution') return '执行组'
   return '未知'
 }
 
-/** 按维度排序岗位：管理协调在前、控制执行在后 */
-export function sortPositionsByDimension<T extends { dimension: PositionDimension }>(positions: readonly T[]): T[] {
+/** 按建议分组排序岗位：管理组在前、执行组在后 */
+export function sortPositionsByDefaultGroup<T extends { default_group: EmployeeGroup }>(positions: readonly T[]): T[] {
   return [...positions].sort((a, b) => {
-    if (a.dimension === b.dimension) return 0
-    return a.dimension === 'coordination' ? -1 : 1
+    if (a.default_group === b.default_group) return 0
+    return a.default_group === 'management' ? -1 : 1
   })
 }
 

@@ -140,21 +140,10 @@ export function SidePanel({
                 setConfirmDiscardOpen(true)
               }
             }}
-            onPointerDownOutside={(e) => {
-              if (busy) {
-                e.preventDefault()
-                return
-              }
-              if (dirty) {
-                e.preventDefault()
-                setConfirmDiscardOpen(true)
-                return
-              }
-              if (dismissOnOutsideClick === false) {
-                e.preventDefault()
-              }
+            onFocusOutside={(e) => {
+              e.preventDefault()
             }}
-            onInteractOutside={(e) => {
+            onPointerDownOutside={(e) => {
               if (busy) {
                 e.preventDefault()
                 return

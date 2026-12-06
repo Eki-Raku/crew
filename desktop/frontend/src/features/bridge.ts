@@ -6,6 +6,7 @@ import type {
   Channel,
   ChannelInspectResult,
   ChannelModelsResult,
+  EmployeeGroup,
   EmployeePage,
   EmployeeSaveInput,
   MVPDesktopBridge,
@@ -13,7 +14,7 @@ import type {
   MVPResponse,
   MachineQuotaResult,
   PositionArchiveInput,
-  PositionDimension,
+  PositionCreateInput,
   PositionUpdateInput,
   Project,
   ProjectArchiveInput,
@@ -82,7 +83,14 @@ export interface MVPOperationClient {
   createProject(name: string, directory: string, requestId?: string): Promise<{ project_id: string }>
   updateProject(input: ProjectUpdateInput, requestId?: string): Promise<{ project_id: string }>
   archiveProject(input: ProjectArchiveInput, requestId?: string): Promise<{ project_id: string; archived: boolean }>
-  readEmployees(options?: { dimension?: PositionDimension }): Promise<EmployeePage | null>
+  readEmployees(options?: {
+    group?: EmployeeGroup
+    position_id?: string
+    project_id?: string
+    channel_id?: string
+    enabled?: boolean | null
+    query?: string
+  }): Promise<EmployeePage | null>
   readTaskEvents(projectId: string, range: { from: string; to: string; tz: string }): Promise<TaskEventPage | null>
   readUsageHistory(range: { from: string; to: string; tz: string }): Promise<TokenUsageHistory | null>
   readMachineQuota(): Promise<MachineQuotaResult | null>
@@ -100,9 +108,7 @@ export interface MVPOperationClient {
   ): Promise<QuotaHistoryResult | null>
   readProject(projectId: string): Promise<ProjectSnapshot>
   createPosition(
-    projectId: string,
-    name: string,
-    dimension?: PositionDimension,
+    input: PositionCreateInput,
     requestId?: string,
   ): Promise<{ position_id: string }>
   updatePosition(input: PositionUpdateInput, requestId?: string): Promise<{ position_id: string }>
@@ -293,10 +299,14 @@ export function createMVPClient(
           let page: EmployeePage
           try {
             page = await call<EmployeePage>('workspace.employees.read', {
-              enabled: true,
+              enabled: options?.enabled !== undefined ? options.enabled : true,
               limit: 200,
               page_cursor: cursor,
-              ...(options?.dimension ? { dimension: options.dimension } : {}),
+              ...(options?.group ? { group: options.group } : {}),
+              ...(options?.position_id ? { position_id: options.position_id } : {}),
+              ...(options?.project_id ? { project_id: options.project_id } : {}),
+              ...(options?.channel_id ? { channel_id: options.channel_id } : {}),
+              ...(options?.query ? { query: options.query } : {}),
             })
           } catch (error) {
             if (error instanceof MVPBridgeError) {
@@ -435,10 +445,10 @@ export function createMVPClient(
       return call<ProjectSnapshot>('project.read', { project_id: projectId })
     },
 
-    createPosition(projectId, name, dimension = 'execution', requestId = newRequestId()) {
+    createPosition(input, requestId = newRequestId()) {
       return call<{ position_id: string }>(
         'position.create',
-        { project_id: projectId, name, dimension },
+        { ...input },
         requestId,
       )
     },

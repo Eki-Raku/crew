@@ -675,7 +675,10 @@ export default function Workbench({
           setOrgEditError('请填写岗位名称。')
           return
         }
-        const res = await client.createPosition(snapshot.project.id, title, 'execution', newRequestId())
+        const res = await client.createPosition(
+          { project_id: snapshot.project.id, name: title, default_group: 'execution' },
+          newRequestId(),
+        )
         setPositionTitle('')
         setOrgEditMode(null)
         setTeamSelection({ kind: 'position', id: res.position_id })
@@ -692,11 +695,17 @@ export default function Workbench({
         return
       }
       const isEdit = orgEditMode.kind === 'edit-member'
+      const existingEmp = isEdit
+        ? snapshot.employees.find((e) => e.id === orgEditMode.memberId)
+        : undefined
+      const selectedPos = snapshot.positions.find((p) => p.id === draft.positionId)
+      const group = existingEmp?.group ?? selectedPos?.default_group ?? 'execution'
       const res = await client.saveEmployee(
         {
           project_id: snapshot.project.id,
           employee_id: isEdit ? orgEditMode.memberId : undefined,
           position_id: draft.positionId,
+          group,
           name: draft.name.trim(),
           channel_id: draft.channelId,
           model: draft.model.trim(),

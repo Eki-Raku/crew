@@ -4,7 +4,7 @@ import type { MVPOperationClient } from '@/features/bridge'
 import type { ProjectSnapshot } from '@/features/types'
 import type { AgendaKind, SnapProject } from '@/frame/chrome'
 import { workRows } from './deskData'
-import { useHandling, type HandlingAction } from './useHandling'
+import { splitWorkersByGroup, useHandling, type HandlingAction } from './useHandling'
 
 export interface HandlingPopoverProps {
   project: SnapProject
@@ -304,18 +304,30 @@ export function HandlingPopover({
 
         {kind === 'dispatch' && (
           <div className="cw-handling-popover__body">
-            {task && (
-              <label className="cw-handling-popover__field">
-                <span>执行员工</span>
-                <select value={employee} onChange={e => setEmployee(e.target.value)} disabled={snapshot || busy}>
-                  {workers.map(w => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            {task && (() => {
+              const { execution, management } = splitWorkersByGroup(project, workers)
+              return (
+                <label className="cw-handling-popover__field">
+                  <span>执行员工</span>
+                  <select value={employee} onChange={e => setEmployee(e.target.value)} disabled={snapshot || busy}>
+                    {execution.map(w => (
+                      <option key={w.id} value={w.id}>
+                        {w.label}
+                      </option>
+                    ))}
+                    {management.length > 0 && (
+                      <optgroup label="管理组">
+                        {management.map(w => (
+                          <option key={w.id} value={w.id}>
+                            {w.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </label>
+              )
+            })()}
             {item && unstarted.length > 0 && (
               <div className="cw-handling-popover__section">
                 <div className="cw-handling-popover__label">待派发分工</div>
@@ -358,16 +370,30 @@ export function HandlingPopover({
             )}
             {canAssign && (
               <>
-                <label className="cw-handling-popover__field">
-                  <span>执行员工</span>
-                  <select value={employee} onChange={e => setEmployee(e.target.value)} disabled={snapshot || busy}>
-                    {workers.map(w => (
-                      <option key={w.id} value={w.id}>
-                        {w.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {(() => {
+                  const { execution, management } = splitWorkersByGroup(project, workers)
+                  return (
+                    <label className="cw-handling-popover__field">
+                      <span>执行员工</span>
+                      <select value={employee} onChange={e => setEmployee(e.target.value)} disabled={snapshot || busy}>
+                        {execution.map(w => (
+                          <option key={w.id} value={w.id}>
+                            {w.label}
+                          </option>
+                        ))}
+                        {management.length > 0 && (
+                          <optgroup label="管理组">
+                            {management.map(w => (
+                              <option key={w.id} value={w.id}>
+                                {w.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </label>
+                  )
+                })()}
                 <div className="cw-handling-popover__actions">
                   <Button
                     size="sm"

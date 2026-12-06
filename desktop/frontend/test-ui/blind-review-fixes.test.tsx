@@ -221,7 +221,7 @@ describe('盲审控件与布局修复回归测试', () => {
       </UiProvider>
     )
     fireEvent.click(await screen.findByRole('button', { name: '团队' }))
-    const roleBadge = await screen.findByText('项目经理', { selector: '.cw-shell__role-badge' })
+    const roleBadge = (await screen.findAllByText('项目经理', { selector: '.cw-shell__tag' }))[0]
     expect(roleBadge).toBeVisible()
     expect(document.querySelectorAll('.cw-shell__member-meta').length).toBe(3)
   })

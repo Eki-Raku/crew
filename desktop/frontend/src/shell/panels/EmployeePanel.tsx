@@ -1,8 +1,8 @@
-/** 新建 / 编辑员工右侧抽屉（§18.5.2 / §18.6） */
+/** 新建 / 编辑员工右侧抽屉（§18.5.2 / §18.6 / §19.3） */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBridgeErrorMessage, MVPBridgeError, newRequestId, type MVPOperationClient } from '@/features/bridge'
-import type { Channel, ChannelModelCandidate, ChannelModelsResult, Employee, Position, PositionDimension } from '@/features/types'
-import { dimensionLabel, sortPositionsByDimension } from '../labels'
+import type { Channel, ChannelModelCandidate, ChannelModelsResult, Employee, EmployeeGroup, Position } from '@/features/types'
+import { groupLabel, sortPositionsByDefaultGroup } from '../labels'
 import {
   Button,
   ChannelIcon,
@@ -81,16 +81,19 @@ export interface EmployeePanelProps {
   positions: Position[]
   channels: Channel[]
   employee?: Employee
-  defaultPositionId?: string
+  defaultGroup?: EmployeeGroup
+  pendingCount?: number
   loadingProjectConfig?: boolean
   client?: MVPOperationClient
   returnFocusRef?: React.RefObject<HTMLElement | null>
+  onEditPosition?: (positionId: string) => void
   onRefreshProject: () => Promise<void>
   onAfterWrite: (savedEmployeeId?: string) => Promise<void>
 }
 
 interface EmployeeFormSnapshot {
   positionId: string
+  group: EmployeeGroup | ''
   name: string
   channelId: string
   model: string
@@ -108,20 +111,28 @@ export function EmployeePanel({
   positions,
   channels,
   employee,
-  defaultPositionId,
+  defaultGroup,
+  pendingCount = 0,
   loadingProjectConfig = false,
   client,
   returnFocusRef,
+  onEditPosition,
   onRefreshProject,
   onAfterWrite,
 }: EmployeePanelProps) {
   const { toast } = useToast()
   const nameRef = useRef<HTMLInputElement>(null)
-  const positionRef = useRef<HTMLButtonElement>(null)
+  const positionInputRef = useRef<HTMLInputElement>(null)
+  const groupWrapRef = useRef<HTMLDivElement>(null)
   const quickPosRef = useRef<HTMLInputElement>(null)
 
-  const [positionId, setPositionId] = useState('')
   const [name, setName] = useState('')
+  const [positionId, setPositionId] = useState('')
+  const [positionQuery, setPositionQuery] = useState('')
+  const [promptExpanded, setPromptExpanded] = useState(false)
+  const [group, setGroup] = useState<EmployeeGroup | ''>('')
+  const [groupTouchedByUser, setGroupTouchedByUser] = useState(false)
+  const [groupPrefillHint, setGroupPrefillHint] = useState<string | null>(null)
   const [channelId, setChannelId] = useState('')
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
@@ -130,8 +141,9 @@ export function EmployeePanel({
   const [initialSnapshot, setInitialSnapshot] = useState<EmployeeFormSnapshot | null>(null)
 
   const [errors, setErrors] = useState<{
-    positionId?: string
     name?: string
+    positionId?: string
+    group?: string
     channelId?: string
     model?: string
     instructions?: string
@@ -142,10 +154,11 @@ export function EmployeePanel({
   const [submitting, setSubmitting] = useState(false)
   const [enablingChannel, setEnablingChannel] = useState(false)
 
-  // 行内快捷新建岗位
+  // 行内就地新建岗位
   const [showQuickPosition, setShowQuickPosition] = useState(false)
   const [quickPositionName, setQuickPositionName] = useState('')
-  const [quickPositionDimension, setQuickPositionDimension] = useState<PositionDimension>('execution')
+  const [quickPositionGroup, setQuickPositionGroup] = useState<EmployeeGroup>('execution')
+  const [quickPositionPrompt, setQuickPositionPrompt] = useState('')
   const [quickPositionError, setQuickPositionError] = useState<string | undefined>()
   const [creatingPosition, setCreatingPosition] = useState(false)
 
@@ -173,18 +186,21 @@ export function EmployeePanel({
     if (sessionInitializedRef.current) return
 
     sessionInitializedRef.current = true
-    const initPos =
+    const initPosId = mode === 'edit' ? (employee?.position_id ?? '') : ''
+    const initPosObj = positions.find((p) => p.id === initPosId)
+    const initGroup: EmployeeGroup | '' =
       mode === 'edit'
-        ? (employee?.position_id ?? '')
-        : (defaultPositionId && positions.some((p) => p.id === defaultPositionId)
-            ? defaultPositionId
-            : (positions[0]?.id ?? ''))
+        ? (employee?.group ?? '')
+        : (defaultGroup ?? '')
+    const initTouched = mode === 'edit' || Boolean(defaultGroup)
     const initCh =
       mode === 'edit'
         ? (employee?.channel_id ?? '')
         : (channels.find((c) => c.enabled)?.id ?? channels[0]?.id ?? '')
+
     const snap: EmployeeFormSnapshot = {
-      positionId: initPos,
+      positionId: initPosId,
+      group: initGroup,
       name: mode === 'edit' ? (employee?.name ?? '') : '',
       channelId: initCh,
       model: mode === 'edit' ? (employee?.model ?? '') : '',
@@ -192,8 +208,14 @@ export function EmployeePanel({
       instructions: mode === 'edit' ? (employee?.instructions ?? '') : '',
       enabled: mode === 'edit' ? (employee?.enabled ?? true) : true,
     }
-    setPositionId(snap.positionId)
+
     setName(snap.name)
+    setPositionId(snap.positionId)
+    setPositionQuery(initPosObj?.name ?? '')
+    setPromptExpanded(false)
+    setGroup(snap.group)
+    setGroupTouchedByUser(initTouched)
+    setGroupPrefillHint(null)
     setChannelId(snap.channelId)
     setModel(snap.model)
     setEffort(snap.effort)
@@ -206,11 +228,13 @@ export function EmployeePanel({
     setEffortSwitchHint(null)
     setCooldownHint(null)
     setSubmitting(false)
-    setShowQuickPosition(positions.length === 0)
+    setShowQuickPosition(false)
     setQuickPositionName('')
+    setQuickPositionGroup(defaultGroup ?? 'execution')
+    setQuickPositionPrompt('')
     setQuickPositionError(undefined)
     requestStateRef.current = null
-  }, [open, loadingProjectConfig, mode, employee, defaultPositionId, positions, channels])
+  }, [open, loadingProjectConfig, mode, employee, defaultGroup, positions, channels])
 
   // 当选择渠道变化时，按面板会话缓存读取 channel.models（非阻塞）
   useEffect(() => {
@@ -250,6 +274,17 @@ export function EmployeePanel({
       active = false
     }
   }, [open, loadingProjectConfig, client, channelId, modelsByChannel])
+
+  const selectedPosition = useMemo(
+    () => positions.find((p) => p.id === positionId),
+    [positions, positionId],
+  )
+
+  useEffect(() => {
+    if (selectedPosition && positionId) {
+      setPositionQuery(selectedPosition.name)
+    }
+  }, [selectedPosition, positionId])
 
   const selectedChannel = channels.find((c) => c.id === channelId)
   const channelModelsResult = channelId ? modelsByChannel[channelId] : undefined
@@ -316,6 +351,7 @@ export function EmployeePanel({
     if (!initialSnapshot) return false
     return (
       positionId !== initialSnapshot.positionId ||
+      group !== initialSnapshot.group ||
       name !== initialSnapshot.name ||
       channelId !== initialSnapshot.channelId ||
       model !== initialSnapshot.model ||
@@ -323,7 +359,14 @@ export function EmployeePanel({
       instructions !== initialSnapshot.instructions ||
       enabled !== initialSnapshot.enabled
     )
-  }, [initialSnapshot, positionId, name, channelId, model, effort, instructions, enabled])
+  }, [initialSnapshot, positionId, group, name, channelId, model, effort, instructions, enabled])
+
+  const validateName = (raw: string): string | undefined => {
+    const trimmed = raw.trim()
+    if (!trimmed) return '请输入员工名字'
+    if (trimmed.length > 60) return '员工名字最多 60 个字符'
+    return undefined
+  }
 
   const validatePosition = (val: string): string | undefined => {
     if (!val || !positions.some((p) => p.id === val)) {
@@ -332,10 +375,10 @@ export function EmployeePanel({
     return undefined
   }
 
-  const validateName = (raw: string): string | undefined => {
-    const trimmed = raw.trim()
-    if (!trimmed) return '请输入员工名字'
-    if (trimmed.length > 60) return '员工名字最多 60 个字符'
+  const validateGroup = (val: EmployeeGroup | ''): string | undefined => {
+    if (val !== 'management' && val !== 'execution') {
+      return '请选择所属分组'
+    }
     return undefined
   }
 
@@ -352,6 +395,32 @@ export function EmployeePanel({
   const validateInstructions = (raw: string): string | undefined => {
     if (raw.length > 8000) return '工作说明最多 8000 个字符'
     return undefined
+  }
+
+  const applyPositionSelection = (pos: Position) => {
+    setPositionId(pos.id)
+    setPositionQuery(pos.name)
+    setPromptExpanded(false)
+    setErrors((prev) => ({ ...prev, positionId: undefined }))
+
+    if (!groupTouchedByUser) {
+      setGroup(pos.default_group)
+      setErrors((prev) => ({ ...prev, group: undefined }))
+      setGroupPrefillHint(
+        `已按岗位「${pos.name}」的建议分组预填为${groupLabel(pos.default_group)}，可按需修改`,
+      )
+    }
+  }
+
+  const handlePositionInputChange = (text: string) => {
+    setPositionQuery(text)
+    if (errors.positionId) setErrors((prev) => ({ ...prev, positionId: undefined }))
+    const currentPos = positions.find((p) => p.id === positionId)
+    if (currentPos && currentPos.name === text) {
+      return
+    }
+    setPositionId('')
+    setPromptExpanded(false)
   }
 
   const handleChannelChange = (nextChannelId: string) => {
@@ -421,6 +490,15 @@ export function EmployeePanel({
     }
   }
 
+  const openQuickPositionWithQuery = (seedName = '') => {
+    setShowQuickPosition(true)
+    setQuickPositionName(seedName)
+    setQuickPositionGroup(defaultGroup ?? 'execution')
+    setQuickPositionPrompt('')
+    setQuickPositionError(undefined)
+    setTimeout(() => quickPosRef.current?.focus(), 0)
+  }
+
   const handleQuickCreatePosition = async () => {
     if (!client || creatingPosition) return
     const trimmed = quickPositionName.trim()
@@ -433,20 +511,43 @@ export function EmployeePanel({
       setQuickPositionError('岗位名称最多 40 个字符')
       return
     }
-    if (positions.some((p) => p.name.trim() === trimmed)) {
+    if (positions.some((p) => !p.archived && p.name.trim() === trimmed)) {
       setQuickPositionError('当前项目已存在同名岗位')
+      return
+    }
+    const trimmedPrompt = quickPositionPrompt.trim()
+    if ([...trimmedPrompt].length > 8000) {
+      setQuickPositionError('岗位提示词最多 8000 个字符')
       return
     }
 
     setCreatingPosition(true)
     setQuickPositionError(undefined)
     try {
-      const res = await client.createPosition(projectId, trimmed, quickPositionDimension, newRequestId())
+      const res = await client.createPosition(
+        {
+          project_id: projectId,
+          name: trimmed,
+          prompt: trimmedPrompt,
+          default_group: quickPositionGroup,
+        },
+        newRequestId(),
+      )
       await onRefreshProject()
       setPositionId(res.position_id)
+      setPositionQuery(trimmed)
+      setPromptExpanded(false)
       setErrors((prev) => ({ ...prev, positionId: undefined }))
+      if (!groupTouchedByUser) {
+        setGroup(quickPositionGroup)
+        setErrors((prev) => ({ ...prev, group: undefined }))
+        setGroupPrefillHint(
+          `已按岗位「${trimmed}」的建议分组预填为${groupLabel(quickPositionGroup)}，可按需修改`,
+        )
+      }
       setQuickPositionName('')
-      setQuickPositionDimension('execution')
+      setQuickPositionPrompt('')
+      setQuickPositionGroup(defaultGroup ?? 'execution')
       setShowQuickPosition(false)
       toast({ message: `已创建岗位「${trimmed}」`, tone: 'done' })
     } catch (err) {
@@ -480,22 +581,28 @@ export function EmployeePanel({
     e.preventDefault()
     if (primaryDisabled) return
 
-    const posErr = validatePosition(positionId)
     const nameErr = validateName(name)
+    const posErr = validatePosition(positionId)
+    const groupErr = validateGroup(group)
     const chErr = validateChannel(channelId)
     const modelErr = validateModel(model)
     const instErr = validateInstructions(instructions)
 
-    if (posErr || nameErr || chErr || modelErr || instErr) {
+    if (nameErr || posErr || groupErr || chErr || modelErr || instErr) {
       setErrors({
-        positionId: posErr,
         name: nameErr,
+        positionId: posErr,
+        group: groupErr,
         channelId: chErr,
         model: modelErr,
         instructions: instErr,
       })
-      if (posErr) positionRef.current?.focus()
-      else if (nameErr) nameRef.current?.focus()
+      if (nameErr) nameRef.current?.focus()
+      else if (posErr) positionInputRef.current?.focus()
+      else if (groupErr) {
+        const firstRadio = groupWrapRef.current?.querySelector<HTMLElement>('[role="radio"]')
+        firstRadio?.focus()
+      }
       return
     }
 
@@ -506,10 +613,12 @@ export function EmployeePanel({
 
     const trimmedName = name.trim()
     const trimmedModel = model.trim()
+    const validGroup = group as EmployeeGroup
     const payload = {
       project_id: projectId,
       ...(mode === 'edit' && employee ? { employee_id: employee.id } : {}),
       position_id: positionId,
+      group: validGroup,
       name: trimmedName,
       channel_id: channelId,
       model: trimmedModel,
@@ -555,11 +664,15 @@ export function EmployeePanel({
     title: c.name,
   }))
 
-  const positionOptions = sortPositionsByDimension(positions).map((p) => ({
-    value: p.id,
-    label: p.name,
-    meta: dimensionLabel(p.dimension),
-  }))
+  const positionOptions: ComboboxOption[] = useMemo(
+    () =>
+      sortPositionsByDefaultGroup(positions.filter((p) => !p.archived)).map((p) => ({
+        value: p.id,
+        label: p.name,
+        description: p.prompt ? `${groupLabel(p.default_group)} · ${p.prompt.split('\n')[0]}` : `建议：${groupLabel(p.default_group)}`,
+      })),
+    [positions],
+  )
 
   const modelFieldHint = (() => {
     if (cooldownHint) return cooldownHint
@@ -586,6 +699,12 @@ export function EmployeePanel({
   })()
 
   const effortFieldHint = effortSwitchHint ?? embeddedEffortHint ?? undefined
+  const selectedPromptText = selectedPosition?.prompt.trim() ?? ''
+  const showDowngradeWarning =
+    mode === 'edit' &&
+    initialSnapshot?.group === 'management' &&
+    group === 'execution' &&
+    pendingCount > 0
 
   return (
     <SidePanel
@@ -596,7 +715,7 @@ export function EmployeePanel({
       size="md"
       dirty={isDirty}
       busy={submitting}
-      initialFocusRef={positions.length > 0 ? nameRef : positionRef}
+      initialFocusRef={nameRef}
       returnFocusRef={returnFocusRef}
       footer={
         <>
@@ -621,89 +740,12 @@ export function EmployeePanel({
       ) : (
         <form id="employee-panel-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
           <FormSection title="身份与归属">
-            <FormField
-              label="岗位"
-              required
-              error={errors.positionId}
-              labelAction={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={submitting}
-                  onClick={() => setShowQuickPosition((prev) => !prev)}
-                >
-                  新建岗位
-                </Button>
-              }
-            >
-              <Select
-                ref={positionRef}
-                aria-label="岗位"
-                value={positionId}
-                options={positionOptions}
-                placeholder="请选择所属岗位"
-                emptyLabel="该项目还没有岗位，请先新建一个岗位"
-                disabled={submitting}
-                onChange={(val) => {
-                  setPositionId(val)
-                  if (errors.positionId) setErrors((prev) => ({ ...prev, positionId: undefined }))
-                }}
-              />
-            </FormField>
-
-            {showQuickPosition && (
-              <div className="cw-shell__quick-position">
-                {positions.length === 0 && (
-                  <div className="cw-shell__panel-muted-line">
-                    该项目还没有岗位，请先新建一个岗位
-                  </div>
-                )}
-                <div className="cw-shell__quick-position-row">
-                  <TextInput
-                    ref={quickPosRef}
-                    value={quickPositionName}
-                    placeholder="输入新岗位名称"
-                    aria-label="新岗位名称"
-                    disabled={creatingPosition}
-                    error={quickPositionError}
-                    onChange={(e) => {
-                      setQuickPositionName(e.target.value)
-                      if (quickPositionError) setQuickPositionError(undefined)
-                    }}
-                  />
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    loading={creatingPosition}
-                    onClick={() => void handleQuickCreatePosition()}
-                  >
-                    创建
-                  </Button>
-                </div>
-                <div className="cw-shell__quick-position-dim">
-                  <SegmentedControl
-                    aria-label="新岗位所属维度"
-                    disabled={creatingPosition}
-                    value={quickPositionDimension}
-                    options={[
-                      { value: 'execution', label: '控制执行' },
-                      { value: 'coordination', label: '管理协调' },
-                    ]}
-                    onChange={(val) => {
-                      if (val === 'coordination' || val === 'execution') {
-                        setQuickPositionDimension(val)
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
             <FormField label="员工名字" required error={errors.name}>
               <TextInput
                 ref={nameRef}
+                aria-label="员工名字"
                 value={name}
-                placeholder="例如：前端工程师"
+                placeholder="例如：林岚 / 陈实"
                 disabled={submitting}
                 onChange={(e) => {
                   setName(e.target.value)
@@ -715,6 +757,200 @@ export function EmployeePanel({
                 }}
               />
             </FormField>
+
+            <FormField
+              label="岗位"
+              required
+              error={errors.positionId}
+              labelAction={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={submitting}
+                  onClick={() => {
+                    if (showQuickPosition) {
+                      setShowQuickPosition(false)
+                    } else {
+                      openQuickPositionWithQuery(positionId ? '' : positionQuery.trim())
+                    }
+                  }}
+                >
+                  + 新建岗位
+                </Button>
+              }
+            >
+              <Combobox
+                ref={positionInputRef}
+                aria-label="岗位"
+                aria-required={true}
+                value={positionQuery}
+                selectedValue={positionId}
+                options={positionOptions}
+                hideValueSlug
+                strictFilter
+                placeholder="搜索或选择岗位（如：架构师）"
+                disabled={submitting}
+                error={Boolean(errors.positionId)}
+                onChange={handlePositionInputChange}
+                onSelectOption={(opt) => {
+                  const pos = positions.find((p) => p.id === opt.value)
+                  if (pos) applyPositionSelection(pos)
+                }}
+                emptyContent={
+                  <div className="cw-shell__combobox-empty-action">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openQuickPositionWithQuery(positionQuery.trim())}
+                    >
+                      + 新建岗位{positionQuery.trim() ? `「${positionQuery.trim()}」` : ''}
+                    </Button>
+                  </div>
+                }
+              />
+            </FormField>
+
+            {showQuickPosition && (
+              <div className="cw-shell__quick-position">
+                <FormField label="岗位名称" required error={quickPositionError}>
+                  <TextInput
+                    ref={quickPosRef}
+                    value={quickPositionName}
+                    placeholder="输入新岗位名称"
+                    aria-label="新岗位名称"
+                    disabled={creatingPosition}
+                    onChange={(e) => {
+                      setQuickPositionName(e.target.value)
+                      if (quickPositionError) setQuickPositionError(undefined)
+                    }}
+                  />
+                </FormField>
+                <FormField label="建议分组" required>
+                  <SegmentedControl
+                    aria-label="新岗位建议分组"
+                    disabled={creatingPosition}
+                    value={quickPositionGroup}
+                    options={[
+                      { value: 'management', label: '管理组' },
+                      { value: 'execution', label: '执行组' },
+                    ]}
+                    onChange={(val) => {
+                      if (val === 'management' || val === 'execution') {
+                        setQuickPositionGroup(val)
+                      }
+                    }}
+                  />
+                </FormField>
+                <FormField label="岗位提示词">
+                  <Textarea
+                    aria-label="新岗位提示词"
+                    minRows={2}
+                    maxRows={5}
+                    value={quickPositionPrompt}
+                    placeholder="定义该岗位的通用角色定位、工作方法与交付规范（可选）"
+                    disabled={creatingPosition}
+                    onChange={(e) => setQuickPositionPrompt(e.target.value)}
+                  />
+                </FormField>
+                <div className="cw-shell__quick-position-actions">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={creatingPosition}
+                    onClick={() => setShowQuickPosition(false)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={creatingPosition}
+                    onClick={() => void handleQuickCreatePosition()}
+                  >
+                    创建并选中
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {selectedPosition && (
+              <div className="cw-shell__prompt-preview" data-testid="position-prompt-preview">
+                <div className="cw-shell__prompt-preview-header">
+                  <span className="cw-shell__prompt-preview-title">岗位提示词（只读）</span>
+                  <div className="cw-shell__prompt-preview-actions">
+                    {selectedPromptText && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setPromptExpanded((prev) => !prev)}
+                      >
+                        {promptExpanded ? '收起' : '展开'}
+                      </Button>
+                    )}
+                    {onEditPosition && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={submitting}
+                        onClick={() => onEditPosition(selectedPosition.id)}
+                      >
+                        编辑岗位
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {selectedPromptText ? (
+                  <div
+                    className={`cw-shell__prompt-preview-body${promptExpanded ? ' cw-shell__prompt-preview-body--expanded' : ''}`}
+                    title={selectedPromptText}
+                  >
+                    {selectedPromptText}
+                  </div>
+                ) : (
+                  <div className="cw-shell__panel-muted-line">
+                    该岗位尚未填写提示词，可点击「编辑岗位」补充
+                  </div>
+                )}
+              </div>
+            )}
+
+            <FormField
+              label="所属分组"
+              required
+              error={errors.group}
+              hint={groupPrefillHint ?? undefined}
+            >
+              <div ref={groupWrapRef}>
+                <SegmentedControl
+                  className="cw-shell__group-segment"
+                  aria-label="所属分组"
+                  aria-required={true}
+                  disabled={submitting}
+                  value={group}
+                  options={[
+                    { value: 'management', label: '管理组' },
+                    { value: 'execution', label: '执行组' },
+                  ]}
+                  onChange={(val) => {
+                    if (val === 'management' || val === 'execution') {
+                      setGroup(val)
+                      setGroupTouchedByUser(true)
+                      setGroupPrefillHint(null)
+                      if (errors.group) setErrors((prev) => ({ ...prev, group: undefined }))
+                    }
+                  }}
+                />
+              </div>
+            </FormField>
+
+            {showDowngradeWarning && (
+              <div className="cw-shell__panel-inline-warning" role="status">
+                <IconAlertCircle size={14} />
+                <span>
+                  该成员名下有 {formatCompactCount(pendingCount)} 项待办；改为执行组后，已有待办将转入「未归属管理组」，历史记录保留。
+                </span>
+              </div>
+            )}
           </FormSection>
 
           <FormSection title="渠道与模型">
@@ -798,13 +1034,13 @@ export function EmployeePanel({
               hint={
                 instructions.length >= 7000
                   ? `${formatCompactCount(instructions.length)} / ${formatCompactCount(8000)}`
-                  : undefined
+                  : '生效顺序：岗位提示词在前，专属工作说明补充在后'
               }
             >
               <Textarea
                 aria-label="专属工作说明"
                 value={instructions}
-                placeholder="说明该员工的职责边界与交付要求（可选）"
+                placeholder="补充该员工的个人职责边界、偏好或约束；将追加在所选「岗位提示词」之后共同生效（可选）"
                 disabled={submitting}
                 onChange={(e) => {
                   setInstructions(e.target.value)

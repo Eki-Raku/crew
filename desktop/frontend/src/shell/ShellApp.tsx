@@ -11,12 +11,13 @@ import { ActionBar } from './ActionBar'
 import { eventRange } from './dashboardData'
 import { usageRange } from '@/features/usageRange'
 import { physicalChannelId } from '@/features/quota'
+import { groupLabel } from './labels'
 import type {
   Employee,
+  EmployeeGroup,
   EmployeePage,
   MachineQuotaTool,
   Position,
-  PositionDimension,
   Project,
   ProjectSnapshot,
   QuotaHistoryResult,
@@ -41,7 +42,6 @@ import { useShortcuts } from './useShortcuts'
 import { ProjectPanel } from './panels/ProjectPanel'
 import { EmployeePanel } from './panels/EmployeePanel'
 import { PositionPanel, getArchivePositionSummary } from './panels/PositionPanel'
-import { MovePositionPanel } from './panels/MovePositionPanel'
 import './shell.css'
 import snapshotData from '@/frame/snapshot.json'
 
@@ -738,7 +738,7 @@ export function ShellApp() {
     projectId: string
     projectName: string
     employee?: Employee
-    defaultPositionId?: string
+    defaultGroup?: EmployeeGroup
     loadingConfig: boolean
     snapshot?: ProjectSnapshot
   }>({ open: false, mode: 'create', projectId: '', projectName: '', loadingConfig: false })
@@ -747,13 +747,9 @@ export function ShellApp() {
     open: boolean
     mode: 'create' | 'edit'
     position?: Position
-    defaultDimension?: PositionDimension
+    defaultGroup?: EmployeeGroup
+    snapshot?: ProjectSnapshot
   }>({ open: false, mode: 'create' })
-
-  const [movePositionPanel, setMovePositionPanel] = useState<{
-    open: boolean
-    employee?: Employee
-  }>({ open: false })
 
   const [archivePositionDialog, setArchivePositionDialog] = useState<{
     open: boolean
@@ -774,14 +770,14 @@ export function ShellApp() {
     setProjectPanel({ open: true, mode: 'edit', project: raw.project })
   }, [raw?.project])
 
-  const openCreateEmployee = useCallback((defaultPositionId?: string) => {
+  const openCreateEmployee = useCallback((defaultGroup?: EmployeeGroup) => {
     if (!raw?.project) return
     setEmployeePanel({
       open: true,
       mode: 'create',
       projectId: raw.project.id,
       projectName: raw.project.name,
-      defaultPositionId,
+      defaultGroup,
       loadingConfig: false,
       snapshot: raw,
     })
@@ -855,6 +851,7 @@ export function ShellApp() {
           project_id: pid,
           employee_id: emp.id,
           position_id: emp.position_id,
+          group: emp.group,
           name: emp.name,
           channel_id: emp.channel_id,
           model: emp.model,
@@ -874,15 +871,49 @@ export function ShellApp() {
     }
   }, [client, raw, afterWrite, toast])
 
-  const openCreatePosition = useCallback((dimension: PositionDimension = 'execution') => {
-    setPositionPanel({ open: true, mode: 'create', defaultDimension: dimension })
+  const handleChangeEmployeeGroup = useCallback(async (
+    employeeId: string,
+    targetGroup: EmployeeGroup,
+  ) => {
+    if (!client || !raw?.project) return
+    const emp = raw.employees.find((e) => e.id === employeeId)
+    if (!emp) return
+    try {
+      await client.saveEmployee(
+        {
+          project_id: raw.project.id,
+          employee_id: emp.id,
+          position_id: emp.position_id,
+          group: targetGroup,
+          name: emp.name,
+          channel_id: emp.channel_id,
+          model: emp.model,
+          effort: emp.effort,
+          instructions: emp.instructions,
+          enabled: emp.enabled,
+        },
+        newRequestId(),
+      )
+      await afterWrite()
+      toast({
+        message: `已将「${emp.name}」移至${groupLabel(targetGroup)}`,
+        tone: 'done',
+      })
+    } catch (err) {
+      toast({ message: formatBridgeErrorMessage(err), tone: 'failed' })
+    }
+  }, [client, raw, afterWrite, toast])
+
+  const openCreatePosition = useCallback((defaultGroup: EmployeeGroup = 'execution') => {
+    setPositionPanel({ open: true, mode: 'create', defaultGroup })
   }, [])
 
-  const openEditPosition = useCallback((positionId: string) => {
-    const pos = raw?.positions.find((p) => p.id === positionId)
+  const openEditPosition = useCallback((positionId: string, snapOverride?: ProjectSnapshot) => {
+    const snap = snapOverride ?? raw
+    const pos = snap?.positions.find((p) => p.id === positionId)
     if (!pos) return
-    setPositionPanel({ open: true, mode: 'edit', position: pos })
-  }, [raw?.positions])
+    setPositionPanel({ open: true, mode: 'edit', position: pos, snapshot: snap })
+  }, [raw])
 
   const openArchivePosition = useCallback((positionId: string) => {
     const pos = raw?.positions.find((p) => p.id === positionId)
@@ -890,12 +921,6 @@ export function ShellApp() {
     archivePositionReqIdRef.current = null
     setArchivePositionDialog({ open: true, position: pos, archiving: false, error: null })
   }, [raw?.positions])
-
-  const openMoveEmployee = useCallback((employeeId: string) => {
-    const emp = raw?.employees.find((e) => e.id === employeeId)
-    if (!emp) return
-    setMovePositionPanel({ open: true, employee: emp })
-  }, [raw?.employees])
 
   const handleConfirmArchivePosition = useCallback(async () => {
     if (!client || !raw?.project || !archivePositionDialog.position || archivePositionDialog.archiving) return
@@ -1017,25 +1042,37 @@ export function ShellApp() {
             />
           </>
         ) : activePage === 'team' ? (
-          project && desk !== undefined ? <ManagerDesk key={desk + '/' + historyIndex} name={deskName(project, desk)}
-            rows={rows.filter(row => row.owner === desk)} selected={selectedRow} orphan={!desk} snapshot={isSnapshot}
-            onSelect={selectDeskRow} onBack={() => navigate('team')} /> :
-          <TeamPage
-            rows={rows}
-            onDesk={id => navigate('team', null, id)}
-            project={project}
-            emptyProject={empty}
-            onSelectEmployee={handleSelectEmployee}
-            onCreateProject={openCreateProject}
-            onCreatePosition={openCreatePosition}
-            onEditPosition={openEditPosition}
-            onArchivePosition={openArchivePosition}
-            onCreateEmployeeInPosition={(posId) => openCreateEmployee(posId)}
-            onEditEmployee={(id) => void openEditEmployee(id)}
-            onMoveEmployee={openMoveEmployee}
-            onToggleEmployeeEnabled={(id, nextEnabled) => void handleToggleEmployeeEnabled(id, project?.id, nextEnabled)}
-            canWrite={canWrite}
-          />
+          project && desk !== undefined ? (
+            <ManagerDesk
+              key={desk + '/' + historyIndex}
+              name={deskName(project, desk)}
+              positionName={project.positions?.find((p) => p.id === project.employees?.find((e) => e.id === desk)?.positionId)?.name}
+              rows={rows.filter((row) => row.owner === desk)}
+              selected={selectedRow}
+              orphan={!desk}
+              snapshot={isSnapshot}
+              onSelect={selectDeskRow}
+              onBack={() => navigate('team')}
+            />
+          ) : (
+            <TeamPage
+              rows={rows}
+              onDesk={(id) => navigate('team', null, id)}
+              project={project}
+              emptyProject={empty}
+              onSelectEmployee={handleSelectEmployee}
+              onCreateProject={openCreateProject}
+              onCreatePosition={openCreatePosition}
+              onEditPosition={(posId) => openEditPosition(posId)}
+              onArchivePosition={openArchivePosition}
+              onCreateEmployee={() => openCreateEmployee()}
+              onCreateEmployeeInGroup={(group) => openCreateEmployee(group)}
+              onEditEmployee={(id) => void openEditEmployee(id)}
+              onChangeEmployeeGroup={(id, targetGroup) => void handleChangeEmployeeGroup(id, targetGroup)}
+              onToggleEmployeeEnabled={(id, nextEnabled) => void handleToggleEmployeeEnabled(id, project?.id, nextEnabled)}
+              canWrite={canWrite}
+            />
+          )
         ) : activePage === 'projects' ? (
           <ProjectsPage
             project={project}
@@ -1106,6 +1143,7 @@ export function ShellApp() {
               selection={selection}
               onSelectTask={id => desk !== undefined ? openDesk(rows.find(row => row.kind === 'task' && row.id === id)) : handleSelectTask(id)}
               onEditEmployee={(id) => void openEditEmployee(id)}
+              onEditPosition={(posId) => openEditPosition(posId)}
               canWrite={canWrite}
               activePage={activePage}
               inDesk={activePage === 'team' && desk !== undefined}
@@ -1161,9 +1199,15 @@ export function ShellApp() {
         positions={(employeePanel.snapshot?.project.id === raw?.project.id ? raw?.positions : employeePanel.snapshot?.positions) ?? raw?.positions ?? []}
         channels={(employeePanel.snapshot?.project.id === raw?.project.id ? raw?.channels : employeePanel.snapshot?.channels) ?? raw?.channels ?? []}
         employee={employeePanel.employee}
-        defaultPositionId={employeePanel.defaultPositionId}
+        defaultGroup={employeePanel.defaultGroup}
+        pendingCount={
+          employeePanel.mode === 'edit' && employeePanel.employee
+            ? rows.filter((r) => r.pending && r.owner === employeePanel.employee?.id).length
+            : 0
+        }
         loadingProjectConfig={employeePanel.loadingConfig}
         client={client}
+        onEditPosition={(posId) => openEditPosition(posId, employeePanel.snapshot?.project.id === raw?.project.id ? raw : employeePanel.snapshot)}
         onRefreshProject={async () => {
           await afterWrite()
         }}
@@ -1176,48 +1220,36 @@ export function ShellApp() {
         }}
       />
 
-      {raw?.project && (
-        <PositionPanel
-          open={positionPanel.open}
-          onOpenChange={(open) => setPositionPanel((prev) => ({ ...prev, open }))}
-          mode={positionPanel.mode}
-          projectId={raw.project.id}
-          projectName={raw.project.name}
-          positions={raw.positions}
-          position={positionPanel.position}
-          defaultDimension={positionPanel.defaultDimension}
-          pendingCount={
-            positionPanel.position
-              ? rows.filter((r) => r.pending && r.owner === positionPanel.position?.id).length
-              : 0
-          }
-          members={
-            positionPanel.position
-              ? raw.employees.filter((e) => e.position_id === positionPanel.position?.id)
-              : []
-          }
-          channels={raw.channels}
-          client={client}
-          onAfterWrite={async () => {
-            await afterWrite()
-          }}
-        />
-      )}
-
-      {raw?.project && (
-        <MovePositionPanel
-          open={movePositionPanel.open}
-          onOpenChange={(open) => setMovePositionPanel((prev) => ({ ...prev, open }))}
-          projectId={raw.project.id}
-          projectName={raw.project.name}
-          employee={movePositionPanel.employee}
-          positions={raw.positions}
-          client={client}
-          onAfterWrite={async () => {
-            await afterWrite()
-          }}
-        />
-      )}
+      {(() => {
+        const posSnap = (positionPanel.snapshot?.project.id === raw?.project.id ? raw : positionPanel.snapshot) ?? raw
+        if (!posSnap?.project) return null
+        return (
+          <PositionPanel
+            open={positionPanel.open}
+            onOpenChange={(open) => setPositionPanel((prev) => ({ ...prev, open }))}
+            mode={positionPanel.mode}
+            projectId={posSnap.project.id}
+            projectName={posSnap.project.name}
+            positions={posSnap.positions}
+            position={positionPanel.position}
+            defaultGroup={positionPanel.defaultGroup}
+            members={
+              positionPanel.position
+                ? posSnap.employees.filter((e) => e.position_id === positionPanel.position?.id)
+                : []
+            }
+            channels={posSnap.channels}
+            client={client}
+            onEditEmployee={(empId) => {
+              setPositionPanel((prev) => ({ ...prev, open: false }))
+              void openEditEmployee(empId, posSnap.project.id)
+            }}
+            onAfterWrite={async () => {
+              await afterWrite()
+            }}
+          />
+        )
+      })()}
 
       {archivePositionDialog.position && (() => {
         const archiveSummary = getArchivePositionSummary(
