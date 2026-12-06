@@ -334,7 +334,7 @@ describe('UsageOverview', () => {
     )
 
     expect(container.textContent).toContain('未知')
-    expect(container.textContent).toContain('暂无 Crew 员工用量采样')
+    expect(container.textContent).toContain('暂无本机用量采样')
     expect(container.querySelector('svg')).toBeNull()
   })
 

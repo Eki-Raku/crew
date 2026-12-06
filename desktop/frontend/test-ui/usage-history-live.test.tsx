@@ -144,7 +144,7 @@ describe('ShellApp 真实 token 用量接入', () => {
     const card = within(await screen.findByRole('region', { name: 'token 消耗' }))
     expect(await card.findByText('未知')).toBeVisible()
     expect(card.getByText('token 消耗')).toBeVisible()
-    expect(card.getByText('暂无 Crew 员工用量采样')).toBeVisible()
+    expect(card.getByText('暂无本机用量采样')).toBeVisible()
     expect(screen.queryByText('预览数据')).toBeNull()
   })
 

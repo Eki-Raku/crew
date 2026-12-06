@@ -22,7 +22,7 @@ describe('首页监控与员工筛选', () => {
     expect(bars.map(rect => rect.textContent)).toEqual(['12-04 - 交付: 8', '12-04 - 签收通过: 1', '12-04 - 退回: 1'])
     expect(container).not.toHaveTextContent('成功率')
     const tokenPanel = screen.getByRole('region', { name: 'token 消耗' })
-    expect(tokenPanel.textContent).toBe('token 消耗未知暂无 Crew 员工用量采样')
+    expect(tokenPanel.textContent).toBe('token 消耗未知暂无本机用量采样')
     expect(tokenPanel.querySelector('svg, rect, [role="img"]')).toBeNull()
     expect(container.querySelector('.cw-shell__home-stats-grid')?.querySelectorAll('.ui-stat-card')).toHaveLength(4)
     expect(screen.queryByRole('heading', { name: '智能体健康' })).toBeNull()

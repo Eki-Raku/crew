@@ -38,7 +38,7 @@ export function UsagePage({
         <div className="cw-shell__usage-page-header">
           <div>
             <h1 className="cw-shell__home-h1">用量</h1>
-            <div className="cw-shell__home-timestamp">只统计 Crew 员工的用量</div>
+            <div className="cw-shell__home-timestamp">本机全部用量</div>
           </div>
           {preview && <small className="cw-shell__preview-badge">预览数据</small>}
         </div>

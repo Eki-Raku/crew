@@ -109,7 +109,9 @@ export function SettingsPage({
 
               const sampleStates = status?.channel_sample_state ?? []
               const summary = resolveChannelSampleSummary(sampleStates, ch)
-              const isClaude = resolveChannelMarkKind(ch.id, ch.provider) === 'claude'
+              const markKind = resolveChannelMarkKind(ch.id, ch.provider)
+              const isClaude = markKind === 'claude'
+              const isAntigravity = markKind === 'antigravity'
               const inlineError = inlineErrors[ch.id]
 
               return (
@@ -127,6 +129,11 @@ export function SettingsPage({
                     {summary.webUnavailableNote && (
                       <div className="cw-shell__quota-muted-note">
                         {summary.webUnavailableNote}
+                      </div>
+                    )}
+                    {isAntigravity && (
+                      <div className="cw-shell__quota-muted-note">
+                        通过官方命令 agy --print /usage 读取额度。
                       </div>
                     )}
                     {isClaude && (
@@ -156,8 +163,8 @@ export function SettingsPage({
                     <Switch
                       checked={webReadEnabled}
                       onChange={(next) => void handleToggle(ch, next)}
-                      label="网页读取"
-                      aria-label={`${shortName} 网页读取`}
+                      label={isAntigravity ? '官方命令读取' : '网页读取'}
+                      aria-label={`${shortName} ${isAntigravity ? '官方命令读取' : '网页读取'}`}
                     />
                     <Button
                       variant="secondary"

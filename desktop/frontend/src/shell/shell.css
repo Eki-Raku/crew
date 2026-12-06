@@ -1041,7 +1041,8 @@
   white-space: nowrap;
 }
 
-.cw-shell__employee-icon-meta svg {
+.cw-shell__employee-icon-meta svg,
+.cw-shell__employee-icon-meta img {
   vertical-align: -2px;
   margin-right: 4px;
 }

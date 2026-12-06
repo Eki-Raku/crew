@@ -1,3 +1,4 @@
+import { resolveChannelMarkKind } from '../ui/icons'
 import type { QuotaReading, QuotaSampleState, QuotaStatusResult } from './types'
 
 export const QUOTA_ERROR_LABELS: Record<string, string> = {
@@ -10,12 +11,12 @@ export const QUOTA_ERROR_LABELS: Record<string, string> = {
   tos_blocked: '厂商拒绝·已自动关闭',
   disabled: '已关闭',
   keychain_denied: '钥匙串访问被拒绝，可在系统弹窗中重新允许',
-  credential_incomplete: '登录信息缺少网页读取所需字段，已改用 agy usage',
+  credential_incomplete: '登录信息缺少网页读取所需字段',
 }
 
 export const QUOTA_SOURCE_LABELS: Record<string, string> = {
   web: '网页',
-  'agy-usage': 'agy usage',
+  'agy-usage': 'agy --print /usage',
   'app-server': '官方 CLI',
   rollout: '会话日志',
   'stream-json': '会话日志',
@@ -42,8 +43,10 @@ export function formatWebUnavailableNote(sourceLabel: string): string {
 /** 从 channel_sample_state 汇总最近成功（含来源）、有效错误（过滤过期错误）与网页不可用回退提示 */
 export function resolveChannelSampleSummary(
   sampleStates: QuotaSampleState[],
-  _channel?: { id?: string; provider?: string },
+  channel?: { id?: string; provider?: string },
 ): ChannelSampleSummary {
+  const isAntigravity = resolveChannelMarkKind(channel?.id, channel?.provider) === 'antigravity'
+
   const latestSuccessState = sampleStates
     .filter((s) => Boolean(s.last_success_at) && Number.isFinite(Date.parse(s.last_success_at!)))
     .sort((a, b) => Date.parse(b.last_success_at!) - Date.parse(a.last_success_at!))[0]
@@ -58,7 +61,7 @@ export function resolveChannelSampleSummary(
       : formatQuotaLocalDateTime(latestSuccessAt)
     : '未知'
 
-  const webState = sampleStates.find((s) => s.source === 'web')
+  const webState = isAntigravity ? undefined : sampleStates.find((s) => s.source === 'web')
   const webErrMs = webState?.last_error_at ? Date.parse(webState.last_error_at) : NaN
   const webOkMs = webState?.last_success_at ? Date.parse(webState.last_success_at) : NaN
   const webErrorIsActive =
@@ -81,7 +84,7 @@ export function resolveChannelSampleSummary(
   const isWebFallbackCode =
     webState?.last_error_code === 'not_signed_in' ||
     webState?.last_error_code === 'credential_incomplete'
-  const showWebUnavailableNote = webErrorIsActive && isWebFallbackCode && hasFallbackSuccess
+  const showWebUnavailableNote = !isAntigravity && webErrorIsActive && isWebFallbackCode && hasFallbackSuccess
   const fallbackSourceLabel = latestNonWebSuccessState
     ? (quotaSourceLabel(latestNonWebSuccessState.source) ?? latestNonWebSuccessState.source)
     : null
@@ -89,6 +92,7 @@ export function resolveChannelSampleSummary(
   const activeErrorState = sampleStates
     .filter((s) => {
       if (!s.last_error_code) return false
+      if (isAntigravity && s.source === 'web') return false
       if (showWebUnavailableNote && s.source === 'web') return false
       const errMs = s.last_error_at ? Date.parse(s.last_error_at) : NaN
       const ownOkMs = s.last_success_at ? Date.parse(s.last_success_at) : NaN

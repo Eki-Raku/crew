@@ -1,4 +1,9 @@
 /** UI Kit 图标库 — 线性 SVG，16/14px，线宽 1.5，currentColor */
+import antigravityIconUrl from '../assets/channel-icons/antigravity.svg?url'
+import claudeIconUrl from '../assets/channel-icons/claude.svg?url'
+import geminiIconUrl from '../assets/channel-icons/gemini.svg?url'
+import grokIconUrl from '../assets/channel-icons/grok.svg?url'
+import openaiIconUrl from '../assets/channel-icons/openai.svg?url'
 
 export function IconCheck({ size = 16, ...props }: { size?: 14 | 16; [key: string]: unknown }) {
   return (
@@ -201,80 +206,6 @@ export function PanelRight({ size = 16, ...props }: { size?: 14 | 16; [key: stri
   )
 }
 
-export interface ChannelMarkProps {
-  size?: number
-  [key: string]: unknown
-}
-
-/** Crew 自有渠道印记（monogram）：Codex -> CX */
-export function IconChannelCodex({ size = 14, ...props }: ChannelMarkProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      data-channel-icon="codex"
-      {...props}
-    >
-      <rect x="0.75" y="0.75" width="12.5" height="12.5" rx="3" />
-      <path d="M6 4.75H4.25a1 1 0 0 0-1 1v2.5a1 1 0 0 0 1 1H6" />
-      <path d="M7.5 4.75l3.25 4.5M10.75 4.75l-3.25 4.5" />
-    </svg>
-  )
-}
-
-/** Crew 自有渠道印记（monogram）：Claude / Anthropic -> CL */
-export function IconChannelClaude({ size = 14, ...props }: ChannelMarkProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      data-channel-icon="claude"
-      {...props}
-    >
-      <rect x="0.75" y="0.75" width="12.5" height="12.5" rx="3" />
-      <path d="M6 4.75H4.25a1 1 0 0 0-1 1v2.5a1 1 0 0 0 1 1H6" />
-      <path d="M7.75 4.75v4.5h3" />
-    </svg>
-  )
-}
-
-/** Crew 自有渠道印记（monogram）：Antigravity -> AG */
-export function IconChannelAntigravity({ size = 14, ...props }: ChannelMarkProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      data-channel-icon="antigravity"
-      {...props}
-    >
-      <rect x="0.75" y="0.75" width="12.5" height="12.5" rx="3" />
-      <path d="M3.25 9.25 4.75 4.75 6.25 9.25M3.7 7.8h2.1" />
-      <path d="M10.75 5.4V4.75H8.5a1 1 0 0 0-1 1v2.5a1 1 0 0 0 1 1h2.25V7.1H9.4" />
-    </svg>
-  )
-}
-
 export interface ChannelIconProps {
   id?: string
   provider?: string
@@ -282,7 +213,15 @@ export interface ChannelIconProps {
   [key: string]: unknown
 }
 
-export type ChannelMarkKind = 'codex' | 'claude' | 'antigravity'
+export type ChannelMarkKind = 'codex' | 'claude' | 'antigravity' | 'grok' | 'gemini'
+
+const CHANNEL_ICON_URLS: Record<ChannelMarkKind, string> = {
+  codex: openaiIconUrl,
+  claude: claudeIconUrl,
+  antigravity: antigravityIconUrl,
+  grok: grokIconUrl,
+  gemini: geminiIconUrl,
+}
 
 export function resolveChannelMarkKind(id?: string, provider?: string): ChannelMarkKind | null {
   const candidates = [provider, id]
@@ -306,27 +245,60 @@ export function resolveChannelMarkKind(id?: string, provider?: string): ChannelM
     if (c === 'antigravity' || c.startsWith('antigravity-') || c.startsWith('antigravity_') || c.endsWith(':antigravity')) {
       return 'antigravity'
     }
+    if (
+      c === 'grok' ||
+      c === 'xai' ||
+      c.startsWith('grok-') ||
+      c.startsWith('grok_') ||
+      c.startsWith('xai-') ||
+      c.startsWith('xai_') ||
+      c.endsWith(':grok') ||
+      c.endsWith(':xai')
+    ) {
+      return 'grok'
+    }
+    if (c === 'gemini' || c.startsWith('gemini-') || c.startsWith('gemini_') || c.endsWith(':gemini')) {
+      return 'gemini'
+    }
   }
   return null
 }
 
-/** 渠道短名：codex -> Codex, claude -> Claude, antigravity -> Antigravity；未知渠道去掉末尾「 订阅」 */
+/** 渠道短名：codex -> Codex, claude -> Claude, antigravity -> Antigravity, grok -> Grok, gemini -> Gemini；未知渠道去掉末尾「 订阅」 */
 export function channelShortName(channel: { id?: string; name?: string; provider?: string }): string {
   const kind = resolveChannelMarkKind(channel.id, channel.provider)
   if (kind === 'codex') return 'Codex'
   if (kind === 'claude') return 'Claude'
   if (kind === 'antigravity') return 'Antigravity'
+  if (kind === 'grok') return 'Grok'
+  if (kind === 'gemini') return 'Gemini'
   const raw = (channel.name ?? channel.id ?? '').trim()
   const stripped = raw.endsWith(' 订阅') ? raw.slice(0, -' 订阅'.length).trim() : raw
   return stripped || (channel.id?.trim() || '未知')
 }
 
-/** 按渠道 id / provider 渲染 Crew 自有印记，未知渠道回退为首字母圆圈 */
+/** 按渠道 id / provider 渲染真实应用图标（<img>），未知渠道回退为首字母圆圈 */
 export function ChannelIcon({ id, provider, size = 14, ...props }: ChannelIconProps) {
   const kind = resolveChannelMarkKind(id, provider)
-  if (kind === 'codex') return <IconChannelCodex size={size} {...props} />
-  if (kind === 'claude') return <IconChannelClaude size={size} {...props} />
-  if (kind === 'antigravity') return <IconChannelAntigravity size={size} {...props} />
+  if (kind) {
+    const { style, ...restProps } = props
+    return (
+      <img
+        src={CHANNEL_ICON_URLS[kind]}
+        width={size}
+        height={size}
+        alt=""
+        aria-hidden="true"
+        data-channel-icon={kind}
+        style={{
+          display: 'inline-block',
+          flexShrink: 0,
+          ...(typeof style === 'object' && style !== null ? (style as Record<string, unknown>) : {}),
+        }}
+        {...restProps}
+      />
+    )
+  }
 
   const fallbackSource = (id ?? provider ?? '?').trim()
   const letter = (fallbackSource[0] ?? '?').toUpperCase()

@@ -246,7 +246,7 @@ export interface BriefPickResult {
   markdown: string
 }
 
-/** Token 用量桶（Crew 员工归属用量）— 一个桶 = 一小时的一个渠道×模型的归属用量 */
+/** Token 用量桶（本机全部用量）— 一个桶 = 一小时的一个渠道×模型的用量 */
 export interface TokenUsageBucket {
   /** 小时开始时刻（UTC instant） */
   start: string

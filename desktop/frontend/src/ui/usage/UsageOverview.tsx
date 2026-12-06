@@ -138,7 +138,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
         </div>
         <div className="ui-usage-overview__unknown">
           <div className="ui-usage-overview__unknown-label">未知</div>
-          <div className="ui-usage-overview__note">暂无 Crew 员工用量采样</div>
+          <div className="ui-usage-overview__note">暂无本机用量采样</div>
         </div>
       </div>
     )

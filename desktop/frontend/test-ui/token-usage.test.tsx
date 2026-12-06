@@ -19,7 +19,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '?')
 })
 
-describe('Crew 员工 token 消耗与用量页', () => {
+describe('本机全部 token 消耗与用量页', () => {
   it('无用量时首页卡片显示未知态，无预览徽标且无图表元素', () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
@@ -29,7 +29,7 @@ describe('Crew 员工 token 消耗与用量页', () => {
     )
     const card = screen.getByRole('region', { name: 'token 消耗' })
     expect(within(card).getByText('未知')).toBeVisible()
-    expect(within(card).getByText('暂无 Crew 员工用量采样')).toBeVisible()
+    expect(within(card).getByText('暂无本机用量采样')).toBeVisible()
     expect(within(card).queryByText('预览数据')).toBeNull()
     expect(card.querySelector('svg, rect, [role="img"]')).toBeNull()
     const events = within(screen.getByRole('region', { name: '近 7 天任务事件' }))
@@ -74,7 +74,7 @@ describe('Crew 员工 token 消耗与用量页', () => {
     // 点击「查看明细」跳转到「用量」页
     await user.click(card.getByRole('button', { name: '查看明细' }))
     expect(screen.getByRole('heading', { name: '用量', level: 1 })).toBeVisible()
-    expect(screen.getByText('只统计 Crew 员工的用量')).toBeVisible()
+    expect(screen.getByText('本机全部用量')).toBeVisible()
 
     // 渠道与模型 Tabs 与精确表格单元格
     const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))
@@ -107,9 +107,9 @@ describe('Crew 员工 token 消耗与用量页', () => {
     await user.click(screen.getByRole('menuitem', { name: '用量' }))
 
     expect(screen.getByRole('heading', { name: '用量', level: 1 })).toBeVisible()
-    expect(screen.getByText('只统计 Crew 员工的用量')).toBeVisible()
+    expect(screen.getByText('本机全部用量')).toBeVisible()
     expect(screen.getByText('未知')).toBeVisible()
-    expect(screen.getByText('暂无 Crew 员工用量采样')).toBeVisible()
+    expect(screen.getByText('暂无本机用量采样')).toBeVisible()
     expect(screen.queryByText('预览数据')).toBeNull()
   })
 
@@ -117,7 +117,7 @@ describe('Crew 员工 token 消耗与用量页', () => {
     window.history.replaceState({}, '', '?data=snapshot&page=usage')
     const { unmount } = render(<UiProvider><ShellApp /></UiProvider>)
     await screen.findByRole('heading', { name: '用量', level: 1 })
-    expect(screen.getByText('只统计 Crew 员工的用量')).toBeVisible()
+    expect(screen.getByText('本机全部用量')).toBeVisible()
     unmount()
 
     window.history.replaceState({}, '', '?data=snapshot&page=employees&preview=employees')

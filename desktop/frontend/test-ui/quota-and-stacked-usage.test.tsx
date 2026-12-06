@@ -294,7 +294,7 @@ describe('D. Settings page quota controls', () => {
 
     const formatted = formatQuotaLocalDateTime(webSuccessAt)
     expect(screen.getByText(`最近成功：${formatted} · 网页`)).toBeVisible()
-    expect(screen.getByText(`最近成功：${formatted} · agy usage`)).toBeVisible()
+    expect(screen.getByText(`最近成功：${formatted} · agy --print /usage`)).toBeVisible()
     expect(screen.getByText(`最近成功：${formatted} · 会话日志`)).toBeVisible()
     expect(screen.getByText(`最近成功：${formatted} · 官方 CLI`)).toBeVisible()
     expect(screen.queryByText('最近错误：未登录')).toBeNull()
@@ -325,9 +325,9 @@ describe('D. Settings page quota controls', () => {
     expect(screen.getByText('最近错误：未登录')).toBeVisible()
   })
 
-  it('renders Claude keychain note, new error code labels, and Antigravity credential_incomplete muted line instead of error', () => {
+  it('renders Claude keychain note, Antigravity official command switch/note without web fallback, and hides stale web errors for Antigravity', () => {
     expect(quotaErrorLabel('keychain_denied')).toBe('钥匙串访问被拒绝，可在系统弹窗中重新允许')
-    expect(quotaErrorLabel('credential_incomplete')).toBe('登录信息缺少网页读取所需字段，已改用 agy usage')
+    expect(quotaErrorLabel('credential_incomplete')).toBe('登录信息缺少网页读取所需字段')
 
     const noopUpdate = vi.fn(async (channelId: string, webReadEnabled: boolean): Promise<QuotaStatusResult> => ({
       channel_id: channelId,
@@ -374,11 +374,14 @@ describe('D. Settings page quota controls', () => {
       screen.getByText('首次读取会请求访问钥匙串中的 Claude Code 登录信息，请在系统弹窗中点“允许”。Crew 只在读取时使用，不保存。'),
     ).toBeVisible()
     expect(screen.getByText('最近错误：钥匙串访问被拒绝，可在系统弹窗中重新允许')).toBeVisible()
-    expect(screen.getByText('网页读取不可用：未找到可用于网页读取的登录信息，当前通过 agy usage 读取')).toBeVisible()
-    expect(screen.queryByText('最近错误：登录信息缺少网页读取所需字段，已改用 agy usage')).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Claude 网页读取' })).toBeVisible()
+    expect(screen.getByRole('switch', { name: 'Antigravity 官方命令读取' })).toBeVisible()
+    expect(screen.getByText('通过官方命令 agy --print /usage 读取额度。')).toBeVisible()
+    expect(screen.queryByText(/网页读取不可用/)).toBeNull()
+    expect(screen.queryByText('最近错误：登录信息缺少网页读取所需字段')).toBeNull()
   })
 
-  it('shows muted fallback note for web not_signed_in at equal timestamp with agy-usage success and hides 最近错误', () => {
+  it('shows muted fallback note for Codex web not_signed_in with CLI success, while Antigravity never shows web-unavailable fallback', () => {
     const noopUpdate = vi.fn(async (channelId: string, webReadEnabled: boolean): Promise<QuotaStatusResult> => ({
       channel_id: channelId,
       settings: { web_read_enabled: webReadEnabled, disabled_reason: null },
@@ -422,8 +425,8 @@ describe('D. Settings page quota controls', () => {
       </UiProvider>,
     )
 
-    expect(screen.getByText('网页读取不可用：未找到可用于网页读取的登录信息，当前通过 agy usage 读取')).toBeVisible()
     expect(screen.getByText('网页读取不可用：未找到可用于网页读取的登录信息，当前通过 官方 CLI 读取')).toBeVisible()
+    expect(screen.queryByText(/当前通过 agy/)).toBeNull()
     expect(screen.queryByText('最近错误：未登录')).toBeNull()
   })
 
