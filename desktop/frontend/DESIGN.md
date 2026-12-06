@@ -1,5 +1,5 @@
 ---
-version: 0.7.2
+version: 0.7.3
 name: Crew Desktop
 status: final-choices-locked
 date: 2026-12-06
@@ -58,7 +58,7 @@ motion: { fast: 100ms, base: 160ms, ease: "cubic-bezier(0.2, 0, 0, 1)" }
 
 | 项 | 值 |
 |---|---|
-| 版本 | 0.7.2 |
+| 版本 | 0.7.3 |
 | 适用 | `desktop/frontend` 的公共层（`src/styles`、`src/components`、`src/app` 外壳、`src/frame` 顶栏脚栏的 token 迁移） |
 | 不适用 | 业务页内容编排（由前端业务 Codex GPT-6.2 Astra Low 按本文的组件接入） |
 | 主题 | 只做浅色；深色变量保留名字，取值暂等于浅色（§4.1） |
@@ -1634,9 +1634,621 @@ npm run test:ui     # UI 测试必须通过
 
 ---
 
+## 18. 新建与编辑交互（0.7.3）
+
+本节定义新版桌面壳（`src/shell`）中**项目、员工、团队（岗位分组）**的新建、编辑、归档与员工移岗交互规格，以及配套公共组件（`src/ui`）的 props 与行为契约。
+
+### 18.1 信息优先级与交互总则
+
+> 遵循 §2-13：先写信息优先级，再写组件与排布。
+
+- **用户的第一问题**：我如何不离开当前列表上下文，快速创建或修改项目、员工与岗位配置，并在保存后立刻看到生效结果？
+- **信息优先级**：
+  - **主级（Primary）**：当前正在创建/编辑的对象标识（面板标题 + 必填核心字段：项目名与目录 / 员工名、岗位与渠道 / 岗位名）与唯一提交主操作。
+  - **次级（Secondary）**：可选配置（模型型号、思考强度、专属工作说明、启用开关）、行内字段校验反馈、已停用渠道的即时启用提示。
+  - **再次（Tertiary）**：模型说明来源与抓取时间、路径选择辅助提示、归档入口（置于编辑态页脚左侧，低视觉干扰）。
+- **首屏不显示什么**：渠道登录向导、CLI 安装检测阻断条、原始配置 JSON、后端内部 UUID、以及跨对象嵌套表单（新建员工时项目无岗位触发的极简行内新建岗位除外）。
+
+**核心形态与硬性合规**：
+1. **右侧滑出抽屉（`SidePanel`），不跳页、不做居中大弹窗**：借鉴 CC Switch（MIT）的 `sheet.tsx` / `AddProviderDialog.tsx` / `EditProviderDialog.tsx` / `FullScreenPanel.tsx` 模式，保持左侧工作区可见、列表上下文不丢失。居中 `Dialog`（§6.13）**仅**用于「未保存改动确认」与「危险操作（归档）确认」。
+2. **严格遵守本规范视觉基线**：浅色模式（`--cw-surface` `#ffffff` 面板面、`--cw-canvas` `#f6f6f5` 禁用/辅底）、暖灰发丝边（`--cw-border` / `--cw-border-control` / `--cw-border-strong`）、单一靛强调色（`--cw-accent` `#4a44c4`）、13px 正文与 5 档字阶、字重仅 400 / 600、4px 刻度间距（§4.3）、终端信息密度（控件 32px / sm 26px）。
+3. **零左侧单边色线（§2-12）**：面板内字段分组、行内校验报错、停用渠道提示、模型回落提示均**禁止**左侧竖条或竖线，一律用 `14px` 图标 + `12px` 文字或 `1px --cw-border` 顶/底分隔线表达。
+4. **操作区上限（§6.1 / §6.18）**：任何页面操作区、工具条或 `SidePanel` 页脚，最多 **1 个主操作（`primary`）+ 2 个次操作（`secondary` / `ghost` / `danger`）**。`SidePanel` 打开时遮罩覆盖底层页面，其页脚拥有当前视图唯一的可用 `primary` 按钮。
+5. **渠道与数量展示统一**：
+   - 渠道出现处（下拉触发器、下拉选项、模型来源说明、停用提示）一律显示 **`ChannelIcon`（14px 真实应用图标）+ `channelShortName` 短名**，完整渠道名放入 `title` / `aria-label`（§6.30）。
+   - 数量（岗位人数、影响员工数、候选模型数、任务数等）一律走 **`formatCompactCount`**（§15B，K/M/B 统一格式；`0` 显示 `"0"`，未知显示 `"—"`，文字型缺失显示 `"未知"`，严禁把 `0` 混同为未知）。
+6. **无门槛保存（`contracts/mvp.md`）**：保存员工或项目**不要求**渠道已登录、CLI 已安装或模型探测通过；模型候选读不到时允许自由手填并如实标注状态，不阻塞提交。
+7. **右栏 Inspector 边界协调（§2-7 / §6.26）**：右栏保持只读（无内联输入框、无任务办理按钮）；仅在 `EmployeeInspector` 头部右侧提供 1 个 `ghost sm`「编辑」按钮，职责与「打开产物」一致——只用于打开 `SidePanel`，不在右栏内直接修改状态。
+
+---
+
+### 18.2 面板宽度、断点与 ASCII 线框
+
+#### 宽度与断点规格
+
+`SidePanel` 固定贴合窗口右侧（`position: fixed; top: 0; right: 0; bottom: 0`），位于 `z-index: 40`（`dialog` 层，§4.5），遮罩 `--cw-scrim`（`rgb(20 20 19 / 18%)`）覆盖全窗，防止编辑期间切换顶栏项目或误点背景列表。面板按 §4.4 **不加圆角**，左侧边界为 `1px solid var(--cw-border)` + `--cw-shadow-overlay`。
+
+| 视口宽度 | 项目 / 岗位 / 移岗（`size="sm"`） | 员工（`size="md"`） | 左侧可见背景宽度 | 行为说明 |
+|---|---|---|---|---|
+| **1440px**（标准评审宽） | **440px** | **520px** | 1000px / 920px | 完整右侧抽屉；单列表单，内边距 16px，滚动仅发生在 Body |
+| **1280px**（常见笔记本宽） | **440px** | **520px** | 840px / 760px | 宽度与控件密度与 1440px 一致，不压缩控件高度 |
+| **960px–1279px** | **440px** | **520px** | 520px–759px | 同上；覆盖中栏与右栏 Inspector（右栏保持挂载不卸载） |
+| **820px–959px**（窄窗评审） | `min(440px, calc(100vw - 32px))` | `min(520px, calc(100vw - 32px))` | ≥ 32px | 保留至少 32px 左侧遮罩以维持抽屉空间感 |
+| **< 560px**（极窄窗口） | `100vw` | `100vw` | 0px | 铺满宽度，Header / Footer 仍吸顶吸底 |
+
+- **动效（§4.7）**：滑入/滑出时长 `160ms`（`--cw-motion-base`），缓动 `cubic-bezier(0.2, 0, 0, 1)`，水平位移 `16px` + 透明度过渡；`prefers-reduced-motion: reduce` 时时长降为 `0`。
+- **内部三段结构**：
+  - **Header（吸顶，最小高 56px，内边距 `12px 16px`，下沿 `1px --cw-border`）**：左侧标题（`15px 600 --cw-text`）+ 可选副标题（`12px --cw-text-3`，如所属项目名或工作目录短路径），右侧 `IconButton` 关闭按钮（`×`，`28×28` 或 `32×32`，`aria-label="关闭面板"`）。
+  - **Body（`flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain`，内边距 `16px`）**：由 `FormSection` 分组，组间 `16px` + `1px --cw-border` 顶边分隔，字段间 `12px`。
+  - **Footer（吸底，高 56px，内边距 `12px 16px`，上沿 `1px --cw-border`，`--cw-surface` 底）**：左侧 `footerStart` 放危险次操作（编辑态「归档…」），右侧放 `[取消 (secondary)] [主操作 (primary)]`（间距 `8px`），整条 Footer 严格 ≤ 1 主 + 2 次。
+
+#### ASCII 线框
+
+**线框 1：1440 / 1280 宽下 `SidePanel` 空间结构**
+
+```
+┌────────────────────────────────────────────────────────────────────────────┐
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│ 标题 15px 600                [×] │ Header (吸顶)
+│░░░░░░ 遮罩 --cw-scrim (18%) ░░░░░░░░░░░░│ 副标题 12px text-3（可选）        │
+│░░░░░░ 背景三栏保持可见且不可点击 ░░░░░░░░├──────────────────────────────────┤
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│ 分组标题 11px 600 text-3         │
+│░░░░░░ (1440宽: 左侧留 920~1000px) ░░░░░░│ 字段标签 12px 600 text-2 *       │
+│░░░░░░ (1280宽: 左侧留 760~840px)  ░░░░░░│ ┌──────────────────────────────┐ │ Body (独立滚动)
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│ │ 输入 / 下拉控件 (高 32px)     │ │
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│ └──────────────────────────────┘ │
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│ ⓘ 辅助说明 / ⊗ 行内校验报错 12px │
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│ ──────────────────────────────── │
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│ 下一分组标题…                    │
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│                                  │
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░├──────────────────────────────────┤
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│ [归档…]        [取消]  [保存]    │ Footer (吸底)
+└─────────────────────────────────────────┴──────────────────────────────────┘
+                                          ▲ 1px --cw-border + shadow-overlay
+                                          ◄──────── 440px / 520px ──────────►
+```
+
+**线框 2：新建 / 编辑项目面板（`size="sm"`，440px）**
+
+```
+┌────────────────────────────────────────┐
+│ 新建项目  /  编辑项目               [×] │
+│ 仅登记本机工作目录，不改动磁盘文件       │  ← 仅编辑/说明需要时简短一行
+├────────────────────────────────────────┤
+│ 基本信息                               │
+│                                        │
+│ 项目名称 *                              │
+│ ┌────────────────────────────────────┐ │
+│ │ 例如：Crew 桌面端                   │ │  32px TextInput
+│ └────────────────────────────────────┘ │
+│                                        │
+│ 工作目录 *                              │
+│ ┌──────────────────────────┐ ┌───────┐ │
+│ │ /Users/name/work/crew    │ │选择目录│ │  mono 12px + secondary 32px
+│ └──────────────────────────┘ └───────┘ │
+│ 填写本机可访问的绝对路径，支持中文与空格 │  12px text-3 hint
+│                                        │
+│ (若提交失败，此处显示行内错误：          │
+│  ⊗ 指定目录不存在或无法访问，请重新选择) │  无底色、无左色条
+├────────────────────────────────────────┤
+│ [归档项目]（仅编辑态）   [取消] [创建/保存]│  danger + secondary + primary
+└────────────────────────────────────────┘
+```
+
+**线框 3：新建 / 编辑员工面板（`size="md"`，520px）**
+
+```
+┌──────────────────────────────────────────────┐
+│ 新建员工  /  编辑员工                     [×] │
+│ 所属项目：{项目名}                            │
+├──────────────────────────────────────────────┤
+│ 身份与归属                                   │
+│                                              │
+│ 岗位 *                         [+ 新建岗位]  │  ← 仅项目 0 岗位或需快捷建岗时显示 ghost 链接
+│ ┌──────────────────────────────────────────┐ │
+│ │ 前端架构                              ▾  │ │  Select (32px)
+│ └──────────────────────────────────────────┘ │
+│                                              │
+│ 员工名字 *                                   │
+│ ┌──────────────────────────────────────────┐ │
+│ │ 例如：前端工程师                          │ │  TextInput (32px)
+│ └──────────────────────────────────────────┘ │
+│ ──────────────────────────────────────────── │
+│ 渠道与模型                                   │
+│                                              │
+│ 订阅渠道 *                                   │
+│ ┌──────────────────────────────────────────┐ │
+│ │ [ChannelIcon] Codex                   ▾  │ │  Select（每项含 ChannelIcon + 短名 + 停用标注）
+│ └──────────────────────────────────────────┘ │
+│ (若所选渠道已停用：                           │
+│  ! Codex 当前已停用，仍可保存；派发前需启用 [启用渠道]) │  无左色条，sm ghost 动作
+│                                              │
+│ 模型型号                                     │
+│ ┌──────────────────────────────────────────┐ │
+│ │ gpt-5.4                               ▾  │ │  Combobox（可选候选 + 允许自由输入）
+│ └──────────────────────────────────────────┘ │
+│ 留空将沿用所选渠道默认模型；                  │
+│ 候选读不到时显示：「未能读取模型候选，可直接   │
+│ 输入模型标识；留空将使用渠道默认」            │
+│                                              │
+│ 思考强度                                     │
+│ ┌──────────────────────────────────────────┐ │
+│ │ 沿用渠道默认                           ▾  │ │  Select：默认 / low / medium / high / xhigh
+│ └──────────────────────────────────────────┘ │
+│ ──────────────────────────────────────────── │
+│ 工作说明与状态                               │
+│                                              │
+│ 专属工作说明                                 │
+│ ┌──────────────────────────────────────────┐ │
+│ │ 说明该员工的职责边界与交付要求（可选）     │ │  Textarea（3–10 行自动增高，⌘↵ 提交）
+│ │                                          │ │
+│ └──────────────────────────────────────────┘ │
+│                                              │
+│ [●━━] 启用该员工                             │  Switch（停用后保留配置，不可派发新任务）
+├──────────────────────────────────────────────┤
+│                          [取消]   [创建/保存] │  1 secondary + 1 primary
+└──────────────────────────────────────────────┘
+```
+
+**线框 4：团队（岗位分组）新建 / 编辑与员工移岗面板（`size="sm"`，440px）**
+
+```
+┌────────────────────────────────────────┐
+│ 新建岗位  /  编辑岗位               [×] │
+│ 所属项目：{项目名}                      │
+├────────────────────────────────────────┤
+│ 岗位信息                               │
+│                                        │
+│ 岗位名称 *                              │
+│ ┌────────────────────────────────────┐ │
+│ │ 例如：前端架构 / 安全审计           │ │  32px TextInput
+│ └────────────────────────────────────┘ │
+│ ────────────────────────────────────── │  ← 以下区块仅编辑态显示
+│ 该岗位成员 · {formatCompactCount(n)} 人 │
+│                                        │
+│ [方块] 林岚 · [图标] Codex    [移岗 ▾] │  高 40px 紧凑行，纯键盘可达
+│ [方块] 陈实 · [图标] Claude   [移岗 ▾] │  点击「移岗」弹出目标岗位菜单（排除当前岗位）
+│ (0 人时显示一行 text-3：该岗位暂无员工) │
+├────────────────────────────────────────┤
+│ [归档岗位]（仅编辑态）   [取消] [创建/保存]│  danger + secondary + primary
+└────────────────────────────────────────┘
+```
+
+**线框 5：归档二次确认与未保存改动确认 `Dialog`（居中，宽 440px，z: 45）**
+
+```
+┌────────────────────────────────────────┐
+│ 归档项目「Crew 桌面端」                 │  15px 600
+│                                        │
+│ 归档后该项目将从工作区列表隐藏，不再     │  13px text-2
+│ 参与自动轮询。本机目录中的文件不会被     │
+│ 删除：                                 │
+│ /Users/name/work/crew                  │  12px mono text-2
+│                                        │
+│ (岗位归档若仍有成员：                   │
+│  该岗位下还有 2 位员工，请先将员工移至   │
+│  其他岗位后再归档。)                    │
+│                                        │
+│                      [取消]  [归档项目] │  默认焦点在「取消」；确认按钮 variant="danger"
+└────────────────────────────────────────┘
+```
+
+---
+
+### 18.3 入口矩阵、空状态与行/Inspector 进入规则
+
+#### 全应用入口矩阵
+
+| 对象 | 操作 | 入口位置 | 控件形态 | 遵守「1 主 2 次」说明 |
+|---|---|---|---|---|
+| **项目** | 新建 | ① 首页零项目提示条（`HomePage` `cw-shell__empty-project-banner`） | `Button` `variant="primary"` `size="sm"`「新建项目」 | 首页无操作条，此按钮为零项目态唯一主按钮 |
+| **项目** | 新建 | ② 顶栏项目切换下拉（`TopBar` 项目 `Menu` 底部） | 分隔线后 `MenuItem`「新建项目」（含 `IconPlus` 14px） | 零项目时顶栏项目按钮下拉同样可点击进入 |
+| **项目** | 新建 | ③ 项目空间页（`ProjectsPage`） | 有项目时：页头右侧 `Button` `variant="secondary"` `size="sm"`「新建项目」；零项目时：`EmptyState` 内 `Button` `variant="primary"`「新建项目」 | 有项目时 `ActionBar` 占用页面唯一 `primary`，故页头降为 `secondary` |
+| **项目** | 编辑 / 归档 | ① 顶栏项目切换下拉（`TopBar`）<br>② 项目空间页页头右侧（`ProjectsPage`） | ① 菜单项「编辑当前项目」（位于「新建项目」上方）<br>② `Button` `variant="ghost"` `size="sm"`「编辑项目」 | 项目空间页页头共 2 个次按钮（`编辑项目` + `新建项目`），零 `primary` 冲突 |
+| **员工** | 新建 | ① 员工页工具条右侧（`EmployeesPage` `Toolbar` `actions`）<br>② 员工页空状态（`EmptyState`）<br>③ 团队页岗位分组头 `⋯` 菜单 | ① `Button` `variant="primary"` `size="sm"`「新建员工」<br>② `EmptyState` 内 `primary` 按钮「新建员工」<br>③ 菜单项「在此岗位新建员工」（预填该 `position_id`） | 员工页无任务办理 `ActionBar`，工具条「新建员工」为该页唯一 `primary` |
+| **员工** | 编辑 | ① 员工页列表行尾部<br>② 右栏 `EmployeeInspector` 头部右侧<br>③ 团队页员工行尾部 `⋯` 菜单 | ① 悬停/键盘聚焦可见 `Button` `variant="ghost"` `size="sm"`「编辑」+ `⋯` 菜单（编辑 / 停用或启用）<br>② `Button` `variant="ghost"` `size="sm"`「编辑」<br>③ 菜单项「编辑员工」/「移至其他岗位」/「停用或启用」 | 列表行与 Inspector 均只用 `ghost sm`，不产生额外实色按钮 |
+| **团队（岗位）** | 新建 | ① 团队页页头右侧（`TeamPage`）<br>② 团队页空状态（`EmptyState`）<br>③ 员工新建/编辑面板「岗位」字段右侧 | ① `Button` `variant="primary"` `size="sm"`「新建岗位」<br>② `EmptyState` 内 `primary` 按钮「新建岗位」<br>③ `Button` `variant="ghost"` `size="sm"`「新建岗位」（行内展开迷你输入或切至新建岗位） | 团队页顶层无办理操作条，「新建岗位」为该页唯一 `primary` |
+| **团队（岗位）** | 改名 / 归档 | 团队页每个岗位 `SettingsGroup` 标题行右侧 | `Menu`（`⋯` 图标按钮，`aria-label="{岗位名} 岗位操作"`）：「编辑岗位」「在此岗位新建员工」「归档岗位」 | 与管理岗的 `待办 N`（`secondary sm`）共存时，组头最多 2 个次控件 |
+| **团队（移岗）** | 员工移至其他岗位 | ① 团队页员工行 `⋯` 菜单「移至其他岗位」<br>②「编辑岗位」面板内成员行「移岗 ▾」<br>③「编辑员工」面板内直接修改「岗位」字段 | ① 打开精简 `SidePanel`（`size="sm"`，仅选目标岗位）或子菜单<br>② 行内 `Menu` 选择目标岗位并即刻调用 `employee.save`<br>③ 表单提交统一走 `employee.save` | 全路径键盘可达，不依赖拖拽 |
+
+#### 空状态入口规范
+
+- **零项目态（`emptyProject === true`）**：
+  - `HomePage` 零项目提示条替换原占位文案「新建项目还在迁入中」为：`本机还没有项目 · 创建项目并绑定本机工作目录后即可组建团队与派发任务` + 右侧 `[新建项目 (primary sm)]`（保留首页机器级用量与额度预警面板，提示条无左侧色条）。
+  - `ProjectsPage` / `EmployeesPage` / `TeamPage` 零项目 `EmptyState` 均挂载 `[新建项目 (primary)]` 动作按钮。
+  - `TopBar` 项目按钮显示「暂无项目 ▾」，点击展开菜单包含禁用说明项「暂无项目」与可点击项「+ 新建项目」。
+- **有项目但零岗位 / 零员工**：
+  - `TeamPage` 零岗位时：`EmptyState` 标题「这个项目还没有岗位」，说明「先创建岗位分组，再往岗位里添加员工。」，按钮 `[新建岗位 (primary)]`。
+  - `TeamPage` 有岗位但全员为空时：仍然渲染已有岗位分组（组头显示 `{岗位名} · 0 人`，`0` 走 `formatCompactCount(0)`），组内一行 `text-3` 提示「该岗位暂无员工」+ `ghost sm`「添加员工」，避免新建岗位后“凭空消失”。
+  - `EmployeesPage` 零员工时：`EmptyState` 文案「这个项目还没有员工」，按钮 `[新建员工 (primary)]`。
+  - **防死胡同规则**：用户在 0 岗位项目直接点「新建员工」时，允许打开「新建员工」面板，岗位字段下方展示行内引导「该项目还没有岗位，请先新建一个岗位」与快捷输入（填写岗位名点「创建」即调用 `position.create`，创建成功后自动选中该新岗位，不丢失已填员工名）。
+- **无桌面宿主（`!hasBridge()` 或 `?data=snapshot` 预览态）**：
+  - 新建/编辑/归档入口要么禁用并写明原因（`title` / `aria-label` 注明「只读预览模式，无法修改」），要么在未连接宿主时仅展示 `EmptyState`「未连接桌面宿主」，不出现点击后静默失败的按钮。
+
+#### 从行 / Inspector 进入编辑的行为规则
+
+1. **点击列表行本身**仍遵守 §7-3「点击对象只选中；双击和 Enter 不办事」，只切换选中并更新右栏 Inspector，不打开编辑面板。
+2. **点击行尾「编辑」按钮或 `⋯` 菜单**：调用 `e.stopPropagation()` 避免触发行重复动作，但**同步选中该员工**（使右栏 Inspector 与当前编辑对象一致），随后打开编辑 `SidePanel`。
+3. **跨项目员工目录（`EmployeesPage` 使用 `workspace.employees.read`）**：
+   - 新建员工默认归属当前活动项目（面板副标题标明「所属项目：{当前项目名}」）。
+   - 编辑目录中任意员工时，携带该员工真实的 `project_id` 读取对应项目岗位/渠道并提交 `employee.save`；若非当前项目且尚未缓存其项目快照，打开前先单飞拉取一次 `project.read(employee.project_id)`（读取期间面板主体显示一行「正在读取项目配置…」，禁止提前展示假岗位或假渠道）。
+4. **从右栏 `EmployeeInspector` 点击「编辑」**：直接打开当前选中员工的编辑 `SidePanel`，关闭面板后焦点归还至 `EmployeeInspector` 的「编辑」按钮。
+
+---
+
+### 18.4 焦点管理、键盘交互与未保存改动保护
+
+| 交互场景 | 行为规格 |
+|---|---|
+| **打开时初始焦点** | 聚焦面板内第一个可编辑必填控件（项目 → 名称；员工 → 岗位或名称；岗位 → 岗位名称）；编辑态文本输入框光标置尾，不全选防误删。 |
+| **焦点陷阱（Focus Trap）** | 由 `@radix-ui/react-dialog` 原生锁定，`Tab` / `Shift+Tab` 仅在 `SidePanel` 内循环，背景页面不可聚焦（`aria-hidden="true"` / `inert`）。 |
+| **关闭后焦点归还** | 自动归还至打开面板的触发按钮（`TopBar` 项目按钮、工具条「新建」按钮、列表行编辑按钮或 Inspector「编辑」按钮）；若目标行因归档被移除，焦点落至列表相邻行或页面 `h1` / 空状态按钮，不得落至 `document.body`。 |
+| **`Esc` 层次栈** | 严格按由上到下一次只退一层：<br>① 顶部若有二次确认 `Dialog`（未保存确认 / 归档确认）→ 仅关闭该 `Dialog`；<br>② 面板内若有展开的 `Select` / `Combobox` / `Menu` → 仅关闭该弹层并还焦点给触发器；<br>③ 若 IME 输入法正在组合（`event.isComposing`）→ 忽略；<br>④ 若处于 `submitting` 保存中 → 拦截关闭；<br>⑤ 否则执行「请求关闭」（无改动直接关，有改动弹未保存确认框）。 |
+| **`Enter` 与 `⌘↵` 提交** | 单行 `TextInput` 内按 `Enter`（非 IME 组合态、且未展开 `Combobox` 列表）触发表单提交；多行 `Textarea` 内 `Enter` 换行；面板内任意位置按 `⌘↵`（macOS）/ `Ctrl+Enter` 触发提交。 |
+| **遮罩点击（Outside Click）** | 借鉴 CC Switch `sheet.tsx`：`dirty === false` 且非 `submitting` 时允许点遮罩关闭；`dirty === true` 时拦截关闭并弹出「放弃未保存的改动」确认框，**绝不静默丢失草稿**；`submitting === true` 时忽略遮罩点击。 |
+| **未保存改动确认（Dirty Guard）** | 每次打开面板生成唯一 `formSessionToken` 并记录归一化初始快照。点击「取消」、右上角 `×`、`Esc` 或遮罩时若 `isDirty === true`，弹出居中 `Dialog`：<br>· 标题：`放弃未保存的改动`<br>· 正文：`当前表单有尚未保存的修改，关闭后这些内容将丢失。`<br>· 按钮：`[继续编辑 (secondary，默认焦点)]` `[放弃改动 (danger)]`。 |
+| **轮询隔离（防覆盖草稿）** | `ShellApp` 每秒轮询 `project.read` 期间，`SidePanel` 绑定 `formSessionToken` 锁定草稿状态，后台刷新**不得**重置用户已输入的字段。若后台回读发现正在编辑的项目/岗位/员工已被外部归档或删除，在面板 Body 顶部展示一行非阻塞提示（`IconAlertCircle` + `12px status-failed`，无左色条）：「该对象已不存在或已被归档，无法继续保存」，同时禁用主提交按钮，保留表单内容供用户复制。 |
+
+---
+
+### 18.5 字段清单、默认值与校验规则
+
+> 通用校验时机：字段首次失焦（`onBlur`）或点击提交时校验；字段报错后，用户在 `onChange` 修正输入时立即清除该字段错误；提交时若存在多个字段错误，自动滚动并聚焦至第一个报错字段。
+
+#### 18.5.1 项目（新建与编辑）
+
+- **桥接操作**：`project.create`（新建）、`project.update`（改名/改目录，后端并行开发中）、`project.archive`（归档，后端并行开发中）、`PickProjectDirectory()`（系统目录选择框）。
+
+| 字段 | 契约键 | 必填 | 控件 | 默认值 | 校验规则与精确报错文案 |
+|---|---|---|---|---|---|
+| 项目名称 | `name` | 是 | `TextInput` | 新建：`""`；编辑：`project.name` | 去首尾空白后不能为空 → `请输入项目名称`；长度 > 80 字符 → `项目名称最多 80 个字符`；与工作区中其他未归档项目重名（可选提示/后端 `conflict`）→ `已存在同名项目，请更换名称` |
+| 工作目录 | `directory` | 是 | `PathField`（等宽 `TextInput` + `选择目录` 按钮） | 新建：`""`；编辑：`project.directory` | 去首尾空白后不能为空 → `请选择或输入项目工作目录`；必须为绝对路径（macOS 以 `/` 开头）→ `请填写以 / 开头的绝对目录路径`；点击「选择目录」调用 `PickProjectDirectory()`，用户取消返回 `""` 时**保留原值不清空**；宿主报错（如 `directory_unavailable`）→ 展示真实 `error.message`（回落文案：`该目录不存在或无法访问，请重新选择`） |
+
+#### 18.5.2 员工（新建与编辑）
+
+- **桥接操作**：`employee.save`（新建省略 `employee_id`，编辑传完整配置）、`channel.enable`（行内启用已停用渠道）、`channel.inspect`（读取模型说明与候选，不传 `refresh: true`）。
+- **无前置门槛**：保存不需要渠道已登录、不需要本机已安装对应 CLI、不需要模型在候选列表内。
+
+| 字段 | 契约键 | 必填 | 控件 | 默认值 | 校验规则与精确报错文案 |
+|---|---|---|---|---|---|
+| 岗位 | `position_id` | 是 | `Select`（右侧附 `ghost sm`「新建岗位」快捷入口） | 从某岗位进入：该岗位 ID；否则默认选中首个岗位，0 岗位时为 `""` | 未选择或所属岗位不存在 → `请选择所属岗位` |
+| 员工名字 | `name` | 是 | `TextInput` | 新建：`""`；编辑：`employee.name` | 去首尾空白后不能为空 → `请输入员工名字`；长度 > 60 字符 → `员工名字最多 60 个字符` |
+| 订阅渠道 | `channel_id` | 是 | `Select`（每项渲染 `ChannelIcon` 14px + `channelShortName` + 停用小标签「已停用」） | 新建：首个已启用渠道，若全部停用则首个渠道；编辑：`employee.channel_id` | 未选择 → `请选择订阅渠道`。**已停用提示**：所选渠道 `enabled === false` 时，字段下方展示行内提示（`! 14px status-waiting` + `12px text-2`，无左色条）：`{短名} 当前已停用，仍可保存员工配置；派发任务前需先启用` + 右侧 `ghost sm` 按钮「启用渠道」（点击调用 `channel.enable({ project_id, channel_id, enabled: true })`，成功后提示消失并更新渠道列表）。 |
+| 模型型号 | `model` | 否 | `Combobox`（可下拉选候选 + 可自由手填） | 新建：`""`（留空沿用渠道默认）；编辑：`employee.model` | 留空合法（提交 `""` 或省略，使用渠道默认）；非空仅做 `trim()` 与长度 ≤ 120 校验（超长 → `模型标识最多 120 个字符`）。**候选获取与回落**：优先合并 `channel.model_catalog`、`channel.models` 与 `channel.inspect` 返回结果；加载中显示「正在读取模型候选…」；读不到候选或返回空列表时，输入框照常可填，下方如实标注 `未能读取模型候选，可直接输入模型标识；留空将使用渠道默认`；当 `channel.inspect` 返回 `model.status === 'known'` 时，下方可展示 1 行 `12px text-3` 原始说明与来源（不编造），`unknown` 时不写填充句。**切换渠道时**：若原模型值为空或恰好属于旧渠道候选列表则清空为 `""`，若为用户手动输入且不属于旧候选则保留并提示 `已切换渠道，请确认模型标识与新渠道匹配`。 |
+| 思考强度 | `effort` | 否 | `Select` | 新建：`""`（沿用渠道默认）；编辑：`employee.effort` | 固定选项：`""`（沿用渠道默认）、`low`（低 · 轻量快速）、`medium`（中 · 常规均衡）、`high`（高 · 深入推理）、`xhigh`（极高 · 深度推理）；若后端返回上述之外的历史值，作为兼容项原样展示，不静默清空。 |
+| 专属工作说明 | `instructions` | 否 | `Textarea`（3–10 行自动增高） | 新建：`""`；编辑：`employee.instructions` | 可留空；长度 > 8000 字符 → `工作说明最多 8000 个字符`（仅接近或超过上限时显示剩余/当前字数，走 `formatCompactCount`）。 |
+| 启用状态 | `enabled` | 否 | `Switch` | 新建：`true`；编辑：`employee.enabled` | 开关文案：`启用该员工`；辅助说明 `12px text-3`：`停用后保留配置，不可向该员工派发新任务`。 |
+
+#### 18.5.3 团队（岗位新建、改名、归档与员工移岗）
+
+- **桥接操作**：`position.create`（新建）、`position.update`（改名，并行开发中）、`position.archive`（归档，并行开发中）、`employee.save`（移岗时传该员工完整字段 + 新 `position_id`）。
+
+| 场景 | 字段 | 契约键 | 必填 | 控件 | 默认值 | 校验规则与精确报错文案 |
+|---|---|---|---|---|---|---|
+| 新建 / 编辑岗位 | 岗位名称 | `name` | 是 | `TextInput` | 新建：`""`；编辑：`position.name` | 去首尾空白后不能为空 → `请输入岗位名称`；长度 > 40 字符 → `岗位名称最多 40 个字符`；同项目内与未归档岗位重名 → `当前项目已存在同名岗位` |
+| 员工移岗（独立抽屉 / 岗位内移岗） | 目标岗位 | `position_id` | 是 | `Select`（或岗位成员行 `Menu`） | 移岗抽屉：`""`（排除当前所属岗位） | 未选择 → `请选择目标岗位`；若项目仅有 1 个岗位，禁用「移至其他岗位」并说明原因 `项目内没有其他可移入的岗位` |
+
+---
+
+### 18.6 状态表、契约映射与写入后即时刷新
+
+#### 面板与提交状态表
+
+| 状态 | 界面表现 | 主按钮 | 取消 / `×` / `Esc` | 表单控件 |
+|---|---|---|---|---|
+| `closed` | 面板未挂载或已关闭，背景正常交互 | — | — | — |
+| `pristine` | 刚打开、尚未修改任何字段；编辑态主按钮可用或无改动不阻断（推荐：编辑态允许直接点「保存」或按 `isDirty` 控制——本规范定为**编辑态未改动时「保存」可禁用并 `aria-label` 提示「尚未修改内容」**，新建态必填未填时允许点击以触发全字段行内校验报错，便于发现必填项） | 新建：可点；编辑：`disabled`（未改动） | 直接关闭 | 可编辑 |
+| `dirty` | 存在未保存修改 | 可点（`primary`） | 触发「放弃未保存的改动」确认 `Dialog` | 可编辑 |
+| `validating` | 行内错误展示在对应字段下方（`14px IconAlertCircle` + `12px status-failed`），出错输入边框变 `--cw-status-failed` | 可点（修正后重新提交） | 遵循 `dirty` 规则 | 可编辑，焦点自动落首个错误项 |
+| `loading-aux` | 正在执行目录选择框或 `channel.inspect` 拉取候选 | **模型候选加载中不阻塞保存**；目录选择器打开期间按钮置灰防重入 | 正常 | 仅模型下拉显示「正在读取模型候选…」，仍允许手填 |
+| `submitting` | 请求在途，锁定同一 `request_id` | `loading`（14px 旋转弧，宽度不变，`aria-busy="true"`），文案保持动词（如「创建项目」「保存」） | **全部禁用/拦截** | 全部 `disabled`，防止并发修改 |
+| `failed` | 面板保持打开、保留全部已填内容；字段级错误定位到对应字段，非字段级错误显示在 Footer 上方行内错误区（`IconAlertCircle` + 真实 `error.message`，无左色条、无顶部红条） | 恢复可点，重试复用原 `request_id`（修改内容后生成新 `request_id`） | 遵循 `dirty` 规则 | 恢复可编辑 |
+| `success` | 关闭面板，触发回读并即时刷新列表与右栏，右下角弹出 4 秒 `Toast` 确认结果 | — | — | — |
+
+#### 后端错误码映射（对应 `contracts/mvp.md`）
+
+| 错误码 / 异常 | 展示位置 | 界面处理 |
+|---|---|---|
+| `invalid_request` | 字段级或 Footer 上方行内错误 | 优先展示后端返回的 `error.message`；若后端暂未实现并行开发中的 `*.update` / `*.archive` 导致未知操作报错，提示「当前宿主版本暂不支持该操作」 |
+| `conflict` | 对应名称/路径字段或 Footer 上方 | 展示 `error.message`（如重名冲突或岗位仍有在职员工无法归档） |
+| `directory_unavailable` | 项目「工作目录」字段下方 | 展示 `error.message`，保留当前输入便于重新选择 |
+| `not_found` | Footer 上方行内错误 | 展示「对象已不存在或已被归档，请刷新后重试」，触发一次回读对账 |
+| `channel_disabled` | 订阅渠道字段下方 | 仅 `channel.enable` 或其他写操作返回时展示 `error.message`（`employee.save` 本身不应因停用而拒绝） |
+| `unavailable` | Footer 上方行内错误 | 展示 `error.message`，提示稍后重试，保留同一 `request_id` |
+| Wails Promise rejection（桥接/通信异常） | Footer 上方行内错误 | 按 `contracts/mvp.md` 立即触发一次 `project.read` / `workspace.read` 回读对账；若回读证实已写入则按成功收尾，否则提示「通信异常，未能确认保存结果，请核对后重试」并保留草稿与原 `request_id` |
+
+#### 写入后即时反映规则
+
+所有写操作提交成功后**必须立刻执行回读对账**（不等待下一次 1 秒轮询），并按以下规则更新界面：
+
+| 写操作 | 回读链路 | 列表 / 选中 / Inspector 即时反应 | Toast 文案（4s） |
+|---|---|---|---|
+| `project.create` | `workspace.read()` → 切换当前项目为返回 `project_id` → `project.read(project_id)` | 零项目提示条立即消失；顶栏项目切换器显示新项目名；工作区切入新项目 | `已创建项目「{name}」` |
+| `project.update` | `workspace.read()` + `project.read(project_id)` | 顶栏项目名与菜单内目录路径即时更新 | `已保存项目「{name}」` |
+| `project.archive` | `workspace.read()` → 若当前项目被归档则切至剩余首个项目并 `project.read()`，若无剩余项目则进入零项目态 | 被归档项目从顶栏菜单移除；清空旧选中；无项目时显示首页零项目提示条 | `已归档项目「{name}」` |
+| `employee.save`（新建） | `project.read(project_id)` +（若处于员工目录页）`workspace.employees.read()` | 新员工立即出现在员工页与团队页对应岗位组，自动选中该 `employee_id` 并滚动可见，右栏 Inspector 显示该员工 | `已添加员工「{name}」` |
+| `employee.save`（编辑 / 启停） | 同上 | 保持当前选中 `employee_id`；列表行名字、岗位、`ChannelIcon + 短名`、模型、启用状态与右栏 Inspector 即时同步 | `已保存员工「{name}」`（启停快捷操作：`已启用/已停用员工「{name}」`） |
+| `employee.save`（移岗） | 同上 | 员工行立即从旧岗位分组移入目标岗位分组，两组计数（`formatCompactCount`）同步更新，Inspector「岗位」行同步更新 | `已将「{name}」移至「{targetPosition}」` |
+| `position.create` | `project.read(project_id)` | 团队页立即出现新岗位分组（显示 `{name} · 0 人`）；若在新建员工面板内快捷创建，岗位下拉立即选中新 `position_id` | `已创建岗位「{name}」` |
+| `position.update` | `project.read(project_id)` + `workspace.employees.read()` | 团队页分组标题、员工页岗位列与 Inspector 岗位字段同步更新 | `已更新岗位「{name}」` |
+| `position.archive` | `project.read(project_id)` | 该岗位分组从团队页移除，焦点按归还规则移至相邻组或页头 | `已归档岗位「{name}」` |
+| `channel.enable` | `project.read(project_id)` | 员工面板内停用提示消失，渠道下拉移除「已停用」标注，不关闭当前 `SidePanel` 且保留草稿 | `已启用渠道 {短名}` |
+
+---
+
+### 18.7 危险操作（归档）确认规范
+
+归档属于影响范围明确的危险操作（§7-8），**必须**经居中确认 `Dialog` 二次确认，禁止点击一次即执行：
+
+1. **触发位置**：
+   - 编辑项目 / 编辑岗位 `SidePanel` 的 Footer 最左侧（`footerStart`），`Button` `variant="danger"`（secondary 结构 + `--cw-status-failed` 文字）；
+   - 团队页岗位组头 `⋯` 菜单项「归档岗位」。
+2. **确认对话框结构（复用 `Dialog`，层级 `z: 45` 叠于 `SidePanel` 之上）**：
+   - **归档项目**：
+     - 标题：`归档项目「{project.name}」`
+     - 正文：列明具体后果——「归档后该项目将从工作区列表隐藏，不再参与自动轮询。本机目录中的文件不会被删除。」并附一行等宽路径 `{project.directory}`；若当前项目存在运行中任务（count > 0），补充一行 `status-waiting` 提示「当前仍有 {formatCompactCount(running)} 个执行中的任务，归档不会强制中止已有进程」。
+     - 按钮：`[取消 (secondary，默认焦点)]` `[归档项目 (danger)]`。
+   - **归档岗位**：
+     - 标题：`归档岗位「{position.name}」`
+     - 正文：
+       - 若该岗位下员工数为 `0`：「归档后该岗位将从团队列表隐藏，历史执行记录保留。」按钮 `[取消 (secondary，默认焦点)]` `[归档岗位 (danger)]`。
+       - 若该岗位下仍有 `n > 0` 位员工（含启用或停用）：**先提示影响人数**「该岗位下仍有 {formatCompactCount(n)} 位员工，请先在编辑岗位面板中将员工移至其他岗位后再归档。」，此时禁用「归档岗位」按钮（或按后端最终契约允许时明确列出受影响员工名单，不静默丢弃成员）。
+3. **提交与失败**：点击确认后按钮进入 `loading` 态、禁用「取消」与 `Esc`；若失败，错误信息显示在确认框正文下方（`role="alert"`，无左色条），不关闭确认框也不丢失外层 `SidePanel` 状态；若成功，先关确认框再关外层 `SidePanel` 并回读刷新 + `Toast`。
+
+---
+
+### 18.8 公共组件复用与新增规格（`src/ui`）
+
+**原则：优先复用 `src/ui` 现有组件，零新增第三方 UI 库**（现有依赖已含 `@radix-ui/react-dialog`、`@radix-ui/react-popover`、`@radix-ui/react-dropdown-menu`）。
+
+#### 一、直接复用与小幅补全的现有组件
+
+| 组件 | 复用方式 / 最小增量 |
+|---|---|
+| `Button` | 直接复用 `primary` / `secondary` / `ghost` / `danger`、`md` / `sm`、`loading`、`disabled`。**增量**：补 `form?: string` 与 `title?: string`，允许 `SidePanel` Footer 内的 `type="submit"` 按钮关联 Body 内的 `<form id={formId}>`（沿用 CC Switch `form="provider-form"` 模式）。 |
+| `IconButton` | 直接复用（面板右上角 `×`、列表行操作触发器）。 |
+| `TextInput` | 直接复用单行输入与报错态（§6.3，高 32、`border-control`、`IconAlertCircle` 错误行）。 |
+| `Switch` | 直接复用（员工启用/停用开关）。 |
+| `Dialog` | 直接复用做归档确认与未保存改动确认。**增量**：补 `stacked?: boolean`（叠于 `SidePanel` 上时使用 `z-index: 45`）、`initialFocusRef?: RefObject<HTMLElement | null>`（破坏性确认默认聚焦「取消」按钮）及 `dismissDisabled?: boolean`（提交中禁止 `Esc`/遮罩关闭）。 |
+| `Menu` | 直接复用（顶栏项目切换器、岗位组头 `⋯`、员工行 `⋯`）。**增量**：`MenuItem` 可选 `danger?: boolean`（文字用 `--cw-status-failed`）与 `icon?: ReactNode`。 |
+| `EmptyState` | 直接复用零项目/零岗位/零员工空状态。**增量**：补 `action?: ReactNode` 槽位放置主/次 CTA 按钮。 |
+| `SettingsGroup` / `SettingsRow` | 直接复用团队页岗位分组；`SettingsGroup` 补 `headerAction?: ReactNode` 槽位承接组头右侧「待办 N」与 `⋯` 菜单。 |
+| `ChannelIcon` / `channelShortName` / `StatusSquare` / `formatCompactCount` | 直接复用，严禁另写图标或数量格式化逻辑。 |
+
+#### 二、需新增的公共组件（`src/ui`）
+
+##### 1. `SidePanel`（`src/ui/SidePanel.tsx`）
+
+基于 `@radix-ui/react-dialog` 封装的右侧滑出表单抽屉，借鉴 CC Switch `sheet.tsx` 的遮罩防误触与三段滚动布局。
+
+```ts
+export interface SidePanelProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  subtitle?: ReactNode
+  size?: 'sm' | 'md'           // sm = 440px, md = 520px（默认 sm）
+  dirty?: boolean              // true 时关闭请求触发未保存确认 Dialog
+  busy?: boolean               // true 时锁定关闭（× / Esc / 遮罩均拦截）
+  dismissOnOutsideClick?: boolean // 默认 undefined：dirty 为 false 时允许，true 时弹确认
+  closeLabel?: string          // 默认 '关闭面板'
+  initialFocusRef?: RefObject<HTMLElement | null>
+  footerStart?: ReactNode      // 页脚左侧（如归档 danger 按钮）
+  footer?: ReactNode           // 页脚右侧（取消 + 主操作，整栏 ≤ 1 主 2 次）
+  children: ReactNode
+}
+```
+
+- **行为与样式**：
+  - `z-index: 40`；遮罩 `--cw-scrim`；面板 `--cw-surface`，无圆角，左沿 `1px solid var(--cw-border)` + `--cw-shadow-overlay`。
+  - 内部内置「放弃未保存的改动」确认 `Dialog`（`stacked`），当 `dirty && !busy` 且用户触发关闭时自动弹出，确认后调用 `onOpenChange(false)`。
+  - 若子组件已消费 `Esc`（如打开中的 `Select` / `Combobox`）或 `event.isComposing` 为真，不触发关闭。
+  - Header 与 Footer `flex-shrink: 0` 吸顶/吸底，Body `flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain`。
+
+##### 2. `FormSection`（`src/ui/FormSection.tsx`）
+
+抽屉内字段分组容器，无卡片外框、无阴影、无左侧色条。
+
+```ts
+export interface FormSectionProps {
+  title: string
+  description?: ReactNode
+  action?: ReactNode           // 分组标题行右侧可选操作（如计数或 ghost sm 动作）
+  children: ReactNode
+}
+```
+
+- **样式**：首个 `FormSection` 无顶边，后续组上沿 `1px solid var(--cw-border)` + `padding-top: 16px`；标题 `11px 600 --cw-text-3`；组内字段间距 `12px`。
+
+##### 3. `FormField`（`src/ui/FormField.tsx`）
+
+标准字段容器，统一标签、必填星标、右侧辅操作、提示文案与行内错误绑定。
+
+```ts
+export interface FormFieldProps {
+  label: string
+  htmlFor?: string
+  required?: boolean
+  labelAction?: ReactNode      // 标签行右侧辅操作（如「新建岗位」ghost sm）
+  hint?: ReactNode             // 12px --cw-text-3，无错误或与错误共存时挂载至 aria-describedby
+  error?: string               // 非空时渲染 14px IconAlertCircle + 12px --cw-status-failed，role="alert"，无左色条
+  children: ReactNode
+}
+```
+
+- **行为**：必填项在标签后渲染 `*`（`--cw-status-failed`，`aria-hidden="true"`），由内部控件携带 `aria-required="true"`。标签 `12px 600 --cw-text-2`，与控件间距 `4px`。
+
+##### 4. `Select`（`src/ui/Select.tsx`）
+
+基于现有 `@radix-ui/react-popover` 封装的单选下拉（不引入新依赖），支持图标与辅助说明。
+
+```ts
+export interface SelectOption {
+  value: string
+  label: string
+  icon?: ReactNode             // 例如 <ChannelIcon id={c.id} provider={c.provider} size={14} />
+  meta?: string                // 右侧或次行 11px text-3 标签（如「已停用」）
+  title?: string               // 完整名称 tooltip
+  disabled?: boolean
+}
+
+export interface SelectProps {
+  id?: string
+  value: string
+  options: SelectOption[]
+  onChange: (value: string) => void
+  placeholder?: string
+  disabled?: boolean
+  error?: boolean
+  emptyLabel?: string          // options 为空时的提示文案
+  emptyAction?: ReactNode      // options 为空时的行内操作（如「新建岗位」）
+  'aria-label'?: string
+  'aria-describedby'?: string
+  'aria-required'?: boolean
+}
+```
+
+- **行为与样式**：触发器高 `32px`、`--cw-surface` 底、`1px solid --cw-border-control`（错误态 `--cw-status-failed`）、圆角 `6px`、右侧 `IconChevronDown`（14px）。弹层宽与触发器对齐（`--radix-popover-trigger-width`）、圆角 `8px`、`--cw-shadow-float`、内边距 `4px`、最大高 `240px` 滚动。每项高 `32px`、圆角 `6px`、当前项带 `IconCheck`（14px）与 `fill-selected` + 600 字重。支持 `↑↓` / `Home` / `End` / `Enter` / `Esc`（`Esc` 仅关弹层不关 `SidePanel`）。
+
+##### 5. `Combobox`（`src/ui/Combobox.tsx`）
+
+支持「从候选列表选择 + 自由手动输入」的组合输入框（用于员工模型型号），基于 `TextInput` + `@radix-ui/react-popover`。
+
+```ts
+export interface ComboboxOption {
+  value: string
+  label?: string               // 默认同 value
+  description?: string         // 单行省略的真实供应商模型说明（来自 model_catalog / channel.inspect）
+}
+
+export interface ComboboxProps {
+  id?: string
+  value: string
+  onChange: (value: string) => void
+  onBlur?: () => void
+  options: ComboboxOption[]
+  loading?: boolean
+  loadingText?: string         // 默认「正在读取候选…」
+  emptyHint?: string           // 无候选时在下拉内与下方如实标注（不阻止输入）
+  placeholder?: string
+  disabled?: boolean
+  error?: boolean
+  'aria-describedby'?: string
+}
+```
+
+- **行为**：输入时按子串（大小写不敏感）过滤候选，随时可保留用户手填的任意文本；有候选时右侧显示下拉展开图标按钮；无候选时直接退化为纯输入框并展示 `emptyHint`；下拉展开时 `Enter` 选中高亮候选、`Esc` 仅关候选列表，下拉收起时 `Enter` 正常冒泡提交表单。
+
+##### 6. `Textarea`（`src/ui/Textarea.tsx`）
+
+符合 §6.3 的多行文本输入组件。
+
+```ts
+export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  minRows?: number             // 默认 3
+  maxRows?: number             // 默认 10（超出内部滚动）
+  error?: boolean
+  onModEnter?: () => void      // ⌘↵ / Ctrl+Enter 快捷提交回调
+}
+```
+
+- **样式与行为**：`--cw-surface` 底、`1px solid --cw-border-control`、圆角 `6px`、内边距 `8px`、`13px / 1.5`；输入内容增减时在 `minRows`–`maxRows` 间自动调高；`Enter` 正常换行，`⌘↵` 触发 `onModEnter` 或触发表单 `requestSubmit()`。
+
+##### 7. `PathField`（`src/ui/PathField.tsx`）
+
+目录路径选择组合控件（封装 `TextInput` + `Button`）。
+
+```ts
+export interface PathFieldProps {
+  id?: string
+  value: string
+  onChange: (value: string) => void
+  onBlur?: () => void
+  onPickDirectory?: () => Promise<string | null> // 绑定 PickProjectDirectory()
+  pickLabel?: string           // 默认「选择目录」
+  placeholder?: string
+  disabled?: boolean
+  error?: boolean
+  'aria-describedby'?: string
+}
+```
+
+- **行为**：左侧等宽 `12px` `TextInput`（`flex: 1; min-width: 0`），右侧 `8px` 间距接 `secondary` `32px`「选择目录」按钮；`onPickDirectory` 解析为非空字符串时写入 `onChange`，返回 `null` 或 `""`（取消选择）时保持原值不变，Promise reject 时将错误上抛给表单展示。
+
+##### 8. `Toast`（`src/ui/Toast.tsx`，挂载于 `UiProvider`）
+
+落实 §6.14 规范的轻提示组件（右下角、宽 `320px`、持续 4 秒、悬停暂停、`role="status"`、`aria-live="polite"`、最多同时堆叠 3 条，只确认结果，无左侧色条、不放复杂表单）。
+
+```ts
+export interface ToastItem {
+  id: string
+  message: string
+  tone?: 'neutral' | 'done' | 'failed' // 仅控制前置 14px 图标颜色，底色固定 --cw-surface + 1px --cw-border + shadow-float
+  durationMs?: number                  // 默认 4000
+}
+```
+
+---
+
+### 18.9 可测试性与测试用例清单
+
+> 所有 UI 单测遵守 §15A #6 严格断言原则：**禁止**在 `expect` 外加 `if` 条件守卫、**禁止** `toBeGreaterThanOrEqual(0)` 恒真断言、**禁止**测试期间出现 `console.error`。
+
+#### 1. 公共基础组件测试（`test-ui/side-panel-form.test.tsx`）
+
+- **`SidePanel` 宽度与结构**：`size="sm"` 渲染 440px、`size="md"` 渲染 520px；面板无左侧色条样式；打开时具备 `role="dialog"` 与 `aria-modal="true"`，焦点落在初始输入控件。
+- **`SidePanel` 键盘与焦点**：按 `Esc`（`dirty=false`）关闭并把焦点还给触发按钮；`dirty=true` 时按 `Esc` / 点「取消」/ 点遮罩均弹出「放弃未保存的改动」确认框且默认焦点在「继续编辑」，点「放弃改动」才关闭；`busy=true` 时 `Esc` 与关闭按钮均被拦截。
+- **`SidePanel` 嵌套 `Esc` 栈**：面板内展开 `Select` 或 `Combobox` 后按一次 `Esc`，只关闭下拉弹层，`SidePanel` 保持打开；再按一次 `Esc` 才触发面板关闭。
+- **`FormField` 与 `Textarea`**：`error` 传入时输入框带 `aria-invalid="true"` 且 `aria-describedby` 指向错误提示节点，存在 `role="alert"`；`Textarea` 按 `Enter` 不触发提交，按 `⌘↵` 触发提交。
+- **`Select` 与 `Combobox`**：`Select` 渲染选项 `icon`（`ChannelIcon`）与 `meta`（如「已停用」），键盘 `↑↓ + Enter` 选中值；`Combobox` 在 `options=[]` 时展示 `emptyHint` 并允许自由输入任意模型名。
+- **`Toast`**：触发后渲染 `role="status"` 文本，4 秒后自动移除，鼠标悬停期间不提前消失。
+
+#### 2. 新建与编辑项目面板测试（`test-ui/project-panel.test.tsx`）
+
+- **三个入口均可打开新建面板**：首页零项目提示条「新建项目」、顶栏项目切换菜单「新建项目」、项目空间页「新建项目」均打开右侧 `SidePanel`（标题「新建项目」），不发生整页跳转。
+- **表单校验**：空名称、空目录、非 `/` 开头路径提交时均在对应字段下方显示精确中文报错，且不发起 `CallMVP`。
+- **目录选择**：点击「选择目录」调用 `PickProjectDirectory()`，返回有效路径写入输入框；取消返回 `""` 时保留已有路径不清空。
+- **新建成功与即时刷新**：提交调用 `project.create`（带 UUID `request_id`），成功后立即回读 `workspace.read` 与 `project.read`，关闭面板、切到新项目、零项目提示条消失、弹出成功 `Toast`。
+- **编辑与幂等重试**：从顶栏「编辑当前项目」或项目空间页「编辑项目」打开，预填原名称与目录；首次 `project.update` 报 `directory_unavailable` 时错误落在目录字段下、表单内容保留，未改字段直接重试复用同一 `request_id`，改名后重试生成新 `request_id`。
+- **归档二次确认**：点击页脚左侧「归档项目」弹出确认框，默认焦点在「取消」，显示项目路径与真实影响；点「归档项目」调用 `project.archive`，成功后关闭两层并切换至剩余项目（无剩余项目时切入零项目态）。
+
+#### 3. 新建与编辑员工面板测试（`test-ui/employee-panel.test.tsx`）
+
+- **入口覆盖**：员工页工具条「新建员工」、员工页列表行「编辑」、右栏 `EmployeeInspector`「编辑」、团队页岗位菜单「在此岗位新建员工」（预填 `position_id`）均正确打开 `SidePanel`。
+- **无登录 / 无 CLI 保存**：在模拟所有渠道未检测 CLI、未登录且 `channel.inspect` 返回失败的环境下，填写岗位、名字、渠道后可直接保存，成功调用 `employee.save`。
+- **渠道真实图标与停用行内启用**：渠道选项均渲染 `ChannelIcon`（含 `data-channel-icon`）+ 短名（`Codex` / `Claude` / `Antigravity`）；选中已停用渠道时出现行内提示与「启用渠道」按钮，点击调用 `channel.enable` 后提示消失且保留其他已填字段；不点启用也可直接提交保存。
+- **模型候选与手填回落**：`channel.inspect` / `model_catalog` 有数据时下拉展示候选及说明；读不到候选时显示「未能读取模型候选，可直接输入模型标识；留空将使用渠道默认」，支持手填自定义模型名与留空（沿用渠道默认）两种提交。
+- **启用/停用与即时反映**：保存新建员工后立即回读并选中新 `employee_id`，列表行与 Inspector 即时显示新配置；编辑并停用员工后列表与 Inspector 状态同步更新。
+- **轮询隔离**：面板打开并修改「员工名字」为未保存草稿期间，外部触发新一轮 `project.read` 快照更新，输入框内草稿内容不被重置。
+
+#### 4. 团队（岗位）新建、编辑、归档与移岗测试（`test-ui/team-panel.test.tsx`）
+
+- **新建岗位与 0 人可见**：团队页点击「新建岗位」提交 `position.create`，回读后页面立即渲染新岗位分组并显示 `0 人`（走 `formatCompactCount(0)`），不因 0 人而隐藏。
+- **新建员工 0 岗位防死胡同**：项目有 0 个岗位时打开「新建员工」，通过岗位字段行内「新建岗位」创建岗位并自动回填选中，随后顺利完成员工创建。
+- **岗位改名**：从岗位组头 `⋯` 打开「编辑岗位」，修改名称调用 `position.update`，空名或重名触发行内报错，保存后组标题与员工岗位列同步更新。
+- **员工移岗**：分别测试 ① 团队页员工行 `⋯` →「移至其他岗位」、②「编辑岗位」面板内成员行「移岗」、③「编辑员工」面板修改「岗位」字段，均调用 `employee.save`（带完整员工字段与新 `position_id`），保存后成员立即移至目标分组且两边人数（`formatCompactCount`）同步变化。
+- **归档岗位保护**：岗位下有 `n > 0` 位员工时，打开归档确认框如实显示影响人数（`formatCompactCount(n)`）并阻止静默丢失成员；移走全部成员后归档成功调用 `position.archive`，岗位组从团队页移除，焦点安全归还。
+
+#### 5. 规范合规与断点回归检查
+
+- **操作区主次预算断言**：任一页面与任一打开的 `SidePanel` 内，可见可用 `ui-button--primary` 数量严格 `=== 1`；`SidePanel` Footer 内按钮总数 `≤ 3`（最多 1 主 2 次）。
+- **无左侧色条与数字格式守卫**：面板及新增组件源码通过 `test-ui/format-count.test.ts` 守卫扫描，CSS 不含任何 `border-left` 色条装饰（面板左边界仅允许 1px 中性 `--cw-border`）。
+- **多宽视口检查**：在 `1440×900`、`1280×800`、`820×630` 三组视口下截图核验 `SidePanel` 宽度、Header/Footer 吸顶吸底、长路径/长模型名无水平溢出。
+
+---
+
 ## 16. 变更记录
 
-### 0.7.2（本版，2026-12-06）
+### 0.7.3（本版，2026-12-06）
+
+**新增新版界面「新建与编辑」交互设计（§18）**
+
+1. **新增 §18 新建与编辑交互（0.7.3）**：覆盖项目（新建、改名、改目录、归档）、员工（新建、编辑、启用/停用、模型候选与手填回落、停用渠道行内启用）、团队岗位（新建岗位、改名、归档、员工移岗）全流程交互规格。
+2. **参考 CC Switch 右侧抽屉模式**：统一采用右侧滑出面板 `SidePanel`（`sm 440px` / `md 520px`）+ 字段分组 + 行内校验 + 吸底操作区（≤ 1 主 2 次），居中 `Dialog` 仅用于未保存改动确认与归档危险确认。
+3. **补全交互细节**：覆盖 1440 / 1280 / 960 / 820 断点、焦点陷阱与归还、`Esc` 层次栈、`Enter`/`⌘↵` 提交、Dirty Guard、每秒轮询隔离（`formSessionToken`）、桥接 `CallMVP` 契约与错误码映射、写入后即时回读刷新、零项目/零岗位空状态入口及 Inspector 入口边界。
+4. **公共组件规格与测试清单**：明确现有 `src/ui` 复用与最小增量，定义 `SidePanel`、`FormSection`、`FormField`、`Select`、`Combobox`、`Textarea`、`PathField`、`Toast` 规格（零新增第三方库），并给出各面板严格断言测试用例清单。
+5. **文首版本号**：version 改 0.7.3；§1 表格版本改 0.7.3。
+
+### 0.7.2（2026-12-06）
 
 **全应用统一数字格式**
 
