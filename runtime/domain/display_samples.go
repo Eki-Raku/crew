@@ -24,6 +24,7 @@ type DisplaySampleBatch struct {
 	ErrorCode   string            `json:"error_code,omitempty"`
 	// The file fallback can still produce an HTTP error or quota readings.
 	KeychainDenied bool `json:"-"`
+	sampledAt      string
 }
 
 // DisplaySampleRoute records which program and native profile the host used.
@@ -121,8 +122,12 @@ func (b DisplaySampleBatch) validate(app string) error {
 			return invalid("A verified account reference must be a SHA-256 digest.")
 		}
 	}
-	if b.KeychainDenied && (app != "claude" || b.Source != "web" || b.ErrorCode == "") {
-		return invalid("A Keychain denial belongs to Claude web sampling.")
+	if b.KeychainDenied && (!(app == "claude" && b.Source == "web" || app == "antigravity" && b.Source == "agy-usage") || b.ErrorCode == "") {
+		return invalid("A Keychain denial requires a supported credential check.")
+	}
+	if b.sampledAt != "" && (b.Source != "claude-usage" || !validInstant(b.sampledAt) ||
+		instantKey(b.sampledAt) > instantKey(b.AttemptedAt)) {
+		return invalid("Invalid Claude usage cache timestamp.")
 	}
 	if len(b.Readings) > 0 && (b.ErrorCode == "" || b.ErrorCode == "keychain_denied" && b.KeychainDenied) {
 		return nil
@@ -141,9 +146,9 @@ func validDisplaySource(app, source string) bool {
 	case "codex":
 		return source == "web" || source == "app-server" || source == "rollout"
 	case "antigravity":
-		return source == "web" || source == "agy-usage"
+		return source == "agy-usage"
 	case "claude":
-		return source == "web" || source == "stream-json"
+		return source == "web" || source == "stream-json" || source == "claude-usage"
 	}
 	return false
 }
@@ -234,7 +239,7 @@ func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTar
 		if local && kind == "subscription" && target.Route.BindingRevision == 0 {
 			b, err = mvpLocalBinding(config{Harness: app, ChannelID: target.ChannelID}, resolve)
 			var problem *failure
-			if (batch.ErrorCode == "cli_missing" || batch.Source == "web" && target.Scope == CollectorScope && target.Route.ExecutablePath == "") &&
+			if (batch.ErrorCode == "cli_missing" || (batch.Source == "web" || batch.Source == "agy-usage" || batch.Source == "claude-usage") && target.Scope == CollectorScope && target.Route.ExecutablePath == "") &&
 				errors.As(err, &problem) && problem.Code == "cli_unavailable" {
 				// A missing program can report a failure using the previously
 				// selected absolute path and the registered profile.
@@ -265,13 +270,13 @@ func (s *Store) RecordManualDisplay(ctx context.Context, target ManualDisplayTar
 		if target.Route != b.DisplayRoute() || b.ProviderScope == "" || local && b.LocalSubscription && b.CredentialRef != ref {
 			return conflict("Display reading does not match the program selected for this channel.")
 		}
-		if batch.Source == "web" && len(batch.Readings) > 0 {
+		if (batch.Source == "web" || batch.Source == "agy-usage" || batch.Source == "claude-usage") && len(batch.Readings) > 0 {
 			settings, err := channelCollectorSettings(ctx, tx, target.ChannelID)
 			if err != nil {
 				return err
 			}
 			if !settings.WebReadEnabled {
-				return conflict("Web reads are disabled for this channel.")
+				return conflict("Active quota reads are disabled for this channel.")
 			}
 		}
 		if batch.Source == "web" && batch.ErrorCode == "tos_blocked" {
@@ -388,6 +393,10 @@ func updateSampleState(ctx context.Context, tx *sql.Tx, key sampleStateKey, batc
 	newerDenial := "excluded.keychain_denied_at IS NOT NULL AND (keychain_denied_at IS NULL OR " +
 		instantKeySQL("excluded.keychain_denied_at") + ">" + instantKeySQL("keychain_denied_at") + ")"
 	attempt, code := batch.AttemptedAt, batch.ErrorCode
+	success := attempt
+	if batch.sampledAt != "" {
+		success = batch.sampledAt
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO channel_sample_state(project_id,channel_id,source,observation_scope_key,
 		latest_attempt_at,last_success_at,last_error_code,last_error_at,last_success_event_id,binding_revision,binding_identity,account_ref,keychain_denied_at)
 		VALUES(?,?,?,?,?,CASE WHEN ?<>'' THEN ? END,nullif(?,''),CASE WHEN ?<>'' THEN ? END,nullif(?,''),nullif(?,0),?,nullif(?,''),CASE WHEN ? THEN ? END)
@@ -399,7 +408,7 @@ func updateSampleState(ctx context.Context, tx *sql.Tx, key sampleStateKey, batc
 		last_success_event_id=CASE WHEN `+newerSuccess+` THEN excluded.last_success_event_id ELSE last_success_event_id END,
 		keychain_denied_at=CASE WHEN `+newerDenial+` THEN excluded.keychain_denied_at ELSE keychain_denied_at END
 		WHERE `+newer+` OR (`+tiedSuccess+` AND last_error_code IS NOT NULL) OR (`+newerSuccess+`) OR (`+newerDenial+`)`,
-		key.project, key.channel, key.source, key.scope, attempt, event, attempt, code, code, attempt, event, key.revision, key.bindingIdentity, key.accountRef,
+		key.project, key.channel, key.source, key.scope, attempt, event, success, code, code, attempt, event, key.revision, key.bindingIdentity, key.accountRef,
 		batch.KeychainDenied, attempt)
 	return err
 }

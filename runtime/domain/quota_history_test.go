@@ -126,7 +126,16 @@ func TestQuotaTOSStateAndSwitchAreAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := targets[0]
+	var target QuotaTarget
+	for _, candidate := range targets {
+		if candidate.Route.AppID == "codex" {
+			target = candidate
+			break
+		}
+	}
+	if target.ChannelID == "" {
+		t.Fatal("Codex web quota target missing")
+	}
 	at := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	f.exec(`CREATE TRIGGER reject_quota_state BEFORE INSERT ON channel_sample_state BEGIN SELECT RAISE(ABORT,'fixture error'); END`)
 	record := func() error {

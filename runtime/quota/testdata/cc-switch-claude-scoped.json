@@ -1,0 +1,26 @@
+{
+  "five_hour": {"utilization": 12, "resets_at": "2026-09-09T15:00:00Z"},
+  "seven_day": {"utilization": 25, "resets_at": null},
+  "seven_day_fable": {"utilization": 80},
+  "seven_day_opus": {"utilization": 20},
+  "seven_day_sonnet": {"utilization": 30},
+  "other_window": {"utilization": 4},
+  "redact-this-key": {"utilization": 50},
+  "limits": [
+    null,
+    "invalid",
+    {"kind":"spend","group":"weekly","percent":37,"scope":{"model":{"display_name":"Fable"}}},
+    {"kind":"weekly_scoped","group":"daily","percent":37,"scope":{"model":{"display_name":"Fable"}}},
+    {"kind":"weekly_scoped","group":"weekly","percent":"37","scope":{"model":{"display_name":"Fable"}}},
+    {"kind":"weekly_scoped","group":"weekly","percent":-1,"scope":{"model":{"display_name":"Fable"}}},
+    {"kind":"weekly_scoped","group":"weekly","percent":37,"resets_at":123,"scope":{"model":{"display_name":"Fable"}}},
+    {"kind":"weekly_scoped","group":"weekly","percent":37,"scope":{"model":{"display_name":null}}},
+    {"kind":"weekly_scoped","group":"weekly","percent":37,"scope":{"model":{"display_name":"Unknown"}}},
+    {"kind":"weekly_scoped","group":"weekly","percent":37,"scope":{"model":{"display_name":"Fable"},"surface":"claude_code"}},
+    {"kind":"weekly_scoped","group":"weekly","percent":5,"scope":{"model":{"display_name":"Sonnet"}}},
+    {"kind":"weekly_scoped","group":"weekly","percent":0,"resets_at":null,"is_active":false,"scope":{"model":{"display_name":"  fAbLe  "},"surface":null}},
+    {"kind":"weekly_scoped","group":"weekly","percent":90,"scope":{"model":{"display_name":"Fable"}}},
+    {"kind":"weekly_scoped","group":"weekly","percent":6,"scope":{"model":{"display_name":"Opus"}}}
+  ],
+  "extra_usage": {"is_enabled":true,"monthly_limit":100,"used_credits":9,"utilization":9,"currency":"USD"}
+}

@@ -91,8 +91,7 @@ func (s *Store) QuotaProgramBusy(ctx context.Context, program string) (bool, err
 	return busy, err
 }
 
-// LastQuotaKeychainDenial survives collector restarts. Claude subscription
-// channels use the same local Keychain item regardless of their project.
+// LastQuotaKeychainDenial survives collector restarts across local quota channels.
 func (s *Store) LastQuotaKeychainDenial(ctx context.Context) (time.Time, error) {
 	var stamp string
 	err := s.db.QueryRowContext(ctx, `SELECT keychain_denied_at FROM channel_sample_state
@@ -128,6 +127,14 @@ func QuotaDisplayBatch(channel, src, account, code string, at time.Time, windows
 			Scope: "remaining", At: stamp, Status: status, Meter: meter})
 		b.Readings = append(b.Readings, reading)
 	}
+	return b
+}
+
+// CachedClaudeQuotaDisplayBatch keeps the native cache timestamp for replay and
+// history while recording when the collector actually attempted the read.
+func CachedClaudeQuotaDisplayBatch(channel, account string, attempt, sample time.Time, windows []q.Window) DisplaySampleBatch {
+	b := QuotaDisplayBatch(channel, "claude-usage", account, "", sample, windows)
+	b.sampledAt, b.AttemptedAt = b.AttemptedAt, attempt.UTC().Format(time.RFC3339Nano)
 	return b
 }
 

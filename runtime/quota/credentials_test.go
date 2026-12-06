@@ -50,6 +50,7 @@ func TestClaudeKeychainCredentialSelection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CREW_QUOTA_KEYCHAIN", tc.env)
+			t.Setenv("USER", "")
 			dir := t.TempDir()
 			t.Setenv("CLAUDE_CONFIG_DIR", dir)
 			creds := CLIHomeCredentials(t.TempDir())
@@ -110,7 +111,7 @@ func TestClaudeKeychainCredentialSelection(t *testing.T) {
 	}
 }
 
-func TestClaudeKeychainExpiredCredentialDoesNotUseFileOrNetwork(t *testing.T) {
+func TestClaudeKeychainExpiredCredentialStillTriesDirectWithoutFile(t *testing.T) {
 	t.Setenv("CREW_QUOTA_KEYCHAIN", "")
 	f := fakeFetcher(CLICredentials{
 		GOOS: "darwin",
@@ -122,10 +123,9 @@ func TestClaudeKeychainExpiredCredentialDoesNotUseFileOrNetwork(t *testing.T) {
 			return Credentials{}, nil
 		},
 	}, func(*http.Request) (*http.Response, error) {
-		t.Fatal("expired credential was used or refreshed")
-		return nil, nil
+		return reply(401, "{}"), nil
 	})
-	if got := f.read(t.Context(), "claude", testAt); got.Code != AuthExpired {
+	if got := f.read(t.Context(), "claude", testAt.Add(time.Second)); got.Code != AuthExpired || !got.needsClaudeCLI {
 		t.Fatal(got.Code)
 	}
 }

@@ -19,13 +19,6 @@ type quotaCLI struct{}
 func (quotaCLI) ReadRateLimits(ctx context.Context, program string) (json.RawMessage, string, error) {
 	return execution.ReadCodexDisplayQuota(ctx, program)
 }
-func (quotaCLI) Run(ctx context.Context, program string, args ...string) ([]byte, error) {
-	if len(args) != 2 || args[0] != "usage" || args[1] != "--json" {
-		return nil, errors.New("unsupported quota command")
-	}
-	return execution.ReadAntigravityUsage(ctx, program, "")
-}
-
 func (d *Desktop) startLocalQuota(ctx context.Context) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -43,10 +36,18 @@ func (d *Desktop) startLocalQuota(ctx context.Context) {
 	if build, ok := debug.ReadBuildInfo(); ok && build.Main.Version != "" && build.Main.Version != "(devel)" {
 		version = build.Main.Version
 	}
+	local := quota.CLIHomeCredentials(home)
+	cli := execution.QuotaCommandRunner{}
 	d.startQuota(ctx, quota.Options{
-		Store: store, Resolve: d.quotaExecutable,
-		Web:      quota.NewFetcher(quota.CLIHomeCredentials(home), quota.Endpoints{}, nil, version),
-		Fallback: quota.Fallbacks{Codex: quotaCLI{}, Commands: quotaCLI{}},
+		Store: store,
+		Resolve: func(provider string) (string, error) {
+			return d.quotaExecutable(ctx, cli, home, provider)
+		},
+		PassiveResolve: func(provider string) (string, error) {
+			return d.quotaExecutable(ctx, nil, home, provider)
+		},
+		Web:      quota.NewFetcher(local, quota.Endpoints{}, nil, version),
+		Fallback: quota.Fallbacks{Codex: quotaCLI{}, Commands: cli, Local: local},
 		Report:   func(code string) { log.Printf("quota code=%s", code) },
 	})
 }
@@ -56,10 +57,13 @@ func (d *Desktop) startQuota(ctx context.Context, opt quota.Options) {
 	d.org.quota.Store(quota.Start(ctx, opt))
 }
 
-func (d *Desktop) quotaExecutable(provider string) (string, error) {
+func (d *Desktop) quotaExecutable(ctx context.Context, cli quota.CommandRunner, home, provider string) (string, error) {
 	d.pathsMu.Lock()
 	selected := d.paths[provider]
 	d.pathsMu.Unlock()
+	if provider == "antigravity" {
+		return quota.FindAntigravity(ctx, cli, home, selected)
+	}
 	return discovery.LocalExecutable(provider, selected)
 }
 

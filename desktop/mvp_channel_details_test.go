@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
-	"crew.local/runtime/discovery"
 	"crew.local/runtime/domain"
+	"crew.local/runtime/quota"
 )
 
 func TestMVPModelCatalogSelectsOnlyTheRequestedVendorDescription(t *testing.T) {
@@ -29,27 +28,26 @@ func TestMVPModelCatalogSelectsOnlyTheRequestedVendorDescription(t *testing.T) {
 	}
 }
 
-func TestMVPQuotaRequiresNativeUsageAndRetainsItsSeparateWindows(t *testing.T) {
-	payload := `{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.8,"reset_time":"2026-12-07T00:00:00Z"},{"name":"Five Hour Limit Remaining","window":"five_hour","remaining_fraction":0}]},{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":1.3}]}]}}}`
+func TestMVPQuotaRetainsSeparateAntigravityWindows(t *testing.T) {
 	at := time.Now().UTC()
-	got, problem := parseMVPQuota([]byte(payload), at)
-	if problem != nil || got.Status != "sampled" || got.SampledAt == nil || *got.SampledAt != at || len(got.Windows) != 2 ||
-		got.Windows[0].Group != "Gemini Models" || got.Windows[0].Remaining != 0.8 || got.Windows[1].Remaining != 0 {
-		t.Fatalf("unexpected native quota: %+v", got)
+	status := domain.QuotaStatus{Readings: []domain.QuotaReading{
+		{Window: "agy_gemini_weekly", Group: "Gemini Models", Label: "Weekly", Remaining: 0.8, Source: "agy-usage", SampledAt: at.Format(time.RFC3339Nano)},
+		{Window: "agy_third_party_five_hour", Group: "Claude and GPT models", Label: "Five Hours", Remaining: 0, Source: "agy-usage", SampledAt: at.Format(time.RFC3339Nano)},
+	}}
+	got := mvpCollectedQuota(status, "", at)
+	if got.Status != "sampled" || got.Source != "agy-usage" || got.SampledAt == nil || !got.SampledAt.Equal(at) || len(got.Windows) != 2 {
+		t.Fatalf("unexpected project quota: %+v", got)
 	}
-	for _, malformed := range []string{
-		`{"status":"SUCCESS","num_turns":1,"command":{"name":"usage"}}`,
-		`{"status":"SUCCESS","command":{"name":"usage"}}`,
-		`{"status":"SUCCESS","num_turns":0,"command":{"name":"models"}}`,
-	} {
-		if got, problem := parseMVPQuota([]byte(malformed), at); got.Status != "unknown" || problem == nil || problem.Code != "quota_invalid_reply" {
-			t.Fatalf("unexpected quota result: %+v, %+v", got, problem)
-		}
+	native := mvpCollectedQuota(status, "gemini-4-hydrogen-high", at)
+	if len(native.Windows) != 1 || native.Windows[0].Remaining != 0.8 {
+		t.Fatalf("unexpected model quota: %+v", native)
 	}
-	empty := []byte(`{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[]}}}`)
-	if got, problem := parseMVPQuota(empty, at); got.Status != "unknown" || problem == nil || problem.Code != "quota_unavailable" {
-		t.Fatalf("empty quota was not reported as unavailable: %+v, %+v", got, problem)
-	}
+}
+
+type inspectorQuotaRunner func(context.Context, quota.Command) ([]byte, error)
+
+func (f inspectorQuotaRunner) Run(ctx context.Context, cmd quota.Command) ([]byte, error) {
+	return f(ctx, cmd)
 }
 
 func TestMVPAntigravityModelDescriptionRequiresDocumentedFamily(t *testing.T) {
@@ -63,14 +61,19 @@ func TestMVPAntigravityModelDescriptionRequiresDocumentedFamily(t *testing.T) {
 }
 
 func TestMVPQuotaRefreshExposesFailureAndPassiveReadsStayUnknown(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a POSIX executable for the local CLI")
-	}
 	t.Setenv("CREW_DESKTOP_DATA_DIR", t.TempDir())
-	cli := filepath.Join(t.TempDir(), "agy")
-	log := filepath.Join(t.TempDir(), "usage")
-	t.Setenv("CREW_QUOTA_TEST_CALLS", log)
-	d := &Desktop{ctx: context.Background(), paths: map[string]string{"antigravity": cli}}
+	t.Setenv("CREW_QUOTA_KEYCHAIN", "off")
+	cli := filepath.Join(t.TempDir(), "fake-agy")
+	if err := os.WriteFile(cli, []byte("fixture executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The collector canonicalizes the discovered binary (as CC Switch does);
+	// on macOS the temp dir sits behind the /var -> /private/var symlink.
+	cli, err := filepath.EvalSymlinks(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Desktop{ctx: context.Background()}
 	t.Cleanup(func() { d.shutdown(d.ctx) })
 	var created struct {
 		Project string `json:"project_id"`
@@ -80,18 +83,27 @@ func TestMVPQuotaRefreshExposesFailureAndPassiveReadsStayUnknown(t *testing.T) {
 		t.Fatalf("could not create project: %+v", reply)
 	}
 	data := map[string]any{"project_id": created.Project, "channel_id": "antigravity"}
-	reply = callMVPMetadata(t, d, "channel.refresh", data)
-	if reply.OK || reply.Error == nil || reply.Error.Code != "quota_cli_unavailable" {
-		t.Fatalf("missing CLI was not reported: %+v", reply)
-	}
-	const script = `#!/bin/sh
-[ "$*" = 'usage --json' ] || exit 21
-printf 'usage\n' >> "$CREW_QUOTA_TEST_CALLS"
-printf 'malformed native reply'
-`
-	if err := os.WriteFile(cli, []byte(script), 0700); err != nil {
+	store, err := d.domainStore()
+	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now().Add(-time.Minute)
+	var runs int
+	runner := inspectorQuotaRunner(func(_ context.Context, cmd quota.Command) ([]byte, error) {
+		if cmd.Program != cli || strings.Join(cmd.Args, " ") != "--print /usage --output-format json" {
+			t.Error("unexpected quota command")
+		}
+		runs++
+		return []byte("malformed native reply"), nil
+	})
+	resolve := func(app string) (string, error) {
+		if app == "antigravity" {
+			return cli, nil
+		}
+		return "", os.ErrNotExist
+	}
+	d.startQuota(t.Context(), quota.Options{Store: store, Resolve: resolve, Now: func() time.Time { return now },
+		Ticks: make(chan time.Time), Fallback: quota.Fallbacks{Local: quota.CLICredentials{Home: t.TempDir()}, Commands: runner}})
 	reply = callMVPMetadata(t, d, "channel.refresh", data)
 	if reply.OK || reply.Error == nil || reply.Error.Code != "quota_invalid_reply" {
 		t.Fatalf("active refresh did not report invalid native reply: %+v", reply)
@@ -105,8 +117,8 @@ printf 'malformed native reply'
 	if project := callMVPMetadata(t, d, "project.read", data); !project.OK {
 		t.Fatalf("passive project read failed: %+v", project)
 	}
-	if calls, err := os.ReadFile(log); err != nil || string(calls) != "usage\n" {
-		t.Fatalf("unexpected CLI calls: %q (%v)", calls, err)
+	if runs != 1 {
+		t.Fatalf("unexpected CLI calls: %d", runs)
 	}
 	data["refresh"] = true
 	reply = callMVPMetadata(t, d, "channel.inspect", data)
@@ -138,11 +150,19 @@ func callMVPMetadata(t *testing.T, d *Desktop, op string, data map[string]any) m
 	return reply
 }
 
-func TestLiveMVPNativeMetadata(t *testing.T) {
-	if os.Getenv("CREW_MVP_METADATA_LIVE") != "1" {
-		t.Skip("opt-in read of Codex model cache and Antigravity quota, zero model turns")
-	}
+func TestMVPNativeMetadataRefreshAndInspectShareSample(t *testing.T) {
+	t.Setenv("CREW_QUOTA_KEYCHAIN", "off")
 	t.Setenv("CREW_DESKTOP_DATA_DIR", t.TempDir())
+	codex := t.TempDir()
+	t.Setenv("CODEX_HOME", codex)
+	if err := os.WriteFile(filepath.Join(codex, "models_cache.json"), []byte(
+		`{"fetched_at":"2026-12-04T10:45:30Z","models":[{"slug":"fixture-codex","description":"Fixture model"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(t.TempDir(), "fake-agy")
+	if err := os.WriteFile(program, []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	d := &Desktop{ctx: context.Background()}
 	t.Cleanup(func() { d.shutdown(d.ctx) })
 	call := func(op string, data map[string]any, out any) {
@@ -158,33 +178,39 @@ func TestLiveMVPNativeMetadata(t *testing.T) {
 	var created struct {
 		Project string `json:"project_id"`
 	}
-	directory := os.Getenv("CREW_MVP_METADATA_PROJECT_DIR")
-	if directory == "" {
-		directory = t.TempDir()
+	call("project.create", map[string]any{"name": "CLI 文档与额度", "directory": t.TempDir()}, &created)
+	store, err := d.domainStore()
+	if err != nil {
+		t.Fatal(err)
 	}
-	call("project.create", map[string]any{"name": "CLI 文档与额度", "directory": directory}, &created)
+	resolve := func(app string) (string, error) {
+		if app == "antigravity" {
+			return program, nil
+		}
+		return "", os.ErrNotExist
+	}
+	runner := inspectorQuotaRunner(func(context.Context, quota.Command) ([]byte, error) {
+		return []byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[
+			{"id":"gemini-5h","remaining_fraction":0.7},{"id":"3p-weekly","remaining_fraction":0.4}
+		]}]}}}`), nil
+	})
+	d.startQuota(d.ctx, quota.Options{Store: store, Resolve: resolve, Ticks: make(chan time.Time),
+		Fallback: quota.Fallbacks{Local: quota.CLICredentials{Home: t.TempDir()}, Commands: runner}})
 	var metadata struct {
 		Model mvpModelInfo
 		Quota mvpQuotaInfo
 	}
-	call("channel.inspect", map[string]any{"project_id": created.Project, "channel_id": "codex", "model": "gpt-6.2-sol"}, &metadata)
+	call("channel.inspect", map[string]any{"project_id": created.Project, "channel_id": "codex", "model": "fixture-codex"}, &metadata)
 	if metadata.Model.Status != "known" || metadata.Model.SampledAt == "" {
 		t.Fatal("Codex vendor description not available")
 	}
-	program, err := discovery.LocalExecutable("antigravity", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.paths = map[string]string{"antigravity": program}
 	var refreshed struct {
 		Channels []struct {
 			ID    string
 			Quota mvpQuotaInfo
 		}
 	}
-	begin := time.Now()
 	call("channel.refresh", map[string]any{"project_id": created.Project, "channel_id": "antigravity"}, &refreshed)
-	elapsed := time.Since(begin)
 	call("channel.inspect", map[string]any{"project_id": created.Project, "channel_id": "antigravity",
 		"model": "gemini-4-hydrogen-high"}, &metadata)
 	if metadata.Quota.Status != "sampled" || len(metadata.Quota.Windows) == 0 || metadata.Quota.Group != "Gemini Models" {
@@ -199,11 +225,7 @@ func TestLiveMVPNativeMetadata(t *testing.T) {
 	if pool.Status != "sampled" || pool.SampledAt == nil || !pool.SampledAt.Equal(*metadata.Quota.SampledAt) {
 		t.Fatal("refresh did not return cached native window data on the channel")
 	}
-	windows := make([]string, 0, len(metadata.Quota.Windows))
-	for _, window := range metadata.Quota.Windows {
-		windows = append(windows, window.Name)
-		t.Logf("Gemini %s remaining_fraction=%.6f", window.Name, window.Remaining)
+	if len(pool.Windows) != 2 || len(metadata.Quota.Windows) != 1 || metadata.Quota.Source != "agy-usage" {
+		t.Fatal("inspect or refresh did not select the expected native pools")
 	}
-	t.Logf("channel.refresh elapsed=%s CLI=%s; channel.inspect reused sampled_at=%s windows=%s",
-		elapsed.Round(time.Millisecond), program, metadata.Quota.SampledAt.Format(time.RFC3339Nano), strings.Join(windows, ","))
 }

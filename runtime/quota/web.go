@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +18,7 @@ import (
 const requestTimeout = 15 * time.Second
 const keychainRetryDelay = 6 * time.Hour
 
-type Endpoints struct{ Codex, Claude, CodeAssist, GoogleOAuth string }
+type Endpoints struct{ Codex, Claude string }
 
 type Fetcher struct {
 	credentials CredentialSource
@@ -39,27 +38,25 @@ func NewFetcher(credentials CredentialSource, endpoints Endpoints, client *http.
 	if endpoints.Claude == "" {
 		endpoints.Claude = "https://api.anthropic.com"
 	}
-	if endpoints.CodeAssist == "" {
-		endpoints.CodeAssist = "https://cloudcode-pa.googleapis.com"
-	}
-	if endpoints.GoogleOAuth == "" {
-		endpoints.GoogleOAuth = "https://oauth2.googleapis.com"
-	}
 	var transport http.Client
 	if client != nil {
 		transport = *client
 	}
-	// No redirected request may forward a credential or the OAuth form.
+	// No redirected request may forward a credential.
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	transport.Jar = nil
 	return &Fetcher{credentials: credentials, client: transport, urls: endpoints, userAgent: "Crew/" + version, timeout: requestTimeout}
 }
 
 type readResult struct {
-	Windows          []q.Window
-	AccountRef, Code string
-	HTTPStatus       int
-	KeychainDenied   bool
+	Windows                   []q.Window
+	AccountRef, Code          string
+	HTTPStatus                int
+	KeychainDenied            bool
+	Transient, needsClaudeCLI bool
+	claudeReplyParsed         bool
+	ExtraUsage                *ClaudeExtraUsage
+	SampledAt                 time.Time
 }
 
 func (f *Fetcher) read(ctx context.Context, app string, at time.Time) readResult {
@@ -67,7 +64,7 @@ func (f *Fetcher) read(ctx context.Context, app string, at time.Time) readResult
 }
 
 func (r readResult) reportedCode() string {
-	if r.KeychainDenied && (r.Code == "" || r.Code == NotSignedIn) {
+	if r.KeychainDenied && (r.Code == "" || r.Code == NotSignedIn || r.Code == CredentialIncomplete) {
 		return KeychainDenied
 	}
 	return r.Code
@@ -95,9 +92,12 @@ func (f *Fetcher) readCredentials(ctx context.Context, app string, at time.Time,
 }
 
 func (f *Fetcher) readWithKeychainCooldown(ctx context.Context, app string, at time.Time, skipKeychain bool) (result readResult) {
-	ctx, cancel := context.WithTimeout(ctx, f.timeout)
-	defer cancel()
-	if f.credentials == nil {
+	if app == "codex" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, f.timeout)
+		defer cancel()
+	}
+	if f.credentials == nil || (app != "claude" && app != "codex") {
 		return readResult{Code: NotSignedIn}
 	}
 	c, denied, err := f.readCredentials(ctx, app, at, skipKeychain)
@@ -110,21 +110,29 @@ func (f *Fetcher) readWithKeychainCooldown(ctx context.Context, app string, at t
 		return readResult{Code: RequestFailed}
 	}
 	defer func() { c = Credentials{} }()
-	if app == "antigravity" {
-		return f.antigravity(ctx, c)
-	}
 	ref := accountRef(c.AccountID, c.AccessToken, c.RefreshToken)
 	if c.AccessToken == "" {
 		return readResult{AccountRef: ref, Code: NotSignedIn}
 	}
-	if !c.ExpiresAt.IsZero() && !at.Before(c.ExpiresAt) {
+	if app == "codex" && !c.ExpiresAt.IsZero() && !at.Before(c.ExpiresAt) {
 		return readResult{AccountRef: ref, Code: AuthExpired}
 	}
 	switch app {
 	case "codex":
 		return f.codex(ctx, c, ref)
 	case "claude":
-		return f.claude(ctx, c, ref)
+		r := f.claude(ctx, c, ref)
+		switch {
+		case r.Code == AuthExpired:
+			r.needsClaudeCLI = true
+			if !c.ExpiresAt.IsZero() && c.ExpiresAt.Unix() < at.Unix() {
+				r.Code = claudeExpiryCode(c, at)
+			}
+		case !c.ExpiresAt.IsZero() && c.ExpiresAt.Unix() < at.Unix() &&
+			r.Code != "" && !r.Transient && !r.claudeReplyParsed && r.Code != TOSBlocked:
+			r.Code, r.needsClaudeCLI = claudeExpiryCode(c, at), true
+		}
+		return r
 	}
 	return readResult{Code: RequestFailed}
 }
@@ -134,7 +142,7 @@ func (f *Fetcher) codex(ctx context.Context, c Credentials, ref string) readResu
 	if c.AccountID != "" {
 		headers["ChatGPT-Account-Id"] = c.AccountID
 	}
-	body, result := f.request(ctx, http.MethodGet, f.urls.Codex, "/backend-api/wham/usage", c.AccessToken, "", "", headers)
+	body, result := f.request(ctx, f.urls.Codex, "/backend-api/wham/usage", c.AccessToken, headers)
 	defer clear(body)
 	result.AccountRef = ref
 	if result.Code != "" {
@@ -158,99 +166,38 @@ func (f *Fetcher) codex(ctx context.Context, c Credentials, ref string) readResu
 }
 
 func (f *Fetcher) claude(ctx context.Context, c Credentials, ref string) readResult {
-	body, result := f.request(ctx, http.MethodGet, f.urls.Claude, "/api/oauth/usage", c.AccessToken, "", "",
+	body, result := f.request(ctx, f.urls.Claude, "/api/oauth/usage", c.AccessToken,
 		map[string]string{"anthropic-beta": "oauth-2025-04-20"})
 	defer clear(body)
 	result.AccountRef = ref
 	if result.Code != "" {
 		return result
 	}
-	var identity struct {
-		AccountID string `json:"account_id"`
-		Account   struct{ UUID, Email string }
-	}
-	if json.Unmarshal(body, &identity) != nil {
+	if !json.Valid(body) {
 		result.Code = ParseFailed
 		return result
 	}
+	result.claudeReplyParsed = true
 	if result.AccountRef == "" {
+		var identity struct {
+			AccountID string `json:"account_id"`
+			Account   struct{ UUID, Email string }
+		}
+		_ = json.Unmarshal(body, &identity)
 		result.AccountRef = accountRef(first(identity.AccountID, identity.Account.UUID, identity.Account.Email), c.AccessToken, c.RefreshToken)
 	}
-	return complete(result, claudeWindows(body))
+	result.Windows, result.ExtraUsage = parseClaudeQuota(body, c.AccessToken, c.RefreshToken)
+	if len(claudeDisplayWindows(result)) == 0 {
+		result.Code = ParseFailed
+	}
+	return result
 }
 
-func (f *Fetcher) antigravity(ctx context.Context, c Credentials) readResult {
-	if c.RefreshToken == "" {
-		return readResult{Code: NotSignedIn}
+func claudeExpiryCode(c Credentials, at time.Time) string {
+	if c.RefreshToken != "" && (c.RefreshExpiresAt.IsZero() || c.RefreshExpiresAt.Unix() >= at.Unix()) {
+		return CredentialIncomplete
 	}
-	// The in-memory exchange follows CC Switch (MIT), subscription.rs.
-	// OAuth client id/secret come from the Antigravity credential file only.
-	clientID := c.ClientID
-	secret := c.ClientSecret
-	// Do not embed Google OAuth client secrets in source. Prefer the pair
-	// recorded beside the refresh token in the Antigravity CLI credential
-	// file; if it is missing, leave web exchange and let fallback run.
-	if clientID == "" || secret == "" {
-		return readResult{Code: CredentialIncomplete}
-	}
-	form := url.Values{"client_id": {clientID}, "client_secret": {secret}, "refresh_token": {c.RefreshToken}, "grant_type": {"refresh_token"}}
-	body, result := f.request(ctx, http.MethodPost, f.urls.GoogleOAuth, "/token", "", "application/x-www-form-urlencoded", form.Encode(), nil)
-	defer clear(body)
-	if result.Code != "" {
-		return result
-	}
-	var token struct {
-		Access string `json:"access_token"`
-	}
-	if json.Unmarshal(body, &token) != nil || token.Access == "" {
-		result.Code = ParseFailed
-		return result
-	}
-	clear(body)
-	body, result = f.request(ctx, http.MethodPost, f.urls.CodeAssist, "/v1internal:loadCodeAssist", token.Access, "application/json",
-		`{"metadata":{}}`, nil)
-	defer clear(body)
-	if result.Code != "" {
-		return result
-	}
-	var load struct {
-		Project          json.RawMessage `json:"cloudaicompanionProject"`
-		AccountID, Email string
-	}
-	if json.Unmarshal(body, &load) != nil {
-		result.Code = ParseFailed
-		return result
-	}
-	project := codeAssistProject(load.Project)
-	if project == "" {
-		result.Code = ParseFailed
-		return result
-	}
-	payload, _ := json.Marshal(map[string]string{"project": project})
-	body, result = f.request(ctx, http.MethodPost, f.urls.CodeAssist, "/v1internal:retrieveUserQuotaSummary", token.Access, "application/json", string(payload), nil)
-	defer clear(body)
-	if result.Code != "" {
-		return result
-	}
-	var reply struct {
-		AccountID, Email string
-		Groups           []agyGroup
-	}
-	if json.Unmarshal(body, &reply) != nil {
-		result.Code = ParseFailed
-		return result
-	}
-	result.AccountRef = accountRef(first(reply.AccountID, load.AccountID, reply.Email, load.Email, c.AccountID), c.RefreshToken, token.Access, secret)
-	windows := agyWindows(reply.Groups)
-	for _, w := range windows {
-		for _, field := range []string{w.ID, w.Label, w.Group} {
-			if containsSecret(field, c.RefreshToken, token.Access, secret) {
-				result.Code = ParseFailed
-				return result
-			}
-		}
-	}
-	return complete(result, windows)
+	return AuthExpired
 }
 
 func first(values ...string) string {
@@ -290,11 +237,11 @@ func complete(result readResult, windows []q.Window) readResult {
 	return result
 }
 
-func (f *Fetcher) request(ctx context.Context, method, base, path, access, content, payload string, headers map[string]string) ([]byte, readResult) {
+func (f *Fetcher) request(ctx context.Context, base, path, access string, headers map[string]string) ([]byte, readResult) {
 	result := readResult{Code: RequestFailed}
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+path, strings.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+path, nil)
 	if err != nil {
 		return nil, result
 	}
@@ -303,9 +250,6 @@ func (f *Fetcher) request(ctx context.Context, method, base, path, access, conte
 	if access != "" {
 		req.Header.Set("Authorization", "Bearer "+access)
 	}
-	if content != "" {
-		req.Header.Set("Content-Type", content)
-	}
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
@@ -313,6 +257,7 @@ func (f *Fetcher) request(ctx context.Context, method, base, path, access, conte
 	// Both transport errors and response bodies may contain credentials.
 	// Only the fixed error code and status can cross this boundary.
 	if err != nil {
+		result.Transient = true
 		return nil, result
 	}
 	defer resp.Body.Close()
@@ -325,13 +270,9 @@ func (f *Fetcher) request(ctx context.Context, method, base, path, access, conte
 			result.Code = TOSBlocked
 		}
 	case 429:
-		result.Code = RateLimited
-	case 400:
-		var failure struct{ Error string }
-		if access == "" && json.Unmarshal(body, &failure) == nil && failure.Error == "invalid_grant" {
-			result.Code = AuthExpired
-		}
+		result.Code, result.Transient = RateLimited, true
 	default:
+		result.Transient = resp.StatusCode >= 500 || err != nil
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 && err == nil {
 			result.Code = ""
 			if len(body) > 2<<20 {

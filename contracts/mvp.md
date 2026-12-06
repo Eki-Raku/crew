@@ -211,7 +211,7 @@ type Case = {
 
 ### 模型说明及渠道额度
 
-`CallMVP({op:"channel.inspect",data:{project_id,channel_id,model?,refresh?}})` 为右栏回读接口（沿用 JSON 字符串信封，不需要 request_id）。将当前编辑或正在查看的配置传入，模型说明来自该模型自身的供应商来源。仅用户点击「刷新额度」时传 `refresh:true`；无有效缓存时 Antigravity 执行一次零模型轮次的 `agy usage --json`。缓存有效期 5 分钟。普通回读不调用供应商。
+`CallMVP({op:"channel.inspect",data:{project_id,channel_id,model?,refresh?}})` 为右栏回读接口（沿用 JSON 字符串信封，不需要 request_id）。将当前编辑或正在查看的配置传入，模型说明来自该模型自身的供应商来源。仅用户点击「刷新额度」时传 `refresh:true`；Antigravity 手动刷新使用与后台相同的 `agy --print /usage --output-format json` 采集器，同渠道 30 秒内复用已有状态。普通回读读取本地采集状态。
 
 ```ts
 type ChannelDetails = {
@@ -235,8 +235,10 @@ Codex 模型说明返回本机供应商模型缓存的原始描述及抓取时�
 
 `quota.status.read` 读取已保存的额度，无需网络请求，可省略 `request_id`。额度操作的 `channel_id` 均传物理渠道 ID，可从员工目录的 `channel_key` 取得。MVP 项目内置渠道的物理 ID 为 `<project_id>:codex` 或 `<project_id>:antigravity`。
 
-响应的 `settings` 包含 `web_read_enabled` 和 `disabled_reason`。厂商明确封禁后，`disabled_reason` 为 `tos_blocked`，用户可用 `quota.settings.update` 重新开启。网页读取关闭时仍可显示官方或被动来源。每条 `readings` 有剩余比例、采样时间、窗口、来源和可空的重置时间，已核验账号以 `account_ref` 哈希表示。采集失败时可继续展示上次的读数。额度来源为 `web`、`app-server`、`rollout`、`agy-usage` 或 `stream-json`。Codex 的窗口按时长识别，300 分钟为 `five_hour`，10080 分钟为 `seven_day`，其余为 `other` 并标注分钟数。命名额度组独立保存。Rollout 只接受相同渠道、窗口和账号下时间更新的样本，账号 ID 仅保存哈希，缺失时留空。
+响应的 `settings` 包含 `web_read_enabled` 和 `disabled_reason`。`web_read_enabled` 沿用原字段名，默认开启，表示此渠道是否允许主动订阅读取。Codex 控制网页接口，Claude 控制网页接口和过期时的原生缓存回落，Antigravity 控制 `agy --print /usage --output-format json`。关闭后仍可查看历史和被动读数，Codex 仍可使用 app-server。403 明确表示厂商封禁时，网页读取自动关闭，`disabled_reason` 为 `tos_blocked`，用户可用 `quota.settings.update` 重新开启。
 
-`channel_sample_state` 每个来源返回最近一次尝试及其上下文，包含最近成功时间、事件 ID 和最近错误。错误码为 `auth_expired`、`request_failed`、`parse_failed`、`not_signed_in`、`keychain_denied`、`credential_incomplete`、`cli_missing`、`rate_limited`、`tos_blocked` 或 `disabled`。Claude 的 Keychain 读取被拒绝时，可同时返回凭据文件采集到的读数。Antigravity 的凭据缺少 OAuth 客户端 ID 或密钥时，仍可从官方命令读取额度。无已知读数或状态时相应数组为空。额度状态用于展示。查看 [额度状态示例](testdata/mvp-monitor/quota-status.response.json)。
+每条 `readings` 有剩余比例、采样时间、窗口、来源和可空的重置时间，已核验账号以 `account_ref` 哈希表示。来源包括 `web`、`app-server`、`rollout`、`agy-usage`、`stream-json` 和 `claude-usage`。`claude-usage` 的采样时间来自当前登录账号的 Claude Code 缓存。Claude 的超额用量已启用且供应商报告使用比例时，可另外产生 `extra_usage` 窗口。Antigravity 的独立窗口为 `agy_gemini_five_hour`、`agy_gemini_weekly`、`agy_gemini_argon_weekly`、`agy_third_party_five_hour`、`agy_third_party_weekly`。旧版 Antigravity 窗口仍可在历史中查询。Codex 的窗口按时长识别，300 分钟为 `five_hour`，10080 分钟为 `seven_day`，其余为 `other` 并标注分钟数。命名额度组独立保存。Rollout 只接受相同渠道、窗口和账号下时间更新的样本，身份缺失时留空。
+
+`channel_sample_state` 每个来源返回最近一次尝试、最近成功时间与事件 ID，以及最近错误。失败仅记录状态，已有采样可继续显示。错误码为 `auth_expired`、`request_failed`、`parse_failed`、`not_signed_in`、`keychain_denied`、`credential_incomplete`、`cli_missing`、`rate_limited`、`tos_blocked` 或 `disabled`。Claude 的 Keychain 读取被拒绝时，可同时返回凭据文件采集到的读数。Claude 过期但可由 CLI 刷新时可返回 `credential_incomplete`，失效登录返回 `auth_expired`。Antigravity 网关启用时记 `not_signed_in`，CLI 未安装时记 `cli_missing`，Keychain 条目不可用时记 `auth_expired`。额度状态用于展示。查看 [Codex 额度状态示例](testdata/mvp-monitor/quota-status.response.json) 和 [Antigravity 上次成功读数与最近失败示例](testdata/mvp-monitor/quota-status.antigravity.response.json)。
 
 `quota.history.read` 只读本地额度历史，可省略 `request_id`。`from` 和 `to` 为带时区偏移的 RFC 3339 时间，包含起点、排除终点，起点须早于终点，区间最长为 31 天。近 90 天返回原始读数，更早的数据读取按小时保留的最低和最后读数。每条读数包含 `channel_id`、`source`、`window`、`label`、`remaining_fraction`、`sampled_at` 和可空的 `reset_time`，按 `sampled_at` 再按 `window` 升序排列。无读数时返回 `[]`，参数无效返回 `invalid_request`，项目或对应渠道不存在时返回 `not_found`。查看 [额度历史示例](testdata/mvp-monitor/quota-history.response.json)。

@@ -65,9 +65,6 @@ func TestBackoffEachVendorAndStatus(t *testing.T) {
 						ticks := make(chan time.Time, 1)
 						calls := 0
 						f := fakeFetcher(fakeCredentials(), func(req *http.Request) (*http.Response, error) {
-							if req.URL.Path == "/token" {
-								return googleTokenReply(), nil
-							}
 							calls++
 							return reply(status, `{"message":"temporary failure"}`), nil
 						})
@@ -106,10 +103,10 @@ func TestBackoffEachVendorAndStatus(t *testing.T) {
 	}
 }
 
-type commandFunc func(context.Context, string, ...string) ([]byte, error)
+type commandFunc func(context.Context, Command) ([]byte, error)
 
-func (f commandFunc) Run(ctx context.Context, program string, args ...string) ([]byte, error) {
-	return f(ctx, program, args...)
+func (f commandFunc) Run(ctx context.Context, cmd Command) ([]byte, error) {
+	return f(ctx, cmd)
 }
 
 type appServerFunc func(context.Context, string) (json.RawMessage, string, error)
@@ -126,8 +123,9 @@ func testFallback(t *testing.T) Fallbacks {
 			}
 			return json.RawMessage(`{"secondary":{"usedPercent":20,"windowDurationMins":300,"resetsAt":1782968400}}`), "fixture-account", nil
 		}),
-		Commands: commandFunc(func(_ context.Context, cmd string, args ...string) ([]byte, error) {
-			if cmd != "fake-cli" || !slices.Equal(args, []string{"usage", "--json"}) {
+		Local: CLICredentials{Home: t.TempDir(), NoKeychain: true},
+		Commands: commandFunc(func(_ context.Context, cmd Command) ([]byte, error) {
+			if cmd.Program != "fake-cli" || !slices.Equal(cmd.Args, []string{"--print", "/usage", "--output-format", "json"}) {
 				t.Error("wrong native command")
 			}
 			return []byte(fixture(t, "agy-usage-v1.json")), nil
@@ -143,9 +141,6 @@ func TestTOSDisablesUntilExplicitEnable(t *testing.T) {
 				ticks := make(chan time.Time, 1)
 				web := 0
 				f := fakeFetcher(fakeCredentials(), func(req *http.Request) (*http.Response, error) {
-					if req.URL.Path == "/token" {
-						return googleTokenReply(), nil
-					}
 					web++
 					return reply(403, `{"error":"TOS_VIOLATION"}`), nil
 				})
@@ -178,79 +173,81 @@ func TestTOSDisablesUntilExplicitEnable(t *testing.T) {
 	}
 }
 
-func TestExpiredAccessSkipsWebAndNativeFallback(t *testing.T) {
-	for _, app := range []string{"claude", "codex"} {
+func TestExpiredAccessFollowsVendorPolicy(t *testing.T) {
+	for _, app := range vendors {
 		t.Run(app, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := newMemoryStore(app)
+				requests := 0
 				f := fakeFetcher(credentialFunc(func(context.Context, string) (Credentials, error) {
-					return Credentials{AccessToken: "fake-expired", RefreshToken: "fake-unused", ExpiresAt: time.Now().Add(-time.Second)}, nil
+					return Credentials{AccessToken: "fixture-expired", ExpiresAt: time.Now().Add(-time.Second)}, nil
 				}), func(*http.Request) (*http.Response, error) {
-					t.Error("expired credential sent or refreshed")
-					return nil, errors.New("unexpected request")
+					requests++
+					return reply(401, "{}"), nil
 				})
 				c := Start(t.Context(), Options{Store: store, Web: f, Fallback: testFallback(t), Ticks: make(chan time.Time)})
 				defer func() { <-c.Stop() }()
 				synctest.Wait()
-				want := 1
-				if app == "codex" {
-					want = 2
+				if store.records[0].ErrorCode != AuthExpired || len(store.records[0].Readings) != 0 {
+					t.Fatal("missing expired receipt")
 				}
-				if len(store.records) != want || store.records[0].ErrorCode != AuthExpired || len(store.records[0].Readings) != 0 ||
-					want == 2 && (store.records[1].Source != "app-server" || len(store.records[1].Readings) != 1) {
-					t.Fatalf("attempts %+v", store.records)
+				switch app {
+				case "codex":
+					if requests != 0 || len(store.records) != 2 || store.records[1].Source != "app-server" {
+						t.Fatal("Codex did not use only the native fallback")
+					}
+				case "claude":
+					if requests != 1 || len(store.records) != 1 {
+						t.Fatal("Claude did not try the local token exactly once")
+					}
 				}
 			})
 		})
 	}
 }
 
-func TestAntigravityInvalidGrantFallsBack(t *testing.T) {
+func TestAntigravitySwitchAndTransientBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := newMemoryStore("antigravity")
-		f := fakeFetcher(fakeCredentials(), func(req *http.Request) (*http.Response, error) {
-			if req.URL.Path != "/token" {
-				t.Error("exchange failure reached Code Assist")
-			}
-			return reply(400, `{"error":"invalid_grant"}`), nil
+		ticks := make(chan time.Time, 1)
+		var runs int
+		f := fakeFetcher(fakeCredentials(), func(*http.Request) (*http.Response, error) {
+			t.Error("Antigravity reached HTTP transport")
+			return nil, errors.New("unexpected HTTP request")
 		})
-		c := Start(t.Context(), Options{Store: store, Web: f, Fallback: testFallback(t), Ticks: make(chan time.Time)})
+		fallback := testFallback(t)
+		fallback.Commands = commandFunc(func(_ context.Context, cmd Command) ([]byte, error) {
+			runs++
+			if runs == 2 {
+				return nil, context.DeadlineExceeded
+			}
+			return []byte(fixture(t, "agy-usage-v1.json")), nil
+		})
+		c := Start(t.Context(), Options{Store: store, Web: f, Fallback: fallback, Ticks: ticks})
 		defer func() { <-c.Stop() }()
 		synctest.Wait()
-		if len(store.records) != 2 || store.records[0].ErrorCode != AuthExpired || store.records[1].Source != "agy-usage" {
-			t.Fatalf("%+v", store.records)
+		if runs != 1 || len(store.records) != 1 || store.records[0].Source != agySource || len(store.records[0].Readings) != 5 {
+			t.Fatal("unexpected Antigravity initial receipt")
+		}
+		time.Sleep(30 * time.Second)
+		if _, err := c.Refresh(t.Context(), "p", "c"); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.records) != 2 || store.records[1].ErrorCode != RequestFailed || len(store.records[1].Readings) != 0 {
+			t.Fatal("failed attempt produced a sample")
+		}
+		time.Sleep(30 * time.Second)
+		if _, err := c.Refresh(t.Context(), "p", "c"); err != nil || runs != 2 {
+			t.Fatal("manual refresh bypassed backoff")
+		}
+		store.target.Settings.WebReadEnabled = false
+		time.Sleep(15 * time.Minute)
+		ticks <- time.Now()
+		synctest.Wait()
+		if runs != 2 || store.records[len(store.records)-1].ErrorCode != Disabled {
+			t.Fatal("disabled Antigravity launched the CLI")
 		}
 	})
-}
-
-func TestAntigravityIncompleteCredentialsFallBack(t *testing.T) {
-	for _, tc := range []struct {
-		name, clientID, secret string
-	}{
-		{name: "both missing"},
-		{name: "missing secret", clientID: "fake-id"},
-		{name: "missing id", secret: "fake-secret"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				store := newMemoryStore("antigravity")
-				f := fakeFetcher(credentialFunc(func(context.Context, string) (Credentials, error) {
-					return Credentials{RefreshToken: "fixture-refresh", ClientID: tc.clientID, ClientSecret: tc.secret}, nil
-				}), func(*http.Request) (*http.Response, error) {
-					t.Error("incomplete credential sent to OAuth")
-					return nil, errors.New("unexpected request")
-				})
-				c := Start(t.Context(), Options{Store: store, Web: f, Fallback: testFallback(t), Ticks: make(chan time.Time)})
-				defer func() { <-c.Stop() }()
-				synctest.Wait()
-				if len(store.records) != 2 || store.records[0].Source != "web" ||
-					store.records[0].ErrorCode != CredentialIncomplete || store.records[1].Source != "agy-usage" ||
-					len(store.records[1].Readings) == 0 {
-					t.Fatalf("unexpected fallback receipts: %+v", store.records)
-				}
-			})
-		})
-	}
 }
 
 func TestClaudeKeychainDenialKeepsFileFallbackDuringCooldown(t *testing.T) {

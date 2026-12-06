@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -28,7 +27,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 var testAt = time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)
-var vendors = []string{"codex", "claude", "antigravity"}
+var vendors = []string{"codex", "claude"}
 
 func reply(code int, raw string) *http.Response {
 	return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw))}
@@ -43,35 +42,21 @@ func fixture(t *testing.T, name string) string {
 }
 func fakeCredentials() CredentialSource {
 	return credentialFunc(func(context.Context, string) (Credentials, error) {
-		return Credentials{AccessToken: "fake-access-no-log", RefreshToken: "fake-refresh-no-log",
-			AccountID: "fixture-account", ClientID: "fixture-client", ClientSecret: "fake-client-no-log"}, nil
+		return Credentials{AccessToken: "fake-access-no-log", AccountID: "fixture-account"}, nil
 	})
 }
 func fakeFetcher(credentials CredentialSource, fn roundTripFunc) *Fetcher {
-	urls := Endpoints{"https://codex.invalid", "https://claude.invalid", "https://assist.invalid", "https://oauth.invalid"}
+	urls := Endpoints{"https://codex.invalid", "https://claude.invalid"}
 	return NewFetcher(credentials, urls, &http.Client{Transport: fn}, "fixture-1")
 }
-func googleTokenReply() *http.Response {
-	data, _ := json.Marshal(map[string]string{"access_token": "fake-exchange-no-log"})
-	return reply(200, string(data))
-}
-
 func TestVendorWindows(t *testing.T) {
 	for _, app := range vendors {
 		t.Run(app, func(t *testing.T) {
-			var paths []string
 			f := fakeFetcher(fakeCredentials(), func(req *http.Request) (*http.Response, error) {
-				paths = append(paths, req.URL.Path)
 				if req.Header.Get("User-Agent") != "Crew/fixture-1" || req.Header.Get("Accept") != "application/json" {
 					t.Fatal("wrong common headers")
 				}
 				switch req.URL.Path {
-				case "/token":
-					if req.Method != "POST" || req.ParseForm() != nil || req.PostFormValue("grant_type") != "refresh_token" ||
-						req.PostFormValue("refresh_token") != "fake-refresh-no-log" || req.Header.Get("Authorization") != "" {
-						t.Fatal("wrong token exchange")
-					}
-					return googleTokenReply(), nil
 				case "/backend-api/wham/usage":
 					if req.Method != "GET" || req.Header.Get("ChatGPT-Account-Id") != "fixture-account" ||
 						req.Header.Get("Authorization") != "Bearer fake-access-no-log" {
@@ -84,25 +69,7 @@ func TestVendorWindows(t *testing.T) {
 						t.Fatal("wrong Claude header")
 					}
 					return reply(200, fixture(t, "cc-switch-4.0.47-claude.json")), nil
-				case "/v1internal:loadCodeAssist", "/v1internal:retrieveUserQuotaSummary":
-					if req.Method != "POST" || req.Header.Get("Authorization") != "Bearer fake-exchange-no-log" ||
-						req.Header.Get("Content-Type") != "application/json" {
-						t.Fatal("wrong Code Assist request")
-					}
-					var body map[string]json.RawMessage
-					if json.NewDecoder(req.Body).Decode(&body) != nil {
-						t.Fatal("missing body")
-					}
-					if req.URL.Path == "/v1internal:loadCodeAssist" {
-						if len(body["metadata"]) == 0 {
-							t.Fatal("missing metadata")
-						}
-						return reply(200, `{"cloudaicompanionProject":{"id":"fixture-project"}}`), nil
-					}
-					if string(body["project"]) != `"fixture-project"` {
-						t.Fatal("missing selected project")
-					}
-					return reply(200, fixture(t, "slice5-antigravity-summary-v1.json")), nil
+
 				}
 				t.Fatal("unknown endpoint")
 				return nil, nil
@@ -129,9 +96,7 @@ func TestVendorWindows(t *testing.T) {
 			if app == "claude" && windows["seven_day_sonnet"].Remaining != .5 {
 				t.Fatal("scoped limit did not override legacy window")
 			}
-			if app == "antigravity" && !slices.Equal(paths, []string{"/token", "/v1internal:loadCodeAssist", "/v1internal:retrieveUserQuotaSummary"}) {
-				t.Fatalf("wrong exchange order %v", paths)
-			}
+
 		})
 	}
 }
@@ -153,9 +118,6 @@ func TestVendorFailures(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					f := fakeFetcher(fakeCredentials(), func(req *http.Request) (*http.Response, error) {
-						if req.URL.Path == "/token" {
-							return googleTokenReply(), nil
-						}
 						return reply(tc.status, tc.body), nil
 					})
 					got := f.read(t.Context(), app, testAt)
@@ -203,19 +165,6 @@ func TestUnverifiedFieldsAndRedirectCannotExposeCredentials(t *testing.T) {
 	if got := f.read(t.Context(), "codex", testAt); got.Code != RequestFailed || calls != 1 {
 		t.Fatalf("redirect was followed: %d %+v", calls, got)
 	}
-	f = fakeFetcher(fakeCredentials(), func(req *http.Request) (*http.Response, error) {
-		switch req.URL.Path {
-		case "/token":
-			return googleTokenReply(), nil
-		case "/v1internal:loadCodeAssist":
-			return reply(200, `{"cloudaicompanionProject":"fixture-project"}`), nil
-		default:
-			return reply(200, `{"groups":[{"name":"fake-exchange-no-log","buckets":[{"window":"5h","remainingFraction":0.5}]}]}`), nil
-		}
-	})
-	if got := f.read(t.Context(), "antigravity", testAt); got.Code != ParseFailed || len(got.Windows) != 0 {
-		t.Fatalf("credential echo accepted: %+v", got)
-	}
 }
 
 func TestCodexWeeklyOnlyAndClaudeStream(t *testing.T) {
@@ -236,7 +185,6 @@ func TestCLIAuthRecordsAreParsedInMemory(t *testing.T) {
 	jwt := "fixture." + base64.RawURLEncoding.EncodeToString(payload) + ".signature"
 	codex, _ := json.Marshal(map[string]any{"auth_mode": "chatgpt", "tokens": map[string]string{"access_token": jwt, "account_id": "fixture-account"}})
 	claude, _ := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{"accessToken": "fake-claude", "expiresAt": testAt.UnixMilli()}})
-	agy, _ := json.Marshal(map[string]any{"email": "fixture@example.invalid", "token": map[string]string{"refresh_token": "fake-agy"}})
 	for _, tc := range []struct {
 		app  string
 		raw  []byte
@@ -244,7 +192,6 @@ func TestCLIAuthRecordsAreParsedInMemory(t *testing.T) {
 	}{
 		{"codex", codex, Credentials{AccessToken: jwt, AccountID: "fixture-account", ExpiresAt: testAt}},
 		{"claude", claude, Credentials{AccessToken: "fake-claude", ExpiresAt: testAt}},
-		{"antigravity", agy, Credentials{RefreshToken: "fake-agy", AccountID: "fixture@example.invalid"}},
 	} {
 		t.Run(tc.app, func(t *testing.T) {
 			c, err := decodeCredential(tc.app, tc.raw)

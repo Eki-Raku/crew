@@ -22,10 +22,12 @@ type ProbeReport struct {
 }
 
 type ProbeChannel struct {
-	Channel  string        `json:"channel"`
-	Web      ProbeWeb      `json:"web"`
-	Fallback ProbeFallback `json:"fallback"`
-	Windows  []ProbeWindow `json:"windows"`
+	Channel    string            `json:"channel"`
+	Web        *ProbeWeb         `json:"web,omitempty"`
+	Native     *ProbeFallback    `json:"native,omitempty"`
+	ExtraUsage *ClaudeExtraUsage `json:"extra_usage,omitempty"`
+	Fallback   ProbeFallback     `json:"fallback"`
+	Windows    []ProbeWindow     `json:"windows"`
 }
 
 type ProbeWeb struct {
@@ -56,34 +58,51 @@ func Probe(ctx context.Context, channels []string, opt ProbeOptions) ProbeReport
 	}
 	report := ProbeReport{Channels: make([]ProbeChannel, 0, len(channels))}
 	for _, app := range channels {
-		web := readResult{Code: NotSignedIn}
-		if opt.Web != nil {
-			web = opt.Web.read(ctx, app, now())
-		}
-		channel := ProbeChannel{
-			Channel: app,
-			Web:     ProbeWeb{Code: probeCode(web.reportedCode()), HTTPStatus: web.HTTPStatus},
-			Windows: []ProbeWindow{},
-		}
-		if web.KeychainDenied && channel.Web.Code != KeychainDenied {
-			channel.Web.CredentialCode = KeychainDenied
-		}
-		source, result := "web", web
-		if web.Code != "" && app != "claude" {
-			var program string
+		channel := ProbeChannel{Channel: app, Windows: []ProbeWindow{}}
+		resolve := func() string {
 			if opt.Resolve != nil {
-				if path, err := opt.Resolve(app); err == nil {
-					program = path
-				}
+				path, _ := opt.Resolve(app)
+				return path
 			}
-			source, result = opt.Fallback.read(ctx, app, program)
-			if source != "" {
-				channel.Fallback = ProbeFallback{Source: source, Code: probeCode(result.Code)}
+			return ""
+		}
+		source := "web"
+		var result readResult
+		if app == "antigravity" {
+			source = agySource
+			// Skip even executable discovery when the gateway owns this route.
+			program := ""
+			if !opt.Fallback.Local.agyGateway() {
+				program = resolve()
+			}
+			result = opt.Fallback.antigravity(ctx, program, now(), false)
+			channel.Native = &ProbeFallback{Source: source, Code: probeCode(result.reportedCode())}
+		} else {
+			result = readResult{Code: NotSignedIn}
+			if opt.Web != nil {
+				result = opt.Web.read(ctx, app, now())
+			}
+			channel.Web = &ProbeWeb{Code: probeCode(result.reportedCode()), HTTPStatus: result.HTTPStatus}
+			if result.KeychainDenied && channel.Web.Code != KeychainDenied {
+				channel.Web.CredentialCode = KeychainDenied
+			}
+			if result.Code != "" && app == "codex" {
+				source, result = opt.Fallback.codex(ctx, resolve())
+				if source != "" {
+					channel.Fallback = ProbeFallback{Source: source, Code: probeCode(result.Code)}
+				}
+			} else if result.needsClaudeCLI && opt.Fallback.Local.claudeProfile() != "" {
+				cachedSource, cached := opt.Fallback.claudeUsage(ctx, resolve(), result.AccountRef, now, make(map[string]time.Time))
+				if cachedSource != "" {
+					source, result = cachedSource, cached
+					channel.Fallback = ProbeFallback{Source: source, Code: "ok"}
+				}
 			}
 		}
 		if result.Code == "" {
-			for i, w := range result.Windows {
-				channel.Windows = append(channel.Windows, probeWindow(app, source, i, w))
+			channel.ExtraUsage = result.ExtraUsage
+			for _, w := range result.Windows {
+				channel.Windows = append(channel.Windows, probeWindow(source, w))
 			}
 		}
 		report.Channels = append(report.Channels, channel)
@@ -98,22 +117,7 @@ func probeCode(code string) string {
 	return code
 }
 
-func probeWindow(app, source string, index int, w q.Window) ProbeWindow {
-	id, label := w.ID, w.Label
-	if app == "antigravity" {
-		// The Antigravity parser accepts free-form bucket names. Emit only
-		// known labels and identifiers in the diagnostic output.
-		switch id {
-		case "five_hour", "seven_day", "30_day":
-		default:
-			id = "window_" + strconv.Itoa(index+1)
-		}
-		switch label {
-		case "Weekly", "Daily", "Monthly", "Five Hours", "five_hour", "seven_day", "30_day":
-		default:
-			label = id
-		}
-	}
+func probeWindow(source string, w q.Window) ProbeWindow {
 	pct := math.Round(w.Remaining*1000) / 10
-	return ProbeWindow{id, label, json.Number(strconv.FormatFloat(pct, 'f', 1, 64)), w.Reset, source}
+	return ProbeWindow{w.ID, w.Label, json.Number(strconv.FormatFloat(pct, 'f', 1, 64)), w.Reset, source}
 }

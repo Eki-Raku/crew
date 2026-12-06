@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -235,4 +236,77 @@ func TestDesktopQuotaLifecycle(t *testing.T) {
 	if _, err := store.CollectionIntervalMinutes(t.Context()); err == nil {
 		t.Fatal("shutdown did not close the store")
 	}
+}
+
+func TestDesktopAntigravityQuotaStatusGolden(t *testing.T) {
+	t.Setenv("CREW_QUOTA_KEYCHAIN", "off")
+	store, err := domain.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := quotaTestProject(t, store)
+	physical := project + ":antigravity"
+	cli := filepath.Join(t.TempDir(), "fake-agy")
+	if err := os.WriteFile(cli, []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(app string) (string, error) {
+		if app == "antigravity" {
+			return cli, nil
+		}
+		return "", os.ErrNotExist
+	}
+	home := t.TempDir()
+	start := time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	runs := 0
+	runner := inspectorQuotaRunner(func(_ context.Context, _ quota.Command) ([]byte, error) {
+		runs++
+		if runs > 1 {
+			return nil, context.DeadlineExceeded
+		}
+		return []byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[
+			{"id":"gemini-5h","remaining_fraction":0.73,"reset_time":"2026-07-02T05:00:00Z"},
+			{"id":"3p-weekly","remaining_fraction":0.47}
+		]}]}}}`), nil
+	})
+	d := &Desktop{ctx: t.Context(), org: organization{store: store}}
+	d.startQuota(t.Context(), quota.Options{Store: store, Resolve: resolve, Now: func() time.Time { return start.Add(time.Duration(elapsed.Load())) },
+		Ticks: make(chan time.Time), Fallback: quota.Fallbacks{Local: quota.CLICredentials{Home: home}, Commands: runner}})
+	defer d.shutdown(t.Context())
+	collector := d.org.quota.Load()
+	if _, err := collector.Refresh(t.Context(), project, physical); err != nil {
+		t.Fatal(err)
+	}
+	elapsed.Store(int64(time.Minute))
+	status, err := collector.Refresh(t.Context(), project, physical)
+	if err != nil || runs != 2 || len(status.Readings) != 2 || len(status.State) != 1 {
+		t.Fatalf("last-good after failure: %+v (%v)", status, err)
+	}
+	req := domain.MVPRequest{Op: "quota.status.read", Data: json.RawMessage(`{"project_id":"` + project + `","channel_id":"` + physical + `"}`)}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := d.CallMVP(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The route digest and event ID contain the fixture executable path.
+	// Normalize those opaque values for a portable golden.
+	var envelope struct {
+		OK   bool               `json:"ok"`
+		Data domain.QuotaStatus `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &envelope); err != nil || len(envelope.Data.State) != 1 {
+		t.Fatalf("quota response: %s (%v)", out, err)
+	}
+	envelope.Data.State[0].BindingIdentity = "fixture-binding"
+	event := "fixture-event"
+	envelope.Data.State[0].LastSuccessEventID = &event
+	normalized, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertQuotaGolden(t, "quota-status.antigravity.response.json", raw, string(normalized))
 }

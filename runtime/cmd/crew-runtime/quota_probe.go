@@ -23,8 +23,13 @@ func localQuotaProbe(credentials quota.CLICredentials) quota.ProbeOptions {
 	cli := execution.ReadOnlyQuotaCLI{Home: credentials.Home}
 	return quota.ProbeOptions{
 		Web:      quota.NewFetcher(credentials, quota.Endpoints{}, nil, version),
-		Fallback: quota.Fallbacks{Codex: cli, Commands: cli},
-		Resolve:  func(app string) (string, error) { return discovery.LocalExecutableInHome(app, credentials.Home) },
+		Fallback: quota.Fallbacks{Codex: cli, Commands: cli, Local: credentials},
+		Resolve: func(app string) (string, error) {
+			if app == "antigravity" {
+				return quota.FindAntigravity(context.Background(), cli, credentials.Home, "")
+			}
+			return discovery.LocalExecutableInHome(app, credentials.Home)
+		},
 	}
 }
 
@@ -33,7 +38,7 @@ func quotaProbeCommand(ctx context.Context, args []string, out io.Writer, option
 	flags.SetOutput(io.Discard)
 	home := flags.String("home", "", "")
 	selected := flags.String("channels", "codex,claude,antigravity", "")
-	noKeychain := flags.Bool("no-keychain", false, "read credential files only")
+	noKeychain := flags.Bool("no-keychain", false, "skip Crew Keychain lookups and pre-checks")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *home == "" {
 		return errors.New("invalid_arguments")
 	}

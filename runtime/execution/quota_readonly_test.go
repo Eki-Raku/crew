@@ -2,11 +2,12 @@ package execution
 
 import (
 	"errors"
+
+	"crew.local/runtime/quota"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func TestReadOnlyQuotaCLIBlocksVendorWrites(t *testing.T) {
 	home := t.TempDir()
 	program := filepath.Join(home, "agy")
 	const script = `#!/bin/sh
-if [ "$1" != usage ] || [ "$2" != --json ]; then exit 1; fi
+if [ "$*" != "--print /usage --output-format json" ]; then exit 1; fi
 if (printf changed > "$HOME/write-attempt") 2>/dev/null; then exit 2; fi
 printf fixture
 `
@@ -25,9 +26,10 @@ printf fixture
 		t.Fatal(err)
 	}
 	cli := ReadOnlyQuotaCLI{Home: home}
-	out, err := cli.Run(t.Context(), program, "usage", "--json")
+	out, err := cli.Run(t.Context(), quota.Command{Program: program, Dir: home, Env: []string{"HOME=" + home},
+		Args: []string{"--print", "/usage", "--output-format", "json"}, Capture: true})
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "sandbox_apply: Operation not permitted") {
+	if errors.As(err, &exit) && exit.ExitCode() == 71 {
 		t.Skip("host sandbox forbids nested sandbox-exec")
 	}
 	if err != nil || string(out) != "fixture" {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"crew.local/runtime/internal/nativeenv"
+	q "crew.local/runtime/internal/quotareading"
 )
 
 type ChannelProbe struct {
@@ -39,7 +40,11 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 	if !filepath.IsAbs(c.Executable) {
 		return p, failure("executable_unavailable")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	timeout := 25 * time.Second
+	if c.AppID == "antigravity" {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	pre, err := installation(ctx, c.AppID, c.Executable, c.CredentialRef)
 	if err != nil {
@@ -65,15 +70,10 @@ func ProbeChannel(ctx context.Context, c Channel) (ChannelProbe, error) {
 				return p, err
 			}
 		case "antigravity":
-			var usage struct {
-				Status  string
-				Command struct {
-					Name string
-					Data struct{ Groups []json.RawMessage }
-				}
-			}
-			b, err := probeCommand(ctx, c.Executable, "usage", "--json").Output()
-			if err == nil && json.Unmarshal(b, &usage) == nil && usage.Status == "SUCCESS" && usage.Command.Name == "usage" && len(usage.Command.Data.Groups) > 0 {
+			b, err := readAntigravityUsage(ctx, c.Executable)
+			connected := err == nil && len(q.Antigravity(b)) > 0
+			clear(b)
+			if connected {
 				p.Connection = "verified"
 				p.AuthMethod = "native_account"
 			} else {

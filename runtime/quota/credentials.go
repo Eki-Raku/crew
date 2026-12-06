@@ -14,14 +14,14 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Credentials exist only within a fetch. AccountID is an identity supplied by
 // the CLI login record, never a credential-derived identifier.
 type Credentials struct {
 	AccessToken, RefreshToken, AccountID string
-	ClientID, ClientSecret               string
-	ExpiresAt                            time.Time
+	ExpiresAt, RefreshExpiresAt          time.Time
 }
 
 type CredentialSource interface {
@@ -47,8 +47,8 @@ func (e credentialError) Error() string { return string(e) }
 
 // CLICredentials reads the selected CLI's own store on demand.
 type CLICredentials struct {
-	Home, CodexHome, ClaudeHome, AntigravityFile string
-	NoKeychain                                   bool
+	Home, CodexHome, ClaudeHome, AgyConfigDir string
+	NoKeychain                                bool
 	// GOOS and RunKeychain allow offline tests to exercise the macOS path.
 	GOOS        string
 	RunKeychain func(context.Context, string, ...string) ([]byte, error)
@@ -56,17 +56,13 @@ type CLICredentials struct {
 }
 
 func CLIHomeCredentials(home string) CLICredentials {
-	agyHome := os.Getenv("ANTIGRAVITY_HOME")
-	if agyHome == "" {
-		agyHome = filepath.Join(home, ".gemini", "antigravity-cli")
-	}
 	return CLICredentials{Home: home, CodexHome: os.Getenv("CODEX_HOME"), ClaudeHome: os.Getenv("CLAUDE_CONFIG_DIR"),
-		AntigravityFile: filepath.Join(agyHome, "antigravity-oauth-token")}
+		AgyConfigDir: first(os.Getenv("CREW_AGY_CONFIG_DIR"), os.Getenv("ANTIGRAVITY_HOME"))}
 }
 
 func (f CLICredentials) Read(ctx context.Context, app string) (Credentials, error) {
 	c, denied, err := f.read(ctx, app, false)
-	if denied && err == credentialError(NotSignedIn) {
+	if denied && (err == credentialError(NotSignedIn) || err == credentialError(CredentialIncomplete)) {
 		return Credentials{}, credentialError(KeychainDenied)
 	}
 	return c, err
@@ -97,13 +93,16 @@ func (f CLICredentials) read(ctx context.Context, app string, skipClaudeKeychain
 		file = filepath.Join(dir, "auth.json")
 	case "claude":
 		dir := f.ClaudeHome
-		if dir == "" {
+		if dir == "" && f.Home != "" {
 			dir = filepath.Join(f.Home, ".claude")
 		}
 		service = "Claude Code-credentials"
-		file = filepath.Join(dir, ".credentials.json")
-	case "antigravity":
-		file = f.AntigravityFile
+		if dir != "" {
+			file = filepath.Join(dir, ".credentials.json")
+		}
+		account = os.Getenv("USER")
+	default:
+		return Credentials{}, false, credentialError(NotSignedIn)
 	}
 	var denied bool
 	if ctx.Err() == nil && service != "" && !skipClaudeKeychain && f.keychainEnabled() {
@@ -128,37 +127,69 @@ func (f CLICredentials) read(ctx context.Context, app string, skipClaudeKeychain
 }
 
 func (f CLICredentials) readKeychain(ctx context.Context, app, service, account string) (Credentials, bool, error) {
-	args := []string{"find-generic-password", "-s", service, "-w"}
+	if app == "claude" {
+		keyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		accounts := []string{""}
+		if account != "" {
+			accounts = []string{account, ""}
+		}
+		for _, candidate := range accounts {
+			out, err := f.keychainSecret(keyCtx, service, candidate)
+			if err != nil {
+				clear(out)
+				if keychainExit(err) == 44 {
+					continue
+				}
+				denied := keychainExit(err) > 0 || keyCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
+				return Credentials{}, denied, credentialError(RequestFailed)
+			}
+			c, err := decodeCredential(app, out)
+			clear(out)
+			if err == nil {
+				return c, false, nil
+			}
+		}
+		return Credentials{}, false, credentialError(NotSignedIn)
+	}
+	keyCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	out, err := f.keychainSecret(keyCtx, service, account)
+	defer clear(out)
+	if err != nil {
+		return Credentials{}, false, credentialError(RequestFailed)
+	}
+	c, err := decodeCredential(app, out)
+	return c, false, err
+}
+
+func (f CLICredentials) keychainSecret(ctx context.Context, service, account string) ([]byte, error) {
+	if !f.keychainEnabled() {
+		return nil, credentialError(Disabled)
+	}
+	args := []string{"find-generic-password", "-s", service}
 	if account != "" {
 		args = append(args, "-a", account)
 	}
-	timeout := requestTimeout
-	if app == "claude" {
-		timeout = 10 * time.Second
-	}
-	keyCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	run := f.RunKeychain
 	if run == nil {
 		run = runKeychain
 	}
-	out, err := run(keyCtx, "/usr/bin/security", args...)
-	defer clear(out)
-	if err == nil {
-		c, err := decodeCredential(app, out)
-		return c, false, err
-	}
-	// A missing item can be checked again on the next scheduled read. Other
-	// nonzero exit statuses can indicate a denial or cancelled prompt.
+	return run(ctx, "/usr/bin/security", append(args, "-w")...)
+}
+
+func keychainExit(err error) int {
 	var exit interface{ ExitCode() int }
-	denied := app == "claude" && errors.As(err, &exit) && exit.ExitCode() > 0 && exit.ExitCode() != 44
-	if app == "claude" && keyCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
-		denied = true
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
 	}
-	return Credentials{}, denied, credentialError(RequestFailed)
+	return -1
 }
 
 func runKeychain(ctx context.Context, program string, args ...string) ([]byte, error) {
+	if program == "/usr/bin/security" && os.Getenv("CREW_QUOTA_KEYCHAIN") == "off" {
+		return nil, credentialError(Disabled)
+	}
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Stderr = io.Discard
 	return cmd.Output()
@@ -173,22 +204,29 @@ func readCredentialFile(app, path string) (Credentials, error) {
 		return Credentials{}, credentialError(NotSignedIn)
 	}
 	if err != nil || !info.Mode().IsRegular() {
-		return Credentials{}, credentialError(RequestFailed)
+		return Credentials{}, credentialFileError(app)
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return Credentials{}, credentialError(RequestFailed)
+		return Credentials{}, credentialFileError(app)
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
 	defer clear(raw)
 	if err != nil {
-		return Credentials{}, credentialError(RequestFailed)
+		return Credentials{}, credentialFileError(app)
 	}
 	if len(raw) > 1<<20 {
 		return Credentials{}, credentialError(ParseFailed)
 	}
 	return decodeCredential(app, raw)
+}
+
+func credentialFileError(app string) error {
+	if app == "claude" {
+		return credentialError(ParseFailed)
+	}
+	return credentialError(RequestFailed)
 }
 
 func decodeCredential(app string, raw []byte) (Credentials, error) {
@@ -211,53 +249,62 @@ func decodeCredential(app string, raw []byte) (Credentials, error) {
 		c.AccessToken, c.AccountID = saved.Tokens.Access, saved.Tokens.Account
 		c.ExpiresAt = jwtExpiry(c.AccessToken)
 	case "claude":
-		type oauth struct {
-			AccessToken, AccountUuid string
-			ExpiresAt                json.RawMessage
-		}
-		var saved struct {
-			OAuth  *oauth `json:"claudeAiOauth"`
-			Legacy *oauth `json:"claude.ai_oauth"`
-		}
-		defer func() {
-			if saved.OAuth != nil {
-				clear(saved.OAuth.ExpiresAt)
-			}
-			if saved.Legacy != nil {
-				clear(saved.Legacy.ExpiresAt)
-			}
-		}()
-		if json.Unmarshal(raw, &saved) != nil {
-			return c, credentialError(ParseFailed)
-		}
-		token := saved.OAuth
-		if token == nil {
-			token = saved.Legacy
-		}
-		if token != nil {
-			c.AccessToken, c.AccountID, c.ExpiresAt = token.AccessToken, token.AccountUuid, credentialExpiry(token.ExpiresAt)
-		}
-	case "antigravity":
-		type googleToken struct {
-			RefreshToken string `json:"refresh_token"`
-		}
-		var saved struct {
-			googleToken
-			Token        googleToken
-			Email        string
-			ClientID     string `json:"client_id"`
-			ClientSecret string `json:"client_secret"`
-		}
-		if json.Unmarshal(raw, &saved) != nil {
-			return c, credentialError(ParseFailed)
-		}
-		c.RefreshToken = first(saved.Token.RefreshToken, saved.RefreshToken)
-		c.AccountID, c.ClientID, c.ClientSecret = saved.Email, saved.ClientID, saved.ClientSecret
+		return decodeClaudeCredential(raw)
 	}
 	if c.AccessToken == "" && c.RefreshToken == "" {
 		return Credentials{}, credentialError(NotSignedIn)
 	}
 	return c, nil
+}
+
+func decodeClaudeCredential(raw []byte) (Credentials, error) {
+	var saved struct {
+		OAuth  json.RawMessage `json:"claudeAiOauth"`
+		Legacy json.RawMessage `json:"claude.ai_oauth"`
+	}
+	defer func() { clear(saved.OAuth); clear(saved.Legacy) }()
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &saved) != nil {
+		return Credentials{}, credentialError(ParseFailed)
+	}
+	entry := saved.OAuth
+	if len(entry) == 0 {
+		entry = saved.Legacy
+	}
+	var oauth struct {
+		AccessToken, AccountUuid, RefreshToken string
+		ExpiresAt, RefreshTokenExpiresAt       json.RawMessage
+	}
+	defer func() { clear(oauth.ExpiresAt); clear(oauth.RefreshTokenExpiresAt) }()
+	if len(entry) == 0 || string(entry) == "null" {
+		return Credentials{}, credentialError(CredentialIncomplete)
+	}
+	if json.Unmarshal(entry, &oauth) != nil {
+		return Credentials{}, credentialError(ParseFailed)
+	}
+	if oauth.AccessToken == "" {
+		return Credentials{}, credentialError(CredentialIncomplete)
+	}
+	return Credentials{AccessToken: oauth.AccessToken, AccountID: oauth.AccountUuid, RefreshToken: oauth.RefreshToken,
+		ExpiresAt: claudeExpiry(oauth.ExpiresAt), RefreshExpiresAt: claudeExpiry(oauth.RefreshTokenExpiresAt)}, nil
+}
+
+func claudeExpiry(raw json.RawMessage) time.Time {
+	var n uint64
+	if string(raw) != "null" && json.Unmarshal(raw, &n) == nil {
+		if n > 1_000_000_000_000 {
+			n /= 1000
+		}
+		return time.Unix(int64(n), 0)
+	}
+	var stamp string
+	if json.Unmarshal(raw, &stamp) == nil {
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05"} {
+			if t, err := time.Parse(layout, stamp); err == nil && t.Unix() >= 0 {
+				return t
+			}
+		}
+	}
+	return time.Time{}
 }
 
 func credentialExpiry(raw json.RawMessage) time.Time {

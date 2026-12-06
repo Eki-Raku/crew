@@ -656,7 +656,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "source": {"$ref":"#/$defs/Id"},
+        "source": {"$ref":"#/$defs/Id","description":"Display quota sources include web, app-server, rollout, agy-usage, stream-json, and claude-usage."},
         "model": {"anyOf":[{"$ref":"#/$defs/Id"},{"type":"null"}]},
         "binding_revision": {"$ref":"#/$defs/Revision"},
         "counter_id": {"$ref":"#/$defs/Id"},

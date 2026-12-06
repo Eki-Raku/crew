@@ -1,1 +1,22 @@
-{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"name":"Weekly","window":"7d","remaining_fraction":0.75,"reset_time":"2026-07-09T00:00:00Z"}]}]}}}
+{
+  "conversation_id": "",
+  "status": "SUCCESS",
+  "usage": {"input_tokens": 0, "output_tokens": 0},
+  "command": {
+    "name": "usage",
+    "data": {
+      "groups": [
+        {"name": "Gemini Models", "buckets": [
+          {"id": "gemini-weekly", "remaining_fraction": 0.75, "reset_time": "2026-10-27T15:13:36Z"},
+          {"id": "gemini-5h", "remaining_fraction": 1, "reset_time": "2026-10-21T04:16:37Z"},
+          {"id": "gemini-argon-wtu-weekly", "remaining_fraction": 0.8, "reset_time": "2026-10-27T18:00:00Z"}
+        ]},
+        {"name": "Claude and GPT models", "buckets": [
+          {"id": "3p-weekly", "remaining_fraction": 0.1, "reset_time": "2026-10-27T23:16:37Z"},
+          {"id": "3p-5h", "remaining_fraction": 0, "reset_time": "2026-10-21T04:16:37Z"},
+          {"id": "future-bucket", "remaining_fraction": 0.5}
+        ]}
+      ]
+    }
+  }
+}

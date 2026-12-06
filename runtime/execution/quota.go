@@ -5,8 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"math"
+	"os"
+
+	q "crew.local/runtime/internal/quotareading"
+	"crew.local/runtime/quota"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -50,13 +54,18 @@ func QuotaStatus(ctx context.Context, r Request) (string, error) {
 	if r.upstream() != "codex" && r.upstream() != "antigravity" {
 		return "unknown", nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	timeout := 15 * time.Second
+	if r.upstream() == "antigravity" {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := verifyInstallation(ctx, &r); err != nil {
 		return "unknown", err
 	}
 	if r.upstream() == "antigravity" {
-		data, err := probeCommand(ctx, r.Executable, "usage", "--json").Output()
+		data, err := readAntigravityUsage(ctx, r.Executable)
+		defer clear(data)
 		if err != nil {
 			return "unknown", err
 		}
@@ -96,62 +105,38 @@ func quotaDenial(raw json.RawMessage) bool {
 	return strings.HasPrefix(msg, "you've hit your usage limit") || strings.HasPrefix(msg, "you have hit your usage limit")
 }
 
-// ReadAntigravityUsage is the native account usage command. It sends no prompt
-// and uses the same environment filtering as other local channel probes.
-func ReadAntigravityUsage(ctx context.Context, program, directory string) ([]byte, error) {
-	if program == "" {
-		return nil, failure("executable_unavailable")
+var agyProbeKeychain = struct {
+	sync.Mutex
+	retry time.Time
+}{}
+
+// The execution check continues to use its exact verified installation.
+func readAntigravityUsage(ctx context.Context, program string) ([]byte, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, failure("home_unavailable")
 	}
-	cmd := probeCommand(ctx, program, "usage", "--json")
-	cmd.Dir = directory
-	return cmd.Output()
+	agyProbeKeychain.Lock()
+	now := time.Now()
+	coolingDown := now.Before(agyProbeKeychain.retry)
+	raw, _, code := quota.CLIHomeCredentials(home).ReadAntigravityUsage(ctx, QuotaCommandRunner{}, program, now, coolingDown)
+	if code == quota.KeychainDenied && !coolingDown {
+		agyProbeKeychain.retry = now.Add(6 * time.Hour)
+	}
+	agyProbeKeychain.Unlock()
+	if code != "" {
+		return nil, failure(code)
+	}
+	return raw, nil
 }
 
-// The usage response names its model pools. Never transfer a Gemini reading to
-// a third-party model, or use a reset timestamp as proof of recovered capacity.
 func agyQuota(data []byte, model string) string {
-	var group string
 	switch {
 	case strings.HasPrefix(model, "gemini-"):
-		group = "Gemini Models"
+		return q.AntigravityPermission(data, q.AgyGeminiGroup)
 	case strings.HasPrefix(model, "claude-") || strings.HasPrefix(model, "gpt-"):
-		group = "Claude and GPT models"
+		return q.AntigravityPermission(data, q.AgyThirdPartyGroup)
 	default:
 		return "unknown"
 	}
-	var reply struct {
-		Status  string
-		Command struct {
-			Name string
-			Data struct {
-				Groups []struct {
-					Name    string
-					Buckets []struct {
-						Remaining *float64 `json:"remaining_fraction"`
-					}
-				}
-			}
-		}
-	}
-	if json.Unmarshal(data, &reply) != nil || reply.Status != "SUCCESS" || reply.Command.Name != "usage" {
-		return "unknown"
-	}
-	for _, g := range reply.Command.Data.Groups {
-		if g.Name == group && len(g.Buckets) > 0 {
-			known := true
-			for _, b := range g.Buckets {
-				if b.Remaining == nil || math.IsNaN(*b.Remaining) || *b.Remaining < 0 || *b.Remaining > 1 {
-					known = false
-					continue
-				}
-				if *b.Remaining == 0 {
-					return "exhausted"
-				}
-			}
-			if known {
-				return "available"
-			}
-		}
-	}
-	return "unknown"
 }

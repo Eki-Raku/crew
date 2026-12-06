@@ -29,10 +29,10 @@ type probeRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f probeRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-type probeCommandFunc func(context.Context, string, ...string) ([]byte, error)
+type probeCommandFunc func(context.Context, quota.Command) ([]byte, error)
 
-func (f probeCommandFunc) Run(ctx context.Context, program string, args ...string) ([]byte, error) {
-	return f(ctx, program, args...)
+func (f probeCommandFunc) Run(ctx context.Context, cmd quota.Command) ([]byte, error) {
+	return f(ctx, cmd)
 }
 
 type probeRateLimitsFunc func(context.Context, string) (json.RawMessage, string, error)
@@ -69,26 +69,16 @@ func TestQuotaProbeCommandReportRedactsAndDoesNotWrite(t *testing.T) {
 	home, ambient := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", ambient)
 	t.Setenv("ANTIGRAVITY_HOME", "")
-	dir := filepath.Join(home, ".gemini", "antigravity-cli")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "antigravity-oauth-token"), []byte(`{"refresh_token":"`+token+`","email":"`+email+`"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	before, ambientBefore := probeFiles(t, home), probeFiles(t, ambient)
 	at := time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC)
 	var credentialReads, webCalls, resolves []string
 	options := func(local quota.CLICredentials) quota.ProbeOptions {
 		t.Helper()
-		if local.Home != home {
+		if local.Home != home || !local.NoKeychain {
 			t.Fatalf("probe home = %q, want %q", local.Home, home)
 		}
 		credentials := probeCredentialFunc(func(ctx context.Context, app string) (quota.Credentials, error) {
 			credentialReads = append(credentialReads, app)
-			if app == "antigravity" {
-				return local.Read(ctx, app)
-			}
 			return quota.Credentials{AccessToken: token, AccountID: account, ExpiresAt: at.Add(time.Hour)}, nil
 		})
 		client := &http.Client{Transport: probeRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -117,18 +107,18 @@ func TestQuotaProbeCommandReportRedactsAndDoesNotWrite(t *testing.T) {
 				Header: http.Header{"X-Private": {token, email}}}, nil
 		})}
 		web := quota.NewFetcher(credentials, quota.Endpoints{
-			Codex: "https://codex.invalid", Claude: "https://claude.invalid", GoogleOAuth: "https://oauth.invalid",
+			Codex: "https://codex.invalid", Claude: "https://claude.invalid",
 		}, client, "fixture")
-		fallback := probeCommandFunc(func(_ context.Context, program string, args ...string) ([]byte, error) {
-			if program != "/fixture/agy" || !slices.Equal(args, []string{"usage", "--json"}) {
+		fallback := probeCommandFunc(func(_ context.Context, cmd quota.Command) ([]byte, error) {
+			if cmd.Program != "/fixture/agy" || !slices.Equal(cmd.Args, []string{"--print", "/usage", "--output-format", "json"}) {
 				t.Fatal("unexpected Antigravity fallback")
 			}
 			return []byte(`{"status":"SUCCESS","num_turns":0,"account":"` + email + `","command":{"name":"usage","data":{
-				"groups":[{"name":"Gemini Models","buckets":[{"name":"Weekly","window":"7d","remaining_fraction":0.75},
+				"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":0.75},
 				{"name":"` + token + `","window":"` + account + `","remaining_fraction":0}]}]}}}`), nil
 		})
 		return quota.ProbeOptions{
-			Web: web, Now: func() time.Time { return at }, Fallback: quota.Fallbacks{Commands: fallback},
+			Web: web, Now: func() time.Time { return at }, Fallback: quota.Fallbacks{Commands: fallback, Local: local},
 			Resolve: func(app string) (string, error) {
 				resolves = append(resolves, app)
 				return "/fixture/agy", nil
@@ -145,7 +135,7 @@ func TestQuotaProbeCommandReportRedactsAndDoesNotWrite(t *testing.T) {
 	defer func() { os.Stderr = previous }()
 	os.Stderr = stderr
 	var stdout bytes.Buffer
-	if err := quotaProbeCommand(t.Context(), []string{"--home", home}, &stdout, options); err != nil {
+	if err := quotaProbeCommand(t.Context(), []string{"--home", home, "--no-keychain"}, &stdout, options); err != nil {
 		t.Fatal(err)
 	}
 	os.Stderr = previous
@@ -165,9 +155,8 @@ func TestQuotaProbeCommandReportRedactsAndDoesNotWrite(t *testing.T) {
 		{"window":"five_hour","label":"five_hour","remaining_pct":87.8,"reset_time":"2026-07-02T05:00:00Z","source":"web"},
 		{"window":"seven_day","label":"seven_day","remaining_pct":100.0,"reset_time":null,"source":"web"}]},
 		{"channel":"claude","web":{"code":"auth_expired","http_status":401},"fallback":{},"windows":[]},
-		{"channel":"antigravity","web":{"code":"credential_incomplete"},"fallback":{"source":"agy-usage","code":"ok"},"windows":[
-		{"window":"seven_day","label":"Weekly","remaining_pct":75.0,"reset_time":null,"source":"agy-usage"},
-		{"window":"window_2","label":"window_2","remaining_pct":0.0,"reset_time":null,"source":"agy-usage"}]}]}`
+		{"channel":"antigravity","native":{"source":"agy-usage","code":"ok"},"fallback":{},"windows":[
+		{"window":"agy_gemini_weekly","label":"Weekly","remaining_pct":75.0,"reset_time":null,"source":"agy-usage"}]}]}`
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, []byte(want)); err != nil {
 		t.Fatal(err)
@@ -175,8 +164,8 @@ func TestQuotaProbeCommandReportRedactsAndDoesNotWrite(t *testing.T) {
 	if !bytes.Equal(bytes.TrimSpace(stdout.Bytes()), compact.Bytes()) {
 		t.Fatalf("unexpected report: %s", stdout.Bytes())
 	}
-	if !slices.Equal(credentialReads, []string{"codex", "claude", "antigravity"}) ||
-		!slices.Equal(webCalls, []string{"codex.invalid", "claude.invalid"}) || !slices.Equal(resolves, []string{"antigravity"}) {
+	if !slices.Equal(credentialReads, []string{"codex", "claude"}) ||
+		!slices.Equal(webCalls, []string{"codex.invalid", "claude.invalid"}) || !slices.Equal(resolves, []string{"claude", "antigravity"}) {
 		t.Fatalf("unexpected calls: credentials %v, web %v, fallback %v", credentialReads, webCalls, resolves)
 	}
 	if !reflect.DeepEqual(before, probeFiles(t, home)) || !reflect.DeepEqual(ambientBefore, probeFiles(t, ambient)) {

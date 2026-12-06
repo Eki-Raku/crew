@@ -1,18 +1,15 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"crew.local/runtime/discovery"
 	"crew.local/runtime/domain"
-	"crew.local/runtime/execution"
+	"crew.local/runtime/quota"
 )
 
 type mvpModelInfo struct {
@@ -56,7 +53,7 @@ func (d *Desktop) mvpChannelDetails(req domain.MVPRequest) (domain.MVPReply, err
 		d.org.mu.Unlock()
 		return domain.MVPReply{}, err
 	}
-	directory, err := store.MVPProjectDirectory(d.ctx, a.Project)
+	_, err = store.MVPProjectDirectory(d.ctx, a.Project)
 	d.org.mu.Unlock()
 	if err != nil {
 		return domain.MVPFailure("directory_unavailable", "找不到已登记的项目目录。"), nil
@@ -71,7 +68,7 @@ func (d *Desktop) mvpChannelDetails(req domain.MVPRequest) (domain.MVPReply, err
 	case "antigravity":
 		model = antigravityDocumentedModel(a.Model)
 		var problem *domain.MVPProblem
-		quota, problem = d.mvpAntigravityQuota(a.Project, directory, a.Model, a.Refresh)
+		quota, problem = d.mvpAntigravityQuota(a.Project, a.Model, a.Refresh)
 		if problem != nil {
 			return domain.MVPReply{Error: problem}, nil
 		}
@@ -106,13 +103,13 @@ func (d *Desktop) mvpRefreshChannels(req domain.MVPRequest) (domain.MVPReply, er
 		d.org.mu.Unlock()
 		return domain.MVPReply{}, err
 	}
-	directory, err := store.MVPProjectDirectory(d.ctx, a.Project)
+	_, err = store.MVPProjectDirectory(d.ctx, a.Project)
 	d.org.mu.Unlock()
 	if err != nil {
 		return domain.MVPFailure("directory_unavailable", "找不到已登记的项目目录。"), nil
 	}
 	if a.Channel != "codex" {
-		if _, problem := d.mvpAntigravityQuota(a.Project, directory, "", true); problem != nil {
+		if _, problem := d.mvpAntigravityQuota(a.Project, "", true); problem != nil {
 			return domain.MVPReply{Error: problem}, nil
 		}
 	}
@@ -137,7 +134,7 @@ func (d *Desktop) mvpProjectChannelDetails(project string, data any) {
 	for _, channel := range channels {
 		provider, _ := channel["id"].(string)
 		if channel["id"] == "antigravity" {
-			quota, _ := d.mvpAntigravityQuota(project, "", "", false)
+			quota, _ := d.mvpAntigravityQuota(project, "", false)
 			channel["quota"] = quota
 		}
 		seen := map[string]bool{}
@@ -228,146 +225,46 @@ func readCodexModelCache(path string) map[string]mvpModelInfo {
 	return models
 }
 
-func (d *Desktop) mvpAntigravityQuota(project, directory, model string, refresh bool) (mvpQuotaInfo, *domain.MVPProblem) {
+func (d *Desktop) mvpAntigravityQuota(project, model string, refresh bool) (mvpQuotaInfo, *domain.MVPProblem) {
 	unknown := mvpQuotaInfo{Status: "unknown"}
-	if collector := d.org.quota.Load(); collector != nil {
-		var status domain.QuotaStatus
-		var err error
-		channel := project + ":antigravity"
+	collector := d.org.quota.Load()
+	if collector == nil {
 		if refresh {
-			status, err = collector.Refresh(d.ctx, project, channel)
-		} else {
-			status, err = collector.Status(d.ctx, project, channel)
+			return unknown, &domain.MVPProblem{Code: "quota_unavailable", Message: "额度采集器当前不可用。"}
 		}
-		if err != nil {
-			if refresh {
-				return unknown, &domain.MVPProblem{Code: "quota_unavailable", Message: "暂时无法读取 Antigravity 额度。"}
-			}
-			return unknown, nil
-		}
-		return mvpCollectedQuota(status, model, time.Now()), nil
+		return unknown, nil
 	}
-	d.pathsMu.Lock()
-	selected := d.paths["antigravity"]
-	d.pathsMu.Unlock()
-	program, err := discovery.LocalExecutable("antigravity", selected)
+	var status domain.QuotaStatus
+	var err error
+	channel := project + ":antigravity"
+	if refresh {
+		status, err = collector.Refresh(d.ctx, project, channel)
+	} else {
+		status, err = collector.Status(d.ctx, project, channel)
+	}
 	if err != nil {
 		if refresh {
-			return unknown, &domain.MVPProblem{Code: "quota_cli_unavailable", Message: "找不到可执行的 Antigravity CLI，当前额度未知。"}
+			return unknown, &domain.MVPProblem{Code: "quota_unavailable", Message: "暂时无法读取 Antigravity 额度。"}
 		}
 		return unknown, nil
 	}
-	key := project + "\x00" + program
-	d.quotaMu.Lock()
-	sample := d.quotaSamples[key]
-	d.quotaMu.Unlock()
-	fresh := sample.SampledAt != nil && time.Since(*sample.SampledAt) < 5*time.Minute
-	if refresh && !fresh {
-		ctx, cancel := context.WithTimeout(d.ctx, 7*time.Second)
-		defer cancel()
-		data, err := execution.ReadAntigravityUsage(ctx, program, directory)
-		if err != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return unknown, &domain.MVPProblem{Code: "quota_timeout", Message: "等待 Antigravity 额度回执超时，当前额度未知。"}
-			}
-			return unknown, &domain.MVPProblem{Code: "quota_command_failed", Message: "Antigravity CLI 额度命令未成功完成，当前额度未知。"}
-		}
-		got, problem := parseMVPQuota(data, time.Now().UTC())
-		if problem != nil {
-			return unknown, problem
-		}
-		d.quotaMu.Lock()
-		if d.quotaSamples == nil {
-			d.quotaSamples = map[string]mvpQuotaInfo{}
-		}
-		if current := d.quotaSamples[key]; current.SampledAt == nil || current.SampledAt.Before(*got.SampledAt) {
-			d.quotaSamples[key] = got
-		}
-		sample = d.quotaSamples[key]
-		d.quotaMu.Unlock()
-		fresh = true
-	}
-	if !fresh {
-		return unknown, nil
-	}
-	group := ""
-	switch {
-	case strings.HasPrefix(model, "gemini-"):
-		group = "Gemini Models"
-	case strings.HasPrefix(model, "gpt-"), strings.HasPrefix(model, "claude-"):
-		group = "Claude and GPT models"
-	}
-	filtered := mvpQuotaInfo{Status: "unknown"}
-	now := time.Now().UTC()
-	for _, w := range sample.Windows {
-		reset, err := time.Parse(time.RFC3339Nano, w.Reset)
-		if (group == "" || w.Group == group) && (err != nil || reset.After(now)) {
-			if group == "" {
-				w.Label = w.Group + " · " + w.Label
-			}
-			filtered.Windows = append(filtered.Windows, w)
-		}
-	}
-	if len(filtered.Windows) > 0 {
-		filtered.Status, filtered.Source, filtered.SampledAt = sample.Status, sample.Source, sample.SampledAt
-		filtered.Group = group
-	} else if refresh {
-		return unknown, &domain.MVPProblem{Code: "quota_unavailable", Message: "Antigravity 没有返回适用于当前选择的有效额度时窗，当前额度未知。"}
-	}
-	return filtered, nil
-}
-
-func parseMVPQuota(raw []byte, at time.Time) (mvpQuotaInfo, *domain.MVPProblem) {
-	out := mvpQuotaInfo{Status: "unknown"}
-	var message struct {
-		Status  string `json:"status"`
-		Turns   *int   `json:"num_turns"`
-		Command struct {
-			Name string `json:"name"`
-			Data struct {
-				Groups []struct {
-					Name    string `json:"name"`
-					Buckets []struct {
-						Name      string   `json:"name"`
-						Window    string   `json:"window"`
-						Remaining *float64 `json:"remaining_fraction"`
-						Reset     string   `json:"reset_time"`
-					} `json:"buckets"`
-				} `json:"groups"`
-			} `json:"data"`
-		} `json:"command"`
-	}
-	if json.Unmarshal(raw, &message) != nil || message.Status != "SUCCESS" || message.Turns == nil || *message.Turns != 0 || message.Command.Name != "usage" {
-		return out, &domain.MVPProblem{Code: "quota_invalid_reply", Message: "Antigravity CLI 未返回可核验的零轮次额度回执，当前额度未知。"}
-	}
-	for _, group := range message.Command.Data.Groups {
-		if strings.TrimSpace(group.Name) == "" {
-			continue
-		}
-		for _, bucket := range group.Buckets {
-			if bucket.Remaining == nil || *bucket.Remaining < 0 || *bucket.Remaining > 1 {
+	got := mvpCollectedQuota(status, model, time.Now())
+	if refresh && got.Status == "unknown" {
+		for _, state := range status.State {
+			if state.Source != "agy-usage" || state.LastErrorCode == nil {
 				continue
 			}
-			window := bucket.Window
-			if window == "" {
-				window = bucket.Name
+			switch *state.LastErrorCode {
+			case quota.CLIMissing:
+				return got, &domain.MVPProblem{Code: "quota_cli_unavailable", Message: "找不到可执行的 Antigravity CLI，当前额度未知。"}
+			case quota.ParseFailed:
+				return got, &domain.MVPProblem{Code: "quota_invalid_reply", Message: "Antigravity CLI 未返回可用额度。"}
+			case quota.RequestFailed:
+				return got, &domain.MVPProblem{Code: "quota_command_failed", Message: "Antigravity CLI 额度命令未成功完成。"}
 			}
-			if window == "" {
-				continue
-			}
-			label := bucket.Name
-			if label == "" {
-				label = window
-			}
-			out.Windows = append(out.Windows, mvpQuotaWindow{Group: group.Name, Label: label, Name: window,
-				Remaining: *bucket.Remaining, Reset: bucket.Reset})
 		}
 	}
-	if len(out.Windows) == 0 {
-		return out, &domain.MVPProblem{Code: "quota_unavailable", Message: "Antigravity 额度回执没有可用时窗，当前额度未知。"}
-	}
-	out.Status, out.Source, out.SampledAt = "sampled", "Antigravity CLI（agy usage --json）", &at
-	return out, nil
+	return got, nil
 }
 
 // Adapt collected display data to the existing channel inspector response.

@@ -41,6 +41,8 @@ func localExecutable(app, selected, home string) (string, error) {
 	name := "codex"
 	switch app {
 	case "codex":
+	case "claude":
+		name = "claude"
 	case "antigravity":
 		name = "agy"
 	default:

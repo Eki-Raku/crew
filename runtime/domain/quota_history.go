@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	q "crew.local/runtime/internal/quotareading"
 )
 
 const quotaDisplayPredicate = `json_extract(body,'$.event')='resource.observed'
@@ -189,6 +191,15 @@ func (s *Store) ReadQuotaStatus(ctx context.Context, t QuotaTarget) (QuotaStatus
 	if err != nil {
 		return out, err
 	}
+	if t.Route.AppID == "antigravity" {
+		active := out.Readings[:0]
+		for _, reading := range out.Readings {
+			if reading.Source == "agy-usage" && q.IsAntigravityWindow(reading.Window) {
+				active = append(active, reading)
+			}
+		}
+		out.Readings = active
+	}
 	key := displayStateKey(t.ProjectID, t.ChannelID, t.Scope, t.Route, "", "")
 	stateRows, err := tx.QueryContext(ctx, `SELECT source,latest_attempt_at,last_success_at,last_error_code,last_error_at,last_success_event_id,
 		binding_revision,binding_identity,account_ref FROM channel_sample_state
@@ -206,7 +217,7 @@ func (s *Store) ReadQuotaStatus(ctx context.Context, t QuotaTarget) (QuotaStatus
 			return out, err
 		}
 		// The newest attempt is the channel's current status for this source.
-		if !seen[st.Source] {
+		if !seen[st.Source] && (t.Route.AppID != "antigravity" || st.Source == "agy-usage") {
 			out.State = append(out.State, st)
 			seen[st.Source] = true
 		}

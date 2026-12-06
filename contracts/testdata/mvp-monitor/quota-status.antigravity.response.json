@@ -1,0 +1,54 @@
+{
+  "request": {
+    "op": "quota.status.read",
+    "data": {
+      "project_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c",
+      "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:antigravity"
+    }
+  },
+  "response": {
+    "ok": true,
+    "data": {
+      "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:antigravity",
+      "settings": {
+        "web_read_enabled": true,
+        "disabled_reason": null
+      },
+      "readings": [
+        {
+          "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:antigravity",
+          "source": "agy-usage",
+          "window": "agy_third_party_weekly",
+          "label": "Weekly",
+          "group": "Claude and GPT models",
+          "remaining_fraction": 0.47,
+          "sampled_at": "2026-07-02T00:00:00Z",
+          "reset_time": null
+        },
+        {
+          "channel_id": "mvp-project-9972479ed68175115be7056fd9de29bdc6d2b8ed93ebd7395624a05afb20246c:antigravity",
+          "source": "agy-usage",
+          "window": "agy_gemini_five_hour",
+          "label": "Five Hours",
+          "group": "Gemini Models",
+          "remaining_fraction": 0.73,
+          "sampled_at": "2026-07-02T00:00:00Z",
+          "reset_time": "2026-07-02T05:00:00Z"
+        }
+      ],
+      "channel_sample_state": [
+        {
+          "source": "agy-usage",
+          "latest_attempt_at": "2026-07-02T00:01:00Z",
+          "last_success_at": "2026-07-02T00:00:00Z",
+          "last_error_code": "request_failed",
+          "last_error_at": "2026-07-02T00:01:00Z",
+          "last_success_event_id": "fixture-event",
+          "binding_revision": null,
+          "binding_identity": "fixture-binding",
+          "account_ref": null
+        }
+      ]
+    }
+  }
+}

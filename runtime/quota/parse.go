@@ -1,48 +1,80 @@
 package quota
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"math"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	q "crew.local/runtime/internal/quotareading"
 )
 
-// Claude subscription window shapes adapted from CC Switch (MIT),
-// src-tauri/src/services/subscription.rs and services/claude_account/usage.rs.
-func claudeWindows(raw []byte) []q.Window {
+// Claude response shapes and tier order follow CC Switch (MIT), subscription.rs.
+var claudeTiers = []string{"five_hour", "seven_day", "seven_day_fable", "seven_day_opus", "seven_day_sonnet"}
+
+type ClaudeExtraUsage struct {
+	IsEnabled    bool     `json:"is_enabled"`
+	MonthlyLimit *float64 `json:"monthly_limit,omitempty"`
+	UsedCredits  *float64 `json:"used_credits,omitempty"`
+	Utilization  *float64 `json:"utilization,omitempty"`
+	Currency     string   `json:"currency,omitempty"`
+}
+
+var quotaLabel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 ._()-]{0,63}$`)
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
+func parseClaudeQuota(raw []byte, secrets ...string) ([]q.Window, *ClaudeExtraUsage) {
 	var object map[string]json.RawMessage
 	if json.Unmarshal(raw, &object) != nil {
-		return nil
+		return nil, nil
 	}
-	type utilization struct {
-		Used  *float64 `json:"utilization"`
-		Reset string   `json:"resets_at"`
-	}
-	readings := map[string]q.Window{}
-	for _, id := range []string{"five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_fable"} {
-		var w utilization
-		if json.Unmarshal(object[id], &w) == nil && q.Fraction(w.Used, 100) {
-			readings[id] = q.Used(id, "", *w.Used, 100, q.ResetText(w.Reset))
+	windows := map[string]q.Window{}
+	var unknown []string
+	for key, raw := range object {
+		if key == "extra_usage" || key == "limits" || containsSecret(key, secrets...) {
+			continue
 		}
-	}
-	var limits []struct {
-		Kind, Group string
-		Used        *float64 `json:"percent"`
-		Reset       string   `json:"resets_at"`
-		Scope       struct {
-			Surface *json.RawMessage
-			Model   struct {
-				DisplayName string `json:"display_name"`
+		var window struct {
+			Used  *float64 `json:"utilization"`
+			Reset string   `json:"resets_at"`
+		}
+		if json.Unmarshal(raw, &window) != nil || window.Used == nil || *window.Used < 0 {
+			continue
+		}
+		remaining, reset := 1-math.Min(100, *window.Used)/100, q.ResetText(window.Reset)
+		w := q.Remaining(key, "", remaining, reset)
+		if !isClaudeTier(key) {
+			label := key
+			if !quotaLabel.MatchString(label) || looksLikeToken(label) {
+				digest := sha256.Sum256([]byte(label))
+				label = fmt.Sprintf("window-%x", digest[:8])
 			}
+			unknown = append(unknown, key)
+			w = q.Remaining("other", label, remaining, reset)
+			w.Label = label
 		}
+		windows[key] = w
 	}
+	var limits []json.RawMessage
 	_ = json.Unmarshal(object["limits"], &limits)
 	scoped := map[string]bool{}
-	for _, limit := range limits {
-		if limit.Kind != "weekly_scoped" || limit.Group != "weekly" || limit.Scope.Surface != nil || !q.Fraction(limit.Used, 100) {
+	for _, raw := range limits {
+		var limit struct {
+			Kind, Group string
+			Used        *float64 `json:"percent"`
+			Reset       string   `json:"resets_at"`
+			Scope       struct {
+				Surface *json.RawMessage
+				Model   struct {
+					DisplayName string `json:"display_name"`
+				}
+			}
+		}
+		if json.Unmarshal(raw, &limit) != nil || limit.Kind != "weekly_scoped" || limit.Group != "weekly" ||
+			limit.Scope.Surface != nil || limit.Used == nil || *limit.Used < 0 {
 			continue
 		}
 		model := strings.ToLower(strings.TrimSpace(limit.Scope.Model.DisplayName))
@@ -50,124 +82,48 @@ func claudeWindows(raw []byte) []q.Window {
 		case "opus", "sonnet", "fable":
 			id := "seven_day_" + model
 			if !scoped[id] {
-				readings[id] = q.Used(id, "", *limit.Used, 100, q.ResetText(limit.Reset))
+				windows[id] = q.Remaining(id, "", 1-math.Min(100, *limit.Used)/100, q.ResetText(limit.Reset))
 				scoped[id] = true
 			}
 		}
 	}
-	out := make([]q.Window, 0, len(readings))
-	for _, w := range readings {
-		out = append(out, w)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
-}
-
-type agyBucket struct {
-	Name, ModelID string
-	Window        json.RawMessage
-	Remaining     *float64 `json:"remainingFraction"`
-	RemainingCLI  *float64 `json:"remaining_fraction"`
-	Reset         string   `json:"resetTime"`
-	ResetCLI      string   `json:"reset_time"`
-	WindowMinutes int64    `json:"windowMinutes"`
-	Disabled      bool
-}
-
-type agyGroup struct {
-	ID, Name, DisplayName string
-	Disabled              bool
-	Buckets               []agyBucket
-}
-
-var displayName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 ._()/-]{0,95}$`)
-
-// Code Assist project response shapes are adapted from CC Switch (MIT),
-// services/subscription.rs. Crew uses Antigravity's grouped summary endpoint.
-func codeAssistProject(raw json.RawMessage) string {
-	var id string
-	if json.Unmarshal(raw, &id) == nil {
-		return id
-	}
-	var object struct{ ID, ProjectID string }
-	if json.Unmarshal(raw, &object) == nil {
-		if object.ID != "" {
-			return object.ID
-		}
-		return object.ProjectID
-	}
-	return ""
-}
-
-func agyWindows(groups []agyGroup) []q.Window {
-	var out []q.Window
-	seen := map[[2]string]bool{}
-	for _, group := range groups {
-		if group.Disabled {
-			continue
-		}
-		name := first(group.Name, group.DisplayName, group.ID)
-		if !displayName.MatchString(name) {
-			continue
-		}
-		for _, bucket := range group.Buckets {
-			remaining, reset := bucket.Remaining, bucket.Reset
-			if remaining == nil {
-				remaining = bucket.RemainingCLI
-			}
-			if reset == "" {
-				reset = bucket.ResetCLI
-			}
-			if bucket.Disabled || !q.Fraction(remaining, 1) {
-				continue
-			}
-			id := agyWindowID(bucket)
-			key := [2]string{name, id}
-			if !displayName.MatchString(id) || seen[key] {
-				continue
-			}
-			seen[key] = true
-			w := q.Remaining(id, name, *remaining, q.ResetText(reset))
-			if displayName.MatchString(bucket.Name) {
-				w.Label = bucket.Name
-			}
+	sort.Strings(unknown)
+	out := make([]q.Window, 0, len(windows))
+	for _, id := range claudeTiers {
+		if w, ok := windows[id]; ok {
 			out = append(out, w)
 		}
 	}
-	return out
+	for _, id := range unknown {
+		out = append(out, windows[id])
+	}
+	var extra *ClaudeExtraUsage
+	if json.Unmarshal(object["extra_usage"], &extra) != nil {
+		extra = nil
+	}
+	if extra != nil && (!currencyCode.MatchString(extra.Currency) || containsSecret(extra.Currency, secrets...)) {
+		extra.Currency = ""
+	}
+	return out, extra
 }
 
-func agyWindowID(b agyBucket) string {
-	var name string
-	var duration struct{ DurationMinutes, Minutes, DurationSeconds int64 }
-	seconds := int64(0)
-	switch {
-	case json.Unmarshal(b.Window, &name) == nil && name != "":
-		if minutes, err := strconv.ParseInt(name, 10, 32); err == nil && minutes > 0 {
-			seconds = minutes * 60
-		}
-	case json.Unmarshal(b.Window, &duration) == nil && len(b.Window) > 0:
-		minutes := max(duration.DurationMinutes, duration.Minutes)
-		if minutes > 0 && minutes <= 525600 {
-			seconds = minutes * 60
-		}
-		if duration.DurationSeconds > 0 {
-			seconds = duration.DurationSeconds
-		}
-	default:
-		var minutes int64
-		if json.Unmarshal(b.Window, &minutes) == nil && minutes > 0 && minutes <= 525600 {
-			seconds = minutes * 60
+func isClaudeTier(key string) bool {
+	for _, id := range claudeTiers {
+		if id == key {
+			return true
 		}
 	}
-	if b.WindowMinutes > 0 && b.WindowMinutes <= 525600 {
-		seconds = b.WindowMinutes * 60
+	return false
+}
+
+func looksLikeToken(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.HasPrefix(lower, "sk-") || strings.HasPrefix(lower, "sk_") || strings.HasPrefix(lower, "eyj")
+}
+
+func claudeDisplayWindows(r readResult) []q.Window {
+	if extra := r.ExtraUsage; extra != nil && extra.IsEnabled && extra.Utilization != nil && *extra.Utilization >= 0 {
+		return append(r.Windows, q.Used("extra_usage", "", math.Min(*extra.Utilization, 100), 100, nil))
 	}
-	if name == "" {
-		name = b.Name
-		if name == "" {
-			name = b.ModelID
-		}
-	}
-	return q.NamedDuration(name, seconds)
+	return r.Windows
 }

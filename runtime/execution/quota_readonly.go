@@ -6,7 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
+
+	"crew.local/runtime/quota"
 )
 
 // ReadOnlyQuotaCLI runs the display-only quota commands against an explicit
@@ -21,15 +22,14 @@ func (r ReadOnlyQuotaCLI) ReadRateLimits(ctx context.Context, program string) (j
 	return readCodexDisplayQuota(cmd)
 }
 
-func (r ReadOnlyQuotaCLI) Run(ctx context.Context, program string, args ...string) ([]byte, error) {
-	if !slices.Equal(args, []string{"usage", "--json"}) {
-		return nil, failure("unsupported_quota_command")
-	}
-	cmd, err := r.isolate(ctx, probeCommand(ctx, program, args...))
+func (r ReadOnlyQuotaCLI) Run(ctx context.Context, spec quota.Command) ([]byte, error) {
+	cmd, err := r.isolate(ctx, exec.CommandContext(ctx, spec.Program, spec.Args...))
 	if err != nil {
 		return nil, err
 	}
-	return cmd.Output()
+	spec.Program, spec.Args = cmd.Path, cmd.Args[1:]
+	spec.Env = append(spec.Env, "HOME="+r.Home)
+	return (QuotaCommandRunner{}).Run(ctx, spec)
 }
 
 func (r ReadOnlyQuotaCLI) isolate(ctx context.Context, cmd *exec.Cmd) (*exec.Cmd, error) {

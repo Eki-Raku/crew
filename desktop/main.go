@@ -20,14 +20,12 @@ import (
 var assets embed.FS
 
 type Desktop struct {
-	ctx          context.Context
-	org          organization
-	chats        sync.Mutex
-	tasks        taskStore
-	pathsMu      sync.Mutex
-	paths        map[string]string
-	quotaMu      sync.Mutex
-	quotaSamples map[string]mvpQuotaInfo
+	ctx     context.Context
+	org     organization
+	chats   sync.Mutex
+	tasks   taskStore
+	pathsMu sync.Mutex
+	paths   map[string]string
 }
 
 func (d *Desktop) ScanApplications() []discovery.Application {
