@@ -59,8 +59,8 @@ func TestUsageScanCommandSummary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(roots.ClaudeProjects, "unrelated.jsonl"), []byte("fixture private log content"))
-	write(filepath.Join(roots.CodexSessions, "unrelated.jsonl.zst"), []byte("fixture should not be opened"))
+	write(filepath.Join(roots.ClaudeProjects, "unrelated.jsonl"), []byte(
+		`{"type":"assistant","timestamp":"2026-07-01T02:02:00Z","message":{"id":"unrelated-fixture","content":"fixture private log content","usage":{"input_tokens":3,"output_tokens":2}}}`+"\n"))
 	const metadata = `{"type":"session_meta","payload":{"id":"` + nativeID + `","unused":"fixture private prompt"}}`
 	const usage = `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":333,"output_tokens":777}}}}`
 	encoder, err := zstd.NewWriter(nil)
@@ -68,10 +68,12 @@ func TestUsageScanCommandSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer encoder.Close()
+	write(filepath.Join(roots.CodexSessions, "unrelated.jsonl.zst"), encoder.EncodeAll([]byte(
+		`{"type":"session_meta","payload":{"id":"unrelated","unused":"fixture private prompt"}}`+"\n"), nil))
 	encoded := encoder.EncodeAll([]byte(metadata+"\n"+usage+"\n"), nil)
 	write(filepath.Join(roots.CodexArchived, nativeID+".jsonl.zst"), encoded)
 
-	const golden = `{"sources":{"claude":{"files_seen":1,"files_skipped":1,"files_imported":0,"errors":0},"codex":{"files_seen":2,"files_skipped":1,"files_imported":1,"errors":0},"antigravity":{"files_seen":0,"files_skipped":0,"files_imported":0,"errors":0}},"records_imported":1,"undated_sessions":1,"zstd_decoded":1}` + "\n"
+	const golden = `{"sources":{"claude":{"files_seen":1,"files_skipped":0,"files_imported":1,"errors":0},"codex":{"files_seen":2,"files_skipped":1,"files_imported":1,"errors":0},"antigravity":{"files_seen":0,"files_skipped":0,"files_imported":0,"errors":0}},"records_imported":2,"crew_records_imported":1,"non_crew_records_imported":1,"undated_sessions":1,"zstd_decoded":2}` + "\n"
 	var stdout bytes.Buffer
 	args := []string{"--machine-dir", machine, "--home", home}
 	for _, dry := range []bool{true, true, false} {
@@ -91,7 +93,7 @@ func TestUsageScanCommandSummary(t *testing.T) {
 }
 
 func TestUsageScanCommandRedactsErrors(t *testing.T) {
-	const empty = `{"sources":{"claude":{"files_seen":0,"files_skipped":0,"files_imported":0,"errors":0},"codex":{"files_seen":0,"files_skipped":0,"files_imported":0,"errors":0},"antigravity":{"files_seen":0,"files_skipped":0,"files_imported":0,"errors":0}},"records_imported":0,"undated_sessions":0,"zstd_decoded":0,`
+	const empty = `{"sources":{"claude":{"files_seen":0,"files_skipped":0,"files_imported":0,"errors":0},"codex":{"files_seen":0,"files_skipped":0,"files_imported":0,"errors":0},"antigravity":{"files_seen":0,"files_skipped":0,"files_imported":0,"errors":0}},"records_imported":0,"crew_records_imported":0,"non_crew_records_imported":0,"undated_sessions":0,"zstd_decoded":0,`
 	for _, c := range []struct {
 		args []string
 		code string

@@ -49,16 +49,16 @@
 - `last_error_code` 枚举：`auth_expired / request_failed / parse_failed / not_signed_in / cli_missing / rate_limited / tos_blocked / disabled / keychain_denied / credential_incomplete`。
 
 ### C. token
-- 首页 token **只算 Crew 员工的用量**：只有能用 Crew 已记录的原生会话 ID（Codex thread、Claude session、agy 会话）归属的记录才入库与汇总；暂不做「本机全部用量」切换，扫描器不导入未归属的会话内容。
+- 首页 token 汇总**本机所有已采样用量**，包括扫描到的 Claude、Codex 和 Antigravity 会话以及去重后的 Crew 执行回执。可验证归属的请求标为 `crew`，保留项目、员工及可唯一确定的执行身份。其余请求标为 `non_crew`，按公开渠道进入全机汇总。
 - 只显示可归日的已采样用量，注明缺失分项和未分日条数（如「N 个会话只有累计用量，未计入每日趋势」）。
 - 存四项：`fresh_input`、`cache_read`、`cache_write`、`output`，附 `input_semantics`（Codex = `includes_cache`，原始 input 含缓存读，入库前拆出；Claude / Antigravity = `excludes_cache`）与 `output_includes_reasoning`。
 - Antigravity **有** token 来源：`~/.gemini/antigravity*/brain/<会话>/.system_generated/logs/transcript_full.jsonl` 中 `PLANNER_RESPONSE/DONE` 行的 `input_tokens/output_tokens/cache_read_tokens/cache_write_tokens?/model/created_at/step_index`；模型为编排器别名时留 unknown；`CANCELED/ERROR` 不计。
 - 去重键：Claude `message.id`(+`requestId`)；Codex 计数器签名 + 会话 + 时间；Antigravity `会话:step_index`。Codex 分叉/续接（`forked_from_id`、`spawned_from`）须校验，避免重复计父线程。同一轮执行回执与日志只取一种。
 
 ### E. 用量统计粒度（产品负责人 2026-12-05：借鉴 CC Switch 用量统计页）
-- 首页 token 卡与新增「用量」页采用 CC Switch 的指标口径：真实消耗 = 新增输入 + 输出 + 缓存写入 + 缓存命中；缓存命中率 = 缓存命中 /（新增输入 + 缓存写入 + 缓存命中），由求和重新计算，不对比率求平均；请求数 = 已归属请求记录条数。费用列暂缓。
-- 第 4 片存储粒度改为**单条请求记录**（Claude `message.id`(+`requestId`)、Codex 每次 `token_count` 增量、Antigravity `会话:step_index`），字段：发生时间（UTC + 来源偏移）、渠道、模型（未知为 null）、employee/会话归属、四项 token（null = 未报告）、`input_semantics`、`output_includes_reasoning`、`estimated`、来源。
-- 新增只读 op `usage.history.read`（第 4 片）：请求 `{from,to,tz,channel_ids?}`，最多 31 个本地日；响应 `TokenUsageHistory` = 按（小时、渠道、模型）聚合的 buckets（含 `requests` 与四项 token，未报告为 null）+ coverage（status、undated_sessions、missing_fields、cache_write_unreported_channels）。前端按 tz 派生「当天（逐小时）/ 7 天（逐日）」。golden 放 `contracts/testdata/mvp-monitor/usage-history.*.json`，字段与前端 `TokenUsageHistory` 一致。
+- 首页 token 卡与新增「用量」页采用 CC Switch 的指标口径：真实消耗 = 新增输入 + 输出 + 缓存写入 + 缓存命中；缓存命中率 = 缓存命中 /（新增输入 + 缓存写入 + 缓存命中），由求和重新计算，不对比率求平均；请求数 = 去重后可归时的请求记录条数。费用列暂缓。
+- 第 4 片存储粒度改为**单条请求记录**（Claude `message.id`(+`requestId`)、Codex 每次 `token_count` 增量、Antigravity `会话:step_index`），字段：发生时间（UTC + 来源偏移）、渠道、模型（未知为 null）、原生会话、`crew` / `non_crew` 标记及可验证的 Crew 归属、四项 token（null = 未报告）、`input_semantics`、`output_includes_reasoning`、`estimated`、来源。
+- 新增只读 op `usage.history.read`（第 4 片）：请求 `{from,to,tz,channel_ids?,project_id?}`，最多 31 个本地日。省略项目查询全机，指定项目只查询归属该项目的请求。响应 `TokenUsageHistory` 按小时、渠道、模型及估算标记聚合，桶含 `requests`、`crew_requests` 和四项 token（未报告为 null）。coverage 提供状态、未归时会话数、缺失字段、未报告缓存写入的渠道及全机范围说明。前端按 tz 派生「当天（逐小时）/ 7 天（逐日）」。golden 放 `contracts/testdata/mvp-monitor/usage-history.*.json`，字段与前端 `TokenUsageHistory` 一致。
 - 第 4b 片扫描器按单条请求入库，同一请求多帧只计一次；无法定位小时的记录计入 undated_sessions，不分摊。
 
 ### D. 切片调整（覆盖 §8 对应行）
@@ -67,8 +67,8 @@
 | 切片 | 调整 |
 |---|---|
 | 3 | 加：~~额度样本保留与降采样~~（PM 2026-12-05：移到第 5 片随采集器一起做，第 3 片不删除任何事件）；设置项（每渠道网页读取开关默认开、采集间隔默认 15 分钟）；`channel_sample_state` 错误枚举按 B。 |
-| 4 | 加：四项 token + `input_semantics` + `output_includes_reasoning`；首页汇总只算已归属 Crew 员工的样本。 |
-| **4b（新增，0.5–1 天）** | 本机日志扫描器：Claude `~/.claude/projects`、Codex `~/.codex/sessions` + `archived_sessions`（含 `.zst`）、Antigravity brain 日志。断点（文件 id/size/mtime/offset/首 4KB 与 offset 前 4KB 摘要 + 解析器状态），记录与游标同事务；读取中文件变化则放弃本次；超长行跳过仍推进；墓碑防复活。只导入 Crew 已知会话。后台每 10 分钟 + 首页打开时一次（30 秒下限），慢扫描不排队。测试用脱敏日志 fixture。依赖 3、4。 |
+| 4 | 加：四项 token + `input_semantics` + `output_includes_reasoning`；首页汇总本机所有已采样用量。 |
+| **4b（新增，0.5–1 天）** | 本机日志扫描器：Claude `~/.claude/projects`、Codex `~/.codex/sessions` + `archived_sessions`（含 `.zst`）、Antigravity brain 日志。断点（文件 id/size/mtime/offset/首 4KB 与 offset 前 4KB 摘要 + 解析器状态），记录与游标同事务；读取中文件变化则放弃本次；超长行跳过仍推进；墓碑防复活。导入所有支持的本机会话。扫描器版本 2 触发已存在游标重读，历史 Crew 请求沿用原去重键。后台每 10 分钟 + 首页打开时一次（30 秒下限），慢扫描不排队。测试用脱敏日志 fixture。依赖 3、4。 |
 | 5 | 改为：后台额度采集器，接入 Codex 网页、Claude 网页及原生缓存、Antigravity CLI 与既有被动来源。调度、退避、TOS 封禁自动关闭、30 秒下限、单飞全部用假时钟/假 HTTP 测试。 |
 | 6 | 已实现：Codex 三来源按时长归类；rollout 随 4b 扫描写入被动额度；app-server 回落避让运行；运行用量和 rollout 同轮只保留先入库来源。 |
 | 7 | 已实现：指定 Codex provider 复用 4b 扫描器，匹配绑定的 provider 后记录原生用量和额度窗口；模型目录仅用于许可。 |
@@ -126,7 +126,7 @@
 
 目录以 `mvp_projects → projects → positions → employees` 联查，按 employees.channel_id 连 channels，沿用项目快照的显示名规则。返回员工 ID/姓名、enabled（!archived）、项目/渠道/岗位的 ID 与名称、配置模型（空串规范化为 null）。渠道停用和员工停用是不同字段。默认列启用员工，允许查询停用或全部；搜索、模型筛选先于分页。身份按 ID，重名不合并。员工额度指其绑定渠道适用的窗口，员工本人消耗只有证据能关联其执行才可汇总。工作区控制岗无 MVP 项目归属，不混入目录。
 
-任务历史、用量历史和员工目录均无需另建事实表。先复用项目序号主键，给 `events` 的项目/事件类型/执行键及资源历史的项目/采样时间/seq 建部分表达式索引，UTC 比较采用与 `facts.go:38` 等价的可排序 instant key（不得直接字典序混排有无小数的 Z 字符串）。按真实查询检查 EXPLAIN QUERY PLAN。增加一张 `channel_sample_state`，因为失败尝试没有数值事实，原来的五分钟内存缓存无法跨重启交代最近失败。主键为项目、物理渠道、来源和观测范围键，存 latest_attempt_at、last_success_at、last_error_code、last_error_at、last_success_event_id 及可核对的绑定身份；成功批次的窗口与状态更新同事务提交，失败只更新状态。按尝试顺序条件更新，迟到的旧错误不可覆盖新成功。已存原生窗口仍在 events。同步游标、员工清单、日桶均不另存表。
+任务历史、Crew 用量历史和员工目录复用项目数据。SQLite v12 保留项目事件正文，以生成列补齐请求归属标记，并新增 `local_request_usage` 存本机未归属请求。全机查询合并两处用量，小时桶在读取时生成。项目读路径复用项目序号主键，给 `events` 的项目/事件类型/执行键及资源历史的项目/采样时间/seq 建部分表达式索引，UTC 比较采用与 `facts.go:38` 等价的可排序 instant key（不得直接字典序混排有无小数的 Z 字符串）。按真实查询检查 EXPLAIN QUERY PLAN。增加一张 `channel_sample_state`，因为失败尝试没有数值事实，原来的五分钟内存缓存无法跨重启交代最近失败。主键为项目、物理渠道、来源和观测范围键，存 latest_attempt_at、last_success_at、last_error_code、last_error_at、last_success_event_id 及可核对的绑定身份；成功批次的窗口与状态更新同事务提交，失败只更新状态。按尝试顺序条件更新，迟到的旧错误不可覆盖新成功。已存原生窗口仍在 events。同步游标、员工清单、日桶均不另存表。
 
 当前 `control.sqlite3` 带 application_id=0x43525731，`store.go:120–204` 对 v9 立即返回，其他版本走分段升级。首片可读 v9 原始事实；持久化与索引片升到 v10。保留空库与 v1–v8 的原升级顺序，先到 v9，再在同一个写事务内执行 v9→v10；校验应用标识，支持 v9 输入，v10 快速返回，拒绝外来库和未来版本。所有步骤成功才设置最终 user_version；进程中断整体回滚。新表初始空，必要索引由原表构建。历史投影按需重放，旧日志原样保留。升级前的验证使用关闭所有旧写入者后的旧库副本或 SQLite online backup 一致副本（含 WAL 已提交数据）；严禁只复制运行中主文件。切换时先退出旧桌面及旧版独立写入进程，同版本组件共同读写 v10；回退使用升级前整库备份。测试要求见 §7。
 
@@ -280,4 +280,4 @@ Sol xhigh 按下表顺序实施，每片约半天至一天。每片交付可从�
 ### 需要产品负责人决定（已于 2026-12-05 决定，见文首「产品负责人决定」）
 
 1. **额度多久主动采一次？** 建议沿用当前“用户点击刷新才读取账号额度，五分钟内复用”的行为，真实执行产生的回执随执行入库。若希望闲置时也有连续的额度曲线，可另行决定哪些渠道允许后台读取及频率。工作台每五秒回读现有数据可独立落地。
-2. **旧记录不足时如何展示 token 总量？** 建议只展示可明确归日的“已采样用量”，提供缺失分项和未分日条数；无可归属样本显示“未采样”。默认不按天均摊跨日累计差，也不按比例补齐未接入渠道。由此得到的数字可从项目日志复核。
+2. **旧记录不足时如何展示 token 总量？** 建议只展示可明确归日的“已采样用量”，提供缺失分项和未分日条数；无可归时样本显示“未采样”。默认不按天均摊跨日累计差，也不按比例补齐未接入渠道。由此得到的数字可从支持的本机日志和执行回执复核。

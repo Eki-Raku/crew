@@ -15,17 +15,24 @@ const mvpUsageHistoryOp = "usage.history.read"
 
 const usageHistoryRequestPredicate = `json_type(body,'$.data.request_usage')='object'`
 const usageHistoryChannelJoin = ` JOIN channels c ON c.id=json_extract(body,'$.data.channel_id')`
+const usageHistoryNativeID = `json_extract(body,'$.data.request_usage.native_session_id')`
+const machineUsageNote = "统计本机 Claude、Codex 和 Antigravity 的已采样用量，包含 Crew 内外的会话。"
 
 var usageHistoryDatedSQL = `SELECT json_extract(body,'$.data.sampled_at'),c.app_id,
-	json_extract(body,'$.data.meter.model'),json_extract(body,'$.data.estimated'),json_extract(body,'$.data.meter.token_breakdown')
+	json_extract(body,'$.data.meter.model'),json_extract(body,'$.data.estimated'),json_extract(body,'$.data.meter.token_breakdown'),usage_scope
 	FROM events INDEXED BY resource_history_instant` + usageHistoryChannelJoin + ` WHERE project_id=? AND ` + resourceHistoryPredicate + ` AND ` +
 	resourceHistoryInstant + `>=? AND ` + resourceHistoryInstant + `<? AND ` + usageHistoryRequestPredicate
 
-const usageHistoryUndatedFrom = `SELECT c.app_id,c.id,json_extract(body,'$.data.request_usage.native_session_id')
+const usageHistoryUndatedFrom = `SELECT c.app_id,c.id,` + usageHistoryNativeID + `,usage_scope
 	FROM events` + usageHistoryChannelJoin + ` WHERE json_extract(body,'$.event')='resource.observed'
 	AND json_type(body,'$.data.sampled_at')='null' AND ` + usageHistoryRequestPredicate
 
-const usageHistoryUndatedSQL = usageHistoryUndatedFrom + ` AND project_id=? GROUP BY c.app_id,c.id,3`
+const usageHistoryUndatedSQL = usageHistoryUndatedFrom + ` AND project_id=? GROUP BY c.app_id,c.id,3,usage_scope`
+const localUsageUndatedSQL = `SELECT provider,provider,native_id,usage_scope FROM local_request_usage
+	WHERE sampled_at IS NULL GROUP BY provider,native_id`
+
+var localUsageDatedSQL = `SELECT sampled_at,provider,model,0,token_breakdown,usage_scope FROM local_request_usage
+	WHERE sampled_at IS NOT NULL AND ` + localUsageInstant + `>=? AND ` + localUsageInstant + `<?`
 
 type usageHistoryQuery struct {
 	From     string   `json:"from"`
@@ -40,6 +47,7 @@ type tokenUsageBucket struct {
 	ChannelID               string   `json:"channel_id"`
 	Model                   *string  `json:"model"`
 	Requests                int64    `json:"requests"`
+	CrewRequests            int64    `json:"crew_requests"`
 	FreshInput              *big.Int `json:"fresh_input"`
 	CacheRead               *big.Int `json:"cache_read"`
 	CacheWrite              *big.Int `json:"cache_write"`
@@ -63,6 +71,7 @@ type tokenUsageCoverage struct {
 	UndatedSessions              int      `json:"undated_sessions"`
 	MissingFields                []string `json:"missing_fields"`
 	CacheWriteUnreportedChannels []string `json:"cache_write_unreported_channels"`
+	Notes                        []string `json:"notes,omitempty"`
 }
 
 type usageBucketKey struct {
@@ -104,6 +113,11 @@ func mvpReadUsageHistory(ctx context.Context, tx *sql.Tx, raw json.RawMessage) (
 	if err != nil {
 		return history, err
 	}
+	if q.Project == "" {
+		// The local journal has no project ID.
+		projects = append(projects, "")
+		history.Coverage.Notes = []string{machineUsageNote}
+	}
 	buckets := map[usageBucketKey]*tokenUsageBucket{}
 	undated := map[usageSessionKey]bool{}
 	cacheWriteReported := map[string]bool{}
@@ -111,7 +125,7 @@ func mvpReadUsageHistory(ctx context.Context, tx *sql.Tx, raw json.RawMessage) (
 		if err := collectUsageBuckets(ctx, tx, project, q, loc, buckets, cacheWriteReported); err != nil {
 			return history, err
 		}
-		if err := collectUndatedUsage(ctx, tx, project, q.Channels, undated); err != nil {
+		if err := collectUndatedUsage(ctx, tx, project, q, undated); err != nil {
 			return history, err
 		}
 	}
@@ -170,20 +184,25 @@ func usageHistoryProjects(ctx context.Context, tx *sql.Tx, project string) ([]st
 
 func collectUsageBuckets(ctx context.Context, tx *sql.Tx, project string, q usageHistoryQuery, loc *time.Location,
 	buckets map[usageBucketKey]*tokenUsageBucket, cacheWriteReported map[string]bool) error {
-	rows, err := tx.QueryContext(ctx, usageHistoryDatedSQL, project, instantKey(q.From), instantKey(q.To))
+	from, to := instantKey(q.From), instantKey(q.To)
+	query, args := usageHistoryDatedSQL, []any{project, from, to}
+	if project == "" {
+		query, args = localUsageDatedSQL, []any{from, to}
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var at, channel string
+		var at, channel, scope string
 		var model *string
 		var estimated bool
 		var raw []byte
-		if err := rows.Scan(&at, &channel, &model, &estimated, &raw); err != nil {
+		if err := rows.Scan(&at, &channel, &model, &estimated, &raw, &scope); err != nil {
 			return err
 		}
-		if q.Channels != nil && !slices.Contains(q.Channels, channel) {
+		if q.Project != "" && scope != "crew" || q.Channels != nil && !slices.Contains(q.Channels, channel) {
 			continue
 		}
 		instant, err := time.Parse(time.RFC3339Nano, at)
@@ -206,24 +225,31 @@ func collectUsageBuckets(ctx context.Context, tx *sql.Tx, project string, q usag
 			buckets[key] = bucket
 		}
 		bucket.add(b)
+		if scope == "crew" {
+			bucket.CrewRequests++
+		}
 		cacheWriteReported[channel] = cacheWriteReported[channel] || b.CacheWrite != nil
 	}
 	return rows.Err()
 }
 
-func collectUndatedUsage(ctx context.Context, tx *sql.Tx, project string, channels []string, undated map[usageSessionKey]bool) error {
-	rows, err := tx.QueryContext(ctx, usageHistoryUndatedSQL, project)
+func collectUndatedUsage(ctx context.Context, tx *sql.Tx, project string, q usageHistoryQuery, undated map[usageSessionKey]bool) error {
+	query, args := usageHistoryUndatedSQL, []any{project}
+	if project == "" {
+		query, args = localUsageUndatedSQL, nil
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var channel string
+		var channel, scope string
 		var key usageSessionKey
-		if err := rows.Scan(&channel, &key.channel, &key.native); err != nil {
+		if err := rows.Scan(&channel, &key.channel, &key.native, &scope); err != nil {
 			return err
 		}
-		if channels == nil || slices.Contains(channels, channel) {
+		if (q.Project == "" || scope == "crew") && (q.Channels == nil || slices.Contains(q.Channels, channel)) {
 			undated[key] = true
 		}
 	}

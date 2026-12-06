@@ -43,7 +43,8 @@ func ScanMachineUsage(ctx context.Context, machine string, roots usagescan.Roots
 func scanUsageSummary(ctx context.Context, store usagescan.Store, q queryer, roots usagescan.Roots) (usagescan.Stats, int, error) {
 	stats, scanErr := usagescan.Scan(ctx, store, roots)
 	var undated int
-	err := q.QueryRowContext(ctx, `SELECT count(*) FROM (`+usageHistoryUndatedFrom+` GROUP BY c.app_id,c.id,3)`).Scan(&undated)
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM (`+usageHistoryUndatedFrom+
+		` GROUP BY c.app_id,c.id,3 UNION ALL `+localUsageUndatedSQL+`)`).Scan(&undated)
 	return stats, undated, errors.Join(scanErr, err)
 }
 
@@ -54,14 +55,14 @@ type usageScanPreview struct {
 	tx *sql.Tx
 }
 
-func (p usageScanPreview) ApplyUsageScan(ctx context.Context, change usagescan.Change) (int, error) {
+func (p usageScanPreview) ApplyUsageScan(ctx context.Context, change usagescan.Change) (usagescan.Imports, error) {
 	if _, err := p.tx.ExecContext(ctx, "SAVEPOINT usage_scan_file"); err != nil {
-		return 0, err
+		return usagescan.Imports{}, err
 	}
 	written, applyErr := applyUsageScan(ctx, p.tx, change)
 	if applyErr != nil {
 		if _, err := p.tx.ExecContext(ctx, "ROLLBACK TO usage_scan_file"); err != nil {
-			return 0, err
+			return usagescan.Imports{}, err
 		}
 	}
 	_, err := p.tx.ExecContext(ctx, "RELEASE usage_scan_file")

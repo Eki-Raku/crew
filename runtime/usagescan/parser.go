@@ -11,10 +11,21 @@ import (
 	q "crew.local/runtime/internal/quotareading"
 )
 
+const scannerVersion = 2 // All local sessions, including those without Crew bindings.
+
 type parserState struct {
+	Version      int         `json:"version,omitempty"`
+	Attribution  string      `json:"attribution,omitempty"`
 	DiscardLine  bool        `json:"discard_line,omitempty"`
 	QuotaVersion int         `json:"quota_version,omitempty"`
 	Codex        *codexState `json:"codex,omitempty"`
+}
+
+func attributionKey(target Target) string {
+	if target.ProjectID == "" {
+		return ""
+	}
+	return digest([]byte(target.ProjectID + "\x00" + target.ChannelID))
 }
 
 func (s *parserState) parse(session Session, line []byte, now time.Time) *Record {

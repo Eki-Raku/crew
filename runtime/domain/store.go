@@ -32,7 +32,7 @@ var workSQL string
 var monitorSQL string
 
 const applicationID = 0x43525731 // CRW1
-const schemaVersion = 11
+const schemaVersion = 12
 const contractVersion = "crew.v1"
 
 type ChannelProbeRequest struct {
@@ -181,6 +181,9 @@ func initializeControl(tx *sql.Tx) error {
 			return err
 		}
 	}
+	if err := initializeLocalUsage(tx); err != nil {
+		return err
+	}
 	_, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
 	return err
 }
@@ -194,7 +197,8 @@ func initializedControl(tx *sql.Tx) (int, bool, error) {
 	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='usage_scan_checkpoints') AND
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='quota_display_hourly') AND
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='codex_run_usage_spans') AND
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='claude_usage_receipts')`).Scan(&ready)
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='claude_usage_receipts') AND
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_request_usage')`).Scan(&ready)
 	return version, ready, err
 }
 

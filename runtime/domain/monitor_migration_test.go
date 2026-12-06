@@ -120,7 +120,12 @@ func monitorTableState(t *testing.T, db *sql.DB) map[string][][]any {
 	out := make(map[string][][]any)
 	for _, row := range monitorRows(t, db, monitorTables) {
 		name := row[0].(string)
-		out[name] = monitorRows(t, db, "SELECT * FROM "+sqliteIdentifier(name)+" ORDER BY rowid")
+		columns := "*"
+		if name == "events" {
+			// Compare original journal columns across the additive migration.
+			columns = "project_id,seq,event_id,body"
+		}
+		out[name] = monitorRows(t, db, "SELECT "+columns+" FROM "+sqliteIdentifier(name)+" ORDER BY rowid")
 	}
 	return out
 }
@@ -169,7 +174,7 @@ func TestMonitorMigration(t *testing.T) {
 			t.Errorf("changed rows in %s: got %v, want %v", table, after[table], oldRows)
 		}
 	}
-	for _, newTable := range []string{"channel_sample_state", "channel_collector_settings", "quota_collector_settings", "usage_scan_checkpoints"} {
+	for _, newTable := range []string{"channel_sample_state", "channel_collector_settings", "quota_collector_settings", "usage_scan_checkpoints", "local_request_usage"} {
 		if rows, found := after[newTable]; !found || len(rows) != 0 {
 			t.Errorf("new table %s missing or populated: %v", newTable, rows)
 		}
@@ -285,7 +290,7 @@ func TestMonitorMigrationRejectsUnrecognizedDBWithoutWrites(t *testing.T) {
 		name string
 		sql  string
 	}{
-		{"future", "PRAGMA user_version=12;"},
+		{"future", fmt.Sprintf("PRAGMA user_version=%d;", schemaVersion+1)},
 		{"unknown", "PRAGMA user_version=0;"},
 		{"foreign", "PRAGMA application_id=1234;"},
 		{"unclaimed", "PRAGMA application_id=0; PRAGMA user_version=0;"},
@@ -409,6 +414,10 @@ func TestMonitorMigrationCompletesPriorBranchV10(t *testing.T) {
 		t.Fatalf("checkpoint table missing or populated: %v", checkpoints)
 	}
 	delete(state, "usage_scan_checkpoints")
+	if local, found := state["local_request_usage"]; !found || len(local) != 0 {
+		t.Fatalf("local usage table missing or populated: %v", local)
+	}
+	delete(state, "local_request_usage")
 	if !reflect.DeepEqual(state, prior) {
 		t.Fatal("completing the branch v10 schema changed prior rows")
 	}
