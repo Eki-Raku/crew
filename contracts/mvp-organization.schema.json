@@ -238,11 +238,10 @@
       "properties": {
         "position_id": {"$ref": "#/$defs/ID"},
         "name": {"type": "string", "pattern": "\\S"},
-        "prompt": {"$ref": "#/$defs/PositionPrompt"},
-        "group": {"$ref": "#/$defs/PositionGroup"}
+        "prompt": {"$ref": "#/$defs/PositionPrompt"}
       },
       "required": ["position_id"],
-      "anyOf": [{"required": ["name"]}, {"required": ["prompt"]}, {"required": ["group"]}]
+      "anyOf": [{"required": ["name"]}, {"required": ["prompt"]}]
     },
     "PositionArchive": {
       "type": "object",

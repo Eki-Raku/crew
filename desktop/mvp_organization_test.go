@@ -54,8 +54,8 @@ func TestDesktopMVPOrganizationRouting(t *testing.T) {
 		"name": "小林", "channel_id": "codex", "enabled": false})["employee_id"]
 	team := call("team.create", "create-team", fields{"name": "桥接团队"})["team_id"]
 	call("team.member.set", "staff-team", fields{"team_id": team, "employee_id": employee})
-	if got := call("position.update", "update-position-group", fields{"position_id": position,
-		"group": "management", "prompt": "代码审查"}); !reflect.DeepEqual(got, fields{"position_id": position}) {
+	if got := call("position.update", "update-position-prompt", fields{"position_id": position,
+		"prompt": "代码审查"}); !reflect.DeepEqual(got, fields{"position_id": position}) {
 		t.Fatal(got)
 	}
 	for _, item := range []struct {
@@ -81,12 +81,12 @@ func TestDesktopMVPOrganizationRouting(t *testing.T) {
 	workspace = call("workspace.read", "", fields{"include_archived": true})
 	for _, row := range workspace["positions"].([]any) {
 		p := row.(fields)
-		if p["id"] == position && (p["name"] != "工程" || p["group"] != "management" ||
+		if p["id"] == position && (p["name"] != "工程" || p["group"] != "execution" ||
 			p["prompt"] != "代码审查" || p["archived"] != true) {
 			t.Fatal(p)
 		}
 	}
-	if got := call("workspace.employees.read", "", fields{"team_id": team, "group": "management", "position_id": position, "enabled": false})["employees"].([]any); len(got) != 1 ||
+	if got := call("workspace.employees.read", "", fields{"team_id": team, "group": "execution", "position_id": position, "enabled": false})["employees"].([]any); len(got) != 1 ||
 		got[0].(fields)["position_id"] != position {
 		t.Fatal(got)
 	}

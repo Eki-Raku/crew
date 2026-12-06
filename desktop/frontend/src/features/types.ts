@@ -500,7 +500,6 @@ export interface PositionCreateInput {
 export interface PositionUpdateInput {
   position_id: string
   name?: string
-  group?: PositionGroup
   prompt?: string
 }
 

@@ -14,7 +14,7 @@
 | `project.archive` | `{project_id, archived}` | `{project_id, archived}` |
 | `project.read` | `{project_id, include_archived?}` | `{project, channels: Channel[], employees: Employee[], teams: Team[], tasks: Task[], cases: CaseSummary[]}` |
 | `position.create` | `{name, group, prompt?}` | `{position_id}` |
-| `position.update` | `{position_id, name?, prompt?, group?}`，至少提供一项变更 | `{position_id}` |
+| `position.update` | `{position_id, name?, prompt?}`，至少提供一项变更；分组在 `position.create` 时固定，传 `group` 按未知字段拒绝 | `{position_id}` |
 | `position.archive` | `{position_id, archived}` | `{position_id, archived}` |
 | `employee.save` | `{employee_id?, position_id, name, channel_id, model?, effort?, instructions?, enabled?}` | `{employee_id}` |
 | `team.create` | `{name, description?, roles?: {position_id}[]}` | `{team_id}` |

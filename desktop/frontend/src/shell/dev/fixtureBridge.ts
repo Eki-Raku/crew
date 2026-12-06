@@ -530,11 +530,11 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
 
         case 'position.update': {
           const posId = String(d.position_id)
-          if (d.name === undefined && d.prompt === undefined && d.group === undefined) {
-            return fail('invalid_request', '请至少提供一项岗位更改。')
+          if (d.group !== undefined) {
+            return fail('invalid_request', '岗位分组在建岗时已固定，不能更改。')
           }
-          if (d.group !== undefined && d.group !== 'management' && d.group !== 'execution') {
-            return fail('invalid_request', '所属分组只能是 管理组 或 执行组。')
+          if (d.name === undefined && d.prompt === undefined) {
+            return fail('invalid_request', '请至少提供一项岗位更改。')
           }
           const existing = state.positions.find((p) => p.id === posId)
           if (!existing) return fail('not_found', '找不到所选岗位。')
@@ -544,13 +544,11 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           if ([...nextPrompt].length > 8000) {
             return fail('invalid_request', '岗位提示词最多 8000 个字符')
           }
-          const nextGroup: PositionGroup =
-            d.group !== undefined ? (d.group as PositionGroup) : existing.group
           if (d.name !== undefined && state.positions.some((p) => p.id !== posId && !p.archived && p.name === nextName)) {
             return fail('conflict', '岗位池已存在同名岗位')
           }
           state.positions = state.positions.map((p) =>
-            p.id === posId ? { ...p, name: nextName, prompt: nextPrompt, group: nextGroup } : p,
+            p.id === posId ? { ...p, name: nextName, prompt: nextPrompt } : p,
           )
           return ok({ position_id: posId })
         }

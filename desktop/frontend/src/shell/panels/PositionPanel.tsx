@@ -114,7 +114,7 @@ export function PositionPanel({
     archiveRequestIdRef.current = null
   }, [open, mode, position?.id, position?.name, position?.group, position?.prompt, initialGroup])
 
-  const isDirty = name !== initialName || group !== savedGroup || prompt !== initialPrompt
+  const isDirty = name !== initialName || (mode === 'create' && group !== savedGroup) || prompt !== initialPrompt
   const editTargetMissing = mode === 'edit' && position != null && !positions.some((p) => p.id === position.id)
 
   const validateName = (rawName: string): string | undefined => {
@@ -205,7 +205,6 @@ export function PositionPanel({
             position_id: position.id,
             name: trimmed,
             prompt: trimmedPrompt,
-            group,
           },
           requestId,
         )
@@ -348,13 +347,17 @@ export function PositionPanel({
               label="所属分组"
               required
               error={groupError}
-              hint="建岗时明确分组；担任该岗位的员工与引用该岗位的团队自动继承，不再单独选择分组"
+              hint={
+                mode === 'edit'
+                  ? '分组在建岗时已固定，创建后不能更改；如需另一分组，请新建岗位'
+                  : '建岗时明确分组且创建后不能更改；担任该岗位的员工与引用该岗位的团队自动继承'
+              }
             >
               <SegmentedControl
                 className="cw-shell__group-segment"
                 aria-label="所属分组"
                 aria-required={true}
-                disabled={submitting}
+                disabled={submitting || mode === 'edit'}
                 value={group}
                 options={[
                   { value: 'management', label: '管理组' },

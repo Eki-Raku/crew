@@ -91,4 +91,46 @@ describe('岗位池页与 PositionPanel（§19.5 #3）', () => {
     await user.click(within(okDialog).getByRole('button', { name: '归档岗位' }))
     await waitFor(() => expect(screen.queryByText('测试工程师')).toBeNull())
   })
+  it('编辑岗位时所属分组已固定、不可更改；提交不带分组，宿主拒绝改分组', async () => {
+    const user = userEvent.setup()
+    const { bridge } = createFixtureBridge({
+      positions: [{ id: 'pos-arch', name: '架构师', group: 'execution', prompt: '边界' }],
+    })
+    const sent: Array<{ op: string; data: Record<string, unknown> }> = []
+    window.go = {
+      main: {
+        Desktop: {
+          CallMVP: (raw) => {
+            sent.push(JSON.parse(raw as string).request ?? JSON.parse(raw as string))
+            return bridge.CallMVP!(raw)
+          },
+        },
+      },
+    }
+    render(
+      <UiProvider>
+        <ShellApp />
+      </UiProvider>,
+    )
+    await user.click(await screen.findByText('岗位池', { selector: '.cw-shell__nav-label' }))
+    await user.click(await screen.findByRole('button', { name: '更多操作：架构师' }))
+    await user.click(await screen.findByRole('menuitem', { name: '编辑岗位' }))
+    const group = await screen.findByRole('radiogroup', { name: '所属分组' })
+    for (const radio of within(group).getAllByRole('radio')) expect(radio).toBeDisabled()
+    expect(screen.getByText(/分组在建岗时已固定，创建后不能更改/)).toBeVisible()
+    const prompt = screen.getByRole('textbox', { name: /岗位提示词/ })
+    await user.clear(prompt)
+    await user.type(prompt, '新边界')
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(sent.some((r) => r.op === 'position.update')).toBe(true))
+    const update = sent.find((r) => r.op === 'position.update')!
+    expect(update.data).toEqual({ position_id: 'pos-arch', name: '架构师', prompt: '新边界' })
+    const reply = JSON.parse(
+      (await bridge.CallMVP!(
+        JSON.stringify({ op: 'position.update', data: { position_id: 'pos-arch', group: 'management' }, request_id: 'x1' }),
+      )) as string,
+    )
+    expect(reply.ok).toBe(false)
+    expect(reply.problem?.code ?? reply.error?.code).toBe('invalid_request')
+  })
 })

@@ -710,6 +710,23 @@
           ]
         }
       }
+    },
+    {
+      "request": {
+        "op": "position.update",
+        "data": {
+          "position_id": "pos-finance",
+          "prompt": "x",
+          "group": "management"
+        },
+        "request_id": "position.update-group"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "position_id": "pos-finance"
+        }
+      }
     }
   ]
 }

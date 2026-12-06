@@ -13,7 +13,7 @@ func mvpValidateFields(op string, fields map[string]json.RawMessage) error {
 		"workspace.read": {"include_archived"}, "master.overview.read": {},
 		"project.create": {"name", "directory"}, "project.update": {"project_id", "name", "directory"},
 		"project.archive": {"project_id", "archived"}, "project.read": {"project_id", "include_archived"},
-		"position.create": {"name", "prompt", "group"}, "position.update": {"position_id", "name", "prompt", "group"},
+		"position.create": {"name", "prompt", "group"}, "position.update": {"position_id", "name", "prompt"},
 		"position.archive": {"position_id", "archived"},
 		"employee.save":    {"employee_id", "position_id", "name", "channel_id", "model", "effort", "instructions", "enabled"},
 		"team.create":      {"name", "description", "roles"}, "team.update": {"team_id", "name", "description", "roles"},
@@ -69,11 +69,7 @@ func mvpPosition(ctx context.Context, tx *sql.Tx, id string) (name, group string
 }
 
 func mvpUpdatePosition(ctx context.Context, tx *sql.Tx, a mvpArgs, fields map[string]json.RawMessage) error {
-	name, oldGroup, _, err := mvpPosition(ctx, tx, a.Position)
-	if err != nil {
-		return err
-	}
-	group, err := requestedGroup(fields["group"], positionGroupError)
+	name, _, _, err := mvpPosition(ctx, tx, a.Position)
 	if err != nil {
 		return err
 	}
@@ -86,17 +82,11 @@ func mvpUpdatePosition(ctx context.Context, tx *sql.Tx, a mvpArgs, fields map[st
 		if name == "" {
 			return invalid("请输入岗位名称。")
 		}
-	} else if group == "" && prompt == nil {
-		return invalid("请提供岗位名称、提示词或分组。")
+	} else if prompt == nil {
+		return invalid("请提供岗位名称或提示词；岗位分组在建岗时已固定，不能更改。")
 	}
-	if group != "" && group != oldGroup {
-		err = mvpRequireNoOpenTeamCase(ctx, tx, "", "", a.Position, "岗位员工仍在未完成的团队任务中，暂不能更改分组。")
-		if err != nil {
-			return err
-		}
-	}
-	_, err = tx.ExecContext(ctx, "UPDATE positions SET name=?,prompt=coalesce(?,prompt),grp=coalesce(nullif(?,''),grp) WHERE id=?",
-		name, prompt, group, a.Position)
+	_, err = tx.ExecContext(ctx, "UPDATE positions SET name=?,prompt=coalesce(?,prompt) WHERE id=?",
+		name, prompt, a.Position)
 	return err
 }
 

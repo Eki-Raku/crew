@@ -236,7 +236,8 @@ func TestMVPV16CaseBindingsGuardsAndOverview(t *testing.T) {
 	for _, target := range []string{manager, worker} {
 		f.requireProblem("team.member.remove", "open-case-member", object{"team_id": team, "employee_id": target}, "conflict")
 	}
-	f.requireProblem("position.update", "open-position", object{"position_id": workerPosition, "group": "management"}, "conflict")
+	f.requireProblem("position.update", "fixed-group", object{"position_id": workerPosition, "group": "management"}, "invalid_request")
+	f.requireProblem("position.update", "fixed-group-same", object{"position_id": workerPosition, "group": "execution", "prompt": "x"}, "invalid_request")
 	f.requireProblem("employee.save", "change-group", object{"employee_id": worker, "position_id": managerPosition, "name": "worker", "channel_id": "codex"}, "conflict")
 
 	soloArgs := object{"project_id": project, "title": "单人任务", "employee_id": worker,
