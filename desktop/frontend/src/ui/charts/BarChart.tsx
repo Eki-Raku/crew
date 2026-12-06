@@ -51,16 +51,7 @@ export function BarChart({
     )
   }
 
-  // 左侧留白按 y 轴最大刻度的文字宽度计算（不固定 48px）
-  const yMaxForPad = data.reduce((m, d) => Math.max(m, typeof d.value === 'number' ? d.value : (variant === 'stacked' ? d.value.reduce((a, b) => a + b, 0) : Math.max(...d.value))), 0) || 1
-  const halfLabel = Math.ceil(Math.max(...data.map((d) => estimateTextWidth(d.label, 11))) / 2)
-  const padding = { top: 12, right: Math.max(8, halfLabel), bottom: 28, left: Math.max(showGrid ? Math.ceil(estimateTextWidth((formatValue ?? String)(Math.round(yMaxForPad)), 11)) + 14 : 8, halfLabel) }
-  const chartWidth = typeof width === 'number' ? width : Math.max(120, measured)
-  const chartHeight = height
-  const plotWidth = chartWidth - padding.left - padding.right
-  const plotHeight = chartHeight - padding.top - padding.bottom
-
-  // 计算最大值
+  // 计算最大值并取整刻度：4 段，每段为 1/2/2.5/3/4/5×10^k，避免出现 7.5 被四舍五入成 8 这类假刻度
   let yMax = 0
   data.forEach((d) => {
     if (typeof d.value === 'number') {
@@ -71,7 +62,6 @@ export function BarChart({
     }
   })
   yMax = yMax || 1
-  // 刻度取整：4 段，每段为 1/2/3/4/5×10^k，避免出现 7.5 被四舍五入成 8 这类假刻度
   {
     const raw = yMax / 4
     const mag = Math.pow(10, Math.floor(Math.log10(raw)))
@@ -79,18 +69,39 @@ export function BarChart({
     yMax = (raw < 1 ? 1 : step) * 4
   }
 
+  const yTickFontSize = 11
+  const yTickAxisGap = 8
+  const yTickOuterMargin = 6
+  const yTickValues = showGrid
+    ? Array.from({ length: 5 }, (_, i) => yMax - (yMax / 4) * i)
+    : []
+  const yTickLabels = yTickValues.map((value) =>
+    formatValue ? formatValue(value) : Number.isInteger(value) ? String(value) : value.toFixed(1)
+  )
+  const maxYTickWidth = yTickLabels.length > 0
+    ? Math.max(...yTickLabels.map((label) => estimateTextWidth(label, yTickFontSize)))
+    : 0
+
+  // 左侧留白按所有格式化后的 y 轴刻度中最宽的文字宽度 + 与轴线间距计算
+  const halfLabel = Math.ceil(Math.max(...data.map((d) => estimateTextWidth(d.label, 11))) / 2)
+  const leftForTicks = showGrid ? Math.ceil(maxYTickWidth) + yTickAxisGap + yTickOuterMargin : 8
+  const padding = { top: 12, right: Math.max(8, halfLabel), bottom: 28, left: Math.max(leftForTicks, halfLabel) }
+  const chartWidth = typeof width === 'number' ? width : Math.max(120, measured)
+  const chartHeight = height
+  const plotWidth = Math.max(1, chartWidth - padding.left - padding.right)
+  const plotHeight = Math.max(1, chartHeight - padding.top - padding.bottom)
+
   const barGroupWidth = plotWidth / data.length
   const barPadding = barGroupWidth * 0.2
   const barWidth = (barGroupWidth - barPadding) / (variant === 'grouped' && Array.isArray(data[0]?.value) ? (data[0].value as number[]).length : 1)
 
-  const gridLines = showGrid ? Array.from({ length: 5 }, (_, i) => {
+  const gridLines = showGrid ? yTickLabels.map((label, i) => {
     const y = padding.top + (plotHeight / 4) * i
-    const value = yMax - (yMax / 4) * i
     return (
       <g key={i}>
         <line x1={padding.left} y1={y} x2={padding.left + plotWidth} y2={y} stroke="var(--cw-border)" strokeWidth="1" />
-        <text x={padding.left - 8} y={y + 4} textAnchor="end" fontSize="11" fill="var(--cw-text-3)">
-          {formatValue ? formatValue(value) : Number.isInteger(value) ? value : value.toFixed(1)}
+        <text x={padding.left - yTickAxisGap} y={y + 4} textAnchor="end" fontSize={yTickFontSize} fill="var(--cw-text-3)">
+          {label}
         </text>
       </g>
     )

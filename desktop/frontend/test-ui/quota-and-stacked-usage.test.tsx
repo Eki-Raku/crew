@@ -38,15 +38,15 @@ describe('A. Stacked token chart & legend', () => {
     const legendItems = Array.from(container.querySelectorAll('.ui-chart-legend__item'), (el) => el.textContent)
     expect(legendItems).toEqual(['Codex', 'Antigravity'])
 
-    // 12-03: codex = 5000+3000+1000+2000 = 11000 (11K), antigravity = 3000+2000+1500 = 6500 (6,500), total = 17500 (17.5K)
+    // 12-03: codex = 5000+3000+1000+2000 = 11000 (11K), antigravity = 3000+2000+1500 = 6500 (6.5K), total = 17500 (17.5K)
     // 12-04: estimated only -> excluded (no rects)
     // 12-05: codex = (10000+6000+3000+5000)+(12000+7000+4000+6000) = 24000+29000 = 53000 (53K)
     //        antigravity = (5000+6000+3000)+(6000+3500+2500) = 14000+12000 = 26000 (26K)
     //        total = 79000 (79K)
     const rectTitles = Array.from(container.querySelectorAll('.ui-usage-overview__chart rect title'), (el) => el.textContent)
     expect(rectTitles).toEqual([
-      '12-03 · Codex: 11K · Antigravity: 6,500 · 总计: 17.5K',
-      '12-03 · Codex: 11K · Antigravity: 6,500 · 总计: 17.5K',
+      '12-03 · Codex: 11K · Antigravity: 6.5K · 总计: 17.5K',
+      '12-03 · Codex: 11K · Antigravity: 6.5K · 总计: 17.5K',
       '12-05 · Codex: 53K · Antigravity: 26K · 总计: 79K',
       '12-05 · Codex: 53K · Antigravity: 26K · 总计: 79K',
     ])

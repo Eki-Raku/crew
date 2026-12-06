@@ -186,9 +186,35 @@ describe('usage feature', () => {
   })
 
   test('formatTokensCompact formats correctly', () => {
-    expect(formatTokensCompact(1234)).toBe('1,234')
+    // 0 与未知
+    expect(formatTokensCompact(0)).toBe('0')
+    expect(formatTokensCompact(-0)).toBe('0')
+    expect(formatTokensCompact(null)).toBe('—')
+    expect(formatTokensCompact(undefined)).toBe('—')
+    expect(formatTokensCompact(Number.NaN)).toBe('—')
+    expect(formatTokensCompact(Number.POSITIVE_INFINITY)).toBe('—')
+
+    // < 1e3 原样
+    expect(formatTokensCompact(42)).toBe('42')
+    expect(formatTokensCompact(999)).toBe('999')
+
+    // K / M / B 最多 3 位有效数字，去掉多余 0 和小数点
+    expect(formatTokensCompact(1234)).toBe('1.23K')
+    expect(formatTokensCompact(1500)).toBe('1.5K')
     expect(formatTokensCompact(12345)).toBe('12.3K')
     expect(formatTokensCompact(1234567)).toBe('1.23M')
+    expect(formatTokensCompact(250_000_000)).toBe('250M')
+    expect(formatTokensCompact(1_000_000_000)).toBe('1B')
+    expect(formatTokensCompact(2_100_000_000)).toBe('2.1B')
+    expect(formatTokensCompact(2_560_000_000)).toBe('2.56B')
+
+    // 进位边界：不能出现 1000K / 1000M
+    expect(formatTokensCompact(999_499)).toBe('999K')
+    expect(formatTokensCompact(999_500)).toBe('1M')
+    expect(formatTokensCompact(999_999)).toBe('1M')
+    expect(formatTokensCompact(999_499_999)).toBe('999M')
+    expect(formatTokensCompact(999_500_000)).toBe('1B')
+    expect(formatTokensCompact(999_999_999)).toBe('1B')
   })
 
   test('formatHitRatePercent formats to 1 decimal without partial marker', () => {
@@ -397,13 +423,13 @@ describe('UsageOverview', () => {
       <UsageOverview history={unreportedOnlyHistory} channels={channels} variant="page" />
     )
 
-    // realTokens = 1000 + 500 + 200 = 1700 -> '1,700'; requests = '4'; hitRate = 500 / (1000 + 500) = 33.3%
-    expect(getByRole('button', { name: '真实消耗 1,700' }).getAttribute('aria-pressed')).toBe('true')
+    // realTokens = 1000 + 500 + 200 = 1700 -> '1.7K'; requests = '4'; hitRate = 500 / (1000 + 500) = 33.3%
+    expect(getByRole('button', { name: '真实消耗 1.7K' }).getAttribute('aria-pressed')).toBe('true')
     expect(getByRole('button', { name: '请求数 4' }).getAttribute('aria-pressed')).toBe('false')
     expect(getByRole('button', { name: '缓存命中率 33.3%' }).getAttribute('aria-pressed')).toBe('false')
     expect(getByText('Antigravity 不报告缓存写入，按三项计算').textContent).toBe('Antigravity 不报告缓存写入，按三项计算')
     const rows = getAllByRole('row')
-    expect(rows[1].textContent).toBe('Antigravity41,70033.3%')
+    expect(rows[1].textContent).toBe('Antigravity41.7K33.3%')
   })
 
   test('zero included buckets shows — on KPI and rows, while measured 0 shows 0', () => {

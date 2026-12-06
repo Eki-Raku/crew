@@ -454,26 +454,41 @@ export function notes(
   return lines
 }
 
-/** 紧凑数字格式（1 万以下带千分位，以上压缩为 K/M） */
-export function formatTokensCompact(value: number, locale?: string): string {
-  const abs = Math.abs(value)
-  if (abs < 10_000) {
-    return new Intl.NumberFormat(locale).format(Math.round(value))
+const COMPACT_TOKEN_UNITS: Array<[number, string]> = [
+  [1e9, 'B'],
+  [1e6, 'M'],
+  [1e3, 'K']
+]
+
+/** 紧凑数字格式（>=1e9 用 B，>=1e6 用 M，>=1e3 用 K，其余原样；最多 3 位有效数字，0 显示 0，未知显示 —） */
+export function formatTokensCompact(value: number | null | undefined, _locale?: string): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return '—'
   }
-  const units: Array<[number, string]> = [
-    [1e6, 'M'],
-    [1e3, 'K']
-  ]
-  for (const [size, suffix] of units) {
+  if (value === 0) {
+    return '0'
+  }
+  const sign = value < 0 ? '-' : ''
+  const abs = Math.abs(value)
+
+  for (let i = 0; i < COMPACT_TOKEN_UNITS.length; i++) {
+    const [size, suffix] = COMPACT_TOKEN_UNITS[i]
     if (abs >= size) {
-      const scaled = Number((value / size).toPrecision(3))
-      if (Math.abs(scaled) >= 1000 && size === 1e3) {
-        return `${Number((value / 1e6).toPrecision(3))}M`
+      const scaled = Number((abs / size).toPrecision(3))
+      if (scaled >= 1000 && i > 0) {
+        const [nextSize, nextSuffix] = COMPACT_TOKEN_UNITS[i - 1]
+        const nextScaled = Number((abs / nextSize).toPrecision(3))
+        return `${sign}${nextScaled}${nextSuffix}`
       }
-      return `${scaled}${suffix}`
+      return `${sign}${scaled}${suffix}`
     }
   }
-  return String(value)
+
+  const rounded = Number(abs.toPrecision(3))
+  if (rounded >= 1000) {
+    return `${sign}1K`
+  }
+  return `${sign}${rounded}`
 }
 
 /** 命中率百分比：98.6%；四舍五入到 100.0 的写成 100% */

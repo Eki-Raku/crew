@@ -1,4 +1,5 @@
 import { useMeasuredWidth } from './useMeasuredWidth'
+import { estimateTextWidth } from './fitCenterLabel'
 /** 折线图 / 迷你折线图（Sparkline）— 点数 < 2 → 空状态 */
 
 export interface LineChartDataPoint {
@@ -65,25 +66,45 @@ export function LineChart({
     )
   }
 
-  const padding = { top: 16, right: 16, bottom: showXAxis ? 32 : 16, left: showYAxis ? 40 : 16 }
+  const allSeriesPoints = series ? series.flatMap((s) => s.segments.flat()) : []
+  const yValues = series ? allSeriesPoints.map((d) => d.y) : data.map((d) => d.y)
+  const yMin = yDomain ? yDomain[0] : Math.min(...yValues, 0)
+  const yMax = yDomain ? yDomain[1] : (series ? Math.max(...yValues, 100) : Math.max(...yValues))
+  const yRange = yMax - yMin || 1
+
+  const yTickFontSize = 11
+  const yTickAxisGap = 6
+  const yTickOuterMargin = 6
+  const yTickLabels = showYAxis
+    ? Array.from({ length: 5 }, (_, i) => `${Math.round(yMax - (yRange / 4) * i)}%`)
+    : []
+  const maxYTickWidth = yTickLabels.length > 0
+    ? Math.max(...yTickLabels.map((label) => estimateTextWidth(label, yTickFontSize)))
+    : 0
+  const leftPadding = showYAxis ? Math.ceil(maxYTickWidth) + yTickAxisGap + yTickOuterMargin : 16
+
+  const padding = { top: 16, right: 16, bottom: showXAxis ? 32 : 16, left: leftPadding }
   const chartWidth = typeof width === 'number' ? width : Math.max(120, measured)
   const chartHeight = height
-  const plotWidth = chartWidth - padding.left - padding.right
-  const plotHeight = chartHeight - padding.top - padding.bottom
+  const plotWidth = Math.max(1, chartWidth - padding.left - padding.right)
+  const plotHeight = Math.max(1, chartHeight - padding.top - padding.bottom)
 
   const gridLines = showGrid ? Array.from({ length: 5 }, (_, i) => {
     const y = padding.top + (plotHeight / 4) * i
     return <line key={i} x1={padding.left} y1={y} x2={padding.left + plotWidth} y2={y} stroke="var(--cw-border)" strokeWidth="1" />
   }) : null
 
-  if (series) {
-    const allPoints = series.flatMap((s) => s.segments.flat())
-    const yValues = allPoints.map((d) => d.y)
-    const yMin = yDomain ? yDomain[0] : Math.min(...yValues, 0)
-    const yMax = yDomain ? yDomain[1] : Math.max(...yValues, 100)
-    const yRange = yMax - yMin || 1
+  const yAxisLabels = showYAxis ? yTickLabels.map((label, i) => {
+    const y = padding.top + (plotHeight / 4) * i
+    return (
+      <text key={i} x={padding.left - yTickAxisGap} y={y + 4} textAnchor="end" fontSize={yTickFontSize} fill="var(--cw-text-3)">
+        {label}
+      </text>
+    )
+  }) : null
 
-    const xNumbers = allPoints.map((d) => (typeof d.x === 'number' ? d.x : Date.parse(String(d.x))))
+  if (series) {
+    const xNumbers = allSeriesPoints.map((d) => (typeof d.x === 'number' ? d.x : Date.parse(String(d.x))))
     const xMin = xDomain ? xDomain[0] : Math.min(...xNumbers)
     const xMax = xDomain ? xDomain[1] : Math.max(...xNumbers)
     const xRange = xMax - xMin || 1
@@ -100,15 +121,7 @@ export function LineChart({
         <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
           <title>{`折线图：${totalSeriesPoints} 个数据点`}</title>
           {gridLines}
-          {showYAxis && Array.from({ length: 5 }, (_, i) => {
-            const y = padding.top + (plotHeight / 4) * i
-            const val = Math.round(yMax - (yRange / 4) * i)
-            return (
-              <text key={i} x={padding.left - 6} y={y + 4} textAnchor="end" fontSize="11" fill="var(--cw-text-3)">
-                {val}%
-              </text>
-            )
-          })}
+          {yAxisLabels}
           {series.map((s, sIdx) => (
             <g key={sIdx} data-series={s.label}>
               {s.segments.map((seg, segIdx) => {
@@ -130,11 +143,6 @@ export function LineChart({
     )
   }
 
-  const yValues = data.map((d) => d.y)
-  const yMin = yDomain ? yDomain[0] : Math.min(...yValues, 0)
-  const yMax = yDomain ? yDomain[1] : Math.max(...yValues)
-  const yRange = yMax - yMin || 1
-
   const xStep = plotWidth / (data.length - 1)
   const points = data
     .map((d, i) => {
@@ -151,6 +159,7 @@ export function LineChart({
       <svg width={chartWidth} height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
         <title>{`折线图：${data.length} 个数据点，最小值 ${yMin}，最大值 ${yMax}`}</title>
         {gridLines}
+        {yAxisLabels}
         <path d={pathD} fill="none" stroke={color} strokeWidth="2" />
         {data.map((d, i) => {
           const x = padding.left + i * xStep

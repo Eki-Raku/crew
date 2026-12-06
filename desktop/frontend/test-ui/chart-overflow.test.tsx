@@ -146,3 +146,117 @@ it('按可选格式显示纵轴和柱提示，默认保留原始数值', () => {
   expect(ticks()).toEqual(['400k', '300k', '200k', '100k', '0'])
   expect(container.querySelector('rect title')?.textContent).toBe('今日: 400k')
 })
+
+describe('BarChart / LineChart 纵轴刻度左侧留白防裁切', () => {
+  it('十亿量级（2.56B / 1000M→1B）在标准与窄容器（320px）下 y 轴刻度不越过左边界且柱与横轴对齐', async () => {
+    const { formatTokensCompact } = await import('../src/features/usage')
+    const datasets = [
+      {
+        name: '2.56e9 -> 4B',
+        data: [
+          { label: '12-01', value: 1.2e9 },
+          { label: '12-02', value: 2.56e9 },
+          { label: '12-03', value: 0.9e9 },
+        ],
+        expectedTopTick: '4B',
+      },
+      {
+        name: '1.6e9 -> 1.6B (含小数与 M/B 混排)',
+        data: [
+          { label: '12-01', value: 0.8e9 },
+          { label: '12-02', value: 1.6e9 },
+          { label: '12-03', value: 0.4e9 },
+        ],
+        expectedTopTick: '1.6B',
+      },
+      {
+        name: '1000M -> 1B',
+        data: [
+          { label: '12-01', value: 800_000_000 },
+          { label: '12-02', value: 1_000_000_000 },
+          { label: '12-03', value: 500_000_000 },
+        ],
+        expectedTopTick: '1B',
+      },
+    ]
+
+    for (const { data, expectedTopTick } of datasets) {
+      for (const width of [600, 320]) {
+        const { container } = render(
+          <UiProvider>
+            <BarChart data={data} width={width} height={160} formatValue={formatTokensCompact} />
+          </UiProvider>
+        )
+        const gridLine = container.querySelector('svg g line')
+        expect(gridLine).not.toBeNull()
+        const leftPadding = Number(gridLine!.getAttribute('x1'))
+        const yTexts = Array.from(container.querySelectorAll('text[text-anchor="end"]'))
+        expect(yTexts.length).toBe(5)
+        expect(yTexts[0].textContent).toBe(expectedTopTick)
+
+        const maxTickWidth = Math.max(...yTexts.map((t) => estimateTextWidth(t.textContent ?? '', 11)))
+        const firstTextX = Number(yTexts[0].getAttribute('x'))
+        const axisGap = leftPadding - firstTextX
+        expect(axisGap).toBeGreaterThan(0)
+        expect(leftPadding).toBeGreaterThanOrEqual(maxTickWidth + axisGap)
+
+        for (const t of yTexts) {
+          expect(Number(t.getAttribute('font-size'))).toBe(11)
+          const tx = Number(t.getAttribute('x'))
+          const tw = estimateTextWidth(t.textContent ?? '', 11)
+          expect(tx - tw).toBeGreaterThanOrEqual(0)
+        }
+
+        // 柱子与横轴标签保持对齐且在绘图区内
+        const rects = Array.from(container.querySelectorAll('svg g rect'))
+        const xLabels = Array.from(container.querySelectorAll('text[text-anchor="middle"]'))
+        expect(rects.length).toBe(data.length)
+        expect(xLabels.length).toBe(data.length)
+        const plotRight = Number(gridLine!.getAttribute('x2'))
+        for (let i = 0; i < rects.length; i++) {
+          const rx = Number(rects[i].getAttribute('x'))
+          const rw = Number(rects[i].getAttribute('width'))
+          const lx = Number(xLabels[i].getAttribute('x'))
+          expect(rx).toBeGreaterThanOrEqual(leftPadding)
+          expect(rx + rw).toBeLessThanOrEqual(plotRight + 0.001)
+          expect(Math.abs((rx + rw / 2) - lx)).toBeLessThan(0.01)
+        }
+      }
+    }
+  })
+
+  it('LineChart showYAxis 动态计算 left padding，窄容器（320px）下不越过左边界', async () => {
+    const { LineChart } = await import('../src/ui')
+    const { container } = render(
+      <UiProvider>
+        <LineChart
+          width={320}
+          height={180}
+          showYAxis
+          yDomain={[0, 1000]}
+          series={[
+            {
+              label: '5h',
+              color: '#000',
+              segments: [[{ x: 1, y: 100 }, { x: 2, y: 1000 }]],
+            },
+          ]}
+        />
+      </UiProvider>
+    )
+    const gridLine = container.querySelector('svg line')
+    expect(gridLine).not.toBeNull()
+    const leftPadding = Number(gridLine!.getAttribute('x1'))
+    const yTexts = Array.from(container.querySelectorAll('text[text-anchor="end"]'))
+    expect(yTexts.length).toBe(5)
+    expect(yTexts[0].textContent).toBe('1000%')
+    const maxTickWidth = Math.max(...yTexts.map((t) => estimateTextWidth(t.textContent ?? '', 11)))
+    const axisGap = leftPadding - Number(yTexts[0].getAttribute('x'))
+    expect(axisGap).toBeGreaterThan(0)
+    expect(leftPadding).toBeGreaterThanOrEqual(maxTickWidth + axisGap)
+    for (const t of yTexts) {
+      expect(Number(t.getAttribute('font-size'))).toBe(11)
+      expect(Number(t.getAttribute('x')) - estimateTextWidth(t.textContent ?? '', 11)).toBeGreaterThanOrEqual(0)
+    }
+  })
+})
