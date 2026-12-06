@@ -235,6 +235,7 @@ export function HomePage({
   const weekly = eventPage ? weeklyEvents(eventPage.events, historyDay, eventPage.tz, eventPage.coverage.status, created)
     : eventReadFailed ? { data: [], activity: [] } : snapshotWeeklyEvents(project.tasks, now, created)
   const unknownHistory = eventReadFailed || (eventPage && eventPage.coverage.status !== 'complete')
+  const totalSubtitle = `进行中 ${formatCompactCount(stats.running)} · 完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`
   const pendingSubtitle = `待回复 ${formatCompactCount(stats.reply)} · 待派发 ${formatCompactCount(stats.dispatch)} · 失败 ${formatCompactCount(stats.failed)} · 待签收 ${formatCompactCount(stats.review)}`
 
   // 进行中的任务
@@ -277,9 +278,10 @@ export function HomePage({
             </div>
             <StatCard label="智能体健康" value={healthValue} subtitle={healthSubtitle}
               onClick={() => onNavigate?.('employees')} />
-            <StatCard label="任务总数" value={formatCompactCount(stats.totalTasks)}
-              subtitle={`进行中 ${formatCompactCount(stats.running)} · 完成 ${formatCompactCount(stats.completed)} · 失败 ${formatCompactCount(stats.failedTasks)}`}
-              onClick={() => onNavigate?.('projects')} />
+            <div className="cw-shell__pending-stat" title={totalSubtitle}>
+              <StatCard label="任务总数" value={formatCompactCount(stats.totalTasks)} subtitle={totalSubtitle}
+                onClick={() => onNavigate?.('projects')} />
+            </div>
             <StatCard label="待签收" value={formatCompactCount(stats.review)}
               subtitle={stats.review > 0 ? '需核验' : '无'} onClick={() => openPending(agenda.groups.find(g => g.kind === 'review')?.items[0])} />
           </div>
