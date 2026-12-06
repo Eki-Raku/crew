@@ -5,6 +5,7 @@ import type { QuotaStatusResult, TaskEventPage, TokenUsageHistory } from '@/feat
 import {
   formatQuotaResetShort,
   physicalChannelId,
+  quotaSourceLabel,
   quotaStaleMinutes,
   quotaWindowLabel,
   selectLowestQuotaReading,
@@ -109,7 +110,7 @@ export function HomePage({
         }
       }
       const pct = Math.max(0, Math.min(100, Math.round(lowest.remaining_fraction * 100)))
-      const windowLabel = quotaWindowLabel(lowest.window)
+      const windowLabel = quotaWindowLabel(lowest.window, lowest.label)
       const reset = formatQuotaResetShort(lowest.reset_time) ?? undefined
       return {
         channel,
@@ -290,7 +291,7 @@ export function HomePage({
                   <small>
                     {window && `${window.label} · 重置 ${window.reset ?? '未知'} · `}
                     {source && source !== 'web' && (
-                      <span className="cw-shell__quota-source">{source} · </span>
+                      <span className="cw-shell__quota-source">{quotaSourceLabel(source) ?? source} · </span>
                     )}
                     {status === 'unsampled'
                       ? '采样时间 未知'

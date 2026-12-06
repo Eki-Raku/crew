@@ -1,7 +1,71 @@
 // Adapted from CC Switch (MIT, (c) 2025 Jason Young): usage.ts, usageTable.ts, format.ts
 
 import type { TokenUsageBucket, TokenUsageHistory } from './types'
-import { channelShortName } from '../ui/icons'
+import { channelShortName, resolveChannelMarkKind } from '../ui/icons'
+
+export interface UsageChannel {
+  id: string
+  name: string
+  provider?: string
+}
+
+/** 归并渠道 ID：同一 provider（或已知品牌）的 `<project>:<app>` 与公开 id 合并为同一规范键 */
+export function canonicalUsageChannelKey(id: string, provider?: string): string {
+  const kind = resolveChannelMarkKind(id, provider)
+  if (kind) return kind
+  const p = provider?.trim().toLowerCase()
+  if (p) return p
+  return id
+}
+
+/**
+ * 合并「项目配置的渠道」与「历史桶里出现的 channel_id」，按 provider 归并去重。
+ * 桶里出现但项目未配置的渠道，合成 `{ id, name: 短名, provider: id }`。
+ */
+export function mergeUsageChannels(
+  channels: UsageChannel[],
+  history: TokenUsageHistory | null
+): {
+  channels: UsageChannel[]
+  resolveChannelId: (rawChannelId: string) => string
+} {
+  const rawIdToKey = new Map<string, string>()
+  const merged = new Map<string, UsageChannel>()
+
+  for (const ch of channels) {
+    const key = canonicalUsageChannelKey(ch.id, ch.provider)
+    rawIdToKey.set(ch.id, key)
+    const existing = merged.get(key)
+    if (!existing || ch.id === key) {
+      merged.set(key, {
+        id: key,
+        name: ch.name,
+        provider: ch.provider ?? key,
+      })
+    }
+  }
+
+  for (const b of history?.buckets ?? []) {
+    const key = rawIdToKey.get(b.channel_id) ?? canonicalUsageChannelKey(b.channel_id)
+    rawIdToKey.set(b.channel_id, key)
+    if (!merged.has(key)) {
+      const provider = resolveChannelMarkKind(b.channel_id) ?? key
+      merged.set(key, {
+        id: key,
+        name: channelShortName({ id: b.channel_id, provider }),
+        provider,
+      })
+    }
+  }
+
+  const resolveChannelId = (rawChannelId: string): string =>
+    rawIdToKey.get(rawChannelId) ?? canonicalUsageChannelKey(rawChannelId)
+
+  return {
+    channels: Array.from(merged.values()),
+    resolveChannelId,
+  }
+}
 
 /** 聚合汇总（contracts 统计指标口径） */
 export interface UsageSummary {

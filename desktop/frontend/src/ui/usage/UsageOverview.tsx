@@ -2,7 +2,16 @@
 
 import { useState, useMemo } from 'react'
 import type { TokenUsageHistory } from '../../features/types'
-import { summarize, trend, byChannel, byModel, notes, formatTokensCompact, formatHitRatePercent } from '../../features/usage'
+import {
+  summarize,
+  trend,
+  byChannel,
+  byModel,
+  notes,
+  mergeUsageChannels,
+  formatTokensCompact,
+  formatHitRatePercent,
+} from '../../features/usage'
 import { MetricStrip } from './MetricStrip'
 import { BarChart } from '../charts/BarChart'
 import { ChartLegend } from '../charts/ChartLegend'
@@ -21,8 +30,8 @@ const CHANNEL_ORDER: Record<string, number> = {
 
 const CHANNEL_COLORS: Record<string, string> = {
   codex: 'var(--ui-chart-1)',
-  antigravity: 'var(--ui-chart-2)',
-  claude: 'var(--ui-chart-3)',
+  claude: 'var(--ui-chart-2)',
+  antigravity: 'var(--ui-chart-3)',
 }
 
 const FALLBACK_CHART_COLORS = [
@@ -61,28 +70,77 @@ export interface UsageOverviewProps {
 
 export function UsageOverview({ history, channels, variant, onOpenDetails }: UsageOverviewProps) {
   const [range, setRange] = useState<'today' | '7d'>('7d')
-  const [selectedChannels, setSelectedChannels] = useState<Set<string>>(
-    new Set(channels.map((c) => c.id))
-  )
+  const [deselectedChannels, setDeselectedChannels] = useState<Set<string>>(() => new Set())
   const [metric, setMetric] = useState<UsageMetric>('realTokens')
 
   const locale = 'zh-CN'
 
+  // 合并项目渠道与历史桶中出现的 channel_id，按 provider 归并
+  const { channels: mergedChannels, resolveChannelId } = useMemo(
+    () => mergeUsageChannels(channels, history),
+    [channels, history]
+  )
+
+  const normalizedHistory = useMemo<TokenUsageHistory | null>(() => {
+    if (!history) return null
+    return {
+      ...history,
+      buckets: history.buckets.map((b) => {
+        const canonicalId = resolveChannelId(b.channel_id)
+        return canonicalId === b.channel_id ? b : { ...b, channel_id: canonicalId }
+      }),
+      coverage: {
+        ...history.coverage,
+        cache_write_unreported_channels: Array.from(
+          new Set(history.coverage.cache_write_unreported_channels.map(resolveChannelId))
+        ),
+      },
+    }
+  }, [history, resolveChannelId])
+
+  // 可见渠道（按固定顺序：codex, claude, antigravity, 其余按 id）
+  const orderedChannels = useMemo(() => sortChannelsForChart(mergedChannels), [mergedChannels])
+
+  const selectedChannels = useMemo(
+    () => new Set(orderedChannels.map((c) => c.id).filter((id) => !deselectedChannels.has(id))),
+    [orderedChannels, deselectedChannels]
+  )
+
+  const channelColorMap = useMemo(() => {
+    const map = new Map<string, string>()
+    let fallbackIdx = 0
+    for (const ch of orderedChannels) {
+      const kind = resolveChannelMarkKind(ch.id, ch.provider)
+      if (kind && kind in CHANNEL_COLORS) {
+        map.set(ch.id, CHANNEL_COLORS[kind])
+      } else {
+        if (fallbackIdx < FALLBACK_CHART_COLORS.length) {
+          map.set(ch.id, FALLBACK_CHART_COLORS[fallbackIdx])
+        } else {
+          const hue = (fallbackIdx * 137.5) % 360
+          map.set(ch.id, `hsl(${Math.round(hue)} 65% 52%)`)
+        }
+        fallbackIdx += 1
+      }
+    }
+    return map
+  }, [orderedChannels])
+
   // 筛选桶
   const buckets = useMemo(() => {
-    if (!history) return []
-    return history.buckets.filter((b) => selectedChannels.has(b.channel_id))
-  }, [history, selectedChannels])
+    if (!normalizedHistory) return []
+    return normalizedHistory.buckets.filter((b) => selectedChannels.has(b.channel_id))
+  }, [normalizedHistory, selectedChannels])
 
-  const unreportedChannels = history?.coverage.cache_write_unreported_channels ?? []
+  const unreportedChannels = normalizedHistory?.coverage.cache_write_unreported_channels ?? []
 
   // 聚合汇总
   const summary = useMemo(() => summarize(buckets, unreportedChannels), [buckets, unreportedChannels])
 
   // 趋势数据
   const trendData = useMemo(
-    () => trend(history, range, Array.from(selectedChannels)),
-    [history, range, selectedChannels]
+    () => trend(normalizedHistory, range, Array.from(selectedChannels)),
+    [normalizedHistory, range, selectedChannels]
   )
 
   // 按渠道/模型汇总
@@ -90,25 +148,30 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
   const modelRows = useMemo(() => byModel(buckets, unreportedChannels), [buckets, unreportedChannels])
 
   // 注释
-  const noteLines = useMemo(() => notes(history, channels), [history, channels])
+  const noteLines = useMemo(() => notes(normalizedHistory, mergedChannels), [normalizedHistory, mergedChannels])
 
   // 格式化
   const tokens = (value: number) => formatTokensCompact(value, locale)
   const exact = (value: number) => new Intl.NumberFormat(locale).format(value)
-  const isUnknown = !history || buckets.length === 0
+  const isUnknown = !normalizedHistory || buckets.length === 0
   const hasNoIncluded = summary.includedBuckets === 0
   const placeholder = isUnknown ? '未知' : hasNoIncluded ? '—' : undefined
 
   // 渠道筛选芯片
   const handleChannelToggle = (id: string) => {
-    const next = new Set(selectedChannels)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    if (next.size > 0) setSelectedChannels(next)
+    setDeselectedChannels((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) {
+        next.delete(id)
+        return next
+      }
+      const remainingCount = orderedChannels.filter((c) => c.id !== id && !next.has(c.id)).length
+      if (remainingCount === 0) return prev
+      next.add(id)
+      return next
+    })
   }
 
-  // 可见渠道（按固定顺序：codex, claude, antigravity, 其余按 id）
-  const orderedChannels = useMemo(() => sortChannelsForChart(channels), [channels])
   const visibleChannels = useMemo(
     () => orderedChannels.filter((ch) => selectedChannels.has(ch.id)),
     [orderedChannels, selectedChannels]
@@ -122,13 +185,13 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
       }
       const stackMap = new Map(p.stacks.map((s) => [s.channelId, s.value]))
       const values = visibleChannels.map((ch) => stackMap.get(ch.id) ?? 0)
-      const colors = visibleChannels.map((ch, idx) => channelChartColor(ch, idx))
+      const colors = visibleChannels.map((ch, idx) => channelColorMap.get(ch.id) ?? channelChartColor(ch, idx))
       const total = values.reduce((sum, v) => sum + v, 0)
       const parts = visibleChannels.map((ch, idx) => `${channelShortName(ch)}: ${tokens(values[idx])}`)
       const tooltip = `${p.label} · ${parts.join(' · ')} · 总计: ${tokens(total)}`
       return { label: p.label, value: values, color: colors, tooltip }
     })
-  }, [trendData, metric, visibleChannels, locale])
+  }, [trendData, metric, visibleChannels, channelColorMap, locale])
 
   if (isUnknown) {
     return (
@@ -211,7 +274,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
           items={visibleChannels.map((ch, idx) => ({
             label: channelShortName(ch),
             title: ch.name,
-            color: channelChartColor(ch, idx),
+            color: channelColorMap.get(ch.id) ?? channelChartColor(ch, idx),
             icon: <ChannelIcon id={ch.id} provider={ch.provider} size={14} />,
           }))}
         />
@@ -254,7 +317,7 @@ export function UsageOverview({ history, channels, variant, onOpenDetails }: Usa
                       { header: '命中率', render: (r: any) => r.hitRate, align: 'right' }
                     ]}
                     items={channelRows.map((r) => {
-                      const ch = channels.find((c) => c.id === r.channelId)
+                      const ch = mergedChannels.find((c) => c.id === r.channelId)
                       const empty = r.includedBuckets === 0
                       const fullName = ch?.name ?? r.channelId
                       const shortName = channelShortName({ id: r.channelId, provider: ch?.provider, name: fullName })

@@ -33,7 +33,7 @@ export function FootBar({ readings, extraData, channels, projectId, quotaByChann
           const shortName = channelShortName(channel)
           const text = pct !== null ? `${shortName} ${pct}%` : `${shortName} ${liveStatus !== undefined ? '未采样' : description}`
           const detailText = liveStatus !== undefined
-            ? (liveLowest ? `${quotaWindowLabel(liveLowest.window)} 剩余 ${pct}%` : '未采样')
+            ? (liveLowest ? `${quotaWindowLabel(liveLowest.window, liveLowest.label)} 剩余 ${pct}%` : '未采样')
             : (r.details.find(detail => detail.label === channel.name)?.value ?? description)
           return <Readout key={channel.id} text={text} title={channel.name} ariaLabel={channel.name}
             icon={

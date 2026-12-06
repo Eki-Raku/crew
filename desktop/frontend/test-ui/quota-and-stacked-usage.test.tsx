@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import fixture from './fixtures/token-usage-history.json'
 import quotaStatusFixture from '../../../contracts/testdata/mvp-monitor/quota-status.response.json'
@@ -7,12 +7,13 @@ import snapshot from '../src/frame/snapshot.json'
 import { UiProvider, Switch } from '../src/ui'
 import { UsageOverview } from '../src/ui/usage/UsageOverview'
 import { createMVPClient } from '../src/features/bridge'
-import { buildQuotaHistorySeries, formatQuotaLocalDateTime, quotaErrorLabel } from '../src/features/quota'
+import { buildQuotaHistorySeries, formatQuotaLocalDateTime, quotaErrorLabel, quotaSourceLabel, quotaWindowLabel } from '../src/features/quota'
 import { notes } from '../src/features/usage'
 import type { QuotaReading, QuotaStatusResult, TokenUsageHistory } from '../src/features/types'
 import { HomePage } from '../src/shell/HomePage'
 import { UsagePage } from '../src/shell/UsagePage'
 import { SettingsPage } from '../src/shell/SettingsPage'
+import { FootBar } from '../src/shell/FootBar'
 
 afterEach(() => {
   cleanup()
@@ -561,5 +562,280 @@ describe('D. Settings page quota controls', () => {
       { id: 'codex', name: 'Codex 订阅', provider: 'codex' },
     ])
     expect(lines).toEqual(['Antigravity、Codex 不报告缓存写入，按三项计算'])
+  })
+})
+
+describe('E. Machine-wide usage channel union, provider merging, distinct colors, and Antigravity 5 windows', () => {
+  it('includes bucket-only channel (claude) in chips, legend, stacked bars, total, and channel table even when loaded async', () => {
+    const projectChannels = [
+      { id: 'codex', name: 'Codex 订阅', provider: 'codex' },
+      { id: 'antigravity', name: 'Antigravity 订阅', provider: 'antigravity' },
+    ]
+    const historyWithClaude: TokenUsageHistory = {
+      tz: 'Asia/Taipei',
+      from: '2026-12-05T00:00:00Z',
+      to: '2026-12-05T15:59:59Z',
+      granularity: 'hour',
+      buckets: [
+        {
+          start: '2026-12-05T10:00:00Z',
+          channel_id: 'codex',
+          model: 'gpt-6.2-sol',
+          requests: 10,
+          fresh_input: 5000,
+          cache_read: 2000,
+          cache_write: 1000,
+          output: 2000,
+          input_semantics: 'excludes_cache',
+          output_includes_reasoning: null,
+          estimated: false,
+        },
+        {
+          start: '2026-12-05T10:00:00Z',
+          channel_id: 'claude',
+          model: 'claude-sonnet-4-6',
+          requests: 1120,
+          fresh_input: 20000,
+          cache_read: 10000,
+          cache_write: 5000,
+          output: 15000,
+          input_semantics: 'excludes_cache',
+          output_includes_reasoning: null,
+          estimated: false,
+        },
+      ],
+      coverage: {
+        status: 'complete',
+        undated_sessions: 0,
+        missing_fields: [],
+        cache_write_unreported_channels: [],
+      },
+    }
+
+    const { container, rerender } = render(
+      <UiProvider>
+        <UsageOverview history={null} channels={projectChannels} variant="page" />
+      </UiProvider>,
+    )
+    expect(screen.getByText('暂无本机用量采样')).toBeVisible()
+
+    rerender(
+      <UiProvider>
+        <UsageOverview history={historyWithClaude} channels={projectChannels} variant="page" />
+      </UiProvider>,
+    )
+
+    // Chips: Codex, Claude, Antigravity (all 3 present, Claude synthesized with icon)
+    const claudeChip = screen.getByRole('button', { name: 'Claude' })
+    expect(claudeChip).toBeVisible()
+    expect(claudeChip.querySelector('[data-channel-icon="claude"]')).not.toBeNull()
+
+    // Legend order: Codex, Claude, Antigravity
+    const legendItems = Array.from(container.querySelectorAll('.ui-chart-legend__item'), (el) => el.textContent)
+    expect(legendItems).toEqual(['Codex', 'Claude', 'Antigravity'])
+
+    // Total realTokens = 10,000 + 50,000 = 60,000 (60K), requests = 1,130
+    expect(screen.getByRole('button', { name: '真实消耗 60K' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '请求数 1,130' })).toBeVisible()
+
+    // Stacked bar tooltip includes Codex + Claude + Antigravity summing to 60K
+    const rectTitles = Array.from(container.querySelectorAll('.ui-usage-overview__chart rect title'), (el) => el.textContent)
+    expect(rectTitles.length).toBeGreaterThan(0)
+    expect(rectTitles[0]).toBe('12-05 · Codex: 10K · Claude: 50K · Antigravity: 0 · 总计: 60K')
+
+    // Channel table includes Claude row
+    const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))
+    const rowsText = channelTable.getAllByRole('row').slice(1).map((r) => r.textContent)
+    expect(rowsText.some((t) => t?.includes('Claude') && t.includes('1,120') && t.includes('50K'))).toBe(true)
+  })
+
+  it('merges <project>:<app> and public channel id for the same provider without duplicate chips/legend/rows', () => {
+    const projectChannels = [
+      { id: 'proj1:codex', name: 'Codex 订阅', provider: 'codex' },
+    ]
+    const history: TokenUsageHistory = {
+      tz: 'Asia/Taipei',
+      from: '2026-12-05T00:00:00Z',
+      to: '2026-12-05T15:59:59Z',
+      granularity: 'hour',
+      buckets: [
+        {
+          start: '2026-12-05T10:00:00Z',
+          channel_id: 'proj1:codex',
+          model: 'gpt-6.2-sol',
+          requests: 5,
+          fresh_input: 1000,
+          cache_read: 500,
+          cache_write: 500,
+          output: 1000,
+          input_semantics: 'excludes_cache',
+          output_includes_reasoning: null,
+          estimated: false,
+        },
+        {
+          start: '2026-12-05T11:00:00Z',
+          channel_id: 'codex',
+          model: 'gpt-6.2-sol',
+          requests: 7,
+          fresh_input: 2000,
+          cache_read: 1000,
+          cache_write: 1000,
+          output: 3000,
+          input_semantics: 'excludes_cache',
+          output_includes_reasoning: null,
+          estimated: false,
+        },
+      ],
+      coverage: {
+        status: 'complete',
+        undated_sessions: 0,
+        missing_fields: [],
+        cache_write_unreported_channels: [],
+      },
+    }
+
+    const { container } = render(
+      <UiProvider>
+        <UsageOverview history={history} channels={projectChannels} variant="page" />
+      </UiProvider>,
+    )
+
+    // Only one Codex chip and one Codex legend item
+    const chips = container.querySelectorAll('.ui-usage-overview__channel-chip')
+    expect(chips.length).toBe(1)
+    expect(chips[0].textContent).toBe('Codex')
+
+    const legendItems = Array.from(container.querySelectorAll('.ui-chart-legend__item'), (el) => el.textContent)
+    expect(legendItems).toEqual(['Codex'])
+
+    // Combined realTokens: 3000 + 7000 = 10000 (10K), requests = 12
+    expect(screen.getByRole('button', { name: '真实消耗 10K' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '请求数 12' })).toBeVisible()
+
+    const channelTable = within(screen.getByRole('table', { name: '按渠道统计' }))
+    const channelRows = channelTable.getAllByRole('row').slice(1)
+    expect(channelRows.length).toBe(1)
+    expect(channelRows[0].textContent).toContain('Codex')
+    expect(channelRows[0].textContent).toContain('12')
+    expect(channelRows[0].textContent).toContain('10K')
+  })
+
+  it('assigns distinct colors to codex, claude, antigravity, and multiple other providers without collision', () => {
+    const channels = [
+      { id: 'codex', name: 'Codex', provider: 'codex' },
+      { id: 'claude', name: 'Claude', provider: 'claude' },
+      { id: 'antigravity', name: 'Antigravity', provider: 'antigravity' },
+      { id: 'grok', name: 'Grok', provider: 'grok' },
+      { id: 'gemini', name: 'Gemini', provider: 'gemini' },
+      { id: 'deepseek', name: 'DeepSeek', provider: 'deepseek' },
+      { id: 'qwen', name: 'Qwen', provider: 'qwen' },
+    ]
+    const history: TokenUsageHistory = {
+      tz: 'Asia/Taipei',
+      from: '2026-12-05T00:00:00Z',
+      to: '2026-12-05T15:59:59Z',
+      granularity: 'hour',
+      buckets: channels.map((c) => ({
+        start: '2026-12-05T10:00:00Z',
+        channel_id: c.id,
+        model: 'm1',
+        requests: 1,
+        fresh_input: 100,
+        cache_read: 0,
+        cache_write: 0,
+        output: 50,
+        input_semantics: 'excludes_cache',
+        output_includes_reasoning: null,
+        estimated: false,
+      })),
+      coverage: { status: 'complete', undated_sessions: 0, missing_fields: [], cache_write_unreported_channels: [] },
+    }
+
+    const { container } = render(
+      <UiProvider>
+        <UsageOverview history={history} channels={channels} variant="card" />
+      </UiProvider>,
+    )
+
+    const markers = Array.from(container.querySelectorAll('.ui-chart-legend__marker'), (el) => (el as HTMLElement).style.backgroundColor)
+    expect(markers.length).toBe(7)
+    expect(new Set(markers).size).toBe(7)
+    expect(markers[0]).toBe('var(--ui-chart-1)')
+    expect(markers[1]).toBe('var(--ui-chart-2)')
+    expect(markers[2]).toBe('var(--ui-chart-3)')
+  })
+
+  it('maps Antigravity 5 quota windows in fixed order, preserves unknown window label, and maps claude-usage source', () => {
+    expect(quotaSourceLabel('claude-usage')).toBe('claude /usage 缓存')
+    expect(quotaSourceLabel('agy-usage')).toBe('agy --print /usage')
+    expect(quotaWindowLabel('custom_win', 'Special Pool')).toBe('其它 · Special Pool')
+    expect(quotaWindowLabel('custom_win')).toBe('其它')
+
+    // Scrambled order of all 5 Antigravity windows + 1 unknown window
+    const readings: QuotaReading[] = [
+      { channel_id: 'antigravity', source: 'agy-usage', window: 'agy_third_party_weekly', label: 'Weekly', group: 'Claude and GPT models', remaining_fraction: 0.9, sampled_at: '2026-12-05T10:00:00Z', reset_time: null },
+      { channel_id: 'antigravity', source: 'agy-usage', window: 'agy_gemini_argon_weekly', label: 'Weekly', group: 'Gemini Models', remaining_fraction: 0.7, sampled_at: '2026-12-05T10:00:00Z', reset_time: null },
+      { channel_id: 'antigravity', source: 'agy-usage', window: 'agy_gemini_five_hour', label: 'Five Hours', group: 'Gemini Models', remaining_fraction: 0.4, sampled_at: '2026-12-05T10:00:00Z', reset_time: null },
+      { channel_id: 'antigravity', source: 'agy-usage', window: 'agy_third_party_five_hour', label: 'Five Hours', group: 'Claude and GPT models', remaining_fraction: 0.8, sampled_at: '2026-12-05T10:00:00Z', reset_time: null },
+      { channel_id: 'antigravity', source: 'agy-usage', window: 'agy_gemini_weekly', label: 'Weekly', group: 'Gemini Models', remaining_fraction: 0.6, sampled_at: '2026-12-05T10:00:00Z', reset_time: null },
+      { channel_id: 'antigravity', source: 'agy-usage', window: 'extra_pool', label: 'Extra', remaining_fraction: 0.5, sampled_at: '2026-12-05T10:00:00Z', reset_time: null },
+    ]
+
+    const series = buildQuotaHistorySeries(readings)
+    expect(series.map((s) => s.windowLabel)).toEqual([
+      'Gemini · 5 小时',
+      'Gemini · 7 天',
+      'Gemini Argon · 7 天',
+      'Claude/GPT · 5 小时',
+      'Claude/GPT · 7 天',
+      '其它 · Extra',
+    ])
+    expect(new Set(series.map((s) => s.color)).size).toBe(6)
+
+    // HomePage 额度预警 & FootBar show mapped Antigravity window label and claude-usage source label
+    const project = snapshot.projects[0]
+    const now = new Date('2026-12-05T10:10:00Z')
+    const quotaByChannel: Record<string, QuotaStatusResult | null> = {
+      codex: {
+        channel_id: `${project.id}:codex`,
+        settings: { web_read_enabled: true, disabled_reason: null },
+        readings: [
+          {
+            channel_id: `${project.id}:codex`,
+            source: 'claude-usage',
+            window: 'five_hour',
+            label: 'Five Hours',
+            remaining_fraction: 0.55,
+            sampled_at: '2026-12-05T10:05:00Z',
+            reset_time: null,
+          },
+        ],
+        channel_sample_state: [],
+      },
+      antigravity: {
+        channel_id: `${project.id}:antigravity`,
+        settings: { web_read_enabled: true, disabled_reason: null },
+        readings,
+        channel_sample_state: [],
+      },
+    }
+
+    const { container } = render(
+      <UiProvider>
+        <HomePage project={project} tokenHistory={null} quotaByChannel={quotaByChannel} selection={null} now={now} />
+        <FootBar
+          channels={project.channels}
+          projectId={project.id}
+          quotaByChannel={quotaByChannel}
+          now={now}
+          readings={[{ id: 'quota', short: '', title: '额度', details: [], tone: 'neutral' }]}
+        />
+      </UiProvider>,
+    )
+
+    const quotaRows = Array.from(container.querySelectorAll('.cw-shell__quota-row'), (el) => el.textContent)
+    expect(quotaRows[0]).toContain('claude /usage 缓存')
+    expect(quotaRows[1]).toContain('Gemini · 5 小时')
+    expect(quotaRows[1]).toContain('agy --print /usage')
   })
 })

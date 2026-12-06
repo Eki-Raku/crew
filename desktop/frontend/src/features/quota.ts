@@ -17,6 +17,7 @@ export const QUOTA_ERROR_LABELS: Record<string, string> = {
 export const QUOTA_SOURCE_LABELS: Record<string, string> = {
   web: '网页',
   'agy-usage': 'agy --print /usage',
+  'claude-usage': 'claude /usage 缓存',
   'app-server': '官方 CLI',
   rollout: '会话日志',
   'stream-json': '会话日志',
@@ -129,10 +130,40 @@ export function physicalChannelId(projectId: string, channelId: string): string 
   return `${projectId}:${channelId}`
 }
 
-export function quotaWindowLabel(windowKey?: string | null): string {
+const KNOWN_WINDOW_LABELS: Record<string, string> = {
+  five_hour: '5 小时',
+  '5h': '5 小时',
+  seven_day: '7 天',
+  '7d': '7 天',
+  agy_gemini_five_hour: 'Gemini · 5 小时',
+  agy_gemini_weekly: 'Gemini · 7 天',
+  agy_gemini_argon_weekly: 'Gemini Argon · 7 天',
+  agy_third_party_five_hour: 'Claude/GPT · 5 小时',
+  agy_third_party_weekly: 'Claude/GPT · 7 天',
+}
+
+const KNOWN_WINDOW_ORDER: Record<string, number> = {
+  five_hour: 0,
+  '5h': 0,
+  seven_day: 1,
+  '7d': 1,
+  agy_gemini_five_hour: 2,
+  agy_gemini_weekly: 3,
+  agy_gemini_argon_weekly: 4,
+  agy_third_party_five_hour: 5,
+  agy_third_party_weekly: 6,
+}
+
+export function quotaWindowOrder(windowKey?: string | null): number {
   const normalized = (windowKey ?? '').trim().toLowerCase()
-  if (normalized === 'five_hour' || normalized === '5h') return '5 小时'
-  if (normalized === 'seven_day' || normalized === '7d') return '7 天'
+  return normalized in KNOWN_WINDOW_ORDER ? KNOWN_WINDOW_ORDER[normalized] : 99
+}
+
+export function quotaWindowLabel(windowKey?: string | null, label?: string | null): string {
+  const normalized = (windowKey ?? '').trim().toLowerCase()
+  if (normalized in KNOWN_WINDOW_LABELS) return KNOWN_WINDOW_LABELS[normalized]
+  const trimmedLabel = (label ?? '').trim()
+  if (trimmedLabel) return `其它 · ${trimmedLabel}`
   return '其它'
 }
 
@@ -200,6 +231,8 @@ const WINDOW_COLORS = [
   'var(--ui-chart-2)',
   'var(--ui-chart-3)',
   'var(--ui-chart-4)',
+  'var(--ui-chart-5)',
+  'var(--ui-chart-6)',
 ]
 
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000
@@ -210,20 +243,21 @@ export function buildQuotaHistorySeries(readings: QuotaReading[]): QuotaHistoryS
     if (typeof r.remaining_fraction !== 'number' || !Number.isFinite(r.remaining_fraction)) continue
     const ms = Date.parse(r.sampled_at)
     if (!Number.isFinite(ms)) continue
-    const key = r.window || 'other'
+    const key = r.window || r.label || 'other'
     const list = byWindow.get(key)
     if (list) list.push(r)
     else byWindow.set(key, [r])
   }
 
-  const windowOrder = (w: string) => (w === 'five_hour' ? 0 : w === 'seven_day' ? 1 : 2)
   const sortedKeys = Array.from(byWindow.keys()).sort(
-    (a, b) => windowOrder(a) - windowOrder(b) || a.localeCompare(b),
+    (a, b) => quotaWindowOrder(a) - quotaWindowOrder(b) || a.localeCompare(b),
   )
 
   return sortedKeys.map((windowKey, idx) => {
-    const windowLabel = quotaWindowLabel(windowKey)
-    const sorted = [...(byWindow.get(windowKey) ?? [])].sort(
+    const groupReadings = byWindow.get(windowKey) ?? []
+    const sampleLabel = groupReadings.find((r) => r.label?.trim())?.label
+    const windowLabel = quotaWindowLabel(windowKey, sampleLabel)
+    const sorted = [...groupReadings].sort(
       (a, b) => Date.parse(a.sampled_at) - Date.parse(b.sampled_at),
     )
 

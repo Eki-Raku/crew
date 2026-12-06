@@ -4,6 +4,34 @@
  */
 import { formatEventTime, formatEventTimeDetail, formatEventTimeRaw, sameMinute } from '@/app/time'
 
+const FRAME_WINDOW_LABELS: Record<string, string> = {
+  five_hour: '5 小时',
+  '5h': '5 小时',
+  seven_day: '7 天',
+  '7d': '7 天',
+  agy_gemini_five_hour: 'Gemini · 5 小时',
+  agy_gemini_weekly: 'Gemini · 7 天',
+  agy_gemini_argon_weekly: 'Gemini Argon · 7 天',
+  agy_third_party_five_hour: 'Claude/GPT · 5 小时',
+  agy_third_party_weekly: 'Claude/GPT · 7 天',
+}
+
+const FRAME_SOURCE_LABELS: Record<string, string> = {
+  web: '网页',
+  'agy-usage': 'agy --print /usage',
+  'claude-usage': 'claude /usage 缓存',
+  'app-server': '官方 CLI',
+  rollout: '会话日志',
+  'stream-json': '会话日志',
+}
+
+function frameWindowLabel(windowKey?: string | null, label?: string | null): string {
+  const normalized = (windowKey ?? '').trim().toLowerCase()
+  if (normalized in FRAME_WINDOW_LABELS) return FRAME_WINDOW_LABELS[normalized]
+  const trimmed = (label ?? '').trim()
+  return trimmed || '额度窗口'
+}
+
 /** 与经理的一轮沟通：at 为经理回复落盘的事件时间；失败轮没有时间 */
 export interface SnapTurn {
   id: string
@@ -408,7 +436,7 @@ export function channelQuota(channel: SnapChannel, now: Date): ChannelQuotaView 
     channel,
     status: 'measured',
     windows: live.map((w) => ({
-      label: w.label || w.window || '额度窗口',
+      label: frameWindowLabel(w.window, w.label),
       pct: Math.max(0, Math.min(100, Math.round((w.remaining_fraction as number) * 100))),
       reset: w.reset_time ? (formatEventTime(w.reset_time, { now }) ?? undefined) : undefined,
     })),
@@ -440,7 +468,7 @@ function quotaReading(project: SnapProject, now: Date): FooterReading | null {
     const source = v.channel.quota?.source
     return {
       label: v.channel.name,
-      value: [parts.join('；'), sampled ? `采样 ${sampled}` : null, source ? `来源 ${source}` : null].filter(Boolean).join(' · '),
+      value: [parts.join('；'), sampled ? `采样 ${sampled}` : null, source ? `来源 ${FRAME_SOURCE_LABELS[source] ?? source}` : null].filter(Boolean).join(' · '),
     }
   })
   if (tightest) {
