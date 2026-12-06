@@ -1,5 +1,5 @@
 import { AGENDA_ORDER, buildAgenda, type AgendaItem, type AgendaKind, type SnapProject } from '@/frame/chrome'
-import { executionAt, latestOf } from '@/frame/overview'
+import { executionAt, laterOf, latestOf } from '@/frame/overview'
 import { caseStateLabel, taskStateLabel } from './labels'
 
 export const unassigned = ''
@@ -42,6 +42,15 @@ export function deskAgenda(project?: SnapProject) {
   const next: AgendaItem | undefined = groups[0]?.items[0]
   return { groups, total: items.length, next }
 }
+/** 任务书的更新时间：任务书变更、经理最近交付、所派分工最近执行事件中最晚的一个 */
+export function caseUpdatedAt(project: SnapProject, c: SnapProject['cases'][number]): string | null {
+  let at = laterOf(c.updatedAt ?? c.createdAt, c.lastTurn?.at)
+  for (const id of c.assignmentTaskIds) {
+    const task = project.tasks.find(t => t.id === id)
+    if (task) at = laterOf(at, executionAt(latestOf(task)) ?? task.latest?.deliveredAt)
+  }
+  return at
+}
 export function workRows(project: SnapProject): WorkRow[] {
   const agenda = new Map(deskAgenda(project).groups.flatMap(group =>
     group.items.map(item => [item.key, item.kind] as const)))
@@ -59,7 +68,7 @@ export function workRows(project: SnapProject): WorkRow[] {
       return {
         kind: 'case', id: c.id, title: c.title, state: c.state, label: caseStateLabel(c.state),
         owner: info.owner, unassignedReason: info.reason, employee: employee(c.managerId)?.name ?? '未知',
-        version: c.planVersion == null ? null : 'v' + c.planVersion, at: c.lastTurn?.at,
+        version: c.planVersion == null ? null : 'v' + c.planVersion, at: caseUpdatedAt(project, c),
         pending: agenda.get('case:' + c.id),
       }
     }),
@@ -75,7 +84,7 @@ export function workRows(project: SnapProject): WorkRow[] {
         owner: info.owner, unassignedReason: info.reason, employee: employee(latest?.employeeId)?.name ?? latest?.employee ??
           t.latest?.employee ?? employee(assigned?.employeeId)?.name ?? '未知',
         version: latest?.ordinal != null ? 'v' + latest.ordinal : t.latest?.ordinal != null ? 'v' + t.latest.ordinal : null,
-        at: executionAt(latest) ?? t.latest?.deliveredAt,
+        at: executionAt(latest) ?? t.latest?.deliveredAt ?? parent?.updatedAt ?? null,
         pending: agenda.get('task:' + t.id),
       }
     }),

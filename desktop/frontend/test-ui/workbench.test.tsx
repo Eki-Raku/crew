@@ -19,7 +19,7 @@ describe('Crew Workbench 业务全流程', () => {
   it('顶栏按实际待办定位首个对象，草稿与失败回复不计入；静默回读失败保留上次成功时间', async () => {
     const project = { id: 'jump-project', name: '待办验收', directory: '/tmp/jump-project' }
     const makeCase = (id: string, state: AuditCase['state'], reply?: string): AuditCase => ({
-      id, title: id, state, manager_id: 'manager', employee_ids: [],
+      id, title: id, state, manager_id: 'manager', employee_ids: [], created_at: null, updated_at: null,
       brief: { name: id + '.md', markdown: id },
       turns: reply ? [{ id: id + '-turn', action: 'discuss', text: '', reply,
         execution: { id: id + '-run', state: 'delivered', employee_id: 'manager', channel_id: 'codex' },
@@ -666,6 +666,8 @@ describe('Crew Workbench 业务全流程', () => {
           [projectId]: [
             {
               id: 'case-claim-fail',
+              created_at: null,
+              updated_at: null,
               title: '领取失败校准任务书',
               manager_id: 'e-mgr',
               employee_ids: ['e1'],
@@ -913,6 +915,8 @@ describe('Crew Workbench 业务全流程', () => {
           {
             id: caseId,
             title: '白鹭安全审计',
+            created_at: null,
+            updated_at: null,
             manager_id: 'emp-mgr',
             employee_ids: ['emp-alpha'],
             brief: { name: 'audit.md', markdown: '# 白鹭安全审计\n' },
@@ -1239,6 +1243,8 @@ describe('Crew Workbench 业务全流程', () => {
 
     const cases = [1, 2, 3, 4].map((n) => ({
       id: `case-${n}`,
+      created_at: null,
+      updated_at: null,
       title: `审计案件 ${n}`,
       manager_id: 'emp-mgr',
       employee_ids: ['emp-a', 'emp-b'],

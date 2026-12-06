@@ -37,6 +37,8 @@ export function adaptProjectSnapshot(
     brief: undefined,
     turns: undefined,
     plan: undefined,
+    createdAt: c.created_at,
+    updatedAt: c.updated_at,
   }))
 
   const adaptedTasks: SnapTask[] = tasks.map((t) => {
@@ -182,6 +184,7 @@ export function adaptCase(detail: import('@/features/types').AuditCase): SnapCas
     teamId: detail.team_id,
     teamName: detail.team_name,
     managerId: detail.manager_id, employeeIds: detail.employee_ids,
+    createdAt: detail.created_at, updatedAt: detail.updated_at,
     brief: { ...detail.brief, bytes: new TextEncoder().encode(detail.brief.markdown).length },
     planVersion: plan?.version ?? null,
     assignmentTaskIds: plan?.assignments.map(a => a.task_id) ?? [],

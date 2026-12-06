@@ -84,6 +84,9 @@ export interface SnapCase {
   brief?: { name: string; bytes: number; markdown: string }
   turns?: SnapTurn[]
   plan?: SnapPlan | null
+  /** 任务书创建 / 最后变更时间（UTC）；旧数据为 null */
+  createdAt?: string | null
+  updatedAt?: string | null
 }
 
 /** 一次执行（交付版本）。时间只取各自事件：领取、交付、核验；缺失即不显示 */

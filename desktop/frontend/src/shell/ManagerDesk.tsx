@@ -49,7 +49,7 @@ export function ManagerDesk({ name, positionName, rows, selected, onSelect, onBa
           { header: '状态', render: row => <WorkStatus row={row} /> },
           { header: '执行员工', render: row => row.employee },
           { header: '版本', render: row => row.version ?? '未知' },
-          { header: '时间', render: row => row.at ? <ActivityTime value={row.at} /> : '未知' },
+          { header: '时间', render: row => row.at ? <ActivityTime value={row.at} /> : <span title="创建于记录更新时间之前，没有可显示的时间">—</span> },
         ]} />
     </Panel></div></div>
 }

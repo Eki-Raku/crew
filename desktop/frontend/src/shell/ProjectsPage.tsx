@@ -208,7 +208,7 @@ export function ProjectsPage({
             },
             { header: '指派对象', width: '168px', render: row => renderBindingCell(row) },
             { header: '状态', width: '96px', render: row => <WorkStatus row={row} /> },
-            { header: '更新时间', width: '96px', render: row => (row.at ? <ActivityTime value={row.at} /> : '未知') },
+            { header: '更新时间', width: '96px', render: row => (row.at ? <ActivityTime value={row.at} /> : <span title="创建于记录更新时间之前，没有可显示的时间">—</span>) },
             {
               header: '',
               width: '84px',

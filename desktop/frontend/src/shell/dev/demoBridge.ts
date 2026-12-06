@@ -106,6 +106,8 @@ export function createDemoBridge() {
   const cases: AuditCase[] = [
     {
       id: 'production',
+      created_at: '2026-12-04T03:00:00Z',
+      updated_at: '2026-12-04T03:00:00Z',
       title: '项目说明制作',
       state: 'dispatched',
       binding: { kind: 'team', team_id: agileTeam.id },
@@ -135,6 +137,8 @@ export function createDemoBridge() {
     },
     {
       id: 'brief',
+      created_at: '2026-12-05T02:10:00Z',
+      updated_at: '2026-12-05T02:10:00Z',
       title: '审查任务书',
       state: 'discussing',
       binding: { kind: 'team', team_id: agileTeam.id },
@@ -155,6 +159,8 @@ export function createDemoBridge() {
     },
     {
       id: 'solo-arch',
+      created_at: '2026-12-05T06:40:00Z',
+      updated_at: '2026-12-05T06:40:00Z',
       title: '系统边界梳理（单人）',
       state: 'discussing',
       binding: { kind: 'employee', employee_id: architect.id },

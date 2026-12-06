@@ -311,6 +311,9 @@ export interface CaseSummary {
   binding?: CaseBinding
   team_id?: string
   team_name?: string
+  /** UTC 时间；v17 之前的任务书为 null */
+  created_at: string | null
+  updated_at: string | null
 }
 
 export interface AuditCase {
@@ -328,6 +331,8 @@ export interface AuditCase {
   state: CaseState
   turns: CaseTurn[]
   plan?: CasePlan
+  created_at: string | null
+  updated_at: string | null
 }
 
 export interface ProjectSnapshot {

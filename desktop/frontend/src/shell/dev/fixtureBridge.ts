@@ -495,6 +495,8 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
               employee_ids: c.employee_ids,
               binding,
               ...(team ? { team_id: team.id, team_name: team.name } : c.team_id ? { team_id: c.team_id, team_name: c.team_name } : {}),
+              created_at: c.created_at,
+              updated_at: c.updated_at,
             }
           })
           return ok({
@@ -925,7 +927,10 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
               brief: d.brief as BriefPickResult,
               state: 'discussing',
               turns: [],
+              created_at: new Date().toISOString(),
+              updated_at: null,
             }
+            c.updated_at = c.created_at
             state.casesByProject[pid] = [...(state.casesByProject[pid] ?? []), c]
             return ok({ case_id: id })
           }
@@ -962,7 +967,10 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
             brief: d.brief as BriefPickResult,
             state: 'discussing',
             turns: [],
+            created_at: new Date().toISOString(),
+            updated_at: null,
           }
+          c.updated_at = c.created_at
           state.casesByProject[pid] = [...(state.casesByProject[pid] ?? []), c]
           return ok({ case_id: id })
         }
@@ -976,6 +984,7 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
             return fail('conflict', '单人任务不支持调整执行名单。')
           }
           found.employee_ids = (d.employee_ids as string[]) ?? []
+          found.updated_at = new Date().toISOString()
           return ok({ case_id: cid })
         }
 
@@ -996,6 +1005,7 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           if (!found) return fail('not_found', '找不到任务书记录。')
           const turnId = nextId('turn')
           const runId = nextId('mgr-run')
+          found.updated_at = new Date().toISOString()
           const mgr = state.employees.find((e) => e.id === found.manager_id)
           const isSolo = found.binding?.kind === 'employee'
           const targetIds = isSolo ? [found.manager_id] : found.employee_ids
@@ -1137,6 +1147,7 @@ export function createFixtureBridge(seed?: Partial<FixtureState>): {
           if (results.every((r) => Boolean(r.execution_id))) {
             found.state = 'dispatched'
           }
+          found.updated_at = new Date().toISOString()
           return ok({ case_id: cid, assignments: results })
         }
 
