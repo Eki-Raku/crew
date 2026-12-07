@@ -35,6 +35,8 @@ export function effectivePrompt(
 /** 任务书状态标签映射 */
 export function caseStateLabel(state: string): string {
   switch (state) {
+    case 'manager_running':
+      return '负责人处理中'
     case 'discussing':
       return '沟通中'
     case 'ready_to_dispatch':

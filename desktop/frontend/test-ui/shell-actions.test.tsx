@@ -21,7 +21,7 @@ async function select(title: string) {
   fireEvent.click(await screen.findByText('首页', { selector: '.cw-shell__nav-label' }))
   const home = await screen.findByRole('table', { name: '待办' })
   fireEvent.click(within(home).getByRole('row', { name: new RegExp(title) }))
-  const deskTable = await screen.findByRole('table', { name: '管理岗待办' })
+  const deskTable = await screen.findByRole('table', { name: /^(管理岗|员工)待办$/ })
   expect(deskTable).toBeVisible()
   fireEvent.click(within(deskTable).getByRole('row', { name: new RegExp(title) }))
 }
@@ -29,11 +29,14 @@ function button(name: string | RegExp) { return screen.getByRole('button', { nam
 async function projects() {
   fireEvent.click(await screen.findByRole('button', { name: /项目空间/ }))
 }
-it('项目空间移除空阶段列并将状态和指派对象放在各自的列', async () => {
+it('项目空间 L2 使用统一任务列表（无空阶段列），并将指派对象和状态放在各自列，支持行内展开子任务', async () => {
   setup()
   await projects()
-  const table = within(await screen.findByRole('table', { name: '等你签收或处理' }))
+  fireEvent.click(await screen.findByLabelText(/进入项目 演示项目/))
+  const table = within(await screen.findByRole('table', { name: '项目任务列表' }))
   expect(table.queryByRole('columnheader', { name: '阶段' })).toBeNull()
+  // 展开「项目说明制作」查看子任务「签收项目说明」
+  fireEvent.click(table.getByRole('button', { name: /展开 项目说明制作/ }))
   const headers = table.getAllByRole('columnheader')
   const cells = within(table.getByRole('row', { name: /签收项目说明/ })).getAllByRole('cell')
   expect(cells[headers.indexOf(table.getByRole('columnheader', { name: '状态' }))]).toHaveTextContent('待签收')
@@ -157,12 +160,13 @@ it('首页按执行员工显示负责人，点击交付进入项目经理岗位�
   expect(screen.queryByRole('row', { name: /整理交付目录/ })).toBeNull()
 })
 
-it('未归属任务进入未归属管理组办理，后退回到首页；团队页管理组成员待办可筛选失败待处理', async () => {
+it('单人任务进入绑定员工办理，后退回到首页；团队页管理组成员待办可筛选失败待处理', async () => {
   setup()
   const home = await screen.findByRole('table', { name: '待办' })
   fireEvent.click(within(home).getByRole('row', { name: /梳理支付回调时序图/ }))
-  expect(screen.getByRole('heading', { name: '未归属管理组 · 办理' })).toBeVisible()
-  expect(screen.getByText('部分待办缺少负责的管理组成员，或负责成员当前属于执行组')).toBeVisible()
+  expect(screen.getByRole('heading', { name: '陈实 · 办理' })).toBeVisible()
+  expect(screen.getByRole('table', { name: '员工待办' })).toBeVisible()
+  expect(screen.queryByText('未归属管理组 · 办理')).toBeNull()
   expect(screen.getByRole('row', { name: /梳理支付回调时序图/ })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: /后退/ }))
   expect(screen.getByRole('heading', { name: '首页' })).toBeVisible()

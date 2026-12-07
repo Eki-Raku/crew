@@ -443,6 +443,9 @@ export function EmployeesPage({
                         <StatusSquare
                           employeeId={person.id}
                           employeeName={person.name}
+                          model={person.rawModel || undefined}
+                          provider={channels.find((c) => c.id === person.channelId)?.provider}
+                          channelId={person.channelId}
                           status={activity ? activity.status : person.enabled ? 'idle' : 'unknown'}
                           size={16}
                         />

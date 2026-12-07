@@ -275,6 +275,9 @@ export function TeamPage({
           <StatusSquare
             employeeId={emp.id}
             employeeName={emp.name}
+            model={emp.model || undefined}
+            provider={ch?.provider}
+            channelId={emp.channel_id}
             status={activity ? activity.status : emp.enabled ? 'idle' : 'unknown'}
             size={16}
           />

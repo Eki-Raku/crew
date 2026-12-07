@@ -141,7 +141,7 @@ async function desktop(read: () => unknown) {
   window.go = { main: { Desktop: { CallMVP: async raw =>
     JSON.parse(raw).op === request.op ? JSON.stringify(read()) : bridge.CallMVP!(raw) } } }
   render(<UiProvider><ShellApp /></UiProvider>)
-  await screen.findByTitle('审计项目')
+  await screen.findByRole('heading', { name: '首页' })
   fireEvent.click(screen.getByText('员工', { selector: '.cw-shell__nav-label' }))
 }
 

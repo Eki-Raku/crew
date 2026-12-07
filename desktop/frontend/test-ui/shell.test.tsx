@@ -88,16 +88,16 @@ describe('新外壳', () => {
     fireEvent.click(navToggle)
     expect(document.querySelector('.cw-shell')).toHaveAttribute('data-nav-collapsed', 'false')
 
-    // 右栏开关
-    const inspectorToggle = screen.getByLabelText(/右栏/)
-    fireEvent.click(inspectorToggle)
+    // 详情弹窗开关
+    const detailToggle = screen.getByLabelText(/详情弹窗/)
+    fireEvent.click(detailToggle)
     expect(document.querySelector('.cw-shell')).toHaveAttribute('data-inspector-collapsed', 'false')
 
-    fireEvent.click(inspectorToggle)
+    fireEvent.click(detailToggle)
     expect(document.querySelector('.cw-shell')).toHaveAttribute('data-inspector-collapsed', 'true')
   })
 
-  it('左栏显示 6 个核心导航项并按顺序排列', async () => {
+  it('左栏显示 5 个核心导航项并按顺序排列', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
@@ -112,10 +112,10 @@ describe('新外壳', () => {
     const labels = Array.from(document.querySelectorAll('.cw-shell__nav-pages .cw-shell__nav-label')).map(
       (el) => el.textContent,
     )
-    expect(labels).toEqual(['首页', '主控对话', '项目空间', '团队', '员工', '岗位池'])
+    expect(labels).toEqual(['首页', '项目空间', '团队', '员工', '岗位池'])
   })
 
-  it('置顶功能：置顶后出现在置顶区、刷新后仍在、取消置顶', async () => {
+  it('置顶功能：从更多置顶页面后出现在快捷区、刷新后仍在、取消置顶', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     const { unmount } = render(
       <UiProvider>
@@ -125,8 +125,8 @@ describe('新外壳', () => {
     await waitFor(() => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
-    const pinsArea = () => document.querySelector('.cw-shell__nav-pins') as HTMLElement
-    expect(pinsArea()).toHaveTextContent('在「更多」或对话里选「置顶」')
+    const pinsArea = () => document.querySelector('.cw-shell__nav-pins') as HTMLElement | null
+    expect(pinsArea()).toBeNull()
 
     // 打开「更多」，置顶「用量」
     const more = screen.getByRole('button', { name: '更多功能' })
@@ -150,7 +150,7 @@ describe('新外壳', () => {
     // 取消置顶
     fireEvent.pointerDown(screen.getByRole('button', { name: '用量 菜单' }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('menuitem', { name: '取消置顶' }))
-    await waitFor(() => expect(pinsArea()).toHaveTextContent('在「更多」或对话里选「置顶」'))
+    await waitFor(() => expect(pinsArea()).toBeNull())
   })
 
   it('首页 5 块标题都在（snapshot 下）', async () => {
@@ -283,7 +283,7 @@ describe('新外壳', () => {
     expect(container.querySelector('.cw-shell')).toHaveAttribute('data-nav-collapsed', 'true')
   })
 
-  it('?data=snapshot 下菜单列出快照里的项目', async () => {
+  it('?data=snapshot 下项目空间矩阵列出快照里的项目', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
@@ -295,13 +295,8 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 点击项目名打开 Radix 菜单
-    const projectBtn = screen.getByRole('button', { name: /白鹭审计验收/ })
-    fireEvent.pointerDown(projectBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' })
-
-    // 菜单列出项目
-    const menuItems = await screen.findAllByRole('menuitem')
-    expect(menuItems[0]).toHaveTextContent('白鹭审计验收')
+    fireEvent.click(screen.getByText('项目空间', { selector: '.cw-shell__nav-label' }))
+    expect(await screen.findByLabelText(/进入项目 白鹭审计验收/)).toBeVisible()
   })
 
   it('页面恰好一个主样式按钮', async () => {
@@ -324,8 +319,7 @@ describe('新外壳', () => {
     }
   })
 
-  it('?data=snapshot 下 Inspector 默认展开且有 FactTable（宽度 ≥1280）', async () => {
-    // 模拟宽屏
+  it('?data=snapshot 下详情弹窗默认关闭，主动打开后展示 FactTable', async () => {
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1440 })
     window.history.replaceState({}, '', '?data=snapshot')
 
@@ -339,11 +333,12 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // Inspector 应展开
     const shell = document.querySelector('.cw-shell')
+    expect(shell).toHaveAttribute('data-inspector-collapsed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '打开详情弹窗 ⌘⌥I' }))
     expect(shell).toHaveAttribute('data-inspector-collapsed', 'false')
 
-    // 应有 FactTable
     await waitFor(() => {
       expect(document.querySelector('.ui-fact-table')).toBeInTheDocument()
     })
@@ -395,7 +390,7 @@ describe('新外壳', () => {
     expect(screen.queryByRole('button', { name: /办理|签收|处理|派发|退回/ })).not.toBeInTheDocument()
   })
 
-  it('项目空间任务书行不显示英文状态，显示中文映射', async () => {
+  it('项目空间 L2 工作区任务列表不显示英文状态，显示中文映射', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
@@ -407,27 +402,19 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 打开项目空间页
-    const navRows = Array.from(document.querySelectorAll('.cw-shell__nav-row'))
-    const projectsRow = navRows.find((row) => row.textContent?.includes('项目空间'))
-    expect(projectsRow).toBeTruthy()
-    if (projectsRow) {
-      fireEvent.click(projectsRow)
-    }
+    // 打开项目空间 L1 并进入第一个项目 L2
+    fireEvent.click(screen.getByText('项目空间', { selector: '.cw-shell__nav-label' }))
+    fireEvent.click(await screen.findByLabelText(/进入项目 白鹭审计验收/))
 
     await waitFor(() => {
-      const pageContent = document.querySelector('.cw-shell__list-container')
-      expect(pageContent).toBeInTheDocument()
+      expect(document.querySelector('.cw-proj-ws')).toBeInTheDocument()
     })
 
-    // 断言不出现英文状态
-    const pageText = document.querySelector('.cw-shell__list-container')?.textContent || ''
+    const pageText = document.querySelector('.cw-proj-ws')?.textContent || ''
     expect(pageText).not.toContain('dispatched')
     expect(pageText).not.toContain('ready_to_dispatch')
     expect(pageText).not.toContain('discussing')
-
-    // 断言出现中文状态
-    expect(pageText).toMatch(/已派发|待派发|沟通中|已结束/)
+    expect(pageText).toMatch(/已派发|待派发|沟通中|已结束|等你|在做/)
   })
 
   it('首页「等你处理」列表中恰有 1 行选中态', async () => {
@@ -511,7 +498,7 @@ describe('新外壳', () => {
     consoleErrorSpy.mockRestore()
   })
 
-  it('首页默认右栏显示任务书（标题为 agenda.next 的标题、出现「任务书原文」区块）', async () => {
+  it('首页打开详情弹窗后显示默认待办任务书（含「任务书原文」区块）', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
@@ -523,16 +510,14 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 等待首页加载和默认选中
+    // 主动打开居中详情弹窗
+    fireEvent.click(screen.getByRole('button', { name: '打开详情弹窗 ⌘⌥I' }))
+
     await waitFor(() => {
       const inspector = document.querySelector('.cw-shell__inspector')
       expect(inspector).toBeInTheDocument()
-
-      // 应显示任务书标题
       const inspectorText = inspector?.textContent || ''
       expect(inspectorText).toMatch(/白鹭项目安全审计任务书|白鹭安全审计/)
-
-      // 应出现「任务书原文」区块
       expect(inspectorText).toContain('任务书原文')
     })
   })
@@ -572,7 +557,7 @@ describe('新外壳', () => {
     })
   })
 
-  it('项目空间出现「项目材料（只读）」和快照里的材料路径', async () => {
+  it('项目空间 L2 出现「文档与资产」和快照里的材料路径', async () => {
     window.history.replaceState({}, '', '?data=snapshot')
     render(
       <UiProvider>
@@ -584,22 +569,14 @@ describe('新外壳', () => {
       expect(document.querySelector('.cw-shell')).toBeInTheDocument()
     })
 
-    // 点击项目空间页
-    const navRows = Array.from(document.querySelectorAll('.cw-shell__nav-row'))
-    const projRow = navRows.find((row) => row.textContent?.includes('项目空间'))
-    expect(projRow).toBeTruthy()
-    if (projRow) {
-      fireEvent.click(projRow)
-    }
+    // 点击项目空间页并进入项目 L2
+    fireEvent.click(screen.getByText('项目空间', { selector: '.cw-shell__nav-label' }))
+    fireEvent.click(await screen.findByLabelText(/进入项目 白鹭审计验收/))
 
     await waitFor(() => {
-      const pageContent = document.querySelector('.cw-shell__list-container')
+      const pageContent = document.querySelector('.cw-proj-ws')
       const pageText = pageContent?.textContent || ''
-
-      // 应出现「项目材料（只读）」标题
-      expect(pageText).toContain('项目材料（只读）')
-
-      // 应出现材料路径（如果快照有材料）或「暂无」
+      expect(pageText).toContain('文档与资产')
       expect(pageText).toMatch(/暂无|\.md|\.json/)
     })
   })

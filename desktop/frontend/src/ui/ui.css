@@ -800,6 +800,24 @@
   font-size: 13px;
 }
 
+.ui-status-square--vendor {
+  background: var(--cw-surface);
+  border: 1px solid var(--cw-border);
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+}
+
+.ui-status-square--vendor.ui-status-square--24 {
+  width: 26px;
+  height: 26px;
+}
+
+.ui-status-square--vendor img,
+.ui-status-square--vendor svg {
+  display: block;
+}
+
 .ui-status-square__dot {
   position: absolute;
   right: -2px;
@@ -2111,7 +2129,7 @@ button.ui-readout:focus-visible {
   gap: 6px;
 }
 
-/* SidePanel */
+/* SidePanel：全量转化为居中模态弹窗（不使用侧边抽屉） */
 .ui-side-panel__overlay {
   position: fixed;
   inset: 0;
@@ -2121,52 +2139,56 @@ button.ui-readout:focus-visible {
 
 .ui-side-panel__content {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   z-index: 40;
   display: flex;
   flex-direction: column;
+  max-height: min(86vh, 760px);
+  max-width: calc(100vw - 32px);
   background: var(--cw-surface);
-  border-left: 1px solid var(--cw-border);
-  box-shadow: var(--cw-shadow-overlay);
+  border: 1px solid var(--cw-border);
+  border-radius: 12px;
+  box-shadow: var(--cw-shadow-dialog, var(--cw-shadow-overlay));
   outline: none;
+  overflow: hidden;
   animation: ui-side-panel-in var(--cw-motion-base, 160ms) cubic-bezier(0.2, 0, 0, 1);
 }
 
 .ui-side-panel__content--sm {
-  width: 440px;
+  width: 480px;
 }
 
 .ui-side-panel__content--md {
-  width: 520px;
+  width: 560px;
 }
 
 @media (max-width: 959px) {
   .ui-side-panel__content--sm {
-    width: min(440px, calc(100vw - 32px)) !important;
+    width: min(480px, calc(100vw - 32px)) !important;
   }
 
   .ui-side-panel__content--md {
-    width: min(520px, calc(100vw - 32px)) !important;
+    width: min(560px, calc(100vw - 32px)) !important;
   }
 }
 
 @media (max-width: 559px) {
   .ui-side-panel__content--sm,
   .ui-side-panel__content--md {
-    width: 100vw !important;
+    width: calc(100vw - 24px) !important;
   }
 }
 
 @keyframes ui-side-panel-in {
   from {
     opacity: 0;
-    transform: translateX(16px);
+    transform: translate(-50%, -48%) scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: translate(-50%, -50%) scale(1);
   }
 }
 

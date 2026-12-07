@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Readout, UiProvider } from '@/ui'
 import { ShellApp } from '@/shell/ShellApp'
@@ -86,31 +86,21 @@ describe('盲审控件与布局修复回归测试', () => {
     expect(failedBtn).toHaveAttribute('type', 'button')
   })
 
-  it('3. 项目切换器使用 Radix Menu、chevron-down 图标、Esc 关闭且未选中项保留勾选占位', async () => {
+  it('3. 顶栏以可点击面包屑替代项目下拉切换器，支持在 L1 项目矩阵与 L2 工作区间切换', async () => {
     render(
       <UiProvider>
         <ShellApp />
       </UiProvider>
     )
-    const trigger = await screen.findByRole('button', { name: /白鹭审计验收/ })
-    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
-    expect(trigger.querySelector('svg path')?.getAttribute('d')).toBe('m6 9 6 6 6-6')
-
-    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' })
-    const items = await screen.findAllByRole('menuitem')
-    expect(items).toHaveLength(3)
-    expect(items[0].querySelector('.cw-shell__project-check svg')).not.toBeNull()
-    expect(items[1].querySelector('.cw-shell__project-check')).not.toBeNull()
-    expect(items[1].querySelector('.cw-shell__project-check svg')).toBeNull()
-    expect(items[2]).toHaveTextContent('新建项目')
-
-    fireEvent.keyDown(items[0], { key: 'Escape' })
-    await waitFor(() => {
-      expect(screen.queryByRole('menu')).toBeNull()
-    })
+    expect(document.querySelector('.cw-shell__project-btn')).toBeNull()
+    fireEvent.click(await screen.findByText('项目空间', { selector: '.cw-shell__nav-label' }))
+    fireEvent.click(await screen.findByLabelText(/进入项目 白鹭审计验收/))
+    const nav = await screen.findByRole('navigation', { name: '当前位置' })
+    expect(nav).toHaveTextContent('项目空间')
+    expect(nav).toHaveTextContent('白鹭审计验收')
   })
 
-  it('4. 视口跨越 960px 进入窄屏时右栏不自动弹出，仅在用户主动触发时打开', async () => {
+  it('4. 取消常驻右栏与抽屉，常规页面按需打开居中详情弹窗（默认关闭、主动触发才弹出）', async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 })
     render(
       <UiProvider>
@@ -118,19 +108,13 @@ describe('盲审控件与布局修复回归测试', () => {
       </UiProvider>
     )
     await screen.findByRole('table', { name: '待办' })
-    expect(document.querySelector('.cw-shell')).toHaveAttribute('data-inspector-collapsed', 'false')
-
-    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 800 })
-    fireEvent(window, new Event('resize'))
-
-    await waitFor(() => {
-      expect(document.querySelector('.cw-shell')).toHaveAttribute('data-inspector-collapsed', 'true')
-    })
+    expect(document.querySelector('.cw-shell')).toHaveAttribute('data-inspector-collapsed', 'true')
     expect(document.querySelector('.cw-shell__inspector-scrim')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '展开右栏 Inspector ⌘⌥I' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开详情弹窗 ⌘⌥I' }))
     expect(document.querySelector('.cw-shell')).toHaveAttribute('data-inspector-collapsed', 'false')
     expect(document.querySelector('.cw-shell__inspector-scrim')).not.toBeNull()
+    expect(screen.getByRole('dialog', { name: '详情' })).toBeVisible()
   })
 
   it('5. 更多菜单隐藏未实现占位页并清理已置顶的占位页', async () => {
@@ -192,10 +176,10 @@ describe('盲审控件与布局修复回归测试', () => {
 
     rerender(
       <UiProvider>
-        <Inspector project={sampleProject} selection={null} activePage="projects" />
+        <Inspector project={sampleProject} selection={null} activePage="projects" projectViewMode="matrix" />
       </UiProvider>
     )
-    expect(screen.getByText('选中一项查看详情')).toBeVisible()
+    expect(screen.getByText('点击任意项目卡片进入工作区')).toBeVisible()
   })
 
   it('7. 左栏核心导航项为原生 button 元素', () => {
@@ -230,24 +214,21 @@ describe('盲审控件与布局修复回归测试', () => {
     delete window.go
   })
 
-  it('9 & 13. 项目空间移除空阶段列，⋯ 菜单独立置于尾列，标题保留省略号与 title 属性', async () => {
+  it('9 & 13. 项目空间 L2 统一任务列表无空阶段列，标题保留省略号与 title 属性', async () => {
     render(
       <UiProvider>
         <ShellApp />
       </UiProvider>
     )
     fireEvent.click(await screen.findByRole('button', { name: /项目空间/ }))
-    const caseTable = within(await screen.findByRole('table', { name: '任务书' }))
-    expect(caseTable.queryByRole('columnheader', { name: '阶段' })).toBeNull()
+    fireEvent.click(await screen.findByLabelText(/进入项目 白鹭审计验收/))
+    const taskTable = within(await screen.findByRole('table', { name: '项目任务列表' }))
+    expect(taskTable.queryByRole('columnheader', { name: '阶段' })).toBeNull()
 
-    const rows = caseTable.getAllByRole('row')
+    const rows = taskTable.getAllByRole('row')
     const firstDataRow = rows[1]
-    expect(firstDataRow.style.gridTemplateColumns).toBe('minmax(120px, 1fr) 168px 96px 96px 84px 36px')
-
     const cells = within(firstDataRow).getAllByRole('cell')
-    expect(cells[0].querySelector('.cw-shell__project-title')).toHaveAttribute('title')
-    expect(cells[0].querySelector('.cw-shell__menu-trigger')).toBeNull()
-    expect(cells[5].querySelector('.cw-shell__menu-trigger')).not.toBeNull()
+    expect(cells[0].querySelector('.cw-proj-task-title')).toHaveAttribute('title')
   })
 
   it('10. 首页待办表移除冗余状态列并给对象列设置最小宽度', async () => {

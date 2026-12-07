@@ -31,20 +31,23 @@ import type {
   TokenUsageHistory,
 } from '@/features/types'
 import { TopBar } from './TopBar'
+import type { TopBarBreadcrumb } from './TopBar'
 import { FootBar } from './FootBar'
 import { LeftNav } from './LeftNav'
-import type { Page } from './LeftNav'
+import type { ActiveConversation, ConversationNavItem, Page } from './LeftNav'
 import { HomePage } from './HomePage'
-import { MasterOverviewPage } from './MasterOverviewPage'
 import { EmployeesPage } from './EmployeesPage'
 import { TeamPage } from './TeamPage'
 import { PositionsPage } from './PositionsPage'
-import { ProjectsPage } from './ProjectsPage'
+import { ProjectMatrixPage } from '@/pages/projects/ProjectMatrixPage'
+import { ProjectWorkspacePage } from '@/pages/projects/ProjectWorkspacePage'
+import { MasterConversationView } from '@/pages/conversations/MasterConversationView'
+import { ManagementConversationView } from '@/pages/conversations/ManagementConversationView'
 import { UsagePage } from './UsagePage'
 import { SettingsPage } from './SettingsPage'
 import { Inspector } from './Inspector'
 import { Button, Dialog, EmptyState, useToast } from '@/ui'
-import { IconAlertCircle } from '@/ui/icons'
+import { IconAlertCircle, IconX } from '@/ui/icons'
 import { useShortcuts } from './useShortcuts'
 import { ProjectPanel } from './panels/ProjectPanel'
 import { EmployeePanel } from './panels/EmployeePanel'
@@ -67,6 +70,9 @@ interface NavigationHistory {
   page: Page
   desk?: string
   selection?: Selection
+  projectView?: 'matrix' | 'detail'
+  projectId?: string
+  conversation?: ActiveConversation
 }
 
 const DEV_PAGES: ReadonlySet<Page> = new Set([
@@ -83,7 +89,14 @@ const DEV_PAGES: ReadonlySet<Page> = new Set([
   'settings',
 ])
 
-const GLOBAL_PAGES: ReadonlySet<Page> = new Set(['master', 'team', 'employees', 'positions'])
+const GLOBAL_PAGES: ReadonlySet<Page> = new Set([
+  'master',
+  'conversations',
+  'projects',
+  'team',
+  'employees',
+  'positions',
+])
 
 export function ShellApp() {
   const mode = bridgeMode()
@@ -160,11 +173,19 @@ export function ShellApp() {
   const [selectedQuotaChannelId, setSelectedQuotaChannelId] = useState<string | undefined>(undefined)
   const [raw, setRaw] = useState<ProjectSnapshot>()
   const [navCollapsed, setNavCollapsed] = useState(false)
-  const [inspectorCollapsed, setInspectorCollapsed] = useState(typeof window !== 'undefined' && window.innerWidth < 1280)
-  const [activePage, setActivePage] = useState<Page>(initialPage)
+  // 取消常驻右栏，仅保留按需滑出的右侧抽屉（全断点默认关闭）
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(true)
+  const [activePage, setActivePage] = useState<Page>(
+    initialPage === 'master' ? 'conversations' : initialPage,
+  )
+  const [projectViewMode, setProjectViewMode] = useState<'matrix' | 'detail'>('matrix')
+  const [activeConversation, setActiveConversation] = useState<ActiveConversation>(
+    initialPage === 'master' ? { kind: 'master' } : null,
+  )
   const [selection, setSelection] = useState<Selection>(null)
   const [project, setProject] = useState<SnapProject>()
-  const [allProjects, setAllProjects] = useState<Array<{ id: string; name: string; directory: string }>>()
+  const [allProjects, setAllProjects] = useState<Project[]>()
+  const [conversationList, setConversationList] = useState<ConversationNavItem[]>([])
   const [globalPositions, setGlobalPositions] = useState<Position[]>([])
   const [globalEmployees, setGlobalEmployees] = useState<Employee[]>([])
   const [globalTeams, setGlobalTeams] = useState<Team[]>([])
@@ -173,13 +194,17 @@ export function ShellApp() {
   const [focusChannelsSignal, setFocusChannelsSignal] = useState(0)
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null)
   const [masterOverview, setMasterOverview] = useState<MasterOverview | null>(null)
-  const [masterError, setMasterError] = useState('')
-  const [masterLoading, setMasterLoading] = useState(false)
   const [selectedTeamId, setSelectedTeamId] = useState<string>('')
   const [sync, setSync] = useState<SyncState>(() =>
     isSnapshot ? { kind: 'snapshot', at: (snapshotData as any).sampledAt, source: (snapshotData as any).label } : createLiveSyncState()
   )
-  const [history, setHistory] = useState<NavigationHistory[]>([{ page: initialPage }])
+  const [history, setHistory] = useState<NavigationHistory[]>([
+    {
+      page: initialPage === 'master' ? 'conversations' : initialPage,
+      projectView: 'matrix',
+      conversation: initialPage === 'master' ? { kind: 'master' } : null,
+    },
+  ])
   const [historyIndex, setHistoryIndex] = useState(0)
 
   const sequence = useRef(0)
@@ -189,8 +214,24 @@ export function ShellApp() {
     const activeReqProject = overrideProjectId ?? requestedProjectRef.current
     if (isSnapshot) {
       const projects = snapshotData.projects
-      setAllProjects(projects)
-      setProject((projects.find(p => p.id === activeReqProject) ?? projects[0]) as SnapProject)
+      setAllProjects(
+        projects.map((p) => ({ id: p.id, name: p.name, directory: p.directory })),
+      )
+      const activeSnap = (projects.find(p => p.id === activeReqProject) ?? projects[0]) as SnapProject
+      setProject(activeSnap)
+      setConversationList(
+        projects.flatMap((p) =>
+          ((p as SnapProject).cases ?? []).map((c) => ({
+            id: c.id,
+            projectId: p.id,
+            title: c.title,
+            projectName: p.name,
+            pending:
+              (c.state === 'discussing' && Boolean(c.lastTurn?.replied)) ||
+              c.state === 'ready_to_dispatch',
+          })),
+        ),
+      )
       return
     }
     if (!client) return
@@ -204,9 +245,8 @@ export function ShellApp() {
     const overviewRead = client.readMasterOverview().then(ov => {
       if (revision !== sequence.current) return
       setMasterOverview(ov)
-      setMasterError('')
-    }, (err) => {
-      if (revision === sequence.current) setMasterError(formatBridgeErrorMessage(err))
+    }, () => {
+      // 主控态势概览读取失败时保留上次数据
     })
     const [workspace] = await Promise.all([client.readWorkspace(), directoryRead, overviewRead])
     if (revision !== sequence.current) return
@@ -221,6 +261,7 @@ export function ShellApp() {
     if (!target) {
       setProject(undefined)
       setRaw(undefined)
+      setConversationList([])
       lastOk.current = new Date().toISOString()
       setSync(createLiveSyncState(lastOk.current))
       return
@@ -231,6 +272,36 @@ export function ShellApp() {
     next.cases = await Promise.all(next.cases.map(async summary =>
       adaptCase(await client.readCase(target.id, summary.id))))
     if (revision !== sequence.current) return
+
+    // 汇总跨项目的管理维对话，供左栏「对话栏」按「任务名 项目名」展示
+    const activeConvs: ConversationNavItem[] = next.cases.map((c) => ({
+      id: c.id,
+      projectId: target.id,
+      title: c.title,
+      projectName: target.name,
+      pending:
+        (c.state === 'discussing' && Boolean(c.lastTurn?.replied)) ||
+        c.state === 'ready_to_dispatch',
+    }))
+    const otherProjects = workspace.projects.filter((p) => p.id !== target.id).slice(0, 5)
+    let otherConvs: ConversationNavItem[] = []
+    if (otherProjects.length > 0) {
+      const settled = await Promise.allSettled(
+        otherProjects.map(async (p) => {
+          const snap = await client.readProject(p.id)
+          return (snap.cases ?? []).map((c): ConversationNavItem => ({
+            id: c.id,
+            projectId: p.id,
+            title: c.title,
+            projectName: p.name,
+            pending: c.state === 'discussing' || c.state === 'ready_to_dispatch',
+          }))
+        }),
+      )
+      if (revision !== sequence.current) return
+      otherConvs = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+    }
+    setConversationList([...activeConvs, ...otherConvs])
     if (!isDemo) {
       try {
         const history = await client.readTaskEvents(target.id, eventRange(new Date()))
@@ -543,38 +614,86 @@ export function ShellApp() {
     return () => { active = false; sequence.current++; window.clearInterval(timer) }
   }, [client, refresh])
 
-  // 导航历史
-  const navigate = useCallback((page: Page, newSelection?: Selection, desk?: string) => {
-    setHistory((prev) => {
-      const newEntry = { page, selection: newSelection, desk }
-      const current = prev.slice(0, historyIndex + 1)
-      return [...current, newEntry]
-    })
-    setHistoryIndex((prev) => prev + 1)
-    setActivePage(page)
-    setSelection(newSelection ?? null)
-    // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
-  }, [historyIndex])
+  // 导航历史（支持项目空间 L1/L2 与对话页回退/前进）
+  const navigate = useCallback(
+    (
+      page: Page,
+      newSelection?: Selection,
+      desk?: string,
+      opts?: {
+        projectView?: 'matrix' | 'detail'
+        projectId?: string
+        conversation?: ActiveConversation
+      },
+    ) => {
+      const normalizedPage: Page = page === 'master' ? 'conversations' : page
+      const nextProjectView =
+        opts?.projectView ?? (normalizedPage === 'projects' ? 'matrix' : projectViewMode)
+      const nextConversation: ActiveConversation =
+        opts?.conversation !== undefined
+          ? opts.conversation
+          : page === 'master'
+            ? { kind: 'master' }
+            : normalizedPage === 'conversations'
+              ? activeConversation
+              : null
+      const nextProjectId = opts?.projectId ?? project?.id
+
+      setHistory((prev) => {
+        const newEntry: NavigationHistory = {
+          page: normalizedPage,
+          selection: newSelection,
+          desk,
+          projectView: nextProjectView,
+          projectId: nextProjectId,
+          conversation: nextConversation,
+        }
+        const current = prev.slice(0, historyIndex + 1)
+        return [...current, newEntry]
+      })
+      setHistoryIndex((prev) => prev + 1)
+      setActivePage(normalizedPage)
+      setProjectViewMode(nextProjectView)
+      setActiveConversation(nextConversation)
+      setSelection(newSelection ?? null)
+      if (!newSelection) {
+        setInspectorCollapsed(true)
+      }
+    },
+    [historyIndex, projectViewMode, activeConversation, project?.id],
+  )
 
   const goBack = useCallback(() => {
     if (historyIndex > 0) {
       const prev = history[historyIndex - 1]
       setHistoryIndex(historyIndex - 1)
       setActivePage(prev.page)
+      if (prev.projectView) setProjectViewMode(prev.projectView)
+      setActiveConversation(prev.conversation ?? null)
+      if (prev.projectId && prev.projectId !== project?.id) {
+        sequence.current++
+        requestedProjectRef.current = prev.projectId
+        setRequestedProject(prev.projectId)
+      }
       setSelection(prev.selection ?? null)
-      // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
     }
-  }, [history, historyIndex])
+  }, [history, historyIndex, project?.id])
 
   const goForward = useCallback(() => {
     if (historyIndex < history.length - 1) {
       const next = history[historyIndex + 1]
       setHistoryIndex(historyIndex + 1)
       setActivePage(next.page)
+      if (next.projectView) setProjectViewMode(next.projectView)
+      setActiveConversation(next.conversation ?? null)
+      if (next.projectId && next.projectId !== project?.id) {
+        sequence.current++
+        requestedProjectRef.current = next.projectId
+        setRequestedProject(next.projectId)
+      }
       setSelection(next.selection ?? null)
-      // 右栏始终是 Inspector：换页不自动收起，没有选中时显示空状态（只有用户手动收起才收起）
     }
-  }, [history, historyIndex])
+  }, [history, historyIndex, project?.id])
 
   const disconnected = !isSnapshot && !isDemo && !client
   const readError = sync.kind === 'live' ? sync.error : undefined
@@ -625,7 +744,7 @@ export function ShellApp() {
       ? [{ id: 'sync', short: '未连接桌面宿主', tone: 'neutral', title: '同步状态', details: [{ label: '说明', value: '在 Crew 桌面窗口中运行才能读取本机项目。' }] }]
       : baseFooter
 
-  // 默认选中「等你处理」的第一件（任务或任务书）
+  // 默认选中「等你处理」的第一件（仅保持列表高亮，不自动弹出右侧抽屉）
   useEffect(() => {
     if (!selection && agenda.next && activePage === 'home') {
       const next = agenda.next
@@ -634,13 +753,22 @@ export function ShellApp() {
       } else {
         setSelection({ kind: 'task', id: next.targetId })
       }
-      if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
-        setInspectorCollapsed(false)
-      }
     }
     // Only run when agenda changes (project data loaded)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agenda.total, activePage])
+
+  // 按 Esc 关闭右侧详情抽屉（存在模态弹窗时交由弹窗自行处理）
+  useEffect(() => {
+    if (inspectorCollapsed) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) {
+        setInspectorCollapsed(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [inspectorCollapsed])
 
   const goToSettingsChannels = useCallback(() => {
     navigate('settings')
@@ -701,19 +829,48 @@ export function ShellApp() {
     []
   )
 
-  const handleProjectSwitch = useCallback((projectId: string) => {
+  const switchProjectContext = useCallback((projectId: string) => {
     if (projectId !== project?.id) {
       sequence.current++
+      requestedProjectRef.current = projectId
       setRequestedProject(projectId)
       setProject(undefined)
       setRaw(undefined)
-      if (!GLOBAL_PAGES.has(activePage)) {
-        setSelection(null)
-        setHistory([{ page: activePage }])
-        setHistoryIndex(0)
-      }
     }
-  }, [project?.id, activePage])
+  }, [project?.id])
+
+  const enterProject = useCallback(
+    (projectId: string) => {
+      switchProjectContext(projectId)
+      navigate('projects', null, undefined, { projectView: 'detail', projectId })
+    },
+    [switchProjectContext, navigate],
+  )
+
+  const openMasterConversation = useCallback(() => {
+    navigate('conversations', null, undefined, { conversation: { kind: 'master' } })
+  }, [navigate])
+
+  const openCaseConversation = useCallback(
+    (caseId: string, projectId?: string) => {
+      const targetPid = projectId ?? project?.id ?? ''
+      if (targetPid) {
+        switchProjectContext(targetPid)
+      }
+      navigate(
+        'conversations',
+        { kind: 'case', id: caseId },
+        undefined,
+        {
+          projectId: targetPid || undefined,
+          conversation: { kind: 'case', caseId, projectId: targetPid },
+        },
+      )
+      // 跳转至管理对话后自动收起右侧抽屉，保持中栏完整阅读视野
+      setInspectorCollapsed(true)
+    },
+    [project?.id, switchProjectContext, navigate],
+  )
 
   // 快捷键
   useShortcuts({
@@ -836,6 +993,15 @@ export function ShellApp() {
   const cancelArchiveTeamRef = useRef<HTMLButtonElement>(null)
   const archiveTeamReqIdRef = useRef<string | null>(null)
 
+  const [archiveProjectDialog, setArchiveProjectDialog] = useState<{
+    open: boolean
+    project?: Project
+    archiving: boolean
+    error: string | null
+  }>({ open: false, archiving: false, error: null })
+  const cancelArchiveProjectRef = useRef<HTMLButtonElement>(null)
+  const archiveProjectReqIdRef = useRef<string | null>(null)
+
   const openCreateProject = useCallback(() => {
     setProjectPanel({ open: true, mode: 'create' })
   }, [])
@@ -844,6 +1010,45 @@ export function ShellApp() {
     if (!raw?.project) return
     setProjectPanel({ open: true, mode: 'edit', project: raw.project })
   }, [raw?.project])
+
+  const openEditProjectByItem = useCallback((proj: Project) => {
+    setProjectPanel({ open: true, mode: 'edit', project: proj })
+  }, [])
+
+  const openArchiveProject = useCallback((proj: Project) => {
+    archiveProjectReqIdRef.current = null
+    setArchiveProjectDialog({ open: true, project: proj, archiving: false, error: null })
+  }, [])
+
+  const handleConfirmArchiveProject = useCallback(async () => {
+    if (!client || !archiveProjectDialog.project || archiveProjectDialog.archiving) return
+    if (!archiveProjectReqIdRef.current) {
+      archiveProjectReqIdRef.current = newRequestId()
+    }
+    const targetProj = archiveProjectDialog.project
+    setArchiveProjectDialog((prev) => ({ ...prev, archiving: true, error: null }))
+    try {
+      await client.archiveProject(
+        { project_id: targetProj.id, archived: true },
+        archiveProjectReqIdRef.current,
+      )
+      setArchiveProjectDialog({ open: false, archiving: false, error: null })
+      if (requestedProjectRef.current === targetProj.id || project?.id === targetProj.id) {
+        requestedProjectRef.current = ''
+        setRequestedProject('')
+        setSelection(null)
+        setProjectViewMode('matrix')
+      }
+      await afterWrite()
+      toast({ message: `已删除项目「${targetProj.name}」`, tone: 'done' })
+    } catch (err) {
+      setArchiveProjectDialog((prev) => ({
+        ...prev,
+        archiving: false,
+        error: formatBridgeErrorMessage(err),
+      }))
+    }
+  }, [client, archiveProjectDialog.project, archiveProjectDialog.archiving, project?.id, afterWrite, toast])
 
   const openCreateEmployee = useCallback((initialPositionId?: string, initialTeamIds?: string[]) => {
     setEmployeePanel({
@@ -996,42 +1201,108 @@ export function ShellApp() {
     }
   }, [client, afterWrite, toast])
 
-  const handleRefreshMasterOverview = useCallback(async () => {
-    if (!client) return
-    setMasterLoading(true)
-    try {
-      const ov = await client.readMasterOverview()
-      setMasterOverview(ov)
-      setMasterError('')
-    } catch (err) {
-      setMasterError(formatBridgeErrorMessage(err))
-    } finally {
-      setMasterLoading(false)
+  // 首次配置完成（已存在可用渠道，或处于演示/快照态）后，主控对话永久置顶于左栏对话栏首位
+  const showMasterConversation =
+    isDemo ||
+    isSnapshot ||
+    (onboarding?.channels_enabled ?? 0) > 0 ||
+    globalChannels.some((c) => c.enabled) ||
+    (project?.channels ?? []).some((c) => c.enabled)
+
+  const activeCaseForConversation =
+    activeConversation?.kind === 'case'
+      ? project?.cases.find((c) => c.id === activeConversation.caseId)
+      : undefined
+
+  // 顶栏面包屑（替代割裂的项目下拉切换器）
+  const topBarBreadcrumbs = useMemo<TopBarBreadcrumb[]>(() => {
+    if (activePage === 'home') return [{ label: '首页' }]
+    if (activePage === 'projects') {
+      if (projectViewMode === 'detail') {
+        return [
+          {
+            label: '项目空间',
+            onClick: () => navigate('projects', null, undefined, { projectView: 'matrix' }),
+          },
+          { label: project?.name ?? statusTitle },
+        ]
+      }
+      return [{ label: '项目空间' }]
     }
-  }, [client])
+    if (activePage === 'conversations' || activePage === 'master') {
+      if (activeConversation?.kind === 'case') {
+        const convMeta = conversationList.find((c) => c.id === activeConversation.caseId)
+        const projName = project?.name ?? convMeta?.projectName
+        const projId = project?.id ?? convMeta?.projectId
+        const crumbs: TopBarBreadcrumb[] = [
+          {
+            label: '项目空间',
+            onClick: () => navigate('projects', null, undefined, { projectView: 'matrix' }),
+          },
+        ]
+        if (projName && projId) {
+          crumbs.push({
+            label: projName,
+            onClick: () => enterProject(projId),
+          })
+        }
+        crumbs.push({
+          label: activeCaseForConversation?.title ?? convMeta?.title ?? '管理对话',
+        })
+        return crumbs
+      }
+      return [{ label: '对话' }, { label: '主控对话' }]
+    }
+    if (activePage === 'team') {
+      if (desk !== undefined) {
+        return [
+          { label: '团队', onClick: () => navigate('team') },
+          { label: project ? deskName(project, desk) : '工作台' },
+        ]
+      }
+      return [{ label: '团队' }]
+    }
+    if (activePage === 'employees') return [{ label: '员工' }]
+    if (activePage === 'positions') return [{ label: '岗位池' }]
+    if (activePage === 'usage') return [{ label: '用量' }]
+    if (activePage === 'settings') return [{ label: '设置' }]
+    return [{ label: project?.name ?? statusTitle }]
+  }, [
+    activePage,
+    projectViewMode,
+    activeConversation,
+    activeCaseForConversation,
+    conversationList,
+    desk,
+    project,
+    statusTitle,
+    navigate,
+    enterProject,
+  ])
+
+  const isConversationPage = activePage === 'conversations' || activePage === 'master'
+  const showDockedConvSidepane = isConversationPage && !inspectorCollapsed && isWide
 
   return (
-    <div className="cw-shell" data-nav-collapsed={navCollapsed} data-inspector-collapsed={inspectorCollapsed}>
+    <div
+      className="cw-shell"
+      data-nav-collapsed={navCollapsed}
+      data-inspector-collapsed={inspectorCollapsed}
+      data-conv-sidepane={showDockedConvSidepane}
+    >
       {/* 顶栏 */}
       <TopBar
         demo={isDemo}
         navCollapsed={navCollapsed}
         inspectorCollapsed={inspectorCollapsed}
+        inspectorMode={isConversationPage ? 'sidepane' : 'modal'}
         onToggleNav={() => setNavCollapsed(!navCollapsed)}
         onToggleInspector={() => setInspectorCollapsed(!inspectorCollapsed)}
         onBack={goBack}
         onForward={goForward}
         canBack={historyIndex > 0}
         canForward={historyIndex < history.length - 1}
-        projectName={project?.name ?? statusTitle}
-        projectId={project?.id}
-        projects={allProjects}
-        projectMenuDisabled={mode === 'browser' && !isSnapshot && !isDemo}
-        projectEmptyLabel={statusTitle}
-        onProjectSwitch={handleProjectSwitch}
-        onCreateProject={openCreateProject}
-        onEditProject={raw?.project ? openEditProject : undefined}
-        canWrite={canWrite}
+        breadcrumbs={topBarBreadcrumbs}
         nextAction={agenda.next ? { verb: nextVerb, title: agenda.next.title } : null}
         pendingCount={project || empty ? agenda.total : undefined}
         pendingItems={pendingItems}
@@ -1039,15 +1310,32 @@ export function ShellApp() {
         handling={handlingContext}
         onHandled={handleHandled}
         onNextClick={() => openDesk(rows.find(row => row.kind === agenda.next?.targetType && row.id === agenda.next.targetId))}
-        onPendingClick={() => navigate('projects')}
+        onPendingClick={() => {
+          if (project) {
+            enterProject(project.id)
+          } else {
+            navigate('projects', null, undefined, { projectView: 'matrix' })
+          }
+        }}
         hasSelection={!!selection}
       />
 
       {/* 左栏 */}
       <LeftNav
         activePage={activePage}
-        onPageChange={(page) => navigate(page)}
+        onPageChange={(page) => {
+          if (page === 'projects') {
+            navigate('projects', null, undefined, { projectView: 'matrix' })
+          } else {
+            navigate(page)
+          }
+        }}
         project={project}
+        showMasterConversation={showMasterConversation}
+        activeConversation={activeConversation}
+        conversations={conversationList}
+        onOpenMasterConversation={openMasterConversation}
+        onOpenCaseConversation={openCaseConversation}
       />
 
       {/* 中栏 */}
@@ -1074,7 +1362,13 @@ export function ShellApp() {
             onSelectCase={handleSelectCase}
             onSelectEmployee={handleSelectEmployee}
             onSelectChannel={handleSelectChannel}
-            onNavigate={(page) => navigate(page)}
+            onNavigate={(page) => {
+              if (page === 'projects') {
+                navigate('projects', null, undefined, { projectView: 'matrix' })
+              } else {
+                navigate(page)
+              }
+            }}
             onGoChannels={goToSettingsChannels}
             onCreateProject={openCreateProject}
             onCreateEmployee={() => openCreateEmployee()}
@@ -1083,32 +1377,33 @@ export function ShellApp() {
             confirmed={confirmed}
             onHandled={handleHandled}
           />
-        ) : activePage === 'master' ? (
-          <MasterOverviewPage
-            hasBridge={Boolean(client) || isSnapshot}
-            overview={masterOverview}
-            employees={globalEmployees}
-            positions={globalPositions}
-            loading={masterLoading}
-            error={masterError}
-            selectedKind={selection?.kind === 'team' ? 'team' : undefined}
-            selectedId={selection?.kind === 'team' ? selection.id : undefined}
-            onRefresh={() => void handleRefreshMasterOverview()}
-            onSelectTeam={(tid) => {
-              setSelection({ kind: 'team', id: tid })
-              setInspectorCollapsed(false)
-            }}
-            onEnterTeam={(tid) => {
-              setSelectedTeamId(tid)
-              setSelection({ kind: 'team', id: tid })
-              navigate('team')
-            }}
-            onEnterProject={(pid) => {
-              handleProjectSwitch(pid)
-              navigate('projects')
-            }}
-            onCreateProject={openCreateProject}
-          />
+        ) : activePage === 'conversations' || activePage === 'master' ? (
+          activeConversation?.kind === 'case' ? (
+            <ManagementConversationView
+              project={project}
+              caseItem={activeCaseForConversation}
+              handling={handlingContext}
+              canWrite={canWrite}
+              onOpenProject={enterProject}
+              onOpenDrawer={() => setInspectorCollapsed(false)}
+              onSelectTask={(taskId) => {
+                setSelection({ kind: 'task', id: taskId })
+                setInspectorCollapsed(false)
+              }}
+            />
+          ) : (
+            <MasterConversationView
+              projects={allProjects ?? []}
+              teams={globalTeams}
+              overview={masterOverview}
+              pendingCount={pendingCount}
+              onEnterProject={enterProject}
+              onGoProjects={() => navigate('projects', null, undefined, { projectView: 'matrix' })}
+              onGoHome={() => navigate('home')}
+              onCreateProject={openCreateProject}
+              canWrite={canWrite}
+            />
+          )
         ) : activePage === 'usage' ? (
           <UsagePage
             history={tokenHistory}
@@ -1165,6 +1460,7 @@ export function ShellApp() {
             <ManagerDesk
               key={desk + '/' + historyIndex}
               name={deskName(project, desk)}
+              group={project.employees?.find(employee => employee.id === desk)?.group}
               positionName={globalPositions.find((p) => p.id === globalEmployees.find((e) => e.id === desk)?.position_id)?.name}
               rows={rows.filter((row) => row.owner === desk)}
               selected={selectedRow}
@@ -1208,29 +1504,41 @@ export function ShellApp() {
             />
           )
         ) : activePage === 'projects' ? (
-          <ProjectsPage
-            project={project}
-            emptyProject={empty}
-            teams={globalTeams}
-            employees={globalEmployees}
-            positions={globalPositions}
-            selectedKind={selection?.kind} selectedId={selection?.id}
-            onSelect={(id, type) => {
-              if (type === 'task') {
-                handleSelectTask(id)
-              } else {
-                handleSelectCase(id)
-              }
-            }}
-            handling={handlingContext}
-            confirmed={confirmed}
-            onHandled={handleHandled}
-            onCreateProject={openCreateProject}
-            onEditProject={raw?.project ? openEditProject : undefined}
-            onCreateTask={raw?.project ? () => setTaskCreateOpen(true) : undefined}
-            hasPrimaryActionBar={false}
-            canWrite={canWrite}
-          />
+          projectViewMode === 'matrix' ? (
+            <ProjectMatrixPage
+              projects={allProjects ?? []}
+              teams={globalTeams}
+              employees={globalEmployees}
+              channels={globalChannels}
+              overview={masterOverview}
+              hasBridge={Boolean(client) || isSnapshot}
+              canWrite={canWrite}
+              onEnterProject={enterProject}
+              onCreateProject={openCreateProject}
+              onEditProject={openEditProjectByItem}
+              onDeleteProject={openArchiveProject}
+            />
+          ) : (
+            <ProjectWorkspacePage
+              project={project}
+              teams={globalTeams}
+              employees={globalEmployees}
+              positions={globalPositions}
+              channels={globalChannels}
+              tokenHistory={tokenHistory}
+              selectedKind={selection?.kind}
+              selectedId={selection?.id}
+              onSelect={(id, type) => {
+                const nextSel: Selection = { kind: type, id }
+                setSelection(nextSel)
+                setInspectorCollapsed(false)
+              }}
+              onOpenConversation={(caseId) => openCaseConversation(caseId, project?.id)}
+              onEditProject={raw?.project ? openEditProject : undefined}
+              onCreateTask={raw?.project ? () => setTaskCreateOpen(true) : undefined}
+              canWrite={canWrite}
+            />
+          )
         ) : activePage === 'settings' ? (
           <SettingsPage
             projectId={project?.id}
@@ -1251,15 +1559,13 @@ export function ShellApp() {
             <div className="cw-shell__page-content">
               <div className="cw-shell__list-container">
                 <h1 className="cw-shell__page-title">
-                  {activePage === 'conversations' ? '对话'
-                  : activePage === 'delivery' ? '交付'
+                  {activePage === 'delivery' ? '交付'
                   : activePage === 'channels' ? '渠道与额度'
                   : ''}
                 </h1>
                 <EmptyState
                   message={
-                    activePage === 'conversations' ? '与经理和员工的会话历史会放在这里'
-                    : activePage === 'delivery' ? '所有交付产物与版本会放在这里'
+                    activePage === 'delivery' ? '所有交付产物与版本会放在这里'
                     : activePage === 'channels' ? '各渠道的订阅、模型与额度采样会放在这里'
                     : ''
                   }
@@ -1270,37 +1576,93 @@ export function ShellApp() {
         )}
       </div>
 
-      {/* 右栏 */}
-      {isWide || !inspectorCollapsed ? (
-        <>
-          {!isWide && !inspectorCollapsed && (
-            <div className="cw-shell__inspector-scrim" onClick={() => setInspectorCollapsed(true)} />
-          )}
-          <div
-            className={isWide ? 'cw-shell__inspector' : 'cw-shell__inspector-overlay'}
-            data-collapsed={inspectorCollapsed}
-          >
-            <Inspector
-              project={project}
-              positions={globalPositions}
-              employees={globalEmployees}
-              teams={globalTeams}
-              channels={globalChannels}
-              overview={masterOverview}
-              selection={selection}
-              onSelectTask={id => desk !== undefined ? openDesk(rows.find(row => row.kind === 'task' && row.id === id)) : handleSelectTask(id)}
-              onEditEmployee={(id) => openEditEmployee(id)}
-              onEditPosition={(posId) => openEditPosition(posId)}
-              onEditTeam={(tid) => openEditTeam(tid)}
-              canWrite={canWrite}
-              activePage={activePage}
-              inDesk={activePage === 'team' && desk !== undefined}
+      {/* 详情呈现：对话页在宽屏下临时展开停靠式协作右栏；其余所有页面全量使用居中弹窗（无抽屉） */}
+      {!inspectorCollapsed && (() => {
+        const inspectorBody = (
+          <Inspector
+            project={project}
+            projects={allProjects ?? []}
+            positions={globalPositions}
+            employees={globalEmployees}
+            teams={globalTeams}
+            channels={globalChannels}
+            overview={masterOverview}
+            selection={selection}
+            projectViewMode={projectViewMode}
+            activeConversation={activeConversation}
+            pendingCount={pendingCount}
+            onSelectTask={id => desk !== undefined ? openDesk(rows.find(row => row.kind === 'task' && row.id === id)) : handleSelectTask(id)}
+            onOpenConversation={(caseId) => openCaseConversation(caseId, project?.id)}
+            onEnterProject={(pid) => {
+              setInspectorCollapsed(true)
+              enterProject(pid)
+            }}
+            onCreateProject={openCreateProject}
+            onCreateTask={raw?.project ? () => setTaskCreateOpen(true) : undefined}
+            onEditProject={raw?.project ? openEditProject : undefined}
+            onEditEmployee={(id) => openEditEmployee(id)}
+            onEditPosition={(posId) => openEditPosition(posId)}
+            onEditTeam={(tid) => openEditTeam(tid)}
+            canWrite={canWrite}
+            activePage={activePage}
+            inDesk={activePage === 'team' && desk !== undefined}
+          />
+        )
+
+        if (showDockedConvSidepane) {
+          return (
+            <aside
+              className="cw-shell__inspector cw-shell__conv-sidepane"
+              data-collapsed={false}
+              aria-label="协作右栏"
+            >
+              <div className="cw-shell__drawer-header">
+                <span className="cw-shell__drawer-title">
+                  {activeConversation?.kind === 'case' ? '任务详情与产物' : '全局上下文'}
+                </span>
+                <button
+                  type="button"
+                  className="cw-proj-card__icon-btn"
+                  aria-label="收起协作右栏"
+                  onClick={() => setInspectorCollapsed(true)}
+                >
+                  <IconX size={14} />
+                </button>
+              </div>
+              <div className="cw-shell__drawer-body">{inspectorBody}</div>
+            </aside>
+          )
+        }
+
+        return (
+          <>
+            <div
+              className="cw-shell__inspector-scrim"
+              onClick={() => setInspectorCollapsed(true)}
             />
-          </div>
-        </>
-      ) : (
-        <div className="cw-shell__inspector" data-collapsed={true} />
-      )}
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="详情"
+              className="cw-shell__inspector cw-shell__detail-modal"
+              data-collapsed={false}
+            >
+              <div className="cw-shell__drawer-header">
+                <span className="cw-shell__drawer-title">详情</span>
+                <button
+                  type="button"
+                  className="cw-proj-card__icon-btn"
+                  aria-label="关闭详情弹窗"
+                  onClick={() => setInspectorCollapsed(true)}
+                >
+                  <IconX size={14} />
+                </button>
+              </div>
+              <div className="cw-shell__drawer-body">{inspectorBody}</div>
+            </div>
+          </>
+        )
+      })()}
 
       {/* 脚栏 */}
       <FootBar channels={project?.channels} projectId={project?.id} quotaByChannel={quotaByChannel} machineQuotaTools={machineQuotaTools} now={referenceTime} readings={footerReadings} extraData={{
@@ -1528,6 +1890,52 @@ export function ShellApp() {
               <div className="cw-shell__panel-form-error" role="alert">
                 <IconAlertCircle size={14} />
                 <span>{archiveTeamDialog.error}</span>
+              </div>
+            )}
+          </div>
+        </Dialog>
+      )}
+
+      {archiveProjectDialog.project && (
+        <Dialog
+          open={archiveProjectDialog.open}
+          onOpenChange={(open) =>
+            setArchiveProjectDialog((prev) => ({ ...prev, open }))
+          }
+          stacked
+          dismissDisabled={archiveProjectDialog.archiving}
+          initialFocusRef={cancelArchiveProjectRef}
+          title={`删除项目「${archiveProjectDialog.project.name}」`}
+          footer={
+            <>
+              <Button
+                ref={cancelArchiveProjectRef}
+                variant="secondary"
+                disabled={archiveProjectDialog.archiving}
+                onClick={() =>
+                  setArchiveProjectDialog({ open: false, archiving: false, error: null })
+                }
+              >
+                取消
+              </Button>
+              <Button
+                variant="danger"
+                loading={archiveProjectDialog.archiving}
+                onClick={() => void handleConfirmArchiveProject()}
+              >
+                确认删除
+              </Button>
+            </>
+          }
+        >
+          <div className="cw-shell__confirm-body">
+            <p className="ui-dialog__body-text">
+              项目将从项目空间归档隐藏，本地代码目录与磁盘文件不会被删除。
+            </p>
+            {archiveProjectDialog.error && (
+              <div className="cw-shell__panel-form-error" role="alert">
+                <IconAlertCircle size={14} />
+                <span>{archiveProjectDialog.error}</span>
               </div>
             )}
           </div>

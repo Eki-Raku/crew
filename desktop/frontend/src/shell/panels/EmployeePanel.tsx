@@ -169,12 +169,14 @@ export function EmployeePanel({
   const [cooldownHint, setCooldownHint] = useState<string | null>(null)
 
   const sessionInitializedRef = useRef(false)
+  const nameManuallyEditedRef = useRef(false)
   const requestStateRef = useRef<{ signature: string; requestId: string } | null>(null)
 
   // 仅在打开或等待项目配置完成后初始化一次（轮询隔离）
   useEffect(() => {
     if (!open) {
       sessionInitializedRef.current = false
+      nameManuallyEditedRef.current = false
       setModelsByChannel((prev) => (Object.keys(prev).length === 0 ? prev : EMPTY_RECORD))
       setModelsLoading(false)
       setRefreshCooldownByChannel((prev) => (Object.keys(prev).length === 0 ? prev : EMPTY_RECORD))
@@ -197,9 +199,13 @@ export function EmployeePanel({
         ? teams.filter((t) => !t.archived && t.members.some((m) => m.employee_id === employee.id)).map((t) => t.id)
         : initialTeamIds.filter((tid) => teams.some((t) => t.id === tid && !t.archived))
 
+    // 新建员工时，若已带初始岗位，默认名字自动取岗位名（用户可随时自定义修改）
+    const defaultCreateName = initPosObj?.name ?? ''
+    nameManuallyEditedRef.current = mode === 'edit'
+
     const snap: EmployeeFormSnapshot = {
       positionId: initPosId,
-      name: mode === 'edit' ? (employee?.name ?? '') : '',
+      name: mode === 'edit' ? (employee?.name ?? '') : defaultCreateName,
       channelId: initCh,
       model: mode === 'edit' ? (employee?.model ?? '') : '',
       effort: mode === 'edit' ? (employee?.effort ?? '') : '',
@@ -396,6 +402,11 @@ export function EmployeePanel({
     setPositionQuery(pos.name)
     setPromptExpanded(false)
     setErrors((prev) => ({ ...prev, positionId: undefined }))
+    // 新建模式下，若用户未手动改名，员工默认名字自动跟随所选岗位名
+    if (mode === 'create' && !nameManuallyEditedRef.current) {
+      setName(pos.name)
+      setErrors((prev) => ({ ...prev, name: undefined }))
+    }
   }
 
   const handlePositionInputChange = (text: string) => {
@@ -719,10 +730,14 @@ export function EmployeePanel({
                 ref={nameRef}
                 aria-label="员工名字"
                 value={name}
-                placeholder="例如：林岚 / 陈实"
+                placeholder="默认使用所选岗位名，可自定义"
                 disabled={submitting}
                 onChange={(e) => {
-                  setName(e.target.value)
+                  const nextVal = e.target.value
+                  setName(nextVal)
+                  if (mode === 'create') {
+                    nameManuallyEditedRef.current = nextVal.trim().length > 0 && nextVal !== selectedPosition?.name
+                  }
                   if (errors.name) setErrors((prev) => ({ ...prev, name: undefined }))
                 }}
                 onBlur={() => {

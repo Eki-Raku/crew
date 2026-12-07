@@ -27,8 +27,8 @@ function mountShell(bridge: ReturnType<typeof createFixtureBridge>['bridge']) {
   )
 }
 
-describe('左栏 6 项导航、快捷键与顶栏作用域（§19.5 #1）', () => {
-  it('左栏核心导航严格渲染 6 项且顺序为：首页 → 主控对话 → 项目空间 → 团队 → 员工 → 岗位池', async () => {
+describe('左栏 5 项核心导航、对话栏、快捷键与面包屑（UX-WHITEPAPER v1.1.0）', () => {
+  it('左栏核心导航严格渲染 5 项且顺序为：首页 → 项目空间 → 团队 → 员工 → 岗位池', async () => {
     const { bridge } = createFirstRunFixture()
     mountShell(bridge)
 
@@ -36,20 +36,19 @@ describe('左栏 6 项导航、快捷键与顶栏作用域（§19.5 #1）', () =
     const labels = Array.from(document.querySelectorAll('.cw-shell__nav-pages .cw-shell__nav-label')).map(
       (el) => el.textContent,
     )
-    expect(labels).toEqual(['首页', '主控对话', '项目空间', '团队', '员工', '岗位池'])
+    expect(labels).toEqual(['首页', '项目空间', '团队', '员工', '岗位池'])
   })
 
-  it('⌘1–⌘6（及 Ctrl+1–6）依次切至对应页面，焦点在输入框时不误触发', async () => {
+  it('⌘1–⌘5（及 Ctrl+1–5）依次切至对应页面，焦点在输入框时不误触发', async () => {
     const { bridge } = createFirstRunFixture()
     mountShell(bridge)
     await screen.findByRole('heading', { name: '首页' })
 
     const expected: Array<[string, string]> = [
-      ['2', '主控对话'],
-      ['3', '项目空间'],
-      ['4', '团队'],
-      ['5', '员工'],
-      ['6', '岗位池'],
+      ['2', '项目空间'],
+      ['3', '团队'],
+      ['4', '员工'],
+      ['5', '岗位池'],
       ['1', '首页'],
     ]
     for (const [key, heading] of expected) {
@@ -58,7 +57,7 @@ describe('左栏 6 项导航、快捷键与顶栏作用域（§19.5 #1）', () =
     }
 
     // 焦点在输入框时不误触发
-    fireEvent.keyDown(window, { key: '6', ctrlKey: true })
+    fireEvent.keyDown(window, { key: '5', ctrlKey: true })
     await screen.findByRole('heading', { name: '岗位池' })
     const searchInput = screen.getByPlaceholderText('按岗位名或提示词搜索')
     searchInput.focus()
@@ -66,20 +65,29 @@ describe('左栏 6 项导航、快捷键与顶栏作用域（§19.5 #1）', () =
     expect(screen.getByRole('heading', { name: '岗位池' })).toBeVisible()
   })
 
-  it('零项目态下主控对话、团队、员工、岗位池均正常渲染且不被本机还没有项目阻断', async () => {
+  it('零项目态下项目空间、团队、员工、岗位池均正常渲染且不被阻断；初始配置渠道后主控对话永久置顶于对话栏', async () => {
     const user = userEvent.setup()
-    const { bridge } = createFirstRunFixture()
+    const { bridge } = createFixtureBridge({
+      projects: [],
+      channels: [{ id: 'codex', name: 'Codex 订阅', enabled: true, provider: 'codex' }],
+    })
     mountShell(bridge)
     await screen.findByRole('heading', { name: '首页' })
 
-    for (const navName of ['主控对话', '团队', '员工', '岗位池']) {
+    // 首次配置渠道完成后，主控对话永久置顶在左栏对话栏中
+    const convRail = document.querySelector('.cw-shell__nav-conversations') as HTMLElement
+    expect(convRail).toHaveTextContent('主控对话')
+
+    await user.click(screen.getByText('主控对话', { selector: '.cw-shell__nav-label' }))
+    expect(await screen.findByRole('heading', { name: '主控对话', level: 1 })).toBeVisible()
+
+    for (const navName of ['项目空间', '团队', '员工', '岗位池']) {
       await user.click(screen.getByText(navName, { selector: '.cw-shell__nav-label' }))
       expect(await screen.findByRole('heading', { name: navName })).toBeVisible()
-      expect(screen.queryByRole('heading', { name: '本机还没有项目' })).toBeNull()
     }
   })
 
-  it('切换顶栏项目不重置全局 4 页当前状态', async () => {
+  it('顶栏使用可点击面包屑展示层级，不再渲染割裂的项目下拉切换器', async () => {
     const user = userEvent.setup()
     const { bridge } = createFixtureBridge({
       projects: [
@@ -96,13 +104,19 @@ describe('左栏 6 项导航、快捷键与顶栏作用域（§19.5 #1）', () =
     mountShell(bridge)
     await screen.findByRole('heading', { name: '首页' })
 
-    await user.click(screen.getByText('岗位池', { selector: '.cw-shell__nav-label' }))
-    await user.click(await screen.findByText('产品负责人'))
-    expect(within(document.querySelector('.cw-shell__inspector') as HTMLElement).getByText('产品负责人')).toBeVisible()
+    // 顶栏不含项目下拉按钮
+    expect(document.querySelector('.cw-shell__project-btn')).toBeNull()
 
-    await user.click(screen.getByRole('button', { name: /项目甲/ }))
-    await user.click(await screen.findByRole('menuitem', { name: /项目乙/ }))
-    expect(screen.getByRole('heading', { name: '岗位池' })).toBeVisible()
-    expect(within(document.querySelector('.cw-shell__inspector') as HTMLElement).getByText('产品负责人')).toBeVisible()
+    // 进入项目空间 L1 -> 点击项目甲进入 L2 -> 面包屑显示「项目空间 / 项目甲」-> 点击面包屑回到 L1
+    await user.click(screen.getByText('项目空间', { selector: '.cw-shell__nav-label' }))
+    await user.click(await screen.findByLabelText(/进入项目 项目甲/))
+    expect(await screen.findByRole('heading', { name: '项目甲', level: 1 })).toBeVisible()
+
+    const nav = screen.getByRole('navigation', { name: '当前位置' })
+    expect(nav).toHaveTextContent('项目空间')
+    expect(nav).toHaveTextContent('项目甲')
+
+    await user.click(within(nav).getByRole('button', { name: '项目空间' }))
+    expect(await screen.findByRole('heading', { name: '项目空间' })).toBeVisible()
   })
 })

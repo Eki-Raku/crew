@@ -83,3 +83,19 @@ describe('任务书更新时间', () => {
     expect(screen.queryAllByText('未知')).toHaveLength(0)
   })
 })
+
+describe('单人任务的办理归属', () => {
+  const single = { kind: 'employee', employee_id: 'dev' } as const
+  it('执行岗可以直接办理单人任务及其分工，经理处理中的状态可读', () => {
+    const c = fresh('单人', { binding: single, managerId: 'dev', state: 'manager_running', assignmentTaskIds: ['继承分工'] })
+    const task = { id: '继承分工', title: '分工', state: 'queued', latest: null }
+    const rows = workRows(project([c], [task, { ...task, id: '直接指派', binding: single }]))
+    expect(rows.map(row => row.owner)).toEqual(['dev', 'dev', 'dev'])
+    expect(rows[0].label).toBe('负责人处理中')
+  })
+
+  it('团队任务的负责人仍须属于管理组', () => {
+    const c = fresh('团队', { binding: { kind: 'team', team_id: 'team' }, managerId: 'dev' })
+    expect(workRows(project([c]))[0].unassignedReason).toBe('execution_group')
+  })
+})

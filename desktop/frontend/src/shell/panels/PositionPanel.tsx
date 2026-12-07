@@ -416,6 +416,9 @@ export function PositionPanel({
                           <StatusSquare
                             employeeId={emp.id}
                             employeeName={emp.name}
+                            model={emp.model || undefined}
+                            provider={ch?.provider}
+                            channelId={emp.channel_id}
                             status={emp.enabled ? 'idle' : 'unknown'}
                             size={16}
                           />

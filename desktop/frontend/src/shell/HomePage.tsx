@@ -376,10 +376,18 @@ export function HomePage({
                   { header: '任务', render: (item) => item.title, width: '1fr' },
                   { header: '负责人', render: (item) => {
                       const employee = item.owner
+                      const ch = employee ? project?.channels?.find((c) => c.id === employee.channelId) : undefined
                       return employee ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <StatusSquare employeeId={employee.id} employeeName={employee.name}
-                            status="running" size={16} />
+                          <StatusSquare
+                            employeeId={employee.id}
+                            employeeName={employee.name}
+                            model={employee.model ?? undefined}
+                            provider={ch?.provider}
+                            channelId={employee.channelId ?? undefined}
+                            status="running"
+                            size={16}
+                          />
                           <span>{employee.name}</span>
                         </div>
                       ) : '未知'

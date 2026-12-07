@@ -1,26 +1,40 @@
-import { Fragment, useState } from 'react'
-/** 新外壳 — 右栏 Inspector 组件（支持任务、任务书、员工、团队、岗位、渠道）*/
+import { useState } from 'react'
+/** 新外壳 — 右栏 Inspector 组件（支持模块化任务/任务书/项目概况/主控上下文/员工/团队/岗位/渠道）*/
 import { ActivityTime, Button, ChannelIcon, channelShortName, EmptyState, FactTable, InspectorSection, StatusSquare, formatCompactCount } from '@/ui'
-import type { FactTableRow, StatusType } from '@/ui'
-import type { SnapChannel, SnapProject, SnapTask } from '@/frame/chrome'
-import type { Channel, Employee, MasterOverview, Position, Team } from '@/features/types'
-import { latestOf, executionAt, employeeOf } from '@/frame/overview'
+import type { FactTableRow } from '@/ui'
+import type { SnapChannel, SnapProject } from '@/frame/chrome'
+import type { Channel, Employee, MasterOverview, Position, Project, Team } from '@/features/types'
+import { latestOf, executionAt } from '@/frame/overview'
 import { channelQuota } from '@/frame/chrome'
 import type { Selection } from './ShellApp'
-import { CaseInspector } from './CaseInspector'
+import {
+  ModularCaseInspector,
+  ModularTaskInspector,
+  ProjectOverviewInspector,
+} from '@/pages/projects/TaskDetailInspector'
+import { MasterContextInspector } from '@/pages/conversations/MasterConversationView'
 import { deriveEmployeeStatus } from './employeeStatus'
 import { employeeGroup, groupLabel } from './labels'
-import type { Page } from './LeftNav'
+import type { ActiveConversation, Page } from './LeftNav'
 
 interface InspectorProps {
   project?: SnapProject
+  projects?: Project[]
   positions?: Position[]
   employees?: Employee[]
   teams?: Team[]
   channels?: Channel[]
   overview?: MasterOverview | null
   selection: Selection
+  projectViewMode?: 'matrix' | 'detail'
+  activeConversation?: ActiveConversation
+  pendingCount?: number
   onSelectTask?: (taskId: string) => void
+  onOpenConversation?: (caseId: string) => void
+  onEnterProject?: (projectId: string) => void
+  onCreateProject?: () => void
+  onCreateTask?: () => void
+  onEditProject?: () => void
   onEditEmployee?: (employeeId: string) => void
   onEditPosition?: (positionId: string) => void
   onEditTeam?: (teamId: string) => void
@@ -31,13 +45,22 @@ interface InspectorProps {
 
 export function Inspector({
   project,
+  projects = [],
   positions = [],
   employees = [],
   teams = [],
   channels = [],
   overview,
   selection,
+  projectViewMode = 'matrix',
+  activeConversation = null,
+  pendingCount,
   onSelectTask,
+  onOpenConversation,
+  onEnterProject,
+  onCreateProject,
+  onCreateTask,
+  onEditProject,
   onEditEmployee,
   onEditPosition,
   onEditTeam,
@@ -51,8 +74,60 @@ export function Inspector({
     if (activePage === 'positions') return '选中一个岗位查看详情'
     if (activePage === 'team') return '选中团队或成员查看详情'
     if (activePage === 'employees') return '选中一位员工查看详情'
-    if (activePage === 'master') return '选中团队或项目查看详情'
+    if (activePage === 'projects' && projectViewMode === 'matrix') return '点击任意项目卡片进入工作区'
     return '选中一项查看详情'
+  }
+
+  // 主控对话模式：右栏默认展示 4 模块全局上下文
+  if (
+    !selection &&
+    (activePage === 'master' ||
+      (activePage === 'conversations' && activeConversation?.kind === 'master'))
+  ) {
+    return (
+      <MasterContextInspector
+        projects={projects}
+        teams={teams}
+        overview={overview}
+        pendingCount={pendingCount}
+        onEnterProject={(pid) => onEnterProject?.(pid)}
+        onCreateProject={onCreateProject}
+        canWrite={canWrite}
+      />
+    )
+  }
+
+  // 管理维对话模式且未点选子任务：右栏默认展示当前管理对话对应任务的 4 模块详情
+  if (
+    !selection &&
+    activePage === 'conversations' &&
+    activeConversation?.kind === 'case' &&
+    project
+  ) {
+    const activeCase = project.cases.find((c) => c.id === activeConversation.caseId)
+    if (activeCase) {
+      return (
+        <ModularCaseInspector
+          project={project}
+          caseItem={activeCase}
+          onSelectTask={onSelectTask}
+        />
+      )
+    }
+  }
+
+  // 项目空间 L2 工作区未选中具体任务时：右栏展示 4 模块项目概况
+  if (!selection && activePage === 'projects' && projectViewMode === 'detail' && project) {
+    return (
+      <ProjectOverviewInspector
+        project={project}
+        teams={teams}
+        employees={employees}
+        onCreateTask={onCreateTask}
+        onEditProject={onEditProject}
+        canWrite={canWrite}
+      />
+    )
   }
 
   if (!selection) {
@@ -147,7 +222,18 @@ export function Inspector({
         </div>
       )
     }
-    return <CaseInspector project={project} caseItem={caseItem} onSelectTask={onSelectTask} />
+    const alreadyInThisConv =
+      activePage === 'conversations' &&
+      activeConversation?.kind === 'case' &&
+      activeConversation.caseId === caseItem.id
+    return (
+      <ModularCaseInspector
+        project={project}
+        caseItem={caseItem}
+        onSelectTask={onSelectTask}
+        onOpenConversation={alreadyInThisConv ? undefined : onOpenConversation}
+      />
+    )
   }
 
   if (selection.kind === 'channel') {
@@ -172,212 +258,12 @@ export function Inspector({
     )
   }
 
-  return <TaskInspector project={project} task={task} />
-}
-
-function TaskInspector({ project, task }: { project: SnapProject; task: SnapTask }) {
-  const latest = latestOf(task)
-  const employee = latest ? employeeOf(project, latest.employeeId) : undefined
-  const at = executionAt(latest)
-
-  // 结论推导
-  let conclusion = latest ? '未知' : task.state === 'queued' ? '待派发' : '尚未执行'
-  if (latest?.review) {
-    conclusion = latest.review.outcome === 'accepted' ? '已签收' : '已退回'
-  } else if (latest) {
-    // 映射执行状态
-    const stateMap: Record<string, string> = {
-      starting: '启动中',
-      running: '执行中',
-      delivered: '已交付',
-      awaiting_review: '待签收',
-      failed: '失败',
-      stopped: '已停止',
-      unknown: '未知',
-    }
-    conclusion = stateMap[latest.state] ?? latest.state
-  }
-
-  // 获取岗位和渠道·模型信息
-  const positionObj = employee ? project.positions?.find((p) => p.id === employee.positionId) : undefined
-  const position = positionObj
-    ? (employee?.group ? `${positionObj.name} · ${groupLabel(employee.group)}` : positionObj.name)
-    : undefined
-  const channel = employee ? project.channels.find((c) => c.id === employee.channelId) : undefined
-  const channelModelValue = renderChannelModel(channel, employee?.model)
-
-  const latestStatus: StatusType = !latest
-    ? 'unknown'
-    : latest.review
-      ? latest.review.outcome === 'accepted'
-        ? 'done'
-        : 'waiting'
-      : latest.state === 'delivered' || latest.state === 'awaiting_review'
-        ? 'waiting'
-        : latest.state === 'failed' || latest.state === 'stopped'
-          ? 'failed'
-          : latest.state === 'unknown'
-            ? 'unknown'
-            : 'running'
-
-  const facts: FactTableRow[] = [
-    {
-      label: '谁',
-      value: employee ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          <StatusSquare
-            employeeId={employee.id}
-            employeeName={employee.name}
-            status={latestStatus}
-            size={16}
-          />
-          <span>{employee.name}</span>
-        </div>
-      ) : latest ? (
-        '未知'
-      ) : (
-        '尚未指派'
-      ),
-    },
-    { label: '哪一版', value: latest ? `v${latest.ordinal}` : '尚未执行' },
-    { label: '何时', value: at ? <ActivityTime value={at} /> : latest ? '未知' : '尚未执行' },
-    { label: '结论', value: conclusion },
-  ]
-
-  // 添加岗位和渠道·模型（如果有）
-  if (position) {
-    facts.push({ label: '岗位', value: position })
-  }
-  if (channelModelValue) {
-    facts.push({ label: '渠道·模型', value: channelModelValue })
-  }
-
-  // 获取关联的 Case（用于任务书名称与沟通记录）
-  const relatedCase = task.caseId
-    ? project.cases.find((c) => c.id === task.caseId)
-    : project.cases.find((c) => c.assignmentTaskIds.includes(task.id))
-
   return (
-    <div className="cw-shell__inspector-empty">
-      {/* 头部 */}
-      <div className="cw-shell__inspector-header">
-        <div className="cw-shell__inspector-header-label">任务</div>
-        <div className="cw-shell__inspector-header-title">
-          {task.title}
-        </div>
-        {relatedCase && (
-          <div className="cw-shell__inspector-header-sub" style={{ fontSize: '12px', color: 'var(--cw-text-3)', marginTop: '2px' }}>
-            {relatedCase.title}
-          </div>
-        )}
-      </div>
-
-      {/* 事实表 */}
-      <FactTable facts={facts} />
-
-      {/* 折叠区块 1: 沟通记录 */}
-      <InspectorSection title="沟通记录" defaultOpen={false}>
-        {relatedCase && relatedCase.turns && relatedCase.turns.length > 0 ? (
-          <div className="cw-shell__inspector-turn-text">
-            {relatedCase.turns.slice(-5).map((turn, idx) => (
-              <div key={turn.id} className="cw-shell__inspector-turn" style={{ borderBottom: idx < Math.min(5, relatedCase.turns!.length) - 1 ? '1px solid var(--cw-border)' : 'none' }}>
-                <div className="cw-shell__inspector-turn-header">
-                  {[
-                    turn.at && <ActivityTime key="time" value={turn.at} />,
-                    <span key="role" className="cw-shell__inspector-turn-role">{turn.reply ? '经理' : '你'}</span>
-                  ].filter(Boolean).map((item, i) => (
-                    <Fragment key={i}>{i > 0 && <span className="cw-shell__inspector-turn-sep">·</span>}{item}</Fragment>
-                  ))}
-                </div>
-                <div className="cw-shell__inspector-turn-text">
-                  {turn.reply ? turn.reply.substring(0, 60) + (turn.reply.length > 60 ? '…' : '') : turn.text.substring(0, 60) + (turn.text.length > 60 ? '…' : '')}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="cw-shell__inspector-turn-text">暂无沟通记录</div>
-        )}
-      </InspectorSection>
-
-      {/* 折叠区块 2: 执行版本 */}
-      <InspectorSection title="执行版本" defaultOpen={true}>
-        {task.executions && task.executions.length > 0 ? (
-          <div className="cw-shell__inspector-timeline">
-            {[...task.executions].reverse().map((exec, idx) => {
-              const isLatest = idx === 0
-              const emp = employeeOf(project, exec.employeeId)
-              const time = executionAt(exec)
-
-              // 状态推导
-              let status: 'running' | 'waiting' | 'done' | 'failed' = 'running'
-              let statusText = '执行中'
-              if (exec.review) {
-                status = exec.review.outcome === 'accepted' ? 'done' : 'waiting'
-                statusText = exec.review.outcome === 'accepted' ? '已签收' : '已退回'
-              } else if (exec.state === 'delivered' || exec.state === 'awaiting_review') {
-                status = 'waiting'
-                statusText = '待签收'
-              } else if (exec.state === 'failed' || exec.state === 'stopped' || exec.state === 'unknown') {
-                status = 'failed'
-                statusText = '失败'
-              }
-
-              return (
-                <div key={exec.id} className="cw-shell__inspector-timeline-node">
-                  <div className="cw-shell__inspector-timeline-icon">
-                    {emp ? (
-                      <StatusSquare employeeId={emp.id} employeeName={emp.name} status={status} size={16} />
-                    ) : (
-                      <div style={{ width: '14px', height: '14px', borderRadius: '50%', background: 'var(--cw-fill-selected)' }} />
-                    )}
-                    {idx < task.executions!.length - 1 && (
-                      <div className="cw-shell__inspector-timeline-line" />
-                    )}
-                  </div>
-                  <div className="cw-shell__inspector-timeline-content">
-                    <div className="cw-shell__inspector-timeline-row">
-                      {[
-                        <span key="v" className="cw-shell__inspector-timeline-title">v{exec.ordinal}</span>,
-                        <span key="status">{statusText}</span>,
-                        isLatest && <span key="latest" style={{ fontSize: '11px', color: 'var(--cw-text-3)' }}>最新</span>
-                      ].filter(Boolean).map((item, i) => (
-                        <Fragment key={i}>{i > 0 && <span className="cw-shell__meta-sep">·</span>}{item}</Fragment>
-                      ))}
-                    </div>
-                    {time && (
-                      <div className="cw-shell__inspector-timeline-time">
-                        <ActivityTime value={time} />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="cw-shell__inspector-turn-text">暂无执行版本</div>
-        )}
-      </InspectorSection>
-
-      {/* 折叠区块 3: 产物 */}
-      <InspectorSection title="产物" defaultOpen={false}>
-        {latest?.artifactVersion ? (
-          <div className="cw-shell__inspector-turn-text">
-            产物版本：{latest.artifactVersion}
-          </div>
-        ) : task.executions && task.executions.some((e) => e.artifactVersion) ? (
-          <div className="cw-shell__inspector-turn-text">
-            {task.executions
-              .filter((e) => e.artifactVersion)
-              .map((e) => `v${e.ordinal}: ${e.artifactVersion}`)
-              .join(', ')}
-          </div>
-        ) : (
-          <div className="cw-shell__inspector-turn-text">暂无产物</div>
-        )}
-      </InspectorSection>
-    </div>
+    <ModularTaskInspector
+      project={project}
+      task={task}
+      onOpenConversation={onOpenConversation}
+    />
   )
 }
 
@@ -461,6 +347,8 @@ function PositionInspector({
                 <StatusSquare
                   employeeId={emp.id}
                   employeeName={emp.name}
+                  model={emp.model || undefined}
+                  channelId={emp.channel_id}
                   status={emp.enabled ? 'idle' : 'unknown'}
                   size={16}
                 />
@@ -666,7 +554,15 @@ function EmployeeInspector({
           )}
         </div>
         <div className="cw-shell__inspector-header-title">
-          <StatusSquare employeeId={empId} employeeName={empName} status={empStatus} size={16} />
+          <StatusSquare
+            employeeId={empId}
+            employeeName={empName}
+            model={empModel || undefined}
+            provider={channel?.provider}
+            channelId={empChannelId || undefined}
+            status={empStatus}
+            size={16}
+          />
           <span>{empName}</span>
           {!empEnabled && <span className="cw-shell__disabled-badge">已停用</span>}
         </div>

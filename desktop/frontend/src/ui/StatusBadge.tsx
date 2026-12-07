@@ -6,6 +6,8 @@ export interface StatusBadgeProps {
   status: StatusType
   /** 是否显示文字标签 */
   showLabel?: boolean
+  /** 可选自定义状态文案，默认使用内置中文状态词 */
+  label?: string
   /** 自定义类名 */
   className?: string
 }
@@ -19,9 +21,9 @@ const statusLabels: Record<StatusType, string> = {
   idle: '空闲',
 }
 
-export function StatusBadge({ status, showLabel = true, className }: StatusBadgeProps) {
+export function StatusBadge({ status, showLabel = true, label: customLabel, className }: StatusBadgeProps) {
   const classes = ['ui-status-badge', className].filter(Boolean).join(' ')
-  const label = statusLabels[status]
+  const label = customLabel ?? statusLabels[status]
 
   return (
     <div className={classes}>

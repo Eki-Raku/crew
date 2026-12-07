@@ -4,7 +4,6 @@ import type { Page } from './LeftNav'
 
 const CORE_PAGE_SHORTCUTS: readonly Page[] = [
   'home',
-  'master',
   'projects',
   'team',
   'employees',
@@ -47,7 +46,7 @@ export function useShortcuts({
 
       if (onNavigatePage && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         const idx = Number(e.key) - 1
-        if (idx >= 0 && idx < CORE_PAGE_SHORTCUTS.length && /^[1-6]$/.test(e.key)) {
+        if (idx >= 0 && idx < CORE_PAGE_SHORTCUTS.length && /^[1-5]$/.test(e.key)) {
           e.preventDefault()
           onNavigatePage(CORE_PAGE_SHORTCUTS[idx])
           return

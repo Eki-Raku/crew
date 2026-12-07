@@ -58,7 +58,8 @@ export function workRows(project: SnapProject): WorkRow[] {
   const agenda = new Map(deskAgenda(project).groups.flatMap(group =>
     group.items.map(item => [item.key, item.kind] as const)))
   const employee = (id?: string) => project.employees?.find(person => person.id === id)
-  function ownerInfo(manager?: string): { owner: string; reason?: 'no_manager' | 'execution_group' } {
+  function ownerInfo(manager?: string, binding?: SnapProject['cases'][number]['binding']): { owner: string; reason?: 'no_manager' | 'execution_group' } {
+    if (binding?.kind === 'employee' && employee(binding.employee_id)) return { owner: binding.employee_id }
     if (!manager) return { owner: unassigned, reason: 'no_manager' }
     const mgr = employee(manager)
     if (!mgr) return { owner: unassigned, reason: 'no_manager' }
@@ -67,7 +68,7 @@ export function workRows(project: SnapProject): WorkRow[] {
   }
   return [
     ...project.cases.map((c): WorkRow => {
-      const info = ownerInfo(c.managerId)
+      const info = ownerInfo(c.managerId, c.binding)
       return {
         kind: 'case', id: c.id, title: c.title, state: c.state, label: caseStateLabel(c.state),
         owner: info.owner, unassignedReason: info.reason, employee: employee(c.managerId)?.name ?? '未知',
@@ -80,7 +81,7 @@ export function workRows(project: SnapProject): WorkRow[] {
       const parent = parents.length === 1 ? parents[0] : undefined
       const latest = latestOf(t)
       const assigned = parent?.plan?.assignments.find(a => a.taskId === t.id)
-      const info = ownerInfo(parent?.managerId)
+      const info = ownerInfo(parent?.managerId, t.binding ?? parent?.binding)
       return { kind: 'task', id: t.id, title: t.title,
         caseTitle: t.caseTitle ?? parent?.title ?? (t.caseId ? project.cases.find(c => c.id === t.caseId)?.title : undefined),
         state: t.state, label: taskStateLabel(t.state),

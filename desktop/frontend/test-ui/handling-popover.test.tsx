@@ -24,17 +24,23 @@ function setup(query = '') {
   return fixture
 }
 
-it('项目空间行点击不渲染去办理横幅，非待办行无办理按钮，待办行弹窗支持展开退回并校验必填原因', async () => {
+it('首页待办行支持弹窗展开退回并校验必填原因；项目空间 L2 行点击右栏展开详情且无去办理横幅', async () => {
   const user = userEvent.setup()
   const { state } = setup()
+
+  // 项目空间 L2 行点击在右栏展开任务详情（不渲染去办理横幅）
   await user.click(await screen.findByRole('button', { name: /项目空间/ }))
-
-  const reviewRow = await screen.findByRole('row', { name: /签收项目说明/ })
-  await user.click(reviewRow)
+  await user.click(await screen.findByLabelText(/进入项目 演示项目/))
+  const caseRow = await screen.findByRole('row', { name: /项目说明制作/ })
+  await user.click(caseRow)
   expect(screen.queryByRole('button', { name: /^去 .+ 办理$/ })).toBeNull()
-
-  const caseRow = within(screen.getByRole('table', { name: '任务书' })).getByRole('row', { name: /项目说明制作/ })
   expect(within(caseRow).queryByRole('button', { name: '办理' })).toBeNull()
+  expect(screen.getByRole('button', { name: /联络管理岗/ })).toBeVisible()
+
+  // 回到首页待办行弹窗支持退回并校验必填原因
+  await user.click(screen.getByText('首页', { selector: '.cw-shell__nav-label' }))
+  const homeTable = await screen.findByRole('table', { name: '待办' })
+  const reviewRow = within(homeTable).getByRole('row', { name: /签收项目说明/ })
 
   await user.click(within(reviewRow).getByRole('button', { name: '办理' }))
   const dialog = await screen.findByRole('dialog', { name: '办理 · 签收项目说明' })
@@ -65,7 +71,7 @@ it('项目空间行点击不渲染去办理横幅，非待办行无办理按钮�
     }),
   )
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '办理 · 签收项目说明' })).toBeNull())
-  expect(await screen.findByRole('status')).toHaveTextContent('已退回')
+  await waitFor(() => expect(screen.getAllByText('已退回').length).toBeGreaterThan(0))
 })
 
 it('首页等你处理表格支持直接打开办理弹窗并签收', async () => {
@@ -126,14 +132,14 @@ it('顶栏待办下拉菜单可打开对应办理弹窗发送回复，查看全�
 
   await user.click(await within(topBar).findByRole('button', { name: '待办 5' }))
   await user.click(await screen.findByRole('menuitem', { name: '查看全部' }))
-  expect(await screen.findByRole('heading', { name: '项目空间' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '演示项目', level: 1 })).toBeVisible()
 })
 
 it('按 Esc 关闭办理弹窗并将焦点返回触发按钮', async () => {
   const user = userEvent.setup()
   setup()
-  await user.click(await screen.findByRole('button', { name: /项目空间/ }))
-  const reviewRow = await screen.findByRole('row', { name: /签收项目说明/ })
+  const homeTable = await screen.findByRole('table', { name: '待办' })
+  const reviewRow = within(homeTable).getByRole('row', { name: /签收项目说明/ })
   const triggerBtn = within(reviewRow).getByRole('button', { name: '办理' })
 
   await user.click(triggerBtn)

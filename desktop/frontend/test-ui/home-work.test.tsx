@@ -116,8 +116,8 @@ describe('首页读数计入团队任务与单人任务', () => {
     expect(within(running).getByText('负责人')).toBeInTheDocument()
     const rows = within(running).getAllByRole('row').slice(1)
     expect(rows.map(r => r.textContent)).toEqual([
-      '新团队任务经经理甲12-05 16:00', '执行中任务书经经理甲12-05 09:00', '有失败任务书经经理甲12-05 09:00',
-      '新单人任务开开发乙12-04 16:00', '旧任务-执行开开发乙12-05 17:00',
+      '新团队任务经理甲12-05 16:00', '执行中任务书经理甲12-05 09:00', '有失败任务书经理甲12-05 09:00',
+      '新单人任务开发乙12-04 16:00', '旧任务-执行开发乙12-05 17:00',
     ])
     expect(within(running).queryByText('未知')).toBeNull()
     fireEvent.click(rows[3])

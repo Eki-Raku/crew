@@ -23,9 +23,8 @@ it('空项目列表结束加载，保留本机来源并提供新建项目入口'
   const { bridge, state } = createDemoBridge()
   state.projects.length = 0
   openShell(raw => bridge.CallMVP!(raw))
-  expect(screen.getByRole('button', { name: /加载中/ })).toBeVisible()
+  expect(screen.getByText('加载中')).toBeVisible()
   expect(await screen.findByRole('button', { name: '新建项目' })).toBeEnabled()
-  expect(screen.getByRole('button', { name: /本机还没有项目/ })).toBeVisible()
   expect(screen.getByText('创建项目并绑定本机工作目录后即可在项目内建任务')).toBeVisible()
   expect(screen.queryByRole('link', { name: '去旧工作台创建项目' })).toBeNull()
   expect(screen.getByText('无待办')).toBeVisible()
@@ -37,22 +36,23 @@ it('空项目列表结束加载，保留本机来源并提供新建项目入口'
 it('宿主读取失败显示原始错误', async () => {
   openShell(async () => { throw new Error('读取工作区时权限不足') })
   expect(await screen.findByRole('alert')).toHaveTextContent('读取工作区时权限不足')
-  expect(screen.getByRole('button', { name: /读取失败/ })).toBeVisible()
+  expect(screen.getByText('读取失败')).toBeVisible()
   expect(screen.queryByText('未连接桌面宿主')).toBeNull()
   expect(screen.queryByText('无待办')).toBeNull()
 })
 
 it('无宿主保留原提示', () => {
   openShell()
-  expect(screen.getByTitle('未连接桌面宿主')).toBeVisible()
+  expect(screen.getAllByText('未连接桌面宿主').length).toBeGreaterThan(0)
   expect(screen.getByText('在 Crew 桌面窗口中运行才能读取本机项目。')).toBeVisible()
   expect(screen.queryByRole('link', { name: /创建项目/ })).toBeNull()
 })
 
-it('正常读取后顶栏和首页显示项目数据', async () => {
+it('正常读取后左栏对话栏和首页显示项目数据', async () => {
   const { bridge } = createDemoBridge()
   openShell(raw => bridge.CallMVP!(raw))
-  expect(await screen.findByRole('button', { name: /演示项目/ })).toBeVisible()
+  const convRail = await screen.findByLabelText('对话栏')
+  expect(convRail).toHaveTextContent('演示项目')
   expect(document.querySelector('.cw-shell__home-dashboard')).toHaveTextContent('待办')
 })
 

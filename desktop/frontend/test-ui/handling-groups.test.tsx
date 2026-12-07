@@ -73,6 +73,7 @@ describe('办理、演示夹具与旧词静态守卫（§19.5）', () => {
       <UiProvider>
         <ManagerDesk
           name="林岚"
+          group="management"
           positionName="项目经理"
           rows={[]}
           onSelect={() => {}}

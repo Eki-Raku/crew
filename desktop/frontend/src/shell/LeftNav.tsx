@@ -1,5 +1,13 @@
-/** 新外壳 — 左栏导航组件（0.8.0：核心 6 项 + 置顶 + 更多）*/
-import { FileText, MessageSquare, Package, Users, IconCompass, IconMoreHorizontal } from '@/ui/icons'
+/** 新外壳 — 左栏导航组件（v1.1.0：核心 5 项 + 对话栏[主控对话永久置顶 + 任务名 项目名] + 更多） */
+import {
+  FileText,
+  MessageSquare,
+  Package,
+  Users,
+  IconCompass,
+  IconMoreHorizontal,
+  IconPin,
+} from '@/ui/icons'
 import { formatCompactCount, Menu } from '@/ui'
 import type { MenuItem } from '@/ui'
 import type { SnapProject } from '@/frame/chrome'
@@ -20,39 +28,81 @@ export type Page =
   | 'channels'
   | 'settings'
 
+export interface ConversationNavItem {
+  id: string
+  projectId: string
+  title: string
+  projectName: string
+  pending?: boolean
+}
+
+export type ActiveConversation =
+  | { kind: 'master' }
+  | { kind: 'case'; caseId: string; projectId: string }
+  | null
+
 interface LeftNavProps {
   activePage: Page
   onPageChange: (page: Page) => void
   project?: SnapProject
+  showMasterConversation?: boolean
+  activeConversation?: ActiveConversation
+  conversations?: ConversationNavItem[]
+  onOpenMasterConversation?: () => void
+  onOpenCaseConversation?: (caseId: string, projectId: string) => void
 }
 
-export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
+export function LeftNav({
+  activePage,
+  onPageChange,
+  project,
+  showMasterConversation = true,
+  activeConversation = null,
+  conversations = [],
+  onOpenMasterConversation,
+  onOpenCaseConversation,
+}: LeftNavProps) {
   const { pins, addPin, removePin, moveUp, moveDown, isPinned, canAddMore } = usePins()
 
-  // 项目空间的「待办」计数（任务 + 任务书，与顶栏/首页同源）
   const pendingCount = deskAgenda(project).total
 
-  // 更多菜单（仅保留已实现页面）
   const morePages: Array<{ page: Page; label: string }> = [
     { page: 'usage', label: '用量' },
     { page: 'settings', label: '设置' },
   ]
 
+  const pagePins = pins.filter((p) => p.kind === 'page')
+  const pinnedConvIds = new Set(pins.filter((p) => p.kind === 'conversation').map((p) => p.id))
+
+  // 手动置顶的管理维对话排在普通对话之前，但始终位于永久置顶的「主控对话」之下
+  const sortedConversations = [...conversations].sort((a, b) => {
+    const aPinned = pinnedConvIds.has(a.id) ? 1 : 0
+    const bPinned = pinnedConvIds.has(b.id) ? 1 : 0
+    if (aPinned !== bPinned) return bPinned - aPinned
+    const aPending = a.pending ? 1 : 0
+    const bPending = b.pending ? 1 : 0
+    return bPending - aPending
+  })
+
+  const masterActive =
+    activePage === 'master' ||
+    (activePage === 'conversations' && activeConversation?.kind === 'master')
+
   return (
     <div className="cw-shell__nav" data-collapsed={false}>
-      {/* 核心导航 6 项（§19.2 固定顺序） */}
+      {/* 左栏通顶品牌区（与右侧顶栏 44px 齐平，Z 轴位于 header/中栏之上） */}
+      <div className="cw-shell__nav-brand">
+        <span className="cw-shell__nav-brand-title">Crew</span>
+        <span className="cw-shell__nav-brand-badge">工作台</span>
+      </div>
+
+      {/* 核心导航 5 项（UX-WHITEPAPER §6 & DESIGN.md §19.2） */}
       <div className="cw-shell__nav-pages">
         <NavRow
           icon={FileText}
           label="首页"
           active={activePage === 'home'}
           onClick={() => onPageChange('home')}
-        />
-        <NavRow
-          icon={MessageSquare}
-          label="主控对话"
-          active={activePage === 'master'}
-          onClick={() => onPageChange('master')}
         />
         <NavRow
           icon={Package}
@@ -81,30 +131,136 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
         />
       </div>
 
-      {/* 置顶区 */}
-      <div className="cw-shell__nav-pins">
-        {pins.length === 0 ? (
+      {/* 对话栏：主控对话首次配置完成后永久置顶于首位，其余管理维对话按「任务名 项目名」同级展示 */}
+      <div className="cw-shell__nav-conversations" aria-label="对话栏">
+        <div className="cw-shell__nav-group">对话</div>
+
+        {showMasterConversation && (
+          <button
+            type="button"
+            className="cw-shell__nav-row cw-shell__nav-conv-row cw-shell__nav-conv-row--master"
+            data-active={masterActive}
+            onClick={() => {
+              if (onOpenMasterConversation) {
+                onOpenMasterConversation()
+              } else {
+                onPageChange('master')
+              }
+            }}
+            title="主控对话（永久置顶）"
+          >
+            <MessageSquare size={16} />
+            <span className="cw-shell__nav-label">主控对话</span>
+            <span className="cw-shell__nav-pin-fixed" aria-label="永久置顶">
+              <IconPin size={12} />
+            </span>
+          </button>
+        )}
+
+        {sortedConversations.length === 0 ? (
           <div className="cw-shell__nav-pins-empty">
-            在「更多」或对话里选「置顶」，常用的会出现在这里
+            {showMasterConversation
+              ? '发起项目任务后，对应的管理对话会显示在这里'
+              : '完成初始渠道配置后，主控对话与管理对话会显示在这里'}
           </div>
         ) : (
-          pins.map((pin, index) => (
-            <PinRow
-              key={`${pin.kind}-${pin.id}`}
-              pin={pin}
-              active={pin.kind === 'page' && activePage === pin.id}
-              exists={pin.kind === 'page' || !project || project.cases.some((c) => c.id === pin.id)}
-              onClick={() => {
-                // 页面直接打开；对话目前进入项目空间（对话页迁入后改为直接打开该对话）
-                onPageChange(pin.kind === 'page' ? (pin.id as Page) : 'projects')
-              }}
-              onMoveUp={index > 0 ? () => moveUp(index) : undefined}
-              onMoveDown={index < pins.length - 1 ? () => moveDown(index) : undefined}
-              onRemove={() => removePin(pin.kind, pin.id)}
-            />
-          ))
+          sortedConversations.map((conv) => {
+            const isConvActive =
+              activePage === 'conversations' &&
+              activeConversation?.kind === 'case' &&
+              activeConversation.caseId === conv.id
+            const pinned = pinnedConvIds.has(conv.id)
+            const menuItems: MenuItem[] = [
+              {
+                id: pinned ? 'unpin' : 'pin',
+                label: pinned ? '取消置顶' : '置顶对话',
+                disabled: !pinned && !canAddMore,
+                onSelect: () =>
+                  pinned
+                    ? removePin('conversation', conv.id)
+                    : addPin({
+                        kind: 'conversation',
+                        id: conv.id,
+                        label: `${conv.title} ${conv.projectName}`,
+                      }),
+              },
+            ]
+            return (
+              <div
+                key={`${conv.projectId}:${conv.id}`}
+                className="cw-shell__nav-row cw-shell__nav-conv-row"
+                data-active={isConvActive}
+              >
+                <button
+                  type="button"
+                  className="cw-shell__nav-conv-btn"
+                  title={`${conv.title} ${conv.projectName}`}
+                  onClick={() => {
+                    if (onOpenCaseConversation) {
+                      onOpenCaseConversation(conv.id, conv.projectId)
+                    } else {
+                      onPageChange('conversations')
+                    }
+                  }}
+                >
+                  <span className="cw-shell__nav-conv-text">
+                    <span className="cw-shell__nav-conv-title">{conv.title}</span>
+                    <span className="cw-shell__nav-conv-project">{conv.projectName}</span>
+                  </span>
+                  {conv.pending && (
+                    <span className="cw-shell__nav-conv-dot" aria-label="待回复" />
+                  )}
+                  {pinned && (
+                    <span className="cw-shell__nav-pin-indicator" aria-label="已置顶">
+                      <IconPin size={12} />
+                    </span>
+                  )}
+                </button>
+                <div className="cw-shell__nav-row-menu">
+                  <Menu
+                    trigger={
+                      <button
+                        type="button"
+                        className="cw-shell__nav-row-menu-btn"
+                        aria-label={`${conv.title} 菜单`}
+                      >
+                        <IconMoreHorizontal size={14} />
+                      </button>
+                    }
+                    items={menuItems}
+                  />
+                </div>
+              </div>
+            )
+          })
         )}
       </div>
+
+      {/* 从「更多」置顶的快捷页面（仅在用户手动置顶了次级页面时显示） */}
+      {pagePins.length > 0 && (
+        <div className="cw-shell__nav-pins">
+          <div className="cw-shell__nav-group">快捷</div>
+          {pagePins.map((pin) => {
+            const globalIndex = pins.findIndex((p) => p.kind === pin.kind && p.id === pin.id)
+            return (
+              <PinRow
+                key={`${pin.kind}-${pin.id}`}
+                pin={pin}
+                active={activePage === pin.id}
+                exists={true}
+                onClick={() => onPageChange(pin.id as Page)}
+                onMoveUp={globalIndex > 0 ? () => moveUp(globalIndex) : undefined}
+                onMoveDown={
+                  globalIndex >= 0 && globalIndex < pins.length - 1
+                    ? () => moveDown(globalIndex)
+                    : undefined
+                }
+                onRemove={() => removePin(pin.kind, pin.id)}
+              />
+            )
+          })}
+        </div>
+      )}
 
       {/* 更多入口 */}
       <div className="cw-shell__nav-more">
@@ -117,11 +273,13 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
           }
           groups={[
             {
-              items: morePages.map((item): MenuItem => ({
-                id: item.page,
-                label: item.label,
-                onSelect: () => onPageChange(item.page),
-              })),
+              items: morePages.map(
+                (item): MenuItem => ({
+                  id: item.page,
+                  label: item.label,
+                  onSelect: () => onPageChange(item.page),
+                }),
+              ),
             },
             {
               label: canAddMore ? '置顶到左栏' : '置顶已满 8 项，请先取消一项',
@@ -132,7 +290,9 @@ export function LeftNav({ activePage, onPageChange, project }: LeftNavProps) {
                   label: pinned ? `取消置顶「${item.label}」` : `置顶「${item.label}」`,
                   disabled: !pinned && !canAddMore,
                   onSelect: () =>
-                    pinned ? removePin('page', item.page) : addPin({ kind: 'page', id: item.page, label: item.label }),
+                    pinned
+                      ? removePin('page', item.page)
+                      : addPin({ kind: 'page', id: item.page, label: item.label }),
                 }
               }),
             },
@@ -161,7 +321,9 @@ function NavRow({ icon: Icon, label, count, active, onClick }: NavRowProps) {
     >
       <Icon size={16} />
       <span className="cw-shell__nav-label">{label}</span>
-      {count !== undefined && <span className="cw-shell__nav-count">{formatCompactCount(count)}</span>}
+      {count !== undefined && (
+        <span className="cw-shell__nav-count">{formatCompactCount(count)}</span>
+      )}
     </button>
   )
 }
@@ -181,7 +343,6 @@ function PinRow({ pin, exists, active, onClick, onMoveUp, onMoveDown, onRemove }
   if (onMoveUp) menuItems.push({ id: 'up', label: '上移', onSelect: onMoveUp })
   if (onMoveDown) menuItems.push({ id: 'down', label: '下移', onSelect: onMoveDown })
   menuItems.push({ id: 'remove', label: '取消置顶', onSelect: onRemove })
-
 
   return (
     <div className="cw-shell__nav-row" data-active={active}>

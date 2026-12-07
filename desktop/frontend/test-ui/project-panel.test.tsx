@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { UiProvider } from '@/ui'
@@ -31,7 +31,7 @@ function setupFixture(seed?: Parameters<typeof createFixtureBridge>[0]) {
 }
 
 describe('新建与编辑项目面板（§18.5.1 / §18.6 / §18.7 / §18.9）', () => {
-  it('首页零项目提示条、顶栏切换菜单、项目空间页三个入口均可打开新建项目抽屉', async () => {
+  it('首页零项目提示条与项目空间 L1 空态均可打开新建项目抽屉', async () => {
     const user = userEvent.setup()
     setupFixture({ projects: [] })
 
@@ -45,19 +45,10 @@ describe('新建与编辑项目面板（§18.5.1 / §18.6 / §18.7 / §18.9）',
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建项目' })).not.toBeInTheDocument())
 
-    // 2. 顶栏项目切换菜单
-    const switcher = screen.getByRole('button', { name: /本机还没有项目/ })
-    fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false, pointerType: 'mouse' })
-    const newItem = await screen.findByRole('menuitem', { name: '新建项目' })
-    await user.click(newItem)
-    expect(await screen.findByRole('dialog', { name: '新建项目' })).toBeInTheDocument()
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建项目' })).not.toBeInTheDocument())
-
-    // 3. 项目空间页零项目空状态
+    // 2. 项目空间页零项目空状态
     await user.click(screen.getByRole('button', { name: /项目空间/ }))
-    const projNewBtn = await screen.findByRole('button', { name: '新建项目' })
-    await user.click(projNewBtn)
+    const projNewBtns = await screen.findAllByRole('button', { name: '新建项目' })
+    await user.click(projNewBtns[0])
     expect(await screen.findByRole('dialog', { name: '新建项目' })).toBeInTheDocument()
   })
 
@@ -114,9 +105,10 @@ describe('新建与编辑项目面板（§18.5.1 / §18.6 / §18.7 / §18.9）',
     expect(createCall?.request_id).toMatch(/^[0-9a-f-]{8,}|^req-/)
     expect(createCall?.data).toEqual({ name: '新桌面项目', directory: '/Users/test/new-desktop' })
 
-    expect(await screen.findByRole('button', { name: /新桌面项目/ })).toBeVisible()
     expect(document.querySelector('.cw-shell__empty-project-banner')).toBeNull()
     expect(screen.getByRole('status')).toHaveTextContent('已创建项目「新桌面项目」')
+    await user.click(screen.getByRole('button', { name: /项目空间/ }))
+    expect(await screen.findByLabelText(/进入项目 新桌面项目/)).toBeVisible()
   })
 
   it('编辑项目失败保留草稿并复用 request_id，改名后生成新 request_id；支持归档二次确认', async () => {
@@ -163,7 +155,7 @@ describe('新建与编辑项目面板（§18.5.1 / §18.6 / §18.7 / §18.9）',
     )
 
     await user.click(await screen.findByRole('button', { name: /项目空间/ }))
-    await user.click(await screen.findByRole('button', { name: '编辑项目' }))
+    await user.click(await screen.findByRole('button', { name: '编辑项目 项目甲' }))
 
     const dialog = await screen.findByRole('dialog', { name: '编辑项目' })
     const dirInput = within(dialog).getByLabelText(/工作目录/)
@@ -186,7 +178,7 @@ describe('新建与编辑项目面板（§18.5.1 / §18.6 / §18.7 / §18.9）',
     expect(updateCalls[0].request_id).toBe(updateCalls[1].request_id)
 
     // 再次编辑改名 -> 生成新 request_id
-    await user.click(screen.getByRole('button', { name: '编辑项目' }))
+    await user.click(screen.getByRole('button', { name: '编辑项目 项目甲' }))
     const dialog2 = await screen.findByRole('dialog', { name: '编辑项目' })
     const nameInput = within(dialog2).getByLabelText(/项目名称/)
     await user.clear(nameInput)
@@ -199,7 +191,7 @@ describe('新建与编辑项目面板（§18.5.1 / §18.6 / §18.7 / §18.9）',
     expect(updateCallsAfter[2].request_id).not.toBe(updateCallsAfter[1].request_id)
 
     // 归档二次确认
-    await user.click(screen.getByRole('button', { name: '编辑项目' }))
+    await user.click(await screen.findByRole('button', { name: '编辑项目 项目甲-改' }))
     const dialog3 = await screen.findByRole('dialog', { name: '编辑项目' })
     await user.click(within(dialog3).getByRole('button', { name: '归档项目' }))
 
@@ -211,7 +203,7 @@ describe('新建与编辑项目面板（§18.5.1 / §18.6 / §18.7 / §18.9）',
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
-    expect(await screen.findByRole('button', { name: /项目乙/ })).toBeVisible()
+    expect(await screen.findByLabelText(/进入项目 项目乙/)).toBeVisible()
     expect(screen.getAllByRole('status').at(-1)).toHaveTextContent('已归档项目「项目甲-改」')
   })
 
@@ -251,7 +243,7 @@ describe('新建与编辑项目面板（§18.5.1 / §18.6 / §18.7 / §18.9）',
     )
 
     await user.click(await screen.findByRole('button', { name: /项目空间/ }))
-    await user.click(await screen.findByRole('button', { name: '编辑项目' }))
+    await user.click(await screen.findByRole('button', { name: '编辑项目 项目甲' }))
     const dialog = await screen.findByRole('dialog', { name: '编辑项目' })
     const nameInput = within(dialog).getByLabelText(/项目名称/)
     await user.clear(nameInput)

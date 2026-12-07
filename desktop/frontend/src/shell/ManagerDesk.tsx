@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { AGENDA_ORDER, type AgendaKind } from '@/frame/chrome'
+import { AGENDA_ORDER, type AgendaKind, type SnapEmployeeGroup } from '@/frame/chrome'
 import { ActivityTime, DataTable, Panel, StatCard, StatusBadge } from '@/ui'
+import { groupLabel } from './labels'
 import { kindLabels, type WorkRow } from './deskData'
 
 export function WorkStatus({ row }: { row: WorkRow }) {
@@ -11,8 +12,8 @@ export function WorkStatus({ row }: { row: WorkRow }) {
   return <span className="cw-shell__meta"><StatusBadge status={status} showLabel={false} />{row.label}</span>
 }
 
-export function ManagerDesk({ name, positionName, rows, selected, onSelect, onBack, orphan, snapshot }: {
-  name: string; positionName?: string; rows: WorkRow[]; selected?: WorkRow; onSelect: (row: WorkRow | undefined) => void
+export function ManagerDesk({ name, positionName, group, rows, selected, onSelect, onBack, orphan, snapshot }: {
+  name: string; positionName?: string; group?: SnapEmployeeGroup; rows: WorkRow[]; selected?: WorkRow; onSelect: (row: WorkRow | undefined) => void
   onBack?: () => void; orphan: boolean; snapshot: boolean
 }) {
   const [filter, setFilter] = useState<AgendaKind>()
@@ -28,7 +29,7 @@ export function ManagerDesk({ name, positionName, rows, selected, onSelect, onBa
   return <div className="cw-shell__page-content"><div className="cw-shell__list-container"><div className="cw-shell__desk-heading">
       {onBack && <button type="button" className="cw-shell__desk-back" onClick={onBack}>← 团队</button>}
       <h1 className="cw-shell__page-title">{name} · 办理</h1>
-      {!orphan && <span className="cw-shell__tag">管理组</span>}
+      {!orphan && group && <span className="cw-shell__tag">{groupLabel(group)}</span>}
       {!orphan && positionName && <span className="cw-shell__tag">{positionName}</span>}
       {snapshot && <span className="cw-shell__meta cw-shell__desk-snapshot">只读快照</span>}
     </div>
@@ -43,7 +44,7 @@ export function ManagerDesk({ name, positionName, rows, selected, onSelect, onBa
       <DataTable items={visible} getRowId={row => row.kind + ':' + row.id}
         selectedId={selected && selected.kind + ':' + selected.id} onRowClick={onSelect}
         emptyText="暂无待办"
-        aria-label="管理岗待办" columns={[
+        aria-label={group === 'execution' ? '员工待办' : '管理岗待办'} columns={[
           { header: '对象', render: row => row.title, width: '2fr' },
           { header: '类型', render: row => row.kind === 'case' ? '任务书' : '任务' },
           { header: '状态', render: row => <WorkStatus row={row} /> },

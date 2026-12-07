@@ -130,9 +130,9 @@ describe('盲审修复回归测试', () => {
         <Inspector project={baseProject} selection={{ kind: 'task', id: 't-deliv' }} activePage="projects" />
       </UiProvider>,
     )
-    expect(screen.getAllByLabelText('王五 · 等你')).toHaveLength(2)
-    expect(screen.getByText('任务')).toBeInTheDocument()
-    expect(screen.getByText('项目说明制作')).toBeInTheDocument()
+    expect(screen.getByLabelText('王五 · 等你')).toBeInTheDocument()
+    expect(screen.getByText('分工子任务')).toBeInTheDocument()
+    expect(screen.getAllByText(/项目说明制作/).length).toBeGreaterThan(0)
     expect(screen.queryByText('固定目标')).toBeNull()
     cleanup()
 
@@ -150,13 +150,13 @@ describe('盲审修复回归测试', () => {
     expect(screen.queryByLabelText('张三 · 未知')).toBeNull()
     cleanup()
 
-    // 2d: CaseInspector keeps 任务书
+    // 2d: ModularCaseInspector shows 团队任务 modular view
     render(
       <UiProvider>
         <Inspector project={baseProject} selection={{ kind: 'case', id: 'case-1' }} activePage="projects" />
       </UiProvider>,
     )
-    expect(screen.getByText('任务书')).toBeInTheDocument()
+    expect(screen.getByText('团队任务')).toBeInTheDocument()
   })
 
   it('3. FactTable 数字 0 显示「0」，仅 null/undefined/空串显示「未知」', () => {

@@ -1,7 +1,7 @@
-/** 新外壳 — 顶栏组件 */
-import { useRef, useState } from 'react'
+/** 新外壳 — 顶栏组件（v1.1.0：可点击面包屑替代割裂项目下拉切换器） */
+import { Fragment, useRef, useState } from 'react'
 import { formatCompactCount, IconButton, Menu } from '@/ui'
-import { ChevronLeft, ChevronRight, IconCheck, IconChevronDown, IconPlus, PanelLeft, PanelRight } from '@/ui/icons'
+import { ChevronLeft, ChevronRight, PanelLeft, PanelRight } from '@/ui/icons'
 import type { AgendaItem, AgendaKind, SnapProject } from '@/frame/chrome'
 import { HandlingPopover } from './HandlingPopover'
 import type { HandlingContext } from './ProjectsPage'
@@ -13,26 +13,25 @@ const KIND_LABEL: Record<AgendaKind, string> = {
   review: '待签收',
 }
 
+export interface TopBarBreadcrumb {
+  label: string
+  onClick?: () => void
+}
+
 interface TopBarProps {
   demo?: boolean
   navCollapsed: boolean
   inspectorCollapsed: boolean
+  inspectorMode?: 'modal' | 'sidepane'
   onToggleNav: () => void
   onToggleInspector: () => void
   onBack: () => void
   onForward: () => void
   canBack: boolean
   canForward: boolean
-  projectName: string
-  projectId?: string
-  projects?: Array<{ id: string; name: string; directory: string }>
-  projectMenuDisabled?: boolean
-  projectEmptyLabel?: string
-  onProjectSwitch?: (projectId: string) => void
-  onProjectClick?: () => void
-  onCreateProject?: () => void
-  onEditProject?: () => void
-  canWrite?: boolean
+  breadcrumbs?: TopBarBreadcrumb[]
+  /** 兼容旧调用方的展示名称（当未提供 breadcrumbs 时兜底显示） */
+  projectName?: string
   nextAction?: { verb: string; title: string } | null
   pendingCount?: number
   pendingItems?: AgendaItem[]
@@ -48,22 +47,15 @@ export function TopBar({
   demo,
   navCollapsed,
   inspectorCollapsed,
+  inspectorMode = 'modal',
   onToggleNav,
   onToggleInspector,
   onBack,
   onForward,
   canBack,
   canForward,
+  breadcrumbs,
   projectName,
-  projectId,
-  projects,
-  projectMenuDisabled,
-  projectEmptyLabel = '加载中',
-  onProjectSwitch,
-  onProjectClick,
-  onCreateProject,
-  onEditProject,
-  canWrite = true,
   nextAction,
   pendingCount,
   pendingItems = [],
@@ -82,6 +74,13 @@ export function TopBar({
     pending?: AgendaKind
   } | null>(null)
 
+  const resolvedCrumbs: TopBarBreadcrumb[] =
+    breadcrumbs && breadcrumbs.length > 0
+      ? breadcrumbs
+      : projectName
+        ? [{ label: projectName }]
+        : []
+
   const pendingTriggerButton = (
     <button
       ref={pendingBtnRef}
@@ -96,7 +95,6 @@ export function TopBar({
         background: 'var(--cw-surface)',
         color: 'var(--cw-status-waiting)',
         cursor: 'pointer',
-
         fontVariantNumeric: 'tabular-nums',
         display: 'flex',
         alignItems: 'center',
@@ -114,7 +112,7 @@ export function TopBar({
         trigger={pendingTriggerButton}
         groups={[
           {
-            items: pendingItems.map(item => ({
+            items: pendingItems.map((item) => ({
               id: item.key,
               label: `${item.title} · ${KIND_LABEL[item.kind] ?? item.kind}`,
               onSelect: () => {
@@ -143,7 +141,6 @@ export function TopBar({
           background: 'var(--cw-surface)',
           color: 'var(--cw-status-waiting)',
           cursor: 'pointer',
-
           fontVariantNumeric: 'tabular-nums',
           display: 'flex',
           alignItems: 'center',
@@ -157,7 +154,7 @@ export function TopBar({
 
   return (
     <div className="cw-shell__top">
-      {/* Lead */}
+      {/* Lead: 导航开关 + 后退/前进 + 面包屑 */}
       <div className="cw-shell__top-lead">
         <IconButton
           icon={<PanelLeft />}
@@ -179,74 +176,49 @@ export function TopBar({
           disabled={!canForward}
           onClick={onForward}
         />
-        {(() => {
-          const projectTrigger = (
-            <button
-              type="button"
-              className="cw-shell__project-btn"
-              onClick={projectMenuDisabled ? onProjectClick : undefined}
-              title={projectName}
-            >
-              <span>{projectName}</span>
-              <IconChevronDown size={14} />
-            </button>
-          )
-          if (projectMenuDisabled) return projectTrigger
-          const projectItems =
-            projects && projects.length > 0
-              ? projects.map((p) => ({
-                  id: p.id,
-                  label: (
-                    <div className="cw-shell__project-item">
-                      <span className="cw-shell__project-check" aria-hidden="true">
-                        {p.id === projectId ? <IconCheck size={14} /> : null}
-                      </span>
-                      <div className="cw-shell__project-info">
-                        <div className={p.id === projectId ? 'cw-shell__project-name cw-shell__project-name--active' : 'cw-shell__project-name'}>
-                          {p.name}
-                        </div>
-                        <div className="cw-shell__project-dir">{p.directory}</div>
-                      </div>
-                    </div>
-                  ),
-                  onSelect: () => onProjectSwitch?.(p.id),
-                }))
-              : [{ id: 'empty', label: projectEmptyLabel, disabled: true }]
-          const actionItems = [
-            ...(projectId && onEditProject
-              ? [{
-                  id: 'edit-current-project',
-                  label: '编辑当前项目',
-                  disabled: !canWrite,
-                  onSelect: onEditProject,
-                }]
-              : []),
-            ...(onCreateProject
-              ? [{
-                  id: 'create-project',
-                  label: '新建项目',
-                  icon: <IconPlus size={14} />,
-                  disabled: !canWrite,
-                  onSelect: onCreateProject,
-                }]
-              : []),
-          ]
-          return (
-            <Menu
-              align="start"
-              trigger={projectTrigger}
-              groups={
-                actionItems.length > 0
-                  ? [{ items: projectItems }, { items: actionItems }]
-                  : [{ items: projectItems }]
-              }
-            />
-          )
-        })()}
+        {resolvedCrumbs.length > 0 && (
+          <nav className="cw-shell__breadcrumbs" aria-label="当前位置">
+            {resolvedCrumbs.map((crumb, idx) => {
+              const isLast = idx === resolvedCrumbs.length - 1
+              return (
+                <Fragment key={`${crumb.label}-${idx}`}>
+                  {idx > 0 && (
+                    <span className="cw-shell__breadcrumb-sep" aria-hidden="true">
+                      /
+                    </span>
+                  )}
+                  {crumb.onClick && !isLast ? (
+                    <button
+                      type="button"
+                      className="cw-shell__breadcrumb-link"
+                      onClick={crumb.onClick}
+                      title={crumb.label}
+                    >
+                      {crumb.label}
+                    </button>
+                  ) : (
+                    <span
+                      className={
+                        isLast
+                          ? 'cw-shell__breadcrumb-current'
+                          : 'cw-shell__breadcrumb-static'
+                      }
+                      aria-current={isLast ? 'page' : undefined}
+                      title={crumb.label}
+                    >
+                      {crumb.label}
+                    </span>
+                  )}
+                </Fragment>
+              )
+            })}
+          </nav>
+        )}
       </div>
 
       {demo && <strong className="cw-shell__demo">演示数据 · 操作只改内存，不会真正执行</strong>}
-      {/* Main */}
+
+      {/* Main: 下一件待办 */}
       <div className="cw-shell__top-main">
         {hasNext ? (
           <>
@@ -263,7 +235,6 @@ export function TopBar({
                 background: 'var(--cw-surface)',
                 color: 'var(--cw-text)',
                 cursor: 'pointer',
-
                 maxWidth: '320px',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -281,7 +252,7 @@ export function TopBar({
                 refresh={handling.refresh}
                 target={activeTarget}
                 open={popoverOpen}
-                onOpenChange={nextOpen => {
+                onOpenChange={(nextOpen) => {
                   setPopoverOpen(nextOpen)
                   if (!nextOpen) setActiveTarget(null)
                 }}
@@ -315,11 +286,19 @@ export function TopBar({
         ) : null}
       </div>
 
-      {/* Trail */}
+      {/* Trail: 普通页打开详情弹窗，对话页临时展开/收起协作右栏 */}
       <div className="cw-shell__top-trail">
         <IconButton
           icon={<PanelRight />}
-          label={inspectorCollapsed ? '展开右栏 Inspector ⌘⌥I' : '收起右栏 Inspector ⌘⌥I'}
+          label={
+            inspectorMode === 'sidepane'
+              ? inspectorCollapsed
+                ? '展开协作右栏 ⌘⌥I'
+                : '收起协作右栏 ⌘⌥I'
+              : inspectorCollapsed
+                ? '打开详情弹窗 ⌘⌥I'
+                : '关闭详情弹窗 ⌘⌥I'
+          }
           size="md"
           onClick={onToggleInspector}
         />

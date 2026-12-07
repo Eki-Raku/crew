@@ -54,12 +54,15 @@ describe('全局团队页与 TeamPanel（§19.5 #5）', () => {
     // 存在未入队同岗员工「陈实」时显示「选已有员工」
     expect(screen.getByRole('button', { name: '选已有员工' })).toBeVisible()
 
-    // 空缺槽位一键「创建员工并加入」预填岗位与勾选当前团队
+    // 空缺槽位一键「创建员工并加入」预填岗位、默认员工名字等于岗位名，且勾选当前团队
     await user.click(screen.getByRole('button', { name: /用「产品负责人」岗位创建员工并加入「敏捷软件开发团队」/ }))
     const empDialog = await screen.findByRole('dialog', { name: '新建员工' })
     expect(within(empDialog).getByRole('combobox', { name: '岗位' })).toHaveValue('产品负责人')
+    const empNameInput = within(empDialog).getByLabelText('员工名字')
+    expect(empNameInput).toHaveValue('产品负责人')
     expect(within(empDialog).getByText('所属分组：管理组（由岗位决定）')).toBeVisible()
-    await user.type(within(empDialog).getByLabelText('员工名字'), '王总')
+    await user.clear(empNameInput)
+    await user.type(empNameInput, '王总')
     await user.click(within(empDialog).getByRole('button', { name: '创建员工' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建员工' })).not.toBeInTheDocument())
 
