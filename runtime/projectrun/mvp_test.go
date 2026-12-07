@@ -76,7 +76,14 @@ elif work_phase:
     output = "# 审查结果 " + expected + (" · 修订" if "复核说明需修订" in prompt else "")
 else:
     output = "修订结果" if is_agy else "初稿结果"
+    if (fixture / "fixed-handoff").exists():
+        if "整理本地说明" not in prompt or "说明使用项目约定的题名" not in prompt or "另一个项目内部决定" in prompt:
+            raise RuntimeError("project decisions missing or crossed project boundary")
+        if is_agy and ('"content":"初稿结果"' not in prompt or "补上修订结论" not in prompt):
+            raise RuntimeError("missing prior deliverable or findings")
     if (fixture / "fixed-third").exists():
+        if '"content":"修订结果"' not in prompt or "再补一条交付说明" not in prompt:
+            raise RuntimeError("missing second deliverable or findings")
         output = "第三稿结果"
 
 if is_agy:
@@ -307,6 +314,15 @@ func (f *mvpFixture) review(task string, run mvpObject, id, outcome, note, code 
 
 func TestMVPOfflineFixedGoal(t *testing.T) {
 	f := newMVPFixture(t)
+	if err := os.WriteFile(filepath.Join(f.base, "fixed-handoff"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	other := mvpID(f.call("project.create", "other-project", mvpObject{"name": "另一项目", "directory": t.TempDir()}, ""), "project_id")
+	for project, decision := range map[string]string{f.project: "说明使用项目约定的题名", other: "另一个项目内部决定"} {
+		if err := f.s.RecordDecision(f.ctx, project, domain.Decision{ID: "title", Revision: 1, Text: decision, SourceRef: "用户指示"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	task := mvpID(f.op("task.create", "fixed", mvpObject{"title": "固定任务", "employee_id": f.alpha, "objective": "整理本地说明", "acceptance": []string{"给出说明"}}, ""), "task_id")
 	dispatch := mvpObject{"task_id": task, "employee_id": f.alpha}
 
@@ -358,15 +374,29 @@ func TestMVPOfflineFixedGoal(t *testing.T) {
 		!sameJSONForMVPTest(firstReturned, mvpLatest(got)) || !sameJSONForMVPTest(returned, got["review"]) {
 		t.Fatal(got)
 	}
-	f.op("task.dispatch", "wrong-rework-employee", mvpObject{"task_id": task, "employee_id": f.beta}, "invalid_request")
-	f.call("employee.save", "alpha-antigravity", mvpObject{"employee_id": f.alpha, "position_id": f.executionPosition, "name": "权限甲",
-		"channel_id": "antigravity", "model": "fixture-beta", "effort": "low"}, "")
-	f.op("task.dispatch", "handoff", dispatch, "")
+	setOriginalEnabled := func(id string, enabled bool) {
+		f.call("employee.save", id, mvpObject{"employee_id": f.alpha, "position_id": f.executionPosition, "name": "权限甲",
+			"channel_id": "codex", "model": "fixture-alpha", "effort": "medium", "enabled": enabled}, "")
+	}
+	setOriginalEnabled("retire-original", false)
+	handoff := mvpObject{"task_id": task, "employee_id": f.beta, "expected_execution_id": first}
+	f.op("task.dispatch", "handoff", handoff, "")
+	f.op("task.dispatch", "handoff", mvpObject{"task_id": task, "employee_id": f.alpha, "expected_execution_id": first}, "conflict")
 	revised := f.completed(task)
-	if revised["employee_id"] != f.alpha || revised["channel_id"] != "antigravity" ||
+	if revised["employee_id"] != f.beta || revised["channel_id"] != "antigravity" || revised["model"] != "fixture-beta" ||
 		revised["session_id"] == run["session_id"] || revised["id"] == first {
 		t.Fatalf("handoff changed original identity or used wrong assignee: %+v", revised)
 	}
+	if same := f.op("task.dispatch", "handoff", handoff, ""); same["execution_id"] != revised["id"] {
+		t.Fatalf("replaying handoff launched another run: %v", same)
+	}
+	project := f.op("project.read", "", mvpObject{}, "")
+	employees := project["employees"].([]any)
+	if f.task(task)["binding"].(mvpObject)["employee_id"] != f.beta || len(employees) != 2 {
+		t.Fatalf("current assignee or project employees lost: %+v", project)
+	}
+	f.op("artifact.read", "", mvpObject{"task_id": "another-task", "execution_id": first, "artifact_id": artifact["id"]}, "not_found")
+	f.call("artifact.read", "", mvpObject{"project_id": other, "task_id": task, "execution_id": first, "artifact_id": artifact["id"]}, "not_found")
 	if _, exists := revised["review"]; exists {
 		t.Fatalf("successor inherited the earlier review: %+v", revised)
 	}
@@ -376,8 +406,9 @@ func TestMVPOfflineFixedGoal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.base, "fixed-third"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	f.call("employee.save", "alpha-codex", mvpObject{"employee_id": f.alpha, "position_id": f.executionPosition, "name": "权限甲",
-		"channel_id": "codex", "model": "fixture-alpha", "effort": "medium"}, "")
+	f.op("task.dispatch", "stale-handoff", handoff, "conflict")
+	setOriginalEnabled("restore-original", true)
+	dispatch["expected_execution_id"] = revised["id"]
 	f.op("task.dispatch", "third-handoff", dispatch, "")
 	third := f.completed(task)
 	f.review(task, third, "accepted", "accepted", "", "")
@@ -576,6 +607,7 @@ func TestMVPOfflineManagerDispatch(t *testing.T) {
 	if before["id"] != alphaID || before["session_id"] == nil || before["claim"].(mvpObject)["state"] != "pending" {
 		t.Fatalf("native receipt wrongly implies employee acknowledgement: %+v", before)
 	}
+	f.op("task.dispatch", "switch-during-active-run", mvpObject{"task_id": alphaTask, "employee_id": f.alpha, "expected_execution_id": alphaID}, "conflict")
 	_ = f.s.Close()
 	f.s = f.open()
 	if err := Recover(f.ctx, f.s, f.machine, f.worker, f.project); err != nil {

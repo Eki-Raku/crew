@@ -6,8 +6,6 @@ import (
 )
 
 const mvpTeamSchema = `
-CREATE UNIQUE INDEX IF NOT EXISTS mvp_position_active_name ON positions(name)
-	WHERE level='global' AND NOT archived;
 CREATE TABLE IF NOT EXISTS teams (
 	id TEXT PRIMARY KEY NOT NULL,
 	name TEXT NOT NULL,

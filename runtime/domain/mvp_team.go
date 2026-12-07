@@ -20,7 +20,7 @@ func mvpValidateFields(op string, fields map[string]json.RawMessage) error {
 		"team.archive": {"team_id", "archived"}, "team.member.set": {"team_id", "employee_id"}, "team.member.remove": {"team_id", "employee_id"},
 		"channel.add": {"app_id"}, "channel.enable": {"channel_id", "enabled"},
 		"task.create":   {"project_id", "title", "objective", "acceptance", "employee_id"},
-		"task.dispatch": {"project_id", "task_id", "employee_id"},
+		"task.dispatch": {"project_id", "task_id", "employee_id", "expected_execution_id"},
 		"case.create":   {"project_id", "title", "brief", "team_id", "employee_id", "manager_id", "employee_ids"},
 		"case.roster":   {"project_id", "case_id", "employee_ids"}, "case.read": {"project_id", "case_id"},
 		"case.message": {"project_id", "case_id", "text", "action"}, "case.dispatch": {"project_id", "case_id", "version"},
@@ -32,7 +32,7 @@ func mvpValidateFields(op string, fields map[string]json.RawMessage) error {
 		return err
 	}
 	// Preserve operation-specific validation for nullable flags and prompts.
-	for _, key := range []string{"roles", "description", "model", "effort", "instructions", "employee_ids", "employee_id", "team_id"} {
+	for _, key := range []string{"roles", "description", "model", "effort", "instructions", "employee_ids", "employee_id", "team_id", "expected_execution_id"} {
 		if string(fields[key]) == "null" {
 			return invalid("请求参数格式无效。")
 		}

@@ -1,6 +1,7 @@
 package mvp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,10 +20,30 @@ import (
 )
 
 func (d *Service) CallMVP(raw string) (string, error) {
+	return d.callMVP(raw, wruntime.MessageDialog)
+}
+
+func (d *Service) callMVP(raw string, dialog func(context.Context, wruntime.MessageDialogOptions) (string, error)) (string, error) {
 	var req domain.MVPRequest
 	if len(raw) > 1<<20 || json.Unmarshal([]byte(raw), &req) != nil {
 		reply, err := json.Marshal(domain.MVPFailure("invalid_request", "工作台请求不是有效 JSON。"))
 		return string(reply), err
+	}
+	if req.Op == "memory.publish" || req.Op == "memory.withdraw" {
+		d.org.mu.Lock()
+		store, err := d.domainStore()
+		d.org.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		reply, err := store.ConfirmMemoryChange(d.ctx, req, func(c domain.MemoryConfirmation) (bool, error) {
+			return confirmMemoryText(d.ctx, req, c, dialog)
+		})
+		if err != nil {
+			return "", err
+		}
+		out, err := json.Marshal(reply)
+		return string(out), err
 	}
 	if req.Op == domain.MVPQuotaHistoryOp {
 		d.org.mu.Lock()

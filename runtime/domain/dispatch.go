@@ -14,9 +14,11 @@ type DispatchIntent struct {
 	Handoff                                                                                                                                                      json.RawMessage
 	ProjectID, ExecutionID, EmployeeID, TaskID, StepID, StepKind, WorkspaceID, WorkspaceRoot, Instructions, Model, Harness, ChannelID, CredentialRef, DutyPrompt string
 	ConfigRevision, ChannelRevision                                                                                                                              int
-	Effort                                                                                                                                                       string            `json:",omitempty"`
-	PositionPrompt                                                                                                                                               string            `json:",omitempty"`
-	MVPAssignment                                                                                                                                                *MVPClaimIdentity `json:",omitempty"`
+	Effort                                                                                                                                                       string                   `json:",omitempty"`
+	PositionPrompt                                                                                                                                               string                   `json:",omitempty"`
+	MVPAssignment                                                                                                                                                *MVPClaimIdentity        `json:",omitempty"`
+	MVPTaskMaterials                                                                                                                                             *mvpTaskMaterialSnapshot `json:",omitempty"`
+	ProjectMemory                                                                                                                                                []mvpPublishedMemory     `json:"project_memory,omitempty"`
 	Binding                                                                                                                                                      ChannelBinding
 	Objective, Task                                                                                                                                              json.RawMessage
 }
@@ -196,6 +198,23 @@ func (s *Store) reserveWithBinding(ctx context.Context, tx *sql.Tx, r request, q
 		if err != nil {
 			return "", err
 		}
+		decisions, err := materialList(ctx, tx, p, "decision", true)
+		if err != nil {
+			return "", err
+		}
+		if len(decisions) > 0 {
+			recorded, err := json.Marshal(decisions)
+			if err != nil {
+				return "", err
+			}
+			d.Instructions = "当前项目决定（含来源及版本）：\n" + string(recorded) + "\n\n" + d.Instructions
+		}
+		if err := mvpFreezeProjectMemory(ctx, tx, p, &d); err != nil {
+			return "", err
+		}
+	}
+	if err := mvpFreezeTaskMaterials(ctx, tx, &d); err != nil {
+		return "", err
 	}
 	if packet != nil {
 		d.Instructions += "\n\n任务交接记录：\n" + string(packet) + "\n目标与约束：\n" + string(ob)
@@ -208,6 +227,13 @@ func (s *Store) reserveWithBinding(ctx context.Context, tx *sql.Tx, r request, q
 	_, err = tx.ExecContext(ctx, "INSERT INTO executions(id,project_id,task_id,step_id,step_revision,employee_id,attempt,state,effective_revision,intent,body) VALUES(?,?,?,?,?,?,?,?,?,?,?)", a.Run, p, t.ID, st.ID, st.Revision, a.Employee, attempt, "reserved", t.Objective.Revision, string(intent), string(body))
 	if err != nil {
 		return "", err
+	}
+	if d.MVPTaskMaterials != nil && len(d.MVPTaskMaterials.References) > 0 {
+		_, err = tx.ExecContext(ctx, `INSERT INTO mvp_execution_material_refs(project_id,task_id,execution_id,material_id,revision)
+			SELECT project_id,task_id,?,material_id,revision FROM mvp_task_material_refs WHERE project_id=? AND task_id=?`, a.Run, p, t.ID)
+		if err != nil {
+			return "", err
+		}
 	}
 	st.State = "claimed"
 	// A merge receipt is claimed only once the host has pinned both Git refs.

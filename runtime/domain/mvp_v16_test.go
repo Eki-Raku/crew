@@ -144,7 +144,9 @@ func TestMVPV16SeedAndOrganizationMatrix(t *testing.T) {
 		t.Fatal(again)
 	}
 	f.requireProblem("team.create", "position", object{"name": "同一请求号"}, "conflict")
-	f.requireProblem("position.create", "duplicate", create, "conflict")
+	if sameName := f.id("position.create", "duplicate", "position_id", create); sameName == position {
+		t.Fatal("same-name positions were merged")
+	}
 	f.requireProblem("position.update", "bad-update", object{"position_id": position, "name": nil}, "invalid_request")
 	f.call("position.update", "clear", object{"position_id": position, "prompt": ""}, nil)
 
@@ -194,7 +196,7 @@ func TestMVPV16SeedAndOrganizationMatrix(t *testing.T) {
 	f.call("position.archive", "archive-position", object{"position_id": position, "archived": true}, nil)
 	f.requireProblem("employee.save", "archived-position", employee, "conflict")
 	f.id("position.create", "reused-position-name", "position_id", object{"name": "财务", "group": "management"})
-	f.requireProblem("position.archive", "restore-colliding-position", object{"position_id": position, "archived": false}, "conflict")
+	f.call("position.archive", "restore-colliding-position", object{"position_id": position, "archived": false}, nil)
 }
 
 func TestMVPV16CaseBindingsGuardsAndOverview(t *testing.T) {

@@ -61,6 +61,7 @@ type mvpArgs struct {
 	App             string            `json:"app_id"`
 	Task            string            `json:"task_id"`
 	Run             string            `json:"execution_id"`
+	ExpectedRun     *string           `json:"expected_execution_id"`
 	Artifact        string            `json:"artifact_id"`
 	Version         string            `json:"version"`
 	Name            string            `json:"name"`
@@ -120,6 +121,24 @@ func (s *Store) CallMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 }
 
 func (s *Store) callMVP(ctx context.Context, req MVPRequest, resolve MVPExecutable, lookPath func(string) (string, error)) (MVPReply, error) {
+	return s.callApprovedMVP(ctx, req, resolve, lookPath, nil)
+}
+
+func mvpRequestDigest(req MVPRequest) ([32]byte, error) {
+	var normalized any
+	dec := json.NewDecoder(bytes.NewReader(req.Data))
+	dec.UseNumber()
+	if err := dec.Decode(&normalized); err != nil {
+		return [32]byte{}, err
+	}
+	canonical, err := json.Marshal([]any{req.Op, normalized})
+	return sha256.Sum256(canonical), err
+}
+
+func (s *Store) callApprovedMVP(ctx context.Context, req MVPRequest, resolve MVPExecutable, lookPath func(string) (string, error), approval *memoryChange) (MVPReply, error) {
+	if (req.Op == "memory.publish" || req.Op == "memory.withdraw") && approval == nil {
+		return MVPFailure("confirmation_required", "全局记忆的发布和撤回需要本机用户确认。"), nil
+	}
 	var fields map[string]json.RawMessage
 	var a mvpArgs
 	var caseArgs mvpCaseArgs
@@ -138,22 +157,20 @@ func (s *Store) callMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 	}
 	read := req.Op == "workspace.read" || req.Op == "project.read" || req.Op == "case.read" ||
 		req.Op == "master.overview.read" || req.Op == mvpTaskEventsOp || req.Op == mvpEmployeesOp || req.Op == mvpUsageHistoryOp || req.Op == MVPQuotaHistoryOp
+	switch req.Op {
+	case "material.read", "material.list", "task.materials.read", "material.references", "project.sources.list", "project.source.read",
+		"memory.list", "memory.read", "project.memory.list":
+		read = true
+	}
 	if !read && (strings.TrimSpace(req.ID) == "" || len(req.ID) > 128) {
 		return MVPFailure("invalid_request", "保存操作需要有效的请求编号。"), nil
 	}
-	var normalized any
-	dec := json.NewDecoder(bytes.NewReader(req.Data))
-	dec.UseNumber()
-	if err := dec.Decode(&normalized); err != nil {
-		return MVPFailure("invalid_request", "请求参数格式无效。"), nil
-	}
-	canonical, err := json.Marshal([]any{req.Op, normalized})
+	digest, err := mvpRequestDigest(req)
 	if err != nil {
-		return MVPReply{}, err
+		return MVPFailure("invalid_request", "请求参数格式无效。"), nil
 	}
 	key := "mvp:" + req.ID
 	workKey := "mvp:v16:" + req.ID
-	digest := sha256.Sum256(canonical)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: read})
 	if err != nil {
 		return MVPReply{}, err
@@ -238,18 +255,34 @@ func (s *Store) callMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 	case "project.create":
 		data = object{"project_id": id}
 		err = s.mvpCreateProject(ctx, tx, id, a)
+	case "memory.list", "memory.read":
+		data, err = mvpReadGlobalMemory(ctx, tx, req.Op, req.Data)
+	case "memory.publish", "memory.withdraw":
+		data, err = applyMemoryChange(ctx, tx, req, *approval)
 	default:
 		p, lookupErr := mvpProjectByID(ctx, tx, a.Project)
 		if lookupErr != nil {
 			return mvpReply(lookupErr)
 		}
 		switch req.Op {
+		case "material.create", "material.revise", "material.archive", "task.materials.set", "project.memory.set":
+			if p.Archived {
+				return MVPFailure("conflict", "项目已归档，请先恢复项目再更改资料或引用。"), nil
+			}
 		case "task.dispatch", "case.message", "case.dispatch":
 			if p.Archived {
 				return MVPFailure("conflict", "项目已归档，请恢复项目后再启动执行。"), nil
 			}
 		}
 		switch req.Op {
+		case "material.create", "material.revise", "material.archive", "material.read", "material.list":
+			data, err = mvpLibraryOperation(ctx, tx, p, req.Op, id, req.Data)
+		case "task.materials.set", "task.materials.read", "material.references":
+			data, err = mvpReferenceOperation(ctx, tx, p, req.Op, req.Data)
+		case "project.sources.list", "project.source.read":
+			data, err = mvpSourceOperation(ctx, tx, p, req.Op, req.Data)
+		case "project.memory.set", "project.memory.list":
+			data, err = mvpProjectMemory(ctx, tx, p, req.Op, req.Data)
 		case "project.update":
 			data = object{"project_id": p.ID}
 			err = mvpUpdateProject(ctx, tx, p, a, fields)
@@ -310,42 +343,31 @@ func (s *Store) callMVP(ctx context.Context, req MVPRequest, resolve MVPExecutab
 }
 
 func mvpManualDispatchAllowed(ctx context.Context, tx *sql.Tx, project, task, employee string) error {
-	var pending, manager bool
+	var started, manager bool
+	var firstEmployee, caseID, team string
 	err := tx.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM mvp_case_assignments WHERE project_id=? AND task_id=?
-			AND NOT EXISTS(SELECT 1 FROM executions WHERE project_id=? AND task_id=?)),
-		EXISTS(SELECT 1 FROM mvp_case_turns WHERE project_id=? AND task_id=?)`,
-		project, task, project, task, project, task).Scan(&pending, &manager)
+		coalesce(t.bound_employee_id,''),coalesce(c.id,''),coalesce(c.team_id,''),
+		EXISTS(SELECT 1 FROM executions WHERE project_id=t.project_id AND task_id=t.id),
+		EXISTS(SELECT 1 FROM mvp_case_turns WHERE project_id=t.project_id AND task_id=t.id)
+		FROM mvp_tasks t LEFT JOIN mvp_case_assignments a ON a.project_id=t.project_id AND a.task_id=t.id
+		LEFT JOIN mvp_cases c ON c.project_id=a.project_id AND c.id=a.case_id
+		WHERE t.project_id=? AND t.id=?`, project, task).Scan(&firstEmployee, &caseID, &team, &started, &manager)
 	if err != nil {
-		return err
-	}
-	if pending {
-		return reject("conflict", "请从项目经理的派单方案启动该分工。")
+		return noRows(err, "task")
 	}
 	if manager {
 		return reject("conflict", "请从项目经理沟通入口继续该轮对话。")
 	}
-	draft, err := mvpTaskByID(ctx, tx, project, task)
-	if err != nil {
-		return err
+	if !started && caseID != "" {
+		return reject("conflict", "请从项目经理的派单方案启动该分工。")
 	}
-	var caseID string
-	err = tx.QueryRowContext(ctx, `SELECT case_id FROM mvp_case_assignments
-		WHERE project_id=? AND task_id=?`, project, task).Scan(&caseID)
-	if errors.Is(err, sql.ErrNoRows) {
-		if draft.Binding.Employee == "" || draft.Binding.Employee != employee {
-			return invalid("只能派给任务绑定的员工。")
-		}
-		return nil
+	if firstEmployee == "" || (!started && employee != firstEmployee) {
+		return invalid("首次派发须使用任务指定的员工。")
 	}
-	if err != nil {
-		return err
+	if team != "" {
+		return mvpCheckEmployee(ctx, tx, employee, team, executionGroup)
 	}
-	c, err := mvpCaseByID(ctx, tx, project, caseID)
-	if err != nil {
-		return err
-	}
-	return mvpCheckCaseAssignee(ctx, tx, c, employee)
+	return nil
 }
 
 func orgMVPID(op, id string) string {
@@ -587,6 +609,9 @@ func (s *Store) mvpDispatch(ctx context.Context, tx *sql.Tx, p mvpProject, id, k
 	}
 	var previous *string
 	old, err := fetchJSON[execution](ctx, tx, "SELECT body FROM executions WHERE project_id=? AND task_id=? ORDER BY rowid DESC LIMIT 1", p.ID, t.ID)
+	if a.ExpectedRun != nil && (err == nil || errors.Is(err, sql.ErrNoRows)) && *a.ExpectedRun != old.ID {
+		return conflict("The task has a newer execution. Refresh before dispatching.")
+	}
 	if err == nil {
 		if !terminal(old.State) {
 			return conflict("The previous execution is still active.")

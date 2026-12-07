@@ -20,6 +20,8 @@ var monitorV9Fixture string
 var newControlTables = []string{
 	"machine_quota_samples", "machine_quota_hourly", "machine_channel_sample_state", "machine_collector_settings",
 	"mvp_archived_projects", "teams", "team_roles", "team_members",
+	"mvp_library_materials", "mvp_task_material_sets", "mvp_task_material_refs", "mvp_execution_material_refs",
+	"mvp_published_memory", "mvp_project_memory",
 }
 
 func monitorDBPath(machine string) string {

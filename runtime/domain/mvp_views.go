@@ -173,6 +173,8 @@ func mvpReadProject(ctx context.Context, tx *sql.Tx, id string) (object, error) 
 		SELECT manager_id FROM mvp_cases WHERE project_id=?1 UNION
 		SELECT value FROM mvp_cases AS c,json_each(c.roster) WHERE c.project_id=?1 UNION
 		SELECT bound_employee_id FROM mvp_tasks WHERE project_id=?1 UNION
+		SELECT x.employee_id FROM executions x JOIN mvp_tasks t ON t.project_id=x.project_id AND t.id=x.task_id
+			WHERE x.project_id=?1 AND t.bound_employee_id IS NOT NULL UNION
 		SELECT employee_id FROM team_members WHERE team_id IN (SELECT team_id FROM mvp_cases WHERE project_id=?1)
 	)`, id)
 	if err != nil {
@@ -207,9 +209,10 @@ const mvpPublicTask = `NOT EXISTS(SELECT 1 FROM mvp_case_turns turn WHERE turn.p
 func mvpReadTasks(ctx context.Context, tx *sql.Tx, project string) ([]mvpTask, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.title,
 		coalesce((SELECT json_extract(a.value,'$.objective') FROM json_each(c.plan,'$.assignments') a
-		WHERE json_extract(a.value,'$.task_id')=t.id),t.objective),t.acceptance,coalesce(t.bound_employee_id,''),
+		WHERE json_extract(a.value,'$.task_id')=t.id),t.objective),t.acceptance,coalesce(active.employee_id,t.bound_employee_id,''),
 		coalesce(c.id,''),coalesce(c.title,''),coalesce(ca.plan_version,0),coalesce(c.team_id,'')
 		FROM mvp_tasks t
+		LEFT JOIN tasks active ON active.project_id=t.project_id AND active.id=t.id
 		LEFT JOIN mvp_case_assignments ca ON ca.project_id=t.project_id AND ca.task_id=t.id
 		LEFT JOIN mvp_cases c ON c.project_id=ca.project_id AND c.id=ca.case_id
 		WHERE t.project_id=? AND t.bound_employee_id IS NOT NULL AND `+mvpPublicTask+`

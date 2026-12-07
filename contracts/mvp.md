@@ -1,4 +1,4 @@
-# Crew MVP 前端桥契约 · SQLite v17
+# Crew MVP 前端桥契约 · SQLite v19
 
 使用 `window.go.main.Desktop.PickProjectDirectory(): Promise<string>` 和 `window.go.main.Desktop.CallMVP(request: string): Promise<string>`。前者复用系统目录选择框，取消返回 `""`。后者是薄桥，沿用 Go domain/projectrun 持久化、执行和产物，前端无需构造旧三层组织或旧 `crew.v1` 信封。无需调用 `ReadSetupDraft`、`ScanApplications` 或验证接口解锁保存。Go 方法已接入，验收结果请看交付回执。
 
@@ -26,7 +26,7 @@
 | `channel.enable` | `{channel_id, enabled}`，切换已连接的全局订阅渠道 | `{channel_id}` |
 | `channel.models` | `{channel_id, refresh?}`，使用公开工具 ID | `ChannelModelCatalog` |
 | `task.create` | `{project_id, title, objective, acceptance: string[], employee_id}`，旧固定目标入口，须有至少一条非空验收条件 | `{task_id}` |
-| `task.dispatch` | `{project_id, task_id, employee_id}`，首次派单或已启动分工的接续 | `{execution_id}`，真实启动或交付通过 `project.read` 回读 |
+| `task.dispatch` | `{project_id, task_id, employee_id, expected_execution_id?}`，首次派单或已启动分工的接续 | `{execution_id}`，真实启动或交付通过 `project.read` 回读 |
 | `artifact.read` | `{project_id, task_id, execution_id, artifact_id}` | `{text, artifact}` |
 | `task.review` | `{project_id, task_id, execution_id, artifact_id, version, outcome, note?}`；`outcome` 为 `accepted` 或 `returned`，退回须填原因 | `{task_id}` |
 | `task.events.read` | `{project_id, from, to, tz?, limit?, page_cursor?}` | `TaskEventPage`，按项目事件序号升序 |
@@ -69,7 +69,7 @@ type Task = { id: string; binding: TaskBinding; title: string; objective: string
 
 ### 项目、岗位、员工和团队
 
-- 保存名称时去掉首尾空白。项目名在 MVP 项目之间唯一，岗位名、团队名分别在各自的未归档记录中唯一。多个员工可以担任同一个岗位，姓名可以相同，身份按 ID 区分。
+- 保存名称时去掉首尾空白。项目名在 MVP 项目之间唯一，未归档团队之间名称唯一。岗位和员工均可重名，也允许配置完全相同。引用、选择、更新和历史关联均按各自的主键。
 - 岗位的 `group` 必填，取值为 `management`（管理组）或 `execution`（执行组）。员工和团队岗位、团队成员的分组都从岗位即时推导。更新岗位分组或将员工调到另一分组时，若涉及未完成团队任务的经理或执行名单则返回 `conflict`。同组移岗不受此限制。
 - 岗位提示词默认空字符串，去首尾空白后最多 8000 个 Unicode 码点。员工工作说明与岗位提示词均有内容时，按「岗位提示词、空行、工作说明」拼接。已派工记录使用当时的快照。
 - `employee.save` 更新时提交完整配置。省略 `enabled` 时，新员工默认启用，更新保留当前状态。保存员工须选未归档岗位和已连接的本机订阅渠道。只有停用员工且保留其原渠道时，才可保留已停用的渠道。员工在任何项目仍有进行中或待对账的执行时不能停用。岗位上仍有启用员工时不能归档。空模型或强度使用渠道默认值，首尾去空白后以 `-` 开头的模型或强度无效。
@@ -289,7 +289,7 @@ type Case = {
 
 显式结束沟通时，若经理仍发现关键资料不足，会返回澄清问题并恢复 discussing，保留本轮 action 和真实执行。经理完成版分工生成为不可变快照，使用同一 case_id + version + employee_id 去重。收到派单后，任一员工的失败不影响其他合格员工启动。
 
-团队任务书可以先空名单开始讨论，显式要求派单前须通过 `case.roster` 填充执行名单。首次派发走 `case.dispatch`。团队分工的返工只可交给原执行名单中当前仍属执行组的员工。单人任务书分工和旧固定目标任务的返工只可交给绑定员工。
+团队任务书可以先空名单开始讨论，显式要求派单前须通过 `case.roster` 填充执行名单。首次派发走 `case.dispatch`。后续执行可选择本团队当前启用的执行组成员，单人分工和固定目标任务可选任一启用员工。桌面传所见上一执行的 `expected_execution_id`，首次为空字符串，旧窗口的重复派工会被拒绝。接手人沿用原任务、目标、输入材料、历次交付和退回意见。讨论记录和分工计划保留原执行者，各次执行保留实际员工、模型、渠道和原生会话。
 
 ## 右栏系统能力
 
@@ -338,3 +338,33 @@ Codex 模型说明返回本机供应商模型缓存的原始描述及抓取时�
 `channel_sample_state` 每个来源返回最近一次尝试、最近成功时间与事件 ID，以及最近错误。失败仅记录状态，已有采样可继续显示。错误码为 `auth_expired`、`request_failed`、`parse_failed`、`not_signed_in`、`keychain_denied`、`credential_incomplete`、`cli_missing`、`rate_limited`、`tos_blocked` 或 `disabled`。Claude 的 Keychain 读取被拒绝时，可同时返回凭据文件采集到的读数。Claude 过期但可由 CLI 刷新时可返回 `credential_incomplete`，失效登录返回 `auth_expired`。Antigravity 网关启用时记 `not_signed_in`，CLI 未安装时记 `cli_missing`，Keychain 条目不可用时记 `auth_expired`。额度状态用于展示。查看 [Codex 额度状态示例](testdata/mvp-monitor/quota-status.response.json) 和 [Antigravity 上次成功读数与最近失败示例](testdata/mvp-monitor/quota-status.antigravity.response.json)。
 
 `quota.history.read` 只读本地额度历史，可省略 `request_id`。`from` 和 `to` 为带时区偏移的 RFC 3339 时间，包含起点、排除终点，起点须早于终点，区间最长为 31 天。近 90 天返回原始读数，更早的数据读取按小时保留的最低和最后读数。每条读数包含 `channel_id`、`source`、`window`、`label`、`remaining_fraction`、`sampled_at` 和可空的 `reset_time`，按 `sampled_at` 再按 `window` 升序排列。无读数时返回 `[]`，参数无效返回 `invalid_request`，项目或对应渠道不存在时返回 `not_found`。查看 [项目额度历史](testdata/mvp-monitor/quota-history.response.json) 和 [机器额度历史](testdata/mvp-monitor/quota-history.machine.response.json) 示例。
+
+## 项目空间、资料与全局记忆（schema v19）
+
+写操作使用 `request_id`。同一请求重放返回原回执。资料、任务和执行都按主键定位，重名不会合并。项目归档后仍可读取历史。所有版本号均为正整数，引用集初始版本为 0。
+
+| 操作 | data 字段 | 返回与用途 |
+|---|---|---|
+| `material.create` | `project_id, title`，正文输入二选一 `markdown` 或 `relative_path`，可带 `source, source_task_id` | 返回 `material_id, revision, archived`。支持在项目内先登记，再由任务引用。 |
+| `material.revise` | 创建字段以及 `material_id, expected_revision` | 写新版本。当前版本与预期不符返回 `conflict`。 |
+| `material.archive` | `project_id, material_id, expected_revision, archived` | 归档或恢复形成新修订，已有引用可回读。 |
+| `material.list` / `material.read` | 列表用 `project_id, include_archived?`。详情用 `project_id, material_id, revision?` | 列表返回 `materials` 摘要；详情返回指定版原文、摘要、来源、该版及当前修订与归档状态。省略修订号时读取当前版本。 |
+| `task.materials.set` | `project_id, task_id, expected_revision, references: [{material_id, revision}]` | 原子替换任务引用集，返回其 `revision`。空数组清除，新版本仅影响以后派发。 |
+| `task.materials.read` | `project_id, task_id, execution_id?` | 返回引用集版本及 `references`，含每份资料固定的修订、正文与当前版本。提供执行主键时读取那次派发冻结的输入，`project_memory` 同时返回执行当时选用的全局记忆。 |
+| `material.references` | `project_id, material_id, revision?, limit?, offset?` | `references` 中 `kind=current` 表示任务当前引用，`kind=execution` 表示某次已登记派发的输入。 |
+| `project.sources.list` | `project_id, limit?, offset?` | 返回 `sources`。四类来源为任务书 `case_brief`、分工快照 `assignment_source`、工作交付 `work_artifact`、当前项目资料 `project_material`。列表不含正文。 |
+| `project.source.read` | 原项目的 `project_id` 及列表返回的 `source_id, version` | 对任务书、分工快照和项目资料返回 `markdown`；正式交付返回 `artifact_read` 的四个主键，由 `artifact.read` 校验并读取原文。 |
+
+`relative_path` 使用已登记工作目录内可选的相对 Markdown 路径。导入保存当时的正文；外部文件改动不会改写已有版本。单份 UTF-8 正文上限 24 KiB，任务可固定最多 8 份、合计 64 KiB。标题和出处分别最多 256、1024 个 Unicode 码点。`source_task_id` 可用于登记整理自本项目任务的经验，修订时省略沿用、传空串移除。分页默认 50、最多 100 条；若返回非空 `next_offset`，用它继续读取。`source_id` 是不透明定位符，`version` 使用列表返回的原值。
+
+### 用户确认发布与项目选用
+
+| 操作 | data 字段 | 效果 |
+|---|---|---|
+| `memory.publish` | `project_id, material_id, revision, digest` | 本机用户确认后，将审阅的项目资料版本发布到全局目录。正文、标题及摘要取自该不可变版本。发布后的 `memory_id` 对同一来源资料稳定，`revision` 等于来源修订号。 |
+| `memory.list` / `memory.read` | 列表用 `limit?, offset?`；详情用 `memory_id, revision` | 可选用版本的分页摘要和指定版本的公开正文。只发布选定内容，来源项目的其他资料和任务记录不会随之公开。 |
+| `project.memory.set` | `project_id, memory_id, expected_revision, revision` | 该项目选择一份已发布的具体版本。`expected_revision` 为该项目原选择，未选择时填 0；新 `revision=0` 表示取消选用。发布更新版本后项目可自行升级。 |
+| `project.memory.list` | `project_id` | 返回本项目选用的版本及生效状态。每个项目最多 8 份，正文合计 64 KiB。 |
+| `memory.withdraw` | `memory_id, revision, digest` | 本机用户确认后撤回指定版本。公共目录和公开正文接口停止提供该版本，项目保留已撤回的引用状态，后续派发不再传入正文。撤回前已派发的执行保留原快照。 |
+
+普通执行端直接调用发布或撤回返回 `confirmation_required`。桌面宿主处理用户确认，取消返回 `cancelled`；成功回执可幂等重放。资料归档和全局撤回分别生效，以便项目整理自己的资料时保留其他项目已明确选用的规则。
